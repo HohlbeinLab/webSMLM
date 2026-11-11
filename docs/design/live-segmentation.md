@@ -1,8 +1,11 @@
 # Live segmentation: learned cell-segmentation models in webSMLM
 
-Status: **binding design** for the live-segmentation work (Phases 1–3). It replaces §4 of the
-master plan. A change to anything marked binding needs the owner's approval. Sections 16.1 and
-16.2 list what is left to the builder and what the owner still has to decide.
+Status: **binding design, revision 1 (2026-11-10)** for the live-segmentation work (Phases 1–3). It
+supersedes the draft (`5b2f5eb`) and replaces §4 of the master plan. Revision 1 folds in the
+owner's decisions of 2026-11-03 and 2026-11-10, the rulings in
+`live-segmentation/progress-ledger.md`, the technical review and the builder check (§16.2). A
+change to anything marked binding needs the owner's approval. Section 16.1 lists what is left to
+the builder; 16.2 records the decisions; 16.3 lists what is still open.
 
 Line numbers `webSMLM.html:N` refer to build 2026-11-01a (`d85d7c2`, 27,157 lines). Re-grep
 before use.
@@ -18,9 +21,12 @@ before use.
 | E | Tile extent in pixels (a multiple of 2^D). |
 | h | Tile halo in pixels. |
 | P_l | Pixels of a level-l plane of a tile. |
+| p | Pixel size of the source image in nm (the **Pixel size (nm)** field). |
+| p_t | Pixel size the network sees: p clamped to the model's trained range (§5.4). |
 | "model" | One file. |
 | "the runtime" | The code inside `webSMLM.html`. |
 | "the kit" | `tools/segmodel/`. |
+| "the bridge" | The kit's Node processes, driven by `tools/segmodel/segmodel/bridge.py`: `node/websmlm-bridge.mjs` runs allow-listed functions sliced from `webSMLM.html` by name, and `node/isc-bridge.mjs` runs inSiliScope's viewer module (§13.9.1). |
 
 MUST, MUST NOT and SHOULD are used in their usual sense.
 
@@ -28,7 +34,7 @@ MUST, MUST NOT and SHOULD are used in their usual sense.
 
 ## 1. Intent
 
-The single-particle tracking (SPT) section segments a brightfield/phase image of bacteria so
+The single-particle tracking (SPT) section segments a brightfield image of bacteria so
 `linkTracksPerCell()` can track each cell separately. Today the only automatic method is the
 H-watershed on raw intensity (`hWatershedLabels()`, `webSMLM.html:20710`). On raw brightfield it
 splits and merges touching rods, and every source needs hand tuning. This work adds learned
@@ -38,18 +44,19 @@ models to the **Segmentation method** dropdown.
 - Each model is one self-describing file, so a later model with the same ops and post-processing
   is a new file, not new code.
 - A local, one-command kit trains, evaluates and exports models on the owner's Windows GPU PC.
+  v1 trains on synthetic data only; real images are test data.
 
 ### 1.1 Goals
 
 | # | Goal | Measured by |
 |---|---|---|
 | G1 | Load a model file and segment the SPT source image in the browser, offline, CPU or GPU. | §14 UI and parity tests |
-| G2 | Browser output equals the PyTorch reference. Maps: sigmoid ≤ 1e-4 abs. Masks: same instance count and every instance matched with IoU ≥ 0.99. | gate 2, §4.6 |
+| G2 | Browser output equals the PyTorch reference in three parity gates: (a) maps within tolerance (sigmoid ≤ 1e-4 abs, p99 ≤ 2e-5); (b) identical labels from identical maps; (c) end-to-end masks with the instance count within 1 % and ≥ 99 % of cells matched one-to-one at IoU ≥ 0.95. | gate 2, §4.6 |
 | G3 | A second, different contract-1 file (other depth, width, upsampling, dtype) runs with no code change. | gate 3, fixture B |
-| G4 | Better than the tuned watershed and competitive with Omnipose on blind human annotations of the owner's brightfield. | gate 4, §13.12 |
-| G5 | The per-cell D and molecule-to-cell assignment downstream agree with sptPALM-Python on Cas12a. | gate 5 |
-| G6 | Never silent outside the model's domain: a `!!!` warning on off-scale or out-of-distribution images; no warning on in-domain held-out brightfield at the designed rate. | gate 6, §11 |
-| G7 | Interactive latency on a 244×242 field: tens of milliseconds on a GPU; seconds on the CPU fallback. | gate 7, §12 |
+| G4 | Better than the tuned watershed and competitive with Omnipose on blind human annotations of the owner's brightfield. **Deferred** until annotations exist; v1 reports accuracy on synthetic test scenes (true geometry) and agreement with Fiji watershed on Cas12a. | gate 4, §13.13 |
+| G5 | Per-cell D and molecule-to-cell assignment from webSMLM's tracker on Cas12a, with model masks against the same tracker on Fiji-watershed and Omnipose masks (only the mask varies). Report-only in v1. | gate 5, §13.13 |
+| G6 | Never silent outside the model's domain: a `!!!` warning on out-of-distribution images, and an image outside the trained pixel-size range is resampled into it; no warning on in-domain brightfield. | gate 6, §11 |
+| G7 | Interactive latency on a 244×242 field: ≤ 60 ms on a discrete GPU, ≤ 150 ms on an integrated GPU, ≤ 4 s on the CPU fallback. | gate 7, §12 |
 | G8 | One command on Windows (`python tools/segmodel/segmodel.py all`) goes from nothing to an exported, browser-checked model plus an HTML report. | §13 |
 
 ### 1.2 Non-goals
@@ -62,13 +69,14 @@ models to the **Segmentation method** dropdown.
 - Interactive mask editing.
 - Omnipose flow reconstruction, Cell-TRACTR and DINOSim. Each is recorded in
   `docs/REFACTOR_PLAN.md` with what it would need as a later model (§15).
-- Organisms other than rod-shaped bacteria, and fluorescence inputs. The format allows them;
-  v1 does not build them.
+- Phase contrast, DIC and fluorescence inputs, and organisms other than rod-shaped bacteria. The
+  format allows them; v1 does not build them (phase contrast: §15).
 
 ### 1.3 Anti-goals (MUST NOT happen)
 
-1. A model runs on an off-scale or out-of-distribution image without a visible `!!!` warning
-   (log and status line; `onLog` headless).
+1. A model runs on an out-of-distribution image without a visible `!!!` warning (log and status
+   line; `onLog` headless), or on an image whose pixel size lies outside the trained range
+   without first resampling it into that range.
 2. Any network call at runtime: no fetch of models, weights, fonts or telemetry. Models come only
    from user-chosen files.
 3. Shipped weights derived from non-commercial or unknown-licence data or models. That includes
@@ -82,13 +90,31 @@ models to the **Segmentation method** dropdown.
 7. Changing watershed behaviour, `hWatershedLabels()`, its PARAMS or its defaults.
 8. A model load or model selection that mutates `PARAMS` defaults.
 
+### 1.4 Phases and checkpoints
+
+The owner asked to proceed through the phases continuously, with a checkpoint report at each
+phase end (tests run, gates measured, numbers, deviations) instead of a hard stop. Phase 0 (this
+spec and the Task 0.4 metrics module, `eval/metrics.py`) precedes them.
+
+| Phase | Spec sections | Delivers | Gates measured |
+|---|---|---|---|
+| 1 Runtime | §3–§12; browser tests of §14; the minimum kit that makes the fixtures (§14) | the runtime in `webSMLM.html`; docs (§15); fixtures A/B with seeded-init weights | 2 and 3 on the fixtures; 7 on this PC with a seeded-init v1-topology file |
+| 2 Kit | §13; kit tests of §14 | `tools/segmodel/`; the CPU smoke run; fixtures A/B regenerated as trained models | 1 (metric unit tests) |
+| 3 Runs on this PC | §13 runs, §11.2.6, §12 | the v1 model file, its report, the ablation table (§13.10) | 2 on the v1 file, 4 (deferred), 5 (report), 6, 7 |
+
+All three phases run on the owner's PC (Windows 11, NVIDIA RTX 4500 Ada 24 GB, driver CUDA 13.2,
+Node 24). The kit's unit tests and the CPU smoke run (§14) also run on any other machine,
+including CI-style Linux. No gate blocks a merge by itself: the checkpoint report states every
+gate, and the owner decides. The runtime has no built-in model (§16.2, A7), so it does not wait
+for a v1 model.
+
 ---------------------------------------------------------------------------------------------------
 
 ## 2. Approaches considered
 
 | Approach | Accuracy on touching rods | Runtime code | Licence | Latency (244×242) | Generality | Verdict |
 |---|---|---|---|---|---|---|
-| **A. Compact U-Net (≤ 2 M params) → foreground + per-instance normalised distance → existing H-watershed** | Good. Distance minima at septa separate touching rods; the approach is standard (Naylor 2019, StarDist-style targets). | Small: 4 op kernels plus the existing watershed. | Own code, MIT. | GPU 5–45 ms, CPU 2–3.5 s (estimates, research-d Part 3). | Any conv/pool/upsample/concat network with the same post-processing. | **Chosen by the owner.** |
+| **A. Compact U-Net (≤ 2 M params) → foreground + per-instance normalised distance → existing H-watershed** | Good. Distance minima at septa separate touching rods; the approach is standard (Naylor 2019, StarDist-style targets, BCM3D 2.0). | Small: 4 op kernels plus the existing watershed. | Own code, MIT. | GPU 5–45 ms, CPU 2–3.5 s (estimates, research-d Part 3). | Any conv/pool/upsample/concat network with the same post-processing. | **Chosen by the owner.** |
 | B. Omnipose flow port (bact_phase_omni) | Best published on bacteria. | Large: Euler integration, clustering, flow QC. | Omnipose NonCommercial code; weights and data CC-BY-NC. Cannot ship. | Seconds (Euler integration). | Flow models only. | Rejected. Kept as the offline comparator. |
 | C. DINOSim (foundation features + prompt similarity) | Weak on dense touching rods without instance post-processing. | ViT ops (attention, layer norm, GELU, matmul): a new contract. | DINOv2 weights licence must be checked. | 100 ms–s on GPU, 30–60 s on CPU. | Broad semantics, poor instances. | Rejected for v1; REFACTOR_PLAN entry. |
 | D. Cell-TRACTR (transformer detection + tracking) | Targets tracking, which is out of scope. | Transformer ops and a decoder. | Unverified. | Heavy. | Tracking. | Rejected; REFACTOR_PLAN entry. |
@@ -125,7 +151,8 @@ these strictures:
 2. The header decodes with `TextDecoder('utf-8',{fatal:true})` and `JSON.parse`. The result must
    be an object, not an array.
 3. Every `__metadata__` value is a string, and no key other than `__metadata__` is a non-tensor.
-4. Tensor dtype ∈ {F32, F16, BF16, I8}. Other safetensors dtypes are refused in contract 1.
+4. Tensor dtype ∈ {F32, F16, I8}. Other safetensors dtypes (BF16 included) are refused in
+   contract 1.
 5. `end − begin == numel × size`. Sorted by `begin`, the tensors tile [0, total) exactly, and
    `8+N+total == file size`.
 6. A misaligned tensor is copied before a typed-array view is made. A writer never produces one;
@@ -157,30 +184,30 @@ to `…` but are 64 hex characters in a real file.
 {
   "schema": "webSMLM-segmodel/1",
   "id": "rod-bf-unet16",
-  "name": "Rod bacteria BF/phase U-Net",
+  "name": "Rod bacteria BF U-Net",
   "version": "1.0.0",
   "created": "2026-12-01T10:00:00Z",
   "task": "instance-segmentation",
-  "description": "Rod-shaped bacteria (E. coli) on pads or in agarose; brightfield and positive phase contrast; 65-160 nm/px.",
+  "description": "Rod-shaped bacteria (E. coli) on pads or in agarose; brightfield; trained on synthetic scenes at 65-160 nm/px.",
   "licence": {"spdx": "MIT", "url": "https://github.com/HohlbeinLab/webSMLM/blob/main/LICENSE"},
   "citation": [
     {"text": "webSMLM: a browser-based single-molecule localization microscopy tool", "doi": "10.5281/zenodo.21445041"},
     {"text": "Ronneberger, Fischer, Brox. U-Net. MICCAI 2015", "doi": "10.1007/978-3-319-24574-4_28"},
-    {"text": "Naylor et al. Segmentation of nuclei ... distance map regression. IEEE TMI 38:448 (2019)", "doi": "10.1109/TMI.2018.2865709"}
+    {"text": "Naylor et al. Segmentation of nuclei ... distance map regression. IEEE TMI 38:448 (2019)", "doi": "10.1109/TMI.2018.2865709"},
+    {"text": "Hardo, Noka, Bakshi. Synthetic micrographs of bacteria (SyMBac). BMC Biol 20:263 (2022)", "doi": "10.1186/s12915-022-01453-6"}
   ],
   "training_data": {
     "sha256": "9f1c…",
     "sources": [
-      {"name": "synth", "kind": "synthetic", "licence": "MIT", "n_images": 6000, "config_sha256": "51ab…"},
-      {"name": "owner", "kind": "real", "licence": "MIT", "n_images": 13, "labels": "human:A"}
+      {"name": "synth", "kind": "synthetic", "licence": "MIT", "n_images": 6000, "config_sha256": "51ab…"}
     ],
-    "split_rule": "group(dataset,strain,day,slide)",
-    "test_only": ["deepbacs-ecoli-bf", "microbeseg", "cas12a-targeting", "cas12a-scrambled"]
+    "split_rule": "synthetic: dataset seed and scene-index range; real sets: test only",
+    "test_only": ["cas12a-targeting", "cas12a-scrambled"]
   },
   "input": {
     "channels": 1,
-    "modality": ["brightfield", "phase-contrast"],
-    "pixel_size_nm": {"train": 100.0, "min": 65.0, "max": 160.0, "resample_tol": 0.03},
+    "modality": ["brightfield"],
+    "pixel_size_nm": {"min": 65.0, "max": 160.0},
     "normalisation": {"kind": "percentile", "lo": 1.0, "hi": 99.0, "clip": [-1.0, 2.0], "invert": false},
     "pad": {"multiple": 16, "mode": "reflect"}
   },
@@ -225,19 +252,22 @@ to `…` but are 64 hex characters in a real file.
   },
   "postprocess": {"id": "distance-watershed", "params": {"fg_threshold": 0.5, "h_min": 0.2, "min_area_um2": 0.1}},
   "ood": {"feature": "bott.conv1", "window_px": 256, "k": 5, "metric": "rms-standardised",
-          "threshold": 2.31, "retention": 0.95, "n_reference": 400, "n_calibration": 160},
+          "threshold": 2.31, "margin": 1.1, "n_reference": 400, "n_calibration": 300},
   "metrics": {
     "evaluated": "2026-12-01",
     "post_params": {"fg_threshold": 0.5, "h_min": 0.2},
     "sets": [
-      {"name": "owner-test", "kind": "accuracy", "labels": "human:A", "n_images": 4, "n_cells": 812,
-       "mAP": 0.712, "AP50": 0.931, "AP75": 0.784, "F1_50": 0.951, "precision_50": 0.958, "recall_50": 0.944,
-       "merges_per_100": 0.6, "splits_per_100": 0.9, "hd95_px_median": 1.41, "width_err_px_median": 0.12,
-       "width_abs_err_px_median": 0.50, "ood_flag_rate": 0.0},
-      {"name": "cas12a-targeting", "kind": "agreement", "labels": "algorithm:fiji-watershed-macro",
-       "n_images": 1, "n_cells": 337, "mAP": 0.55, "AP50": 0.83, "F1_50": 0.90, "ood_flag_rate": 0.0}
+      {"name": "synth-test", "kind": "accuracy", "labels": "synthetic:true-footprint", "n_images": 300, "n_cells": 21840,
+       "mAP": 0.812, "AP50": 0.962, "AP75": 0.871, "F1_50": 0.975, "precision_50": 0.978, "recall_50": 0.972,
+       "merges_per_100": 0.6, "splits_per_100": 0.9, "hd95_px_median": 1.0, "width_err_px_median": 0.05,
+       "width_abs_err_px_median": 0.21, "ood_flag_rate": 0.0},
+      {"name": "cas12a-targeting", "kind": "agreement", "labels": "algorithm:fiji-watershed-macro;area:50-500px",
+       "n_images": 1, "n_cells": 175, "mAP": 0.55, "AP50": 0.83, "F1_50": 0.90, "ood_flag_rate": 0.0},
+      {"name": "cas12a-scrambled", "kind": "agreement", "labels": "algorithm:fiji-watershed-macro;area:50-500px",
+       "n_images": 1, "n_cells": 328, "mAP": 0.58, "AP50": 0.85, "F1_50": 0.91, "ood_flag_rate": 0.0}
     ],
-    "quantisation": {"dtype": "F16", "selftest_max_abs": 2.1e-5, "delta_mAP_owner_test": 0.000}
+    "quantisation": {"dtype": "F16", "selftest_max_abs": 2.1e-5, "proxy_max_abs": 3.0e-5, "proxy_p99_abs": 6.0e-6,
+                     "delta_mAP_synth_test": 0.000}
   },
   "parity": {"atol": 1e-4, "rtol": 1e-3},
   "tensors": {
@@ -292,7 +322,10 @@ to `…` but are 64 hex characters in a real file.
 
 Section column: **R** = required, **O** = optional. Unknown keys: **refused** inside `input`,
 `graph`, `ops[*]`, `outputs[*]`, `postprocess`, `ood` and `parity`; **ignored** elsewhere
-(informational sections).
+(informational sections). Every string in the header is free of control characters
+(U+0000–U+001F, U+007F), and `id`, `name`, `description`, `licence.spdx` and `citation[*].text`
+do not contain `!!!`, so header text cannot fake a log line or a warning. The runtime sets header
+text in the UI with `textContent` only.
 
 | Path | Type / range | Meaning |
 |---|---|---|
@@ -305,18 +338,17 @@ Section column: **R** = required, **O** = optional. Unknown keys: **refused** in
 | `description` O | string ≤ 500 | Shown in the option's title. |
 | `licence` R | `{spdx: string, url?: string}` | Licence of the weights. No author or holder fields. |
 | `citation` O | array of `{text, doi?: string|null}` | Logged on load; listed in the docs. |
-| `training_data` R | `{sha256: hex64, sources: [{name, kind ∈ synthetic\|real, licence, n_images ≥ 0, labels?, config_sha256?}], split_rule, test_only: [string]}` | Provenance. `sha256` is defined in §13.11. |
+| `training_data` R | `{sha256: hex64, sources: [{name, kind ∈ synthetic\|real, licence, n_images ≥ 0, labels?, config_sha256?}], split_rule, test_only: [string]}` | Provenance. `sha256` is defined in §13.12. |
 | `input.channels` R | integer, = 1 | Grayscale only. |
-| `input.modality` R | non-empty subset of {brightfield, phase-contrast, fluorescence, dic} | Informational; logged. |
-| `input.pixel_size_nm.train` R | number, 10–1000 | Pixel size the network sees (§5.4). |
-| `input.pixel_size_nm.min`, `.max` R | numbers, min < train < max | Trusted range; outside it a `!!!` warning (§11). |
-| `input.pixel_size_nm.resample_tol` R | number, 0–0.2 | No resampling when \|p/train − 1\| ≤ tol. |
+| `input.modality` R | non-empty subset of {brightfield, phase-contrast, fluorescence, dic} | Informational; logged. v1: `["brightfield"]`. |
+| `input.pixel_size_nm.min`, `.max` R | numbers, 10–1000, min < max | The pixel-size range the network was trained across. Inside it the image is used at native resolution; outside it, it is resampled to the nearer bound (§5.4). |
+| `input.pixel_size_nm.nominal` O | number, min ≤ nominal ≤ max | Informational; logged. |
 | `input.normalisation` R | `{kind:"percentile", lo: 0–50, hi: 50–100 (lo < hi), clip: [a,b] with a < b, or null, invert: bool}` | §5.2. |
 | `input.pad` R | `{multiple: 2^D, mode: "reflect"}` | `multiple` MUST equal 2^D of the graph. |
 | `graph.ops` R | array, 1–256 nodes | §4.1. |
-| `graph.outputs` R | array, 1–8 of `{name: ^[a-z_]{1,32}$, from: op id, channel: integer, act: none\|sigmoid}` | Names unique; `from` at level 0. |
+| `graph.outputs` R | array, 1–8 of `{name: ^[a-z_]{1,32}$, from: op id, channel: integer ≥ 0, act: none\|sigmoid}` | Names unique; R9 rules 8–10 (§4.1). |
 | `postprocess` R | `{id: "distance-watershed", params: {fg_threshold: 0.05–0.95, h_min: 0–1, min_area_um2: 0–10}}` | §6. All three params required; no others. |
-| `ood` R | `{feature: op id, window_px: multiple of 2^D in 64–1024, k: 1–32, metric: "rms-standardised", threshold > 0, retention: 0.5–0.999, n_reference: 8–1024, n_calibration ≥ 0}` | §11. |
+| `ood` R | `{feature: op id, window_px: multiple of 2^D in 64–1024, k: 1–32, metric: "rms-standardised", threshold > 0, margin: 1–2, n_reference: 8–1024, n_calibration ≥ 0}` | §11. |
 | `metrics` R | object | Informational; logged on load (first set's mAP/F1). |
 | `parity` R | `{atol: 0 < x ≤ 1e-3, rtol: 0 ≤ x ≤ 1e-2}` | Self-test tolerance; the runtime caps both at the given maxima. |
 | `tensors` R | object | Exact copy of the header's tensor entries (§3.7). |
@@ -325,19 +357,18 @@ Section column: **R** = required, **O** = optional. Unknown keys: **refused** in
 
 | Name | dtype | Shape | Rule |
 |---|---|---|---|
-| `<op>.weight` | F32, F16, BF16 or I8 | [cout, cin, k, k] | Required for every conv2d. PyTorch layout, used as is. |
+| `<op>.weight` | F32, F16 or I8 | [cout, cin, k, k] | Required for every conv2d. PyTorch layout, used as is. |
 | `<op>.weight_scale` | F32 or F16 | [cout] | Required iff the weight is I8; forbidden otherwise. w = q·s[co], q ∈ [−127, 127]. A `weight_zero_point` is refused. |
-| `<op>.bias` | F32, F16 or BF16 | [cout] | Required (the exporter writes F32). |
+| `<op>.bias` | F32 or F16 | [cout] | Required (the exporter writes F32). |
 | `selftest.input` | F32 | [1, cin, h, w], h and w multiples of 2^D, 32–256 | Network input (already normalised and padded). |
 | `selftest.output` | F32 | [1, n_outputs, h, w] | PyTorch CPU f32 eval of the deployed weights, after output activations, channels in `graph.outputs` order. |
-| `ood.mean`, `ood.std` | F32 | [C] (C = cout of `ood.feature`) | Standardisation; std ≤ 1e-12 → treated as 1. |
+| `ood.mean`, `ood.std` | F32 | [C] (C = cout of `ood.feature`, ≤ 512) | Standardisation. Every `std` value MUST be > 0 (the kit floors it, §11.2.5). |
 | `ood.reference` | F16 or F32 | [n_reference, C] | Standardised reference vectors. |
 
 Any other tensor name is refused. Op ids match `^[a-z][a-z0-9_.]{0,63}$`, are unique, are not
 `input`, and do not start with `selftest.` or `ood.`. All tensors are decoded once at load:
 - F16 via `Float16Array` when it exists, else the 65,536-entry table, bit-exact against numpy
   (research-d §1.5).
-- BF16 by `u16 << 16`.
 - I8 dequantised with its scale.
 
 The result is one packed `Float32Array`. Every decoded value MUST be finite.
@@ -392,18 +423,23 @@ the message text. `loadSegModel()` logs it.
 | R3 | `contract` | `!!! Load model: <file> uses model contract <c>, but this build reads contract 1 — update webSMLM, or re-export the model for contract 1.` |
 | R4 | `model` JSON parses | `!!! Load model: <file> has an invalid model description (<parse error>) — re-export it with tools/segmodel.` |
 | R5 | hashes and manifest (§3.7) | `!!! Load model: <file> is damaged (<model_sha256 \| data_sha256 \| tensor table> does not match) — download or export the file again.` |
-| R6 | schema (§3.5) | `!!! Load model: <file> has an invalid model description (<json path>: <problem>) — re-export it with tools/segmodel.` |
+| R6 | schema (§3.5), including the header-string rules | `!!! Load model: <file> has an invalid model description (<json path>: <problem>) — re-export it with tools/segmodel.` |
 | R7 | op vocabulary | `!!! Load model: <file> uses op "<op>" (node <id>), which contract 1 does not have — export with conv2d, maxpool2d, upsample2d and concat only.` |
 | R8 | op parameters | `!!! Load model: <file> node <id>: <param>=<value> is not supported — <fix>`. For example: `upsample2d with align_corners=true is not supported — export with nn.Upsample(mode='bilinear', align_corners=False)`. |
 | R9 | graph rules (§4.1) | `!!! Load model: <file> has an invalid graph (node <id>: <rule>) — re-export it with tools/segmodel.` |
 | R10 | post-processing id and params | `!!! Load model: <file> asks for post-processing "<id>", which this build does not have (known: distance-watershed) — update webSMLM.` For unknown params: `… post-processing parameter "<p>" is not known for distance-watershed — re-export it with tools/segmodel.` |
-| R11 | tensors (names, dtypes, shapes) | `!!! Load model: <file> tensor <name>: <problem>; contract 1 accepts F32, F16, BF16, and I8 with <op>.weight_scale — re-export it.` |
+| R11 | tensors (names, dtypes, shapes) | `!!! Load model: <file> tensor <name>: <problem>; contract 1 accepts F32, F16, and I8 with <op>.weight_scale — re-export it.` |
 | R12 | finite weights | `!!! Load model: <file> contains non-finite values in <tensor> — re-export it.` |
-| R13 | size caps | `!!! Load model: <file> has <n> M parameters, over the 33.5 M limit of this runtime — use a smaller model.` |
+| R13 | size and memory caps | `!!! Load model: <file> has <n> M parameters, over the 33.5 M limit of this runtime — use a smaller model.` / `!!! Load model: <file> needs <size> of working memory for its smallest tile, over the <budget> per segmentation worker — use a smaller model.` / `!!! Load model: <file> needs <size> for its weights (<k> copies), over the memory budget — free memory or raise Total memory budget.` |
 | R14 | CPU self-test | `!!! Load model: <file> failed its self-test on the CPU (max difference <d>, allowed <tol>) — this build computes the model differently; report it with the file.` |
 
-R13: `SEG_MAX_PARAMS` = 33,554,432 (128 MiB as f32). On success the runtime logs, then runs the
-GPU self-test asynchronously (§7.6).
+R13: `SEG_MAX_PARAMS` = 33,554,432 (128 MiB as f32). The working-memory check is arena(2h + 2^D)
+on the CPU (§4.5); a hostile header with a huge `cout` at a low parameter count fails here. The
+weights check counts the main-thread copy plus one per seg worker (§7.2) against
+`effectiveMemBudgetBytes(memBudgetGB)` (`webSMLM.html:9081`) less `stack.residentBytes` and the
+models already loaded. R14 runs in a seg worker when the pool exists (it costs 0.44 GFLOP,
+0.2–0.8 s), else on the main thread. On success the runtime logs, then runs the GPU self-test
+asynchronously (§7.6).
 
 ### 3.10 Versioning policy
 
@@ -438,13 +474,19 @@ Graph rules (R9):
 3. Concat inputs are produced by conv2d, maxpool2d or upsample2d (not `input`, not another concat).
 4. No op reads from, and writes into, the same concat buffer. That is: an op whose input is a
    member of concat C may not itself be a member of C.
-5. Maximum level D ≤ 6. Every output and `ood.feature` op exists; outputs are at level 0.
+5. Maximum level D ≤ 6, and every op's level lies in [0, D] (an upsample of a level-0 tensor is
+   refused). Every output and `ood.feature` op exists; outputs are at level 0.
 6. Every op is reachable from `input` and contributes to an output or the OOD feature.
 7. `input.pad.multiple == 2^D`.
+8. Every `outputs[*].from` is a conv2d that no other op consumes (so it is never a concat member).
+9. An output with act `sigmoid` requires its producer's `act` to be `none`.
+10. `outputs[*].channel < min(cout, 32)`.
+11. The `ood.feature` op has cout ≤ 512.
 
 The activation `sigmoid` on a conv applies to all its output channels. `outputs[*].act` applies
-per channel after the graph, and the GPU fuses it into the producing conv through a channel
-bitmask.
+per channel: the CPU in a pass after the graph, the GPU fused into the producing conv through a
+32-bit channel mask. Rules 8–10 make the two the same function: no consumer sees the fused value,
+no output needs two activations, and no mask shift wraps.
 
 ### 4.2 Tensor layout
 
@@ -458,24 +500,32 @@ Wp = ⌈W′/2^D⌉·2^D and Hp likewise. Padding is mode reflect (numpy `np.pad
 no edge repeat, so pixel W′ copies pixel W′−2). It requires W′, H′ ≥ 2^D; smaller images are
 refused:
 
-`!!! Segmentation model: the image is <w′>×<h′> px at the model's pixel size, smaller than the <2^D>-px minimum — use a larger image.`
+`!!! Segmentation model: the image is <w′>×<h′> px at <p_t> nm/px, smaller than the <2^D>-px minimum — use a larger image.`
 
 The network runs on Wp×Hp, and its outputs are cropped to [0, W′)×[0, H′).
 
 ### 4.4 Tiling with an exact halo
 
-1. **Halo.** `segTileHalo(compiled, outIds)` propagates dependency intervals backwards
-   (research-d §2.7; `segInputInterval` rules):
+1. **Halo.** `segTileHalo(compiled, opIds)` propagates dependency intervals backwards to the
+   input (research-d §2.7; `segInputInterval` rules):
    - conv k: ±(k−1)/2;
    - maxpool: [2a, 2b+1];
    - nearest: [⌊a/2⌋, ⌊b/2⌋];
    - bilinear: [⌊(a−1)/2⌋, ⌊(b+1)/2⌋];
    - concat: hull of its inputs.
 
-   It takes `need` over all 2^D phases across a core edge, over every output op and the OOD
-   feature op, and rounds up to a multiple of 2^D. The result is cross-checked by test against
-   h = (3n + [bilinear])·2^D: 112 px for v1 (D = 4, n = 2, bilinear), 96 px for nearest, 56/48 px
-   for D = 3.
+   It runs over every output op and the OOD feature op, with **level-aware** probes. An op at
+   level l is probed at level-l pixels u, each covering input pixels [u·2^l, (u+1)·2^l). For a
+   core [x0, x1) with x0 and x1 on the 2^D grid:
+   need = max over r ∈ [0, 2^(D−l)) of ( x0 − lo(x0/2^l + r), hi(x1/2^l − 1 − r) − (x1 − 1) ),
+   where [lo, hi] is the input interval of that probe pixel. The halo h is the largest need,
+   rounded up to a multiple of 2^D. For v1 the outputs give 112 px and the feature op
+   (`bott.conv1`, level 4) 64 px after rounding, so h = 112.
+
+   Tests check h two independent ways: against h = (3n + [bilinear])·2^D for D ≥ 3 only (112 px
+   for v1, 96 px for nearest, 56/48 px for D = 3; the formula does not hold at D = 2, n = 3,
+   bilinear, where the graph gives 36 and the formula 40), and against a forward computation that
+   propagates each pixel's [min, max] input dependency through the compiled graph on a 1-D line.
 2. **Tile plan per axis.**
    - Cores [b, e) have b and e on the 2^D grid. The extended range is
      [max(0, b−h), min(Np, e+h)).
@@ -486,7 +536,7 @@ The network runs on Wp×Hp, and its outputs are cropped to [0, W′)×[0, H′).
      every level's parity). Values that a halo edge corrupts stay inside the halo and are
      discarded.
 3. **Tile size E** is the largest multiple of 2^D such that:
-   - arena(E) ≤ the arena budget;
+   - arena(E) ≤ the arena budget (§4.5);
    - every single buffer ≤ min(`maxStorageBufferBindingSize`, `maxBufferSize`) (GPU only);
    - E ≤ max(Wp, Hp).
 
@@ -494,14 +544,22 @@ The network runs on Wp×Hp, and its outputs are cropped to [0, W′)×[0, H′).
    compiled buffer plan (§7.3), never from a formula.
 
 Tiled output is **bit-identical** to untiled output on the same path (verified on WebGPU,
-research-d §2.7). Tests assert exact equality.
+research-d §2.7), for the output maps and for the feature map at core pixels. Tests assert exact
+equality.
 
 ### 4.5 Budgets for the arena
 
 | Path | Arena budget | v1 E (D = 4, c0 = 16) |
 |---|---|---|
-| GPU | `SEG_GPU_ARENA_BYTES` = 256 MiB (128 MiB if `isMemoryConstrainedDevice()`); largest buffer ≤ 128 MiB at default limits | 720 |
-| CPU, per worker | `SEG_CPU_ARENA_BYTES` = 192 MiB (64 MiB constrained) | 624 |
+| GPU | `SEG_GPU_ARENA_BYTES` = 256 MiB (128 MiB if `isMemoryConstrainedDevice()`); largest buffer ≤ 128 MiB, as the WebGPU default limits require | 720: arena 249.2 MiB, largest buffer (the level-0 concat) 94.9 MiB |
+| CPU, per worker | min(`SEG_CPU_ARENA_BYTES`, (B − R)/workers), with `SEG_CPU_ARENA_BYTES` = 192 MiB (64 MiB constrained), B = `effectiveMemBudgetBytes(memBudgetGB)`, R = `stack.residentBytes` + the loaded models' weights | 608: arena 191.8 MiB including the conv scratch |
+
+The CPU arena includes the conv scratch (§7.4): an (E+2)×(E+2) f64 padded plane and four E×E
+f64 accumulator planes. For T-ref, arena(E) = 504·E² B of buffers plus 32·E² + 8·(E+2)² B of
+scratch on the CPU. When the CPU budget is short, the runtime first reduces the number of seg
+workers, then E; if one worker cannot hold a tile of 2h + 2^D, the run is refused:
+
+`!!! Segmentation model: not enough memory for one tile (<need> needed, <avail> available) — free memory or raise Total memory budget.`
 
 A 244×242 field (256×256 padded) is one tile on both paths.
 
@@ -510,30 +568,42 @@ A 244×242 field (256×256 padded) is one tile on both paths.
 | Comparison | Quantity | Target |
 |---|---|---|
 | CPU naive conv vs CPU row-streaming conv | all values | bit-identical |
-| CPU tiled vs untiled; worker vs main thread | maps, features | bit-identical |
-| GPU tiled vs untiled | maps, features | bit-identical |
+| CPU tiled vs untiled; worker vs main thread | maps, feature map at core pixels, window features | bit-identical |
+| GPU tiled vs untiled | maps, feature map at core pixels, window features | bit-identical |
 | GPU vs CPU (same file) | sigmoid outputs | max \|Δ\| ≤ 1e-4 and p99 ≤ 2e-5 |
-| GPU vs CPU | non-sigmoid outputs, OOD features | \|Δ\| ≤ 1e-4 + 1e-3·\|cpu\| |
-| Browser (CPU or GPU) vs PyTorch CPU f32 (deployed weights) | sigmoid outputs | max \|Δ\| ≤ 1e-4, p99 ≤ 2e-5 |
-| same | non-sigmoid outputs, OOD features | \|Δ\| ≤ 1e-4 + 1e-3·\|ref\| |
-| same | OOD score | relative ≤ 1e-3; the flag may differ only when the score is within 1% of the threshold |
-| JS normalisation and resampling vs the kit's numpy reference | values | bit-identical (same f64 operation order, §5) |
-| JS `hWatershedLabels` vs kit port, same float32 input | labels | identical |
-| Browser end-to-end vs kit end-to-end | labels | identical instance count, and every instance matched one-to-one with IoU ≥ 0.99 |
+| GPU vs CPU | non-sigmoid outputs, window features | \|Δ\| ≤ 1e-4 + 1e-3·\|cpu\| |
 | Load-time self-test | `selftest.output` | sigmoid: ≤ `parity.atol`; others ≤ atol + rtol·\|ref\| |
+| JS percentile vs `np.percentile(x.astype(np.float64))` | values | identical |
+| JS `segResample` vs `torch.nn.functional.interpolate(size=…, mode='bilinear', align_corners=False, antialias=True)` | values | ≤ 1e-6 abs |
+| Kit loader mirrors (percentile, normalise) vs the JS via the bridge | values | bit-identical |
 
-These follow research-d §2.9: the worst sigmoid difference observed was 3.4e-5, and 3.1e-4
-absolute at \|d\| ≈ 65 for unbounded outputs. Thresholded labels are never compared
-pixel-exactly. Quantisation loss is a model metric (`metrics.quantisation`), not a runtime
-tolerance.
+**Parity, gate 2.** The browser (CPU or GPU) is compared with the kit reference: the PyTorch CPU
+f32 forward of the deployed weights, with webSMLM's own JS pre- and post-processing run through
+the bridge.
+
+| Gate | Quantity | Target |
+|---|---|---|
+| 2a | sigmoid outputs | max \|Δ\| ≤ 1e-4, p99 ≤ 2e-5 |
+| 2a | non-sigmoid outputs, window features | \|Δ\| ≤ 1e-4 + 1e-3·\|ref\| |
+| 2a | OOD score | relative ≤ 1e-3; the flag may differ only when the score is within 1 % of the threshold |
+| 2b | labels from the reference's own float32 maps | identical |
+| 2c | labels end to end | \|n_browser − n_ref\| ≤ m, and at least n_ref − m reference cells matched one-to-one at IoU ≥ 0.95, with m = max(1, ⌊0.01·n_ref⌋) |
+
+The map tolerances follow research-d §2.9: the worst sigmoid difference observed was 3.4e-5, and
+3.1e-4 absolute at \|d\| ≈ 65 for unbounded outputs. Gate 2b is exact by construction, because
+the kit runs the same JS post-processing; it fails only when the browser's build differs from the
+one the kit sliced. Gate 2c is statistical because labels flip at ties: the technical review
+measured the real watershed failing a per-cell IoU ≥ 0.99 gate in 4 of 10 trials at ±2e-5 map
+noise (ledger ruling). m allows one cell for small counts, where 1 % rounds to zero. Quantisation
+loss is a model metric (`metrics.quantisation`), not a runtime tolerance.
 
 ---------------------------------------------------------------------------------------------------
 
-## 5. Input pipeline (runtime and kit identical)
+## 5. Input pipeline (runtime; the kit calls the same JS through the bridge)
 
 Order: source → grayscale f32 → percentile normalisation (native grid) → invert → clip → resample
-to the training pixel size → reflect pad → network → crop → resample the output maps back to the
-native grid → OOD → post-processing on the native grid.
+into the trained pixel-size range if p lies outside it → reflect pad → network → crop → resample
+the output maps back (only if resampled) → OOD → post-processing on the native grid.
 
 1. **Source and dtype.** The source is one 2D frame, the same as the watershed uses:
    - `segSourceImage`, else the cached Data projection (`ensureSegSource()`, `webSMLM.html:20908`);
@@ -544,42 +614,50 @@ native grid → OOD → post-processing on the native grid.
    the conversion is logged. Non-finite pixels are refused, as `loadSegmentationSource()` already
    does. Contract 1 takes `channels = 1`; RGB sources arrive as whatever single plane
    `loadTiffFile()` delivers.
-2. **Percentiles.** Computed over all W×H native pixels, as f64:
-   - sort a `Float64Array` copy;
+2. **Percentiles** (`segPercentile`). Computed over all W×H native pixels. The order statistics
+   s[i] and s[i+1] come from quickselect on a `Float32Array` copy (the values a full sort gives);
+   then, in f64:
    - pos = (q/100)·(n−1); i = ⌊pos⌋; t = pos − i;
    - v = (t < 0.5) ? a + (b−a)·t : b − (b−a)·(1−t), with a = s[i] and b = s[min(i+1, n−1)].
 
-   This is numpy's `percentile(method='linear')` including its `_lerp` branch. The kit implements
-   the same function (`percentile_linear()`) and tests it against `np.percentile` to 1 ulp.
+   This is numpy's `percentile(method='linear')` including its `_lerp` branch, on float64 input.
+   The kit's loader mirror `percentile_linear()` works on a float64 copy and is tested equal to
+   `np.percentile(x.astype(np.float64))` and to the JS; direct `np.percentile`/`np.quantile` on
+   images is forbidden in the kit (numpy computes them in float32 for float32 input; a lint test
+   enforces the rule).
 
    If hi − lo ≤ 1e-6·max(1, |hi|), the image is refused:
    `!!! Segmentation model: the source image is flat (no contrast between the <lo>th and <hi>th percentiles) — choose another image.`
-3. **Normalise.** x′ = fround((x − lo)/(hi − lo)), computed in f64, then:
+3. **Normalise** (`segNormalise`). x′ = fround((x − lo)/(hi − lo)), computed in f64, then:
    - if `invert`: x′ = fround(1 − x′);
    - if `clip`: x′ = min(max(x′, a), b).
-4. **Pixel size.** p = the **Pixel size (nm)** field (`pxnm`; headless `cfg.pxnm`), and
-   f = p / train.
-   - |f − 1| ≤ `resample_tol`: no resampling.
-   - f outside [1/4, 4] (`SEG_MAX_RESAMPLE` = 4): refused with
-     `!!! Segmentation model: Pixel size <p> nm is <f>× the model's <train> nm — beyond the 4× this runtime resamples; check Pixel size (nm).`
-   - Otherwise, resample to W′ = ⌊W·f + 0.5⌋, H′ = ⌊H·f + 0.5⌋.
-   - p outside [min, max] additionally raises the warning of §11.1.
-   - W′·H′ > `SEG_MAX_PIXELS` = 4096² is refused:
-     `!!! Segmentation model: the image would be <W′>×<H′> px at <train> nm/px, over the 16.8-megapixel limit — crop the source image.`
-5. **Resampling** `segResample(src, W, H, W2, H2)`. Separable, x pass then y pass, each
-   accumulated in f64 and stored f32. This is the triangle-filter antialiased bilinear of
-   `torch.nn.functional.interpolate(mode='bilinear', align_corners=False, antialias=True)`. Per
-   axis, n_in → n_out:
-   - scale = n_in/n_out; support = max(scale, 1); inv = 1/max(scale, 1);
-   - for output i: c = (i+0.5)·scale; j0 = max(trunc(c − support + 0.5), 0);
-     j1 = min(trunc(c + support + 0.5), n_in);
-   - w_j = max(0, 1 − |(j − c + 0.5)·inv|) for j ∈ [j0, j1), normalised by Σw;
-   - taps are summed in increasing j.
+4. **Pixel size.** p = the **Pixel size (nm)** field (`pxnm`; headless `cfg.pxnm`). The network
+   sees p_t = min(max(p, `min`), `max`), and the size factor is f = p/p_t.
+   - `min` ≤ p ≤ `max`: f = 1. The image is used at native resolution; nothing is logged.
+   - Otherwise the image is resampled to the nearer bound: W′ = ⌊W·f + 0.5⌋, H′ = ⌊H·f + 0.5⌋.
+     p < `min` gives f < 1 (the image shrinks); p > `max` gives f > 1 (it grows). An info line,
+     not a warning (§11.1):
+     `Segmentation model: Pixel size <p> nm is outside <name>'s <min>–<max> nm range — resampled ×<f> to <p_t> nm (<W′>×<H′> px).`
+   - f outside [1/4, 4] (`SEG_MAX_RESAMPLE` = 4) is refused:
+     `!!! Segmentation model: Pixel size <p> nm is more than 4× outside <name>'s <min>–<max> nm range — check Pixel size (nm).`
+   - W·H or W′·H′ above `SEG_MAX_PIXELS` = 4096² is refused:
+     `!!! Segmentation model: the image is <W>×<H> px (<W′>×<H′> px at <p_t> nm/px), over the 16.8-megapixel limit — crop the source image.`
+5. **Resampling** `segResample(src, W, H, W2, H2)`. Separable, x pass then y pass. This is the
+   triangle-filter antialiased bilinear of `torch.nn.functional.interpolate(size=…,
+   mode='bilinear', align_corners=False, antialias=True)`, with its index and weight arithmetic in
+   float32 as torch's float kernel does it (`Math.fround` after every operation). Per axis,
+   n_in → n_out:
+   - scale = n_in/n_out; support = scale ≥ 1 ? scale : 1; invscale = scale ≥ 1 ? 1/scale : 1;
+   - for output i: center = scale·(i + 0.5); xmin = max(trunc(center − support + 0.5), 0);
+     xsize = min(trunc(center + support + 0.5), n_in) − xmin;
+   - w_j = max(0, 1 − |(j + xmin − center + 0.5)·invscale|) for j ∈ [0, xsize); total = Σ w_j in
+     order; w_j = w_j/total;
+   - taps are accumulated in f64 in increasing j, and the result is stored f32.
 
-   The same function maps the output planes back to W×H. The kit's numpy version follows the
-   same tap order (no BLAS) and is tested bit-identical to JS, and within 1e-5 of
-   `torch.nn.functional.interpolate(..., antialias=True)`.
-6. **Pad** (§4.3), then run the network. Crop and resample back.
+   The same function maps the output planes back to W×H. With f32 weights it matches torch to
+   about 1.2e-7 (technical review, I9); with f64 weights the difference was up to 8.2e-5. The kit
+   always calls torch with `size=`, never `scale_factor=` (which picks another output grid).
+6. **Pad** (§4.3), then run the network. Crop, and resample back when f ≠ 1.
 
 ---------------------------------------------------------------------------------------------------
 
@@ -589,8 +667,8 @@ native grid → OOD → post-processing on the native grid.
 
 | Output name | Activation | Training target |
 |---|---|---|
-| `foreground` | sigmoid | 1 inside any cell, 0 elsewhere. |
-| `distance` | sigmoid | t = EDT_k(i) / max_{j∈k} EDT_k(j) for pixel i of instance k, where EDT_k is the Euclidean distance (pixel centres) to the nearest pixel not in k. Other instances count as "not in k", so a septum between touching cells has t ≈ 0. Background: t = 0. |
+| `foreground` | sigmoid | 1 inside any cell, 0 elsewhere. A camera pixel belongs to a cell when the cell covers ≥ 50 % of its sub-pixel lattice (§13.9.3). |
+| `distance` | sigmoid | t = per-instance max-normalised Euclidean distance to the nearest point not in the instance; other instances count as "not in k". The kit computes it on the generator's sub-pixel lattice from the true cell footprint and block-averages it to camera pixels (SyMBac's ground truth, research-f1 §4). Contact pixels between touching 8–10-px-wide rods have t ≤ 0.2. Background: t = 0. |
 
 The post-processing requires outputs named exactly `foreground` and `distance`; others are
 computed and ignored.
@@ -612,9 +690,9 @@ Constant S = 1000 (`SEG_DW_SCALE`). `hWatershedLabels()` floods on `trunc(float3
 5. Relabel consecutively 1..N in order of each instance's first pixel in raster order. Return an
    `Int32Array`.
 
-The kit's `postprocess.py` holds a line-by-line port of `hWatershedLabels()` (BSD-3-Clause
-notice copied from the head banner) and this algorithm. Identical float32 input gives identical
-labels, which a test enforces (§14).
+The kit has no Python port of this function or of `hWatershedLabels()`: it runs both from
+`webSMLM.html` through the bridge (§13.9.1), so identical float32 maps give identical labels
+(gate 2b).
 
 ### 6.3 Area gates
 
@@ -634,10 +712,12 @@ source, or when replacing an imported mask, exactly as for watershed.
   (`model: 0.50`), and an hMin of 0.001 means "almost no merging".
 - `segMethod` gets `options:['watershed','model']` as documentation; model entries carry the
   value `model:<key>`.
-- No other new PARAMS: the model itself is a file, never a PARAMS value.
-- `loadSettingsJson()` and `runAutorun()` gain a generic enum guard: a value that matches no
-  enabled `<option>` is not applied. Instead they log
-  `!!! <label>: "<value>" is not available here — kept "<current>". For a segmentation model, click Load model first.`
+- No other new PARAMS: the model itself is a file, never a PARAMS value. `min_area_um2` stays a
+  model-file value: the sidebar already has **Min. cell area**, and a second minimum-area control
+  beside it would read as a duplicate.
+- `loadSettingsJson()` and `runAutorun()` gain a guard for `segMethod` only: a value that matches
+  no enabled `<option>` is not applied. Instead they log
+  `!!! Segmentation method: "<value>" is not available here — kept "<current>". For a segmentation model, click Load model first.`
 
 ---------------------------------------------------------------------------------------------------
 
@@ -647,22 +727,27 @@ source, or when replacing an imported mask, exactly as for watershed.
 
 | Piece | Where |
 |---|---|
-| `stSniff`, `parseSafetensors`, `decodeF16`, `decodeBF16`, `f16ToF32`, `_f16Table`, `isSegModelFile` | MODULE: in/out, after `isBigTiffFile()` (`webSMLM.html:6706`) |
-| New banner **`MODULE: segmodel`** — contract constants, `parseSegModel`, `segValidateModel`, `segCompileGraph`, `segTileHalo`, `segTilePlan`, CPU ops (`segConv2dCHW`, `segConv2dCHWNaive`, `segMaxPool2`, `segUpsample2`, `segGapWindows`), `segForwardTile`, `segForwardCpu`, `segNormalise`, `segPercentile`, `segResample`, `segOodScore`, `segPostDistanceWatershed`, `segmentWithModelCore`, the `segModels` registry | Directly above the `MODULE: spt` banner (`webSMLM.html:19977`); a new MODULE INDEX row |
+| `stSniff`, `parseSafetensors`, `decodeF16`, `f16ToF32`, `_f16Table`, `isSegModelFile` | MODULE: in/out, after `isBigTiffFile()` (`webSMLM.html:6706`) |
+| New banner **`MODULE: segmodel`** — contract constants, `parseSegModel`, `segValidateModel`, `segCompileGraph`, `segTileHalo`, `segTilePlan`, CPU ops (`segConv2dCHW`, `segConv2dCHWNaive`, `segMaxPool2`, `segUpsample2`), `segForwardTile`, `segRunSync`, `segForwardCpu`, `segNormalise`, `segPercentile`, `segResample`, `segOodWindows`, `segOodScore`, `segPostDistanceWatershed`, `segmentWithModelCore`, the `segModels` registry | Directly above the `MODULE: spt` banner (`webSMLM.html:19977`); a new MODULE INDEX row |
 | `SEG_WORKER_PRELUDE`, `segWorkerSource()`, `getSegWorkerPool()`, `wireSegWorker()`, `dispatchSegWorker()` | MODULE: workers, after `fftWorkerSource()` (`webSMLM.html:11415`) |
-| `WGSL_SEG_POOL`, `WGSL_SEG_UP`, `WGSL_SEG_GAP`, `wgslSegConv(K,COB,CIB,TX,TY)`, `segForwardGpu`, `segGpuEligibility`, `_segGpuCache`, `destroySegGpuCache()`, `STAGE_META.segModel` | MODULE: gpu, at its end (before `MODULE: export`, `webSMLM.html:14033`); `STAGE_META` at `webSMLM.html:11714` |
+| `WGSL_SEG_POOL`, `WGSL_SEG_UP`, `wgslSegConv(K,COB,CIB,TX,TY)`, `segForwardGpu`, `segGpuEligibility`, `_segGpuCache`, `destroySegGpuCache()`, `STAGE_META.segModel` | MODULE: gpu, at its end (before `MODULE: export`, `webSMLM.html:14033`); `STAGE_META` at `webSMLM.html:11714` |
 | UI glue: `loadSegModel`, `segmentWithModel`, `changeSegMethod`, `syncSegMethodOptions`, `syncSegRows`, `selectSegMethod` | MODULE: spt, beside `runAutoSegmentation()` (`webSMLM.html:21003`) |
 | Load data routing | MODULE: pipeline, `loadFiles()` (`webSMLM.html:24781`) |
 | Headless keys | MODULE: headless API, `analyze()` segmentation block (`webSMLM.html:26764`) |
 | `liveStreamPushSourceImage` | MODULE: liveStreaming; exported at `webSMLM.html:26919` |
 
 All of these are plain top-level functions, and the cores are DOM-free (they take `onLog`).
+`segPercentile`, `segNormalise`, `segResample`, `segOodWindows`, `segOodScore` and
+`segPostDistanceWatershed` are also pure (no module state, no DOM), because the bridge slices
+them by name (§13.9.1).
 
 ### 7.2 Registry and model object
 
 `segModels` is a `Map` keyed by model key, with insertion order kept for LRU, capped at
-`SEG_MAX_MODELS` = 4. Loading a fifth model evicts the least recently selected one (logged); its
-worker copies are dropped (`segDrop`) and so is its GPU cache. A model object holds:
+`SEG_MAX_MODELS` = 4 on the main thread. Loading a fifth model evicts the least recently selected
+one (logged), and its GPU cache with it. The seg workers hold **only the selected model**: a
+selection change re-initialises them (§7.5). Models are session-only: they are lost on page
+reload (no IndexedDB). A model object holds:
 
 | Field | Content |
 |---|---|
@@ -675,19 +760,20 @@ worker copies are dropped (`segDrop`) and so is its GPU cache. A model object ho
 | `selftest` | `{input, output}` |
 | `paramCount`, `bytes` | |
 | `gpuOk` | `null` (untested), `true` or `false`. |
+| `gpuSelfTest` | The pending GPU self-test promise (§7.6). |
 | `lastUsed` | |
 
 Re-loading a file with the same key re-selects the existing entry. The registry survives
-`clearSegmentationForNewData()`, data loads, rotation and cropping; models are lost only on page
-reload. The Mem readout adds `segModelsResidentBytes()`, the weights × (1 + number of seg
-workers).
+`clearSegmentationForNewData()`, data loads, rotation and cropping. The Mem readout adds
+`segModelsResidentBytes()`: every loaded model's weights once, plus the selected model's weights
+once per seg worker.
 
 ### 7.3 Graph compiler and buffer plan (shared by CPU and GPU)
 
 `segCompileGraph(desc, tensors)` validates (§4.1), assigns weight offsets, computes levels and the
 halo, and builds the buffer plan:
-1. `IN` holds the input tile; `OUT` holds every op referenced by `outputs` (dedicated, never
-   reused).
+1. `IN` holds the input tile; `OUT` holds every op referenced by `outputs`, and `FEAT` the
+   `ood.feature` op's output. Both are dedicated, never reused.
 2. Each concat gets its own buffer K, of size Σ cin_i · P_level. Each member writes at its
    channel prefix offset.
 3. Every other op output gets a scratch slot by linear scan in op order:
@@ -696,9 +782,11 @@ halo, and builds the buffer plan:
    - a slot's capacity is the maximum over its tensors (channels × P_level).
 
    For T-ref this yields two slots of c0·P0 floats (research-d §2.5).
-4. `arena(EW, EH)` returns the per-buffer sizes in bytes and their sum.
+4. `arena(EW, EH, path)` returns the per-buffer sizes in bytes and their sum; on the CPU it adds
+   the conv scratch (§4.5).
 
-The CPU and the GPU use the same plan, so memory estimates and tests agree.
+The CPU and the GPU use the same plan, so memory estimates and tests agree. For v1, FEAT is
+256 × (E/16)² floats: 2.0 MB at E = 720.
 
 ### 7.4 CPU reference interpreter
 
@@ -706,39 +794,43 @@ The CPU and the GPU use the same plan, so memory estimates and tests agree.
 ci → ky → kx in f64 and store `Math.fround`.
 
 `segConv2dCHW` is production. It pads one input channel at a time into an (H+2)×(W+2) f64
-scratch, then updates 4 output channels per pass, row-streaming. The per-pixel term order is the
-same as the oracle, so the two are bit-identical (research-d §2.10: measured 0.55 GFLOP/s naive,
-about 2 GFLOP/s blocked).
+scratch, then updates 4 output channels per pass into f64 accumulator planes, row-streaming. The
+per-pixel term order is the same as the oracle, so the two are bit-identical (research-d §2.10:
+measured 0.55 GFLOP/s naive, about 2 GFLOP/s blocked).
 
-`segMaxPool2`, `segUpsample2` (§4.1 formulas, local coordinates), the output-activation pass and
-`segGapWindows` (§11.2) complete the op set. `segForwardTile(compiled, wts, tile, EW, EH, coreRect)`
-runs all ops on one tile and returns `{out: Float32Array n_out×EW×EH, feat: Float64Array}`. It
-reads no module state; this is the worker gotcha in CLAUDE.md.
+`segMaxPool2`, `segUpsample2` (§4.1 formulas, local coordinates) and the output-activation pass
+complete the op set. `segForwardTile(compiled, wts, tile, EW, EH, coreRect)` is a generator
+function (`function*`) that runs all ops on one tile, yields after each op, and returns
+`{out: Float32Array n_out×EW×EH, feat: Float32Array}`, where `feat` is FEAT's core region at
+level D. `segRunSync(gen)` drives it to completion in workers; the main-thread fallback drives
+it with `await tick()` (`webSMLM.html:3699`) between ops. It reads no module state; this is the
+worker gotcha in CLAUDE.md.
 
 ### 7.5 Model worker family (`MODULE: workers`)
 
 - **Own family, not the detect/fit pool.** A worker has one `onmessage`, so it never shares the
   pool used by Localize or live streaming.
-- **`SEG_WORKER_PRELUDE`** = `"let _segNets=new Map();"`.
+- **`SEG_WORKER_PRELUDE`** = `"let _segNet=null;"` (one model per worker).
 - **`segWorkerSource()`** joins the `.toString()` of `segConv2dCHW`, `segMaxPool2`,
-  `segUpsample2`, `segGapWindows` and `segForwardTile` with a dispatcher. It ends with the same
+  `segUpsample2`, `segForwardTile` and `segRunSync` with a dispatcher. It ends with the same
   `_name` guard as `simWorkerSource()` (`webSMLM.html:11616–11619`). No backticks in comments
   inside the template literal.
 - **Messages.**
   - `{ping:1}` → `{pong:1}`, after the worker has run a 3×3 delta conv and the two PyTorch
     bilinear docstring examples.
-  - `{segInit:1, key, compiled, wts}` clones the weights once per worker and model.
-  - `{segDrop:1, key}`.
+  - `{segInit:1, key, compiled, wts}` replaces the worker's model (weights cloned once).
   - `{segTile:1, seq, key, tile, EW, EH, coreRect}`, with `tile` transferred →
-    `{seq, out, feat}`, both transferred, or `{seq, err}`.
+    `{seq, out, feat}`, both transferred, or `{seq, err}`. A key other than the held one returns
+    `{seq, err:'model not loaded'}`, and the main thread re-initialises that worker.
+  - `{segSelfTest:1, seq, key}` → `{seq, maxDiff}` (R14).
   - One persistent `onmessage` per worker with a seq-keyed promise map, as `wireRenderWorker()`
     and `dispatchRenderWorker()` do (`webSMLM.html:11366`, `11381`).
 - **Pool.** `getSegWorkerPool()` probes like `getSimWorkerPool()` (`webSMLM.html:11623`): ping,
-  3 s timeout. It starts min(4, hardwareConcurrency − 1) workers, or 1 on
-  `isMemoryConstrainedDevice()` (`webSMLM.html:3495`). On failure (`null`) it logs
+  3 s timeout. It starts max(1, min(4, hardwareConcurrency − 1)) workers, or 1 on
+  `isMemoryConstrainedDevice()` (`webSMLM.html:3495`), and fewer when §4.5's budget requires. On
+  failure (`null`) it logs
   `(segmentation workers unavailable — <reason>; models will run on the main thread)`.
-- **Scheduling.** Tile-parallel round-robin. The main-thread fallback calls `segForwardTile`
-  directly, with `await tick()` (`webSMLM.html:3699`) between ops, and logs
+- **Scheduling.** Tile-parallel round-robin. The main-thread fallback logs
   `!!! Segmentation model: running on the main thread (no workers); the page may pause for a few seconds.`
 
 ### 7.6 GPU path (`MODULE: gpu`)
@@ -748,7 +840,7 @@ reads no module state; this is the worker gotcha in CLAUDE.md.
 | Helper | Line |
 |---|---|
 | `getGpuEngine()` | 11699 |
-| `engine.limits` | 11930. The device has the WebGPU *default* limits (no `requiredLimits` at 11921), so code reads `engine.limits` and never adapter figures. |
+| `engine.limits` | 11930. The device has the WebGPU *default* limits (no `requiredLimits` at 11921): 128 MiB per storage binding, 256 MiB per buffer, 16 KiB workgroup memory, 8 storage buffers per stage. Code reads `engine.limits` and never adapter figures. |
 | `engine.wg2D` | 11952 |
 | `engine.wg1D` | 11951 |
 | `runStage()` | 11758 |
@@ -771,17 +863,18 @@ reads no module state; this is the worker gotcha in CLAUDE.md.
 | | `seg-conv-k1-co8-ci8-…` | 1×1 convs. |
 | `WGSL_SEG_POOL` | — | Elementwise. |
 | `WGSL_SEG_UP` | — | Nearest and bilinear by uniform. |
-| `WGSL_SEG_GAP` | — | Per-tile, per-window, per-channel sums over core pixels at the feature level; no atomics. |
 
 - TX×TY = `engine.wg2D` (16×16, or 8×8 in compatibility mode).
 - The generator checks workgroup memory, 4·[(TX+2)(TY+2)·CIB + COB·CIB·K²] ≤
   `maxComputeWorkgroupStorageSize`: 12,672 B at 16×16×8×8.
 - Explicit layouts:
   - conv: uniform + 2 read-only + 1 storage;
-  - elementwise and GAP: uniform + 1 read-only + 1 storage.
+  - elementwise: uniform + 1 read-only + 1 storage.
 
   That stays within the default 8 storage buffers per stage.
 - No `atomicCompareExchangeWeak`; no backticks or `${` in comments in WGSL strings.
+- There is no reduction kernel: OOD windows are reduced on the CPU (§11.2.2), so the window
+  features are identical for every tiling on both paths.
 
 **Per call** (`segForwardGpu(engine, model, input, Wp, Hp, opts)`, wrapped as
 `runGpuExclusive(()=>withGpuErrorScopes(engine.device,'GPU segmentation',…))`):
@@ -798,20 +891,25 @@ reads no module state; this is the worker gotcha in CLAUDE.md.
      `Error('GPU device lost during segmentation')`, and `runStage` falls back to the CPU for
      this call;
    - check `shouldStop()`; when it is true, return `{cancelled:true}` (never throw);
-   - write IN and the uniforms; one encoder; one compute pass with every dispatch (27 for v1);
-     the GAP dispatch goes directly after the feature op;
-   - copy OUT and FEAT into staging slot t&1; submit; read back tile t−1 while t runs
-     (research-d §2.5 overlap).
-4. Paste the cores, sum the window features in f64, and destroy per-call staging in `finally`.
+   - write IN and the uniforms; one encoder; one compute pass with every dispatch (27 for v1:
+     19 convs, 4 pools, 4 upsamples; concats are zero-copy);
+   - copy the core regions of OUT and FEAT into staging slot t&1; submit; read back tile t−1
+     while t runs (research-d §2.5 overlap).
+4. Paste the cores of the output maps and of FEAT into full-size planes, and destroy per-call
+   staging in `finally`.
 
 **Warm-up and GPU self-test at load.** When `useGpu` is on and the engine is available, a
-non-blocking job compiles the six pipelines, uploads the weights and runs `selftest.input`.
+non-blocking job (`model.gpuSelfTest`) compiles the five pipelines, uploads the weights and runs
+`selftest.input`.
 - A mismatch sets `gpuOk=false` (the CPU is used for that model) and logs
   `!!! Segmentation model: the GPU path failed <name>'s self-test (max difference <d>) — using the CPU for this model.`
-- `segGpuEligibility(ctx)` returns `{eligible:false, reason:'self-test'|'limits'|'unsupported'}` or true.
+- The eligibility argument of `runStage` is a closure,
+  `async () => segGpuEligibility(model, plan, engine)`, because `runStage` passes only its `ctx`.
+  It awaits `model.gpuSelfTest` while `gpuOk` is `null`, then returns
+  `{eligible:false, reason:'self-test'|'limits'|'unsupported'}` or true.
 
 **Stage.** `STAGE_META.segModel = {label:'Segmentation model', lane:'worker'}`. Only the network
-forward goes through `runStage('segModel', {useGpu, stageTimings, onLog}, cpuFn, gpuFn, segGpuEligibility)`;
+forward goes through `runStage('segModel', {useGpu, stageTimings, onLog}, cpuFn, gpuFn, eligibility)`;
 post-processing is timed separately. A throwing GPU function logs runStage's standard
 `!!! GPU Segmentation model failed (…) — falling back to CPU for this stage.`
 
@@ -825,16 +923,16 @@ async function segmentWithModelCore(model, img, w, h, {
   limitsOverride, arenaBytes, wg2D, cpuOnly     // tests only
 } = {})
 // → {cancelled:true}
-// | {labels: Int32Array(w*h), nCells, maps:{fg, dist}, ood:{score, threshold, flagged, windows,
-//    pixelSizeOutOfRange}, info:{f, W2, H2, path:'gpu'|'cpu-workers'|'cpu-main', tiles, msNetwork, msPost}}
-// throws Error(<reason>) on a refusal or failure (§5, §7.8)
+// | {labels: Int32Array(w*h), nCells, maps:{fg, dist}, ood:{score, threshold, flagged, windows},
+//    info:{f, pT, W2, H2, resampled, path:'gpu'|'cpu-workers'|'cpu-main', tiles, msNetwork, msPost}}
+// throws Error(<reason>) on a refusal or failure (§4.5, §5, §7.8)
 ```
 
 A value of 0 for `fgThreshold` or `hMin` means the model default.
 
 ### 7.8 Cancellation, guards, failures
 
-- **Guard.** `segJob` (`webSMLM.html:20870`), as every existing segmentation action:
+- **Guard.** `segJob` (`webSMLM.html:20887`), as every existing segmentation action:
   - `segmentWithModel()` captures `job=++segJob` and `st=stack`;
   - its `shouldStop` is `() => job!==segJob || stack!==st || !$('applySegmentation').checked`;
   - it re-checks after every await and before `acceptSegmentation()`;
@@ -881,12 +979,17 @@ Other markup changes:
   - While no model is loaded, the disabled placeholder "Model — load a file".
   - Once a model is loaded, the placeholder is removed and there is one option per model:
     value `model:<key>`, text `<name> <version>` truncated to 28 characters with "…", and title
-    `<name> <version> — <modality list>, <train> nm/px (<key>)`.
+    `<name> <version> — <modality list>, <min>–<max> nm/px (<key>)`.
   - Loading a model selects it. When an evicted model was selected, the selection returns to
     Watershed.
 - **Load model** (`segModelBtn`) is enabled with Apply segmentation, like the other two buttons,
-  and opens `#segModelFile`. Its change handler calls `registerTerminalFile(f)` and then
-  `loadSegModel(f)`.
+  and opens `#segModelFile`. Its change handler calls `registerTerminalFile(f, {asDefault:false})`
+  and then `loadSegModel(f)`.
+- **Terminal files.** `registerTerminalFile(f, {asDefault=true}={})` (`webSMLM.html:3576`) sets
+  `_lastTerminalFile` only when `asDefault` is true, because `resolveTerminalConfig()` uses that
+  file as `config.file` whenever a statement omits `file` (`webSMLM.html:24735–24737`). Model,
+  segmentation-source and mask files (the Load segm. image handler, `webSMLM.html:21451`)
+  register with `asDefault:false`, so a recalled `analyze({...})` still loads the movie.
 - **Load data.** `loadFiles()` runs `isSegModelFile()` on every file that is not CSV, JSON or
   YAML, *before* `loadMovieFiles()`. That function clears outputs first
   (`webSMLM.html:23595`), so the check must come before it.
@@ -899,26 +1002,30 @@ Other markup changes:
   - Loading a model never clears the movie, localizations or outputs, and never ticks Apply
     segmentation.
 - **Running.** `runAutoSegmentation()` branches at its top:
-  `if (paramValue('segMethod').startsWith('model')) return segmentWithModel(resetAreaMax);`.
-  The watershed body is unchanged. `segmentWithModel()`:
+  `if (paramValue('segMethod') !== 'watershed') return segmentWithModel(resetAreaMax);`. The
+  watershed body is unchanged. Dispatching on "not watershed" sends `''` (what a select returns
+  for a value it does not have, e.g. a recalled command on a page without that model) and
+  unknown keys to the refusal instead of a silent watershed run. `segmentWithModel()`:
   - resolves the model from `model:<key>`. The placeholder, `''` or an unknown key is refused:
     `!!! Segmentation model: no model selected — click Load model and choose a .safetensors file.`
   - resolves the source exactly as the watershed does. With no source:
     `!!! Segmentation model: no image to segment — load a movie or image, or click Load source image.`
-  - reuses `segModelMapCache` (`{key, sourceRef, pxnm, w, h, fg, dist, ood, info}`) when the
-    model, the source identity and `pxnm` are unchanged, so threshold and seed-dynamics edits
-    re-run only post-processing;
+  - reuses `segModelMapCache` (`{key, sourceRef, f, w, h, fg, dist, ood, info}`) when the
+    model, the source identity and the size factor f (§5.4) are unchanged, so threshold,
+    seed-dynamics and in-range Pixel size edits re-run only post-processing;
   - commits with `acceptSegmentation(labels, w, h, 'model', resetAreaMax || !segmentedImageLabels || segmentedImageLabels.source==='imported')`;
-  - logs §8.4 and `logCmd`.
+  - logs §8.4 and the commands of §8.5.
 - **Re-run triggers.**
   - `segMethod` change → `changeSegMethod()`, which calls `syncSegRows()` and then
-    `runAutoSegmentation()` if Apply is ticked.
+    `runAutoSegmentation()` if Apply is ticked. `segMethod` is removed from the existing
+    re-run loop (`webSMLM.html:21436–21437`), which would otherwise run it twice.
   - `segModelFgThreshold`/`segModelHMin` change → `runAutoSegmentation()`.
   - The ALEX listeners (`webSMLM.html:21438–21441`) re-run when the mask is null or its source is
     `'watershed'` or `'model'`.
-  - `pxnm` change re-runs if Apply is ticked and a model is selected.
+  - `pxnm` change re-runs if Apply is ticked and a model is selected (post-processing only,
+    unless f changes).
 - **Caches.** `segModelMapCache` is dropped by `clearSegmentationForNewData()`,
-  `loadSegmentationSource()`, model eviction and a `pxnm` change.
+  `loadSegmentationSource()` and model eviction.
 - **Imported masks.** Load segm. image overrides any method (source `'imported'`). Changing the
   method or any active method's control regenerates, exactly as for watershed today.
 - **Show image, opacity, area histogram, SR overlay.** Unchanged: they read
@@ -937,12 +1044,13 @@ The lists live in three constants: `SEG_ROWS_COMMON`, `SEG_ROWS_WATERSHED` and `
 
 ### 8.4 Status line and log
 
-- **`segModelInfo`.** Line 1: `Model: <name> <version> · <train> nm/px (<min>–<max>) · <params> M parameters · <key>`.
+- **`segModelInfo`.** Line 1: `Model: <name> <version> · <min>–<max> nm/px · <params> M parameters · <key>`.
   After a run, line 2: `Last run: <n> cells · <GPU|CPU workers|main thread> <ms> ms · watershed <ms> ms`,
-  with `· out of range — see log` appended when §11 fired.
-- **Log on load.** `Segmentation model loaded: <name> <version> (<key>), <params> M parameters, <dtype>, trained at <train> nm/px for <modalities>; self-test passed on CPU (max difference <d>).`
+  with `· resampled ×<f>` appended when §5.4 resampled, and `· out of range — see log` when §11.2
+  fired.
+- **Log on load.** `Segmentation model loaded: <name> <version> (<key>), <params> M parameters, <dtype>, trained at <min>–<max> nm/px for <modalities>; self-test passed on CPU (max difference <d>).`
   The GPU self-test result follows as its own line when done.
-- **Log per network run.** `Segmentation model <name> <version>: <n> cell(s) in <w>×<h> px; pixel size <p> nm<, resampled to <train> nm (<W′>×<H′> px)>; network on <path> in <tiles> tile(s), <ms> ms; distance-watershed (foreground ≥ <τ>, seed dynamics <h>) <ms> ms.`
+- **Log per network run.** `Segmentation model <name> <version>: <n> cell(s) in <w>×<h> px; pixel size <p> nm<, resampled ×<f> to <p_t> nm (<W′>×<H′> px)>; network on <path> in <tiles> tile(s), <ms> ms; distance-watershed (foreground ≥ <τ>, seed dynamics <h>) <ms> ms.`
   The existing `Segmented image: …` line follows from `acceptSegmentation()`.
 
 ### 8.5 Top-level functions (standing rule: one per action)
@@ -950,7 +1058,7 @@ The lists live in three constants: `SEG_ROWS_COMMON`, `SEG_ROWS_WATERSHED` and `
 | Function | Signature | Called by |
 |---|---|---|
 | `loadSegModel(file)` | async (File) → model or null | Load model, Load data, terminal (a shadow is added to `runTerminalStatement()`, `webSMLM.html:24765–24770`). Logs `loadSegModel("<name>")`. |
-| `selectSegMethod(value)` | (`'watershed'` or `'model:<key>'`) | Terminal. Sets the select and calls `changeSegMethod()`. |
+| `selectSegMethod(value)` | (`'watershed'` or `'model:<key>'`) | Terminal and logged commands. Sets the select and calls `changeSegMethod()`; an unknown key gives the "no model selected" refusal. |
 | `changeSegMethod()` | () | `segMethod` change |
 | `runAutoSegmentation(resetAreaMax=false)` | existing | Apply, controls, source load, ALEX, pxnm |
 | `segmentWithModel(resetAreaMax=false)` | async | `runAutoSegmentation()`, terminal |
@@ -960,19 +1068,25 @@ The lists live in three constants: `SEG_ROWS_COMMON`, `SEG_ROWS_WATERSHED` and `
 | `liveStreamPushSourceImage(file?)` | async | Live bridge (§10) |
 
 Logged commands:
+- Loading a model logs `loadSegModel("<name>")`.
 - A network run logs
-  `logCmd({segmentationModel:<file>, segmentationSource:<file or null>, segMethod, segModelFgThreshold, segModelHMin, pxnm}, overrideWithFields({segMethod, segModelFgThreshold, segModelHMin}, 'runAutoSegmentation()'))`.
+  `logCmd({file:<movie>, segmentationModel:<model file>, segmentationSource:<file>, segModelFgThreshold, segModelHMin, pxnm}, overrideWithFields({segModelFgThreshold, segModelHMin}, "selectSegMethod('model:<key>')"))`.
   The JS style prints the `$('id').value=…` assignments on one line and the call on the next; the
-  CLI style renders the `--segmentationModel …` form (§9).
-- `loadSegmentationSource()` gains `registerTerminalFile(file)` and a terminal shadow, so a
-  recalled source load resolves.
+  CLI style renders the `--segmentationModel …` form (§9). `file` is the loaded movie, because
+  `analyze()` and the CLI require it (`webSMLM.html:26581`, `tools/webSMLM-cli.mjs:199–202`).
+  When the source is the Data projection (no file), the command omits `segmentationSource` and
+  the log adds
+  `(segmentation source: the movie's Data projection — headless runs need segmentationSource, an image file)`.
+- `loadSegmentationSource()` gains `registerTerminalFile(file, {asDefault:false})` and a terminal
+  shadow, so a recalled source load resolves.
 
 ---------------------------------------------------------------------------------------------------
 
 ## 9. Headless and CLI
 
 **`analyze(config)`.** New keys sit beside `segmentationFile` (`webSMLM.html:26764`) and are
-resolved by `resolveTerminalConfig()` (file keys at `webSMLM.html:24739`).
+resolved by `resolveTerminalConfig()` (file keys at `webSMLM.html:24739`; the two new keys
+register with `asDefault:false`).
 
 | Key | Type | Meaning |
 |---|---|---|
@@ -981,28 +1095,30 @@ resolved by `resolveTerminalConfig()` (file keys at `webSMLM.html:24739`).
 | `segModelFgThreshold`, `segModelHMin`, `pxnm`, `useGpu` | PARAMS | As in §5–6. |
 
 Rules:
+- `analyze()` still requires `file`.
 - `analyze()` throws in these cases:
   - `segmentationFile` and `segmentationModel` together:
     `analyze(): give segmentationFile or segmentationModel, not both`;
   - a model without a source:
-    `analyze(): segmentationModel needs segmentationSource (the 2D brightfield/phase image to segment)`;
+    `analyze(): segmentationModel needs segmentationSource (the 2D brightfield image to segment)`;
   - a model refusal: `analyze(): segmentationModel <name>: <reason>`.
 - Segmentation runs whenever `segmentationModel` is given, even without `sptTrack`. A source
   whose size differs from the analysed movie gives the existing `!!!` size warning.
 - `result.segmentation` =
-  `{method:'model', model:{name, version, key, file}, w, h, nCells, labels:Int32Array, ood:{score, threshold, flagged, pixelSizeOutOfRange}, resample:{fromNm, toNm}, path, msNetwork, msPost}`.
+  `{method:'model', model:{name, version, key, file}, w, h, nCells, labels:Int32Array, ood:{score, threshold, flagged}, resample: null | {fromNm, toNm, f}, path, msNetwork, msPost}`.
   `labels` feeds `segCtx` for `sptCore()` exactly as `segmentationFile` does.
-- OOD warnings go to `onLog` with the §11 texts. `analyze()` stays DOM-free: it never touches
-  `segmentedImageLabels`.
+- OOD warnings and the resampling line go to `onLog` with the §5.4 and §11 texts. `analyze()`
+  stays DOM-free: it never touches `segmentedImageLabels`.
 
 **CLI (`tools/webSMLM-cli.mjs`).**
 - New flags `--segmentationModel <file.safetensors>` and `--segmentationSource <image.tif>`, added
   to `SPECIAL` (line 182) and uploaded via new hidden inputs `#segmentationModelInput` and
   `#segmentationSourceInput` beside `#segmentationFileInput` (`webSMLM.html:1816`).
 - `--segmentation` together with `--segmentationModel` exits with an error before launching.
-- With `--out <dir>`, the CLI writes `segmentation.tif`: uint16 labels via `encodeTiff16()`
-  (`webSMLM.html:14201`), refused above 65,535 cells. The summary (without `labels`) goes into the
-  result JSON.
+- With `--out <dir>`, the CLI writes `segmentation.tif`: `analyze()` encodes uint16 labels with
+  `encodeTiff16()` (`webSMLM.html:14201`; refused above 65,535 cells) and streams the bytes through
+  `onRecord` as a new binary record kind `segtif` (added to `BINARY_KINDS` and
+  `RECORD_FILENAMES`, cli:249–259). The summary (without `labels`) goes into the result JSON.
 - `--segModelFgThreshold` and `--segModelHMin` pass through generically.
 
 ---------------------------------------------------------------------------------------------------
@@ -1014,10 +1130,14 @@ Rules:
 - New API: `window.webSMLM.liveStream.pushSourceImage(file?)` → `liveStreamPushSourceImage(file?)`.
   - It takes a File/Blob argument, or else reads `#liveStreamSourceInput.files[0]`; that is a new
     hidden input beside `#liveStreamChunkInput` (`webSMLM.html:1819`), following the
-    chunk-bridge pattern.
-  - It calls `loadSegmentationSource(file)`.
-- `loadSegmentationSource()` additionally refuses a size different from the streamed frames
-  (`liveStreamState.w/h`) while a session is active:
+    chunk-bridge pattern. A Blob without a `name` is named `live-source.tif`.
+  - It calls `loadSegmentationSource(file)`. The newest source wins: a push replaces a Load source
+    image and vice versa.
+- **Size check.** While a session is armed, `loadSegmentationSource()` checks the source against
+  the streamed frame size `liveStreamState.w/h`, not against `stack`. Those are 0 until the first
+  chunk has been localized (`webSMLM.html:22725`), so a source pushed before the stream starts is
+  checked when the first chunk arrives; on a mismatch the source and its mask are dropped. Both
+  cases log:
   `!!! Load source image failed: image is <w>×<h>, but the live stream is <W>×<H>. Use an image of the same pixel dimensions.`
 - If Apply segmentation is ticked, the new source segments once.
 - `segJob` supersedes an older, slower run: only the newest source's mask commits.
@@ -1025,6 +1145,8 @@ Rules:
   Per-cell tracking uses it at the next **Track**.
 - The bridge (`tools/webSMLM-livestream-bridge.mjs`) gains a way to push a source image; its CLI
   surface is left to the builder.
+- Out of v1: delivering brightfield images from the Micro-Manager plugin (a WebSocket protocol
+  addition plus Java work). v1 offers only the `pushSourceImage()` API (§15).
 
 ---------------------------------------------------------------------------------------------------
 
@@ -1035,42 +1157,63 @@ every network run: interactive, headless and streaming.
 
 ### 11.1 Pixel size
 
-If p lies outside [`min`, `max`]:
+There is no pixel-size warning. Inside [`min`, `max`] the network sees the image at native
+resolution, which is what it was trained on: every synthetic scene is rendered at a pixel size
+drawn across that range (§13.9.3). Outside the range the image is resampled to the nearer bound
+and an info line says so (§5.4); beyond 4× the run is refused.
 
-`!!! Segmentation model: Pixel size <p> nm is outside the <min>–<max> nm range <name> was trained for — set Pixel size (nm) to the source image's calibration; masks may be wrong.`
-
-The 4× refusal is in §5.
+This satisfies anti-goal 1: the network never sees an image off its trained scale, provided
+**Pixel size (nm)** is right. A wrong Pixel size cannot be seen in the value itself. Inside the
+range it changes nothing the network sees (only `min_area_um2` in pixels). Outside it, a gross
+error makes cells too wide or too narrow, and the feature distance (§11.2) is there to catch
+that (gate 6 class N3).
 
 ### 11.2 Feature distance (SC-MAPS-style kNN on pooled bottleneck features)
 
 1. **Feature.** F = the output of `ood.feature` (v1: `bott.conv1`, 256 channels at level D,
-   post-ReLU) for the resampled image.
-2. **Windows.** Windows of `window_px` (v1: 256) network-input pixels are tiled from the origin,
-   so v1 windows are 16×16 feature pixels.
-   - A window is kept if at least 50% of its area lies inside the unpadded image W′×H′.
+   post-ReLU) for the network-input image W′×H′. Both paths paste the tiles' FEAT core regions
+   into one full map (§7.4, §7.6).
+2. **Windows** (`segOodWindows`). Windows of `window_px` (v1: 256) network-input pixels are tiled
+   from the origin, so v1 windows are 16×16 feature pixels.
+   - A window is kept if at least 50 % of its area lies inside the unpadded image W′×H′.
    - If none is kept, the whole image is one window.
    - For each window: g_c = the mean of F_c over the feature pixels whose block centre lies inside
-     W′×H′.
-3. **Distance.** z_c = (g_c − mean_c)/std_c. d(z, r) = sqrt(mean_c (z_c − r_c)²) over the
-   reference vectors r. The window score is the mean of its k smallest distances (v1: k = 5).
+     W′×H′. Sums run in f64, on the CPU, windows and pixels in raster order, so the result is
+     identical for every tiling.
+3. **Distance** (`segOodScore`). z_c = (g_c − mean_c)/std_c. d(z, r) = sqrt(mean_c (z_c − r_c)²)
+   over the reference vectors r. The window score is the mean of its k smallest distances
+   (v1: k = 5).
 4. **Image score.** The median of the window scores. The image is flagged iff score > `threshold`:
 
    `!!! Segmentation model: this image looks unlike <name>'s training images (feature distance <s>, typical ≤ <threshold>) — check the result, the image type and Pixel size (nm); masks may be wrong.`
 
    `result.ood.windows` carries the per-window scores.
-5. **Reference and threshold** (kit, export step).
-   - Reference vectors: windows of real train-split images, plus at most 25% synthetic
-     train-split windows. Subsample to `n_reference` ≤ 1024 by seeded farthest-point sampling.
-     Standardise with the mean and std over all candidate windows.
-   - Calibration: windows of real val-split images plus synthetic val windows (`n_calibration`).
-   - `threshold` = the 95th percentile (`retention` 0.95, linear) of the calibration image scores,
-     computed exactly as §11.2.1–4. By construction, about 5% of in-domain images warn.
+5. **Reference and threshold** (kit, `tune` step, §13.11). v1 has no real image other than the
+   test-only Cas12a fields (§16.2, A4), so both come from synthetic scenes only:
+   - Reference vectors: windows of synthetic train scenes, subsampled to `n_reference` ≤ 1024 by
+     seeded farthest-point sampling, standardised with the mean and std over all candidate
+     windows. The std is floored at 1e-3 × its median over channels; standardised vectors are
+     clipped to ±1e3 before the F16 cast.
+   - Calibration: the image scores of the synthetic val scenes (`n_calibration`), computed exactly
+     as in steps 1–4.
+   - `threshold` = `margin` × the largest calibration score (v1: margin 1.1). No in-domain
+     synthetic image warns by design; the owner asked for silence on in-domain brightfield.
+   - **Risk.** A synthetic-only reference may place real in-domain brightfield beyond every
+     synthetic window (the sim-to-real gap), so the warning may fire on real data. The report
+     says so in a `!!!` line, and gate 6 measures it on the two Cas12a fields. A reference with
+     real unlabelled images is a later option (§15).
    - Size limits: C ≤ 512 and n_reference ≤ 1024, so ≤ 1 MiB in F16.
-6. **Gate 6** (§13.12, Phase 3).
-   - Flag rate on held-out real test brightfield ≤ 10% of images.
-   - The `ood-negatives` set must be 100% flagged. It holds at least 12 images: averaged SMLM
-     movie projections (from `tests/lib/datasets.mjs` entries), fluorescence images, and
-     brightfield declared at 3× the wrong pixel size.
+6. **Gate 6** (§13.13, Phase 3). Flags are counted from the feature distance alone.
+
+   | Class | Source | Reported | Provisional target |
+   |---|---|---|---|
+   | In-domain real | `cas12a-targeting`, `cas12a-scrambled` (2 fields) | score, threshold, flagged | report only |
+   | In-domain synthetic | `synth-test` | flag rate | ≤ 1 % |
+   | N1 SMLM projections | mean projections of the `epfl-as-ld`, `epfl-as-hd` and `epfl-dh` movies (`tests/lib/datasets.mjs`, fetched by its downloader), up to four 256-px crops each | flag rate | 100 % |
+   | N2 eukaryotic brightfield | inSiliScope's own CellField world rendered in brightfield through the bridge (`bf-world`): 8 seeded scenes at 65, 100, 130 and 160 nm | flag rate | 100 % |
+   | N3 mis-declared scale | 8 synth-test scenes: 4 rendered at 65 nm and declared as 520 nm (resampled ×3.25, cells about twice as wide as the widest training cell), 4 rendered at 160 nm and declared as 20 nm (×0.31, cells about half as wide as the narrowest) | flag rate | 100 % |
+
+   The targets are provisional; the owner sets the final ones (§16.3).
 
 ---------------------------------------------------------------------------------------------------
 
@@ -1079,24 +1222,32 @@ The 4× refusal is in §5.
 | Item | Budget (v1 model) |
 |---|---|
 | Parameters | ≤ 2.0 M (v1: 1,962,354); runtime cap 33.5 M |
-| File | ≤ 6 MB (v1 F16: 4,183,656 tensor bytes plus a header of about 12 KB); runtime cap 256 MiB |
-| Main-thread memory | weights 7.5 MiB f32; maps 8·w·h B; labels 4·w·h B |
-| Worker memory | 7.5 MiB per worker, plus the arena ≤ 192 MiB (64 MiB constrained) while running |
-| GPU memory | weights 7.5 MiB; arena ≤ 256 MiB; any buffer ≤ min(`maxStorageBufferBindingSize`, `maxBufferSize`) (128 MiB default) |
+| File | ≤ 6 MB (v1 F16: 4,183,656 tensor bytes plus a header of about 14 KB); runtime cap 256 MiB |
+| Main-thread memory | weights 7.5 MiB f32 per loaded model (≤ 4); maps 8·w·h B; labels 4·w·h B |
+| Worker memory | 7.5 MiB per worker for the selected model only, plus the arena ≤ 192 MiB including scratch (64 MiB constrained), within the memory budget (§4.5) |
+| GPU memory | weights 7.5 MiB; arena ≤ 256 MiB (v1 249.2 MiB at E = 720); any buffer ≤ min(`maxStorageBufferBindingSize`, `maxBufferSize`) (128 MiB at the default limits) |
 
-Latency targets are measured by `tests/gpu/bench-segmodel.mjs` with real paints: from the control
-change to the first `requestAnimationFrame` after the mask is drawn, warm, the median of 5. The
-hardware is named in the result.
+Latency targets are measured by `tests/gpu/bench-segmodel.mjs` with real paints. The trigger is a
+source load: the bench alternates two different source images, and a test hook bypasses
+`segModelMapCache`, so every run goes through the network. It times from the source input's
+change event to the first `requestAnimationFrame` after the mask is drawn, warm, the median of 5,
+and reports network and post-processing separately. The hardware is named in the result. The
+owner's 244×242 fields at 119 nm/px lie inside v1's range, so they run at native size
+(7.0 GFLOP); in Phase 1 the bench uses a seeded-init file with the v1 topology (latency does not
+depend on the weights).
 
 | Image | Discrete GPU | Integrated GPU | CPU, 4 workers | CPU, 1 worker |
 |---|---|---|---|---|
 | 244×242 (one tile) | ≤ 60 ms | ≤ 150 ms | ≤ 4 s (single tile on one worker) | ≤ 4 s |
 | 2048×2048 | ≤ 2 s | ≤ 8 s | ≤ 3 min | informational |
-| First call in a session | +≤ 1.5 s (pipeline compiles; pre-warmed at load) | same | — | — |
+| First call in a session | +≤ 1.5 s after the GPU engine exists (pipeline compiles; pre-warmed at load) | same | — | — |
 
+Engine start-up and workgroup tuning (up to 1.5 s, research-d Part 3) are reported separately.
 Post-processing (`hWatershedLabels`) on 4 MP takes ≤ 2 s. The estimates behind these figures are
-in research-d Part 3: 7 GFLOP at 244×242 and 785 GFLOP effective at 2048² tiled. A target missed
-on the owner's hardware is reported at STOP 1 with the numbers, not silently relaxed.
+in research-d Part 3: 7 GFLOP at 244×242 and 785 GFLOP effective at 2048² tiled. The owner's PC
+has a discrete GPU; the integrated-GPU column is measured where one is available and otherwise
+reported as not measured. A missed target is reported in the checkpoint report with the
+numbers, not silently relaxed.
 
 ---------------------------------------------------------------------------------------------------
 
@@ -1105,88 +1256,109 @@ on the owner's hardware is reported at STOP 1 with the numbers, not silently rel
 ### 13.1 One command, one subcommand per step
 
 `python tools/segmodel/segmodel.py <command> [--config FILE] [--run ID] [options]`. On Windows
-use `py -3.12 tools\segmodel\segmodel.py …`; after setup, any Python ≥ 3.10 can launch it. Every
-command except `setup` re-executes itself inside the training venv (subprocess, exit code
-propagated).
+use `py -3.12 tools\segmodel\segmodel.py …`; after setup, any Python ≥ 3.11 (`tomllib`) can
+launch it. Every command except `setup` re-executes itself inside the training venv (subprocess,
+exit code propagated).
 
 | Command | Input | Output |
 |---|---|---|
-| `setup` | system Python 3.12 | training venv, `env.json` (Python, torch, CUDA, GPU, VRAM, Node status) |
-| `download [--accept-licences] [--pin] [--only NAME]` | `datasets.toml` | `data/raw/<name>/…` (verified), `data/licences_accepted.json`, `data/registry.lock.json` |
-| `prepare` | `data/raw`, `data/owner` | `data/prepared/<set>/<image_id>/`, `data/prepared/splits.json`, `cell_stats.json`, leakage report |
-| `calibrate` | `data/owner/defocus/` | `runs/<id>/optics_calibration.json` (skipped with a logged line when there is no series) |
-| `synth` | config `[synth]`, calibration, `cell_stats.json` | `data/synth/<synth-hash>/<i>/{image.tif,labels.tif,meta.json}` (shared by runs with the same config) |
-| `train [--resume]` | prepared and synth data | `runs/<id>/checkpoints/{step-NNNNNN.pt,last.pt,best.pt}`, `train_log.jsonl` |
-| `eval [--checkpoint best]` | best checkpoint, test sets | `runs/<id>/eval/<method>/<set>/{metrics.json, masks/*.npy}` |
-| `baseline [--setup]` | prepared test and val sets | baseline env; `runs/<id>/baseline/<method>/<set>/…` (same schema as eval) |
-| `export` | best checkpoint, eval | `runs/<id>/export/<id>-<version>.safetensors`, `parity-cases.safetensors` |
+| `setup` | Python 3.12 | training venv, `env.json` (Python, torch, CUDA, GPU, VRAM, Node, Playwright status) |
+| `download [--accept-licences] [--only NAME] [--allow-missing NAME]` | `datasets.toml` | `data/raw/<name>/…` (verified), `vendor/insiliscope_module.js`, `data/licences_accepted.json` |
+| `prepare` | `data/raw` | `data/prepared/<set>/<image_id>/`, `data/prepared/splits.json`, leakage report |
+| `synth [--verify N]` | config `[synth]` | `data/synth/<synth-hash>/{manifest.json, <split>/<i>/{image.tif, labels.tif, dist.tif, meta.json}}` (shared by runs with the same synth hash) |
+| `baseline [--setup]` | baseline env, prepared test sets, synthetic val | `runs/<id>/baseline/<method-slug>/<set>/…` (same schema as eval) |
+| `train [--resume]` | synthetic train and val | `runs/<id>/checkpoints/{step-NNNNNN.pt,last.pt,best.pt}`, `train_log.jsonl` |
+| `tune` | `best.pt`, synthetic train and val | `runs/<id>/deployed.pt`, `runs/<id>/tune.json` (post-processing defaults, OOD reference and threshold) |
+| `eval` | `deployed.pt`, `tune.json`, test sets, OOD negatives | `runs/<id>/eval/<method-slug>/<set>/{metrics.json, masks/*.npy}` |
+| `downstream` | Cas12a CSVs; model, Omnipose and Fiji masks | `runs/<id>/downstream/<method-slug>/<set>.json` (gate 5) |
+| `export` | `deployed.pt`, `tune.json`, eval results | `runs/<id>/export/<id>-<version>.safetensors`, `parity-cases.safetensors` |
 | `check [--headless]` | exported file and cases | `runs/<id>/check.json` (from the Node parity test) |
 | `report` | everything in the run | `runs/<id>/report.html` |
-| `all [--from STEP] [--to STEP] [--no-baseline] [--offline]` | — | setup → download → prepare → baseline → calibrate → synth → train → eval → export → check → report (`--offline`: download uses only data already present and logs that it did) |
-| `fixtures --out DIR` | — | the committed browser test fixtures (§14) |
+| `all [--from STEP] [--to STEP] [--no-baseline] [--offline] [--accept-licences] [--allow-missing NAME]` | — | setup → download → prepare → synth → baseline → train → tune → eval → downstream → export → check → report |
+| `fixtures --out DIR [--trained] [--bench]` | — | the browser test fixtures (§14) |
 | `test` | — | the kit's unit tests (`unittest` discovery over `tools/segmodel/tests`) |
 
-- **Up-to-date checks.** Each step writes `runs/<id>/steps/<step>.json` with a hash of its inputs
-  and config section. `all` skips steps that are up to date and logs `<step>: up to date`;
+- **`all`.** It forwards `--accept-licences` and `--allow-missing` to `download`; on a first run
+  without `--accept-licences` it shows each licence and asks once (a non-interactive run fails,
+  §13.6). It runs `baseline --setup` itself. If the baseline env cannot be installed it logs
+  `segmodel baseline: Omnipose skipped — <reason>` and continues; the watershed baselines need no
+  baseline env and still run. `--no-baseline` skips the step, and `downstream` then compares the
+  model with the Fiji masks only. `--offline` makes `download` verify only what is present.
+- **Up-to-date checks.** Each step writes `runs/<id>/steps/<step>.json` with the SHA-256 of the
+  config sections it reads, the markers of the steps it consumed and its finish time; data are
+  never hashed for this. `all` skips steps that are up to date and logs `<step>: up to date`;
   `--force STEP` re-runs one.
 - **Errors.** A failure exits non-zero with `segmodel <step>: <what failed> — <what to do>`.
-- **No silent skips.** Every skip is logged with its reason: no defocus series, `--no-baseline`,
-  Node missing (in which case `check` *fails*).
+- **No silent skips.** Every skip is logged with its reason: `--no-baseline`, a failed baseline
+  env, a source skipped with `--allow-missing`. Node is required by `synth`, `baseline`, `train`
+  (validation), `tune`, `eval`, `downstream`, `export` and `check`, which fail without it.
+- **Method names and paths.** A method name may contain `:` (`model:rod-bf-unet16-1.0.0`) inside
+  JSON only. Directories use `paths.slug()`: `model__rod-bf-unet16-1.0.0`, `watershed__default`,
+  `watershed__tuned`, `omnipose__default`, `omnipose__tuned`, `fiji-watershed`.
 
 ### 13.2 Package layout
 
 ```
 tools/segmodel/
   segmodel.py                 # entry point; stdlib only until the venv exists; inserts its own dir into sys.path (runs under python -I)
-  README.md                   # owner's guide: prerequisites, the one command, data folder, troubleshooting
-  datasets.toml               # public dataset and baseline-model registry (§13.6)
+  README.md                   # owner's guide: prerequisites, the one command, troubleshooting
+  datasets.toml               # source registry (§13.6)
   config/default.toml         # every key with its default (§13.5)
   config/smoke.toml           # tiny CPU end-to-end run (§14)
-  requirements/train.txt      # exact pins for the training env (torch installed separately)
-  requirements/torch.toml     # torch version and CUDA tag → index URL table
-  requirements/baseline.txt   # exact pins for the Omnipose baseline env
+  config/ablations/*.toml     # the ablation arms of §13.10 (overlays)
+  requirements/train.txt      # exact pins for the training env; no torch, torchvision, nvidia-* or triton lines
+  requirements/baseline.txt   # exact pins for the Omnipose baseline env; the same rule
+  requirements/torch.toml     # torch version, CUDA tag → index URL table (§13.4)
+  node/websmlm-bridge.mjs     # allow-listed functions sliced from webSMLM.html by name (§13.9.1)
+  node/isc-bridge.mjs         # inSiliScope's viewer module: grid, bf, bf-world (§13.9.1)
   segmodel/
     __init__.py  cli.py  paths.py  log.py  config.py
     env.py                    # venv creation, Python discovery, nvidia-smi parsing, torch selection
-    registry.py               # datasets.toml schema, licence acceptance, lock file
-    download.py               # resumable HTTP(S), checksums, safe extraction
-    prepare.py  splits.py  imageio.py   # common format, group splits, leakage, cell stats; tifffile I/O
-    synth/  geometry.py  raster.py  optics.py  camera.py  style.py  calibrate.py  generate.py
-    train/  model.py  targets.py  losses.py  augment.py  data.py  loop.py
+    registry.py  download.py  # datasets.toml schema, licence acceptance; single-file downloads, delegation
+    prepare.py  imageio.py    # common format, splits, leakage, the Cas12a area gate; tifffile I/O
+    bridge.py                 # client of both Node bridges (one process each per worker)
+    seeds.py                  # pcg4d mirror, stage seeds
+    synth/  geometry.py  raster.py  screens.py  illum.py  generate.py  manifest.py
+    train/  model.py  targets.py  losses.py  augment.py  norm.py  data.py  loop.py
     export/ fold.py  graph.py  writer.py  reader.py  ood.py  proxy32.py  selftest.py  cases.py
-    eval/   metrics.py        # pure numpy/scipy metric definitions (§13.12); no torch import
-            postprocess.py    # h_watershed_labels() port + distance_watershed() + percentile_linear() + resample()
-            pipeline.py       # the full runtime pipeline in Python (§5) on a torch model
-            evaluate.py       # method × set runner, writes results JSON
-            results.py        # results JSON schema (read/write/validate)
-            baselines.py      # watershed-default / watershed-tuned
+    eval/   metrics.py        # pure numpy/scipy metric definitions (§13.13); no torch import
+            pipeline.py       # the torch forward only; pre- and post-processing through the bridge
+            evaluate.py  results.py  tune.py  baselines.py  downstream.py
             omnipose_runner.py  # standalone: stdlib + numpy + cellpose_omni only; runs in the baseline env
     report/ html.py  svg.py  png.py   # zero-dependency HTML: inline SVG charts, stdlib PNG encoder
     check.py                  # runs the Node parity test
   tests/                      # unittest; fixtures/ (tiny TIFFs, label cases, nvidia-smi outputs), fixture HTTP server
 ```
 
-`eval/metrics.py` is implemented first (Task 0.4) against the definitions in §13.12. It imports
-only numpy and scipy, so the training env can use it.
+`train/norm.py` holds the only Python mirrors of runtime code: `percentile_linear()` and the
+normalisation, needed because the loader normalises after intensity augmentation. They are
+pinned to the JS by parity tests through the bridge. Everything else that the runtime also does
+(resampling, post-processing, OOD windows and scores, the camera) runs as the JS original through
+the bridge. `node/websmlm-bridge.mjs`, `segmodel/bridge.py`, `eval/metrics.py`,
+`eval/baselines.py`, `eval/omnipose_runner.py` and `download.py` exist from Task 0.4; the rest is
+Phase 2 (or the Phase 1 minimum kit, §14). `eval/metrics.py` follows the definitions in §13.13
+and imports only numpy and scipy, so the training env can use it.
 
 ### 13.3 Environments
 
 | Env | Default location | Contents |
 |---|---|---|
-| Training | `%LOCALAPPDATA%\webSMLM\segmodel\venv-train` (Windows), `~/.local/share/webSMLM/segmodel/venv-train` (Linux); override `--venv` or `WEBSMLM_SEGMODEL_VENV` (cloud: `/home/user/venvs/segmodel`) | Python 3.12; `torch==2.15.0` (CUDA or CPU build, §13.4); `numpy==2.5.4`, `scipy==1.18.1`, `scikit-image==0.26.0`, `tifffile==2026.10.15`, `safetensors==0.8.0`; `imagecodecs` pinned if a registered dataset needs it. No Omnipose, no aicsimageio. |
-| Baseline | `…/venv-baseline` (override `WEBSMLM_SEGMODEL_BASELINE_VENV`) | Python 3.12; `omnipose==1.1.4`, `numpy==1.26.4`, `tifffile==2023.2.28`, `ncolor==1.5.3`, `torch==2.15.0` (same CUDA/CPU choice). ncolor ≥ 2.0 breaks omnipose 1.1.4 (no `unique_nonzero`); numpy ≥ 2 breaks that tifffile. Both were verified on Python 3.12, CPU. |
+| Training | `%LOCALAPPDATA%\webSMLM\segmodel\venv-train` (Windows), `~/.local/share/webSMLM/segmodel/venv-train` (Linux); override `--venv` or `WEBSMLM_SEGMODEL_VENV` | Python 3.12; `torch==2.15.0` (CUDA or CPU build, §13.4); `numpy==2.5.4`, `scipy==1.18.1`, `scikit-image==0.26.0`, `tifffile==2026.10.15`, `safetensors==0.8.0`. No Omnipose, `cellpose_omni` or aicsimageio (a kit test asserts `cellpose_omni` is not importable). |
+| Baseline | `…/venv-baseline` (override `WEBSMLM_SEGMODEL_BASELINE_VENV`) | Python 3.12; `torch==2.15.0` and the matching `torchvision` from the same index; `omnipose==1.1.4`, `numpy==1.26.4`, `tifffile==2023.2.28`, `ncolor==1.5.3`. ncolor ≥ 2.0 breaks omnipose 1.1.4 (no `unique_nonzero`); numpy ≥ 2 breaks that tifffile. Verified on Python 3.12, CPU. |
 
 Rules for the baseline env:
 - It never imports the `segmodel` package.
 - Images go in and masks come out as `.npy` files listed in a `job.json`; there is no TIFF or
   aicsimageio I/O there.
-- Call: `from cellpose_omni import models; m = models.CellposeModel(gpu=use_gpu, model_type='bact_phase_omni'); out = m.eval(img, channels=None, rescale=rescale, mask_threshold=mt, flow_threshold=0, omni=True, cluster=False)`;
-  the masks are `out[0]`.
-- Weights are pre-downloaded by `download` (registry entry `omnipose-bact-phase`, allowed use
+- Call, with Omnipose's recommended settings (research-c §1.3):
+  `from cellpose_omni import models; m = models.CellposeModel(gpu=use_gpu, model_type='bact_phase_omni'); out = m.eval(img, channels=None, rescale=r, mask_threshold=mt, flow_threshold=0, omni=True, cluster=True, resample=True)`;
+  the masks are `out[0]`. `omnipose__default` uses mt = 0 and r = None; `omnipose__tuned` picks
+  mt ∈ {−1, 0, 0.3} and r ∈ {None, p/65} on synthetic val. Both are reported. `bact_phase_omni`
+  is a phase-contrast model run on brightfield, which the report states.
+- Weights are pre-downloaded by `download` (source `omnipose-bact-phase`, allowed use
   `baseline`). `CELLPOSE_LOCAL_MODELS_PATH` points at `data/baseline-models/`, so the runner never
   fetches.
-- `baseline --setup` creates the env; `baseline` without it fails with the remedy when the env
-  is missing.
+- `baseline --setup` creates the env; `all` implies it.
 - Omnipose is NC-licensed. Its outputs are written only under `runs/<id>/baseline/`, and `prepare`
   and `train` refuse any path under a `baseline/` directory.
 
@@ -1199,227 +1371,286 @@ Rules for the baseline env:
     picklable; the entry point is behind `if __name__ == "__main__":`.
   - Files are opened with `encoding="utf-8"` (`newline=""` for CSV) and written atomically (temp
     file, then `os.replace`). `best.pt` and `last.pt` are copies.
-  - Path components ≤ 64 characters and whole paths ≤ 240 characters (`paths.check_len()` refuses
-    longer, naming the path). Run id `<yyyymmdd-hhmm>-<name ≤ 16>`.
+  - `paths.safe_component()`, called by `paths.check_len()` for every generated name, run id
+    and slug, refuses `<>:"/\|?*`, control characters, a trailing dot or space, and the reserved
+    names CON, PRN, AUX, NUL, COM1–9 and LPT1–9 (case-insensitive, with or without an
+    extension). Path components are ≤ 64 characters and whole paths ≤ 240 characters. Run id
+    `<yyyymmdd-hhmm>-<name ≤ 16>`. The rules are unit-tested on Linux too.
+  - The venv interpreter is `Scripts\python.exe` on Windows and `bin/python` elsewhere.
   - No ANSI colours unless stdout is a TTY. Ctrl+C during `train` writes `last.pt` before exiting.
 - **Work dir.** Default `<repo>/temp/segmodel/` (git-ignored); override `--work-dir`. Setup
-  refuses with less than 20 GB free.
-- **Python discovery.** The current interpreter if it is 3.12; else `py -3.12` (Windows) or
-  `python3.12`. Otherwise:
-  `segmodel setup: Python 3.12 not found — install it from python.org (Windows: tick "py launcher"), then rerun.`
+  refuses with less than 20 GB free, warns when `LongPathsEnabled` is 0 in the registry (pip's
+  torch install writes long paths), and warns when the work dir lies in a OneDrive folder.
+- **Python discovery.** In order: the current interpreter if it is 3.12; `py -3.12`;
+  `python3.12`; `uv python find 3.12`. Otherwise:
+  `segmodel setup: Python 3.12 not found — install it from python.org (Windows: tick "py launcher") or run "uv python install 3.12", then rerun.`
 - **PyTorch selection.**
-  - Run `nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader` and parse
-    `CUDA Version: X.Y` from plain `nvidia-smi`.
-  - Choose the highest CUDA tag in `requirements/torch.toml` whose CUDA version is ≤ X.Y, and
-    install `torch==2.15.0` from `https://download.pytorch.org/whl/<tag>`.
-  - Without nvidia-smi, use `…/whl/cpu`. `--torch cpu|<tag>` overrides.
-  - Verify with `torch.cuda.is_available()` and a 64×64 conv on the device. On failure:
+  - Parse `CUDA Version: X.Y` from plain `nvidia-smi`, and the GPU name, driver and memory from
+    `nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader`.
+  - `requirements/torch.toml` lists, for torch 2.15.0 (Windows and Linux cp312 wheels): `cpu`,
+    `cu132` (CUDA 13.2) and `cu134` (CUDA 13.4), each with
+    `https://download.pytorch.org/whl/<tag>`. Setup picks the highest tag whose CUDA version is
+    ≤ X.Y (this PC: driver CUDA 13.2 → `cu132`); none, or no nvidia-smi, gives `cpu` with a logged
+    reason. `--torch cpu|<tag>` overrides.
+  - It installs `torch==2.15.0` (plus the matching `torchvision` for the baseline env) in one pip
+    call from that index, then the requirement file from PyPI, and then checks that
+    `torch.__version__` and `torch.version.cuda` are unchanged:
+    `segmodel setup: installing <file> replaced the <tag> build of torch — report the requirement that pulls torch.`
+  - It verifies `torch.cuda.is_available()` and a 64×64 conv on the device. On failure:
     `segmodel setup: the CUDA build of torch cannot use the GPU (<error>) — update the NVIDIA driver, or rerun with --torch cpu.`
-  - The tag list for 2.15.0 is filled at implementation time; this environment cannot reach
-    download.pytorch.org.
-- **Node.** Setup reports Node ≥ 20 and `tools/node_modules/playwright` as present or missing.
-  `check` fails without them:
-  `segmodel check: needs Node.js 20+ and the test tools — install Node from nodejs.org, then run "npm --prefix tools install".`
+- **Node.** Setup reports Node ≥ 20 and `tools/node_modules/playwright` (with its browser) as
+  present or missing. Steps that need the bridge fail without Node:
+  `segmodel <step>: needs Node.js 20+ — install it from nodejs.org, then rerun.` `check` also
+  needs the test tools:
+  `segmodel check: needs the test tools — run "npm --prefix tools install".`
 
 ### 13.5 Config file (`config/default.toml`; TOML, read with stdlib `tomllib`)
 
 ```toml
-[run]      name = "default"; seed = 1234; work_dir = ""          # "" = <repo>/temp/segmodel
-[model]    id = "rod-bf-unet16"; name = "Rod bacteria BF/phase U-Net"; version = "1.0.0"
+[run]      name = "default"; seed = 1234; work_dir = ""          # training seed only; "" = <repo>/temp/segmodel
+[model]    id = "rod-bf-unet16"; name = "Rod bacteria BF U-Net"; version = "1.0.0"
            levels = 4; base_channels = 16; convs_per_level = 2; upsample = "bilinear"; batchnorm = true
-           pixel_size_nm = 100.0; pixel_size_min_nm = 65.0; pixel_size_max_nm = 160.0; resample_tol = 0.03
-           modalities = ["brightfield", "phase-contrast"]
+           pixel_size_min_nm = 65.0; pixel_size_max_nm = 160.0; modalities = ["brightfield"]
 [input]    norm_lo_pct = 1.0; norm_hi_pct = 99.0; clip = [-1.0, 2.0]; invert = false
-[data]     train_sets = ["owner"]; synthetic_fraction = 0.7                  # share of crops from synth when real train data exist
-           test_sets = ["owner", "deepbacs-ecoli-bf", "microbeseg", "cas12a-targeting", "cas12a-scrambled", "synth", "ood-negatives"]
-           owner_split = { test = 0.2, val = 0.1, min_groups = 3 }
-[synth]    n_images = 6000; size_px = 512; margin_px = 64; s_geom = 4; s_opt = 2; workers = 0   # 0 = cpu_count-1
-           modality_mix = { brightfield = 0.7, phase = 0.3 }; val_fraction = 0.05; test_fraction = 0.05
+[data]     test_sets = ["synth-test", "cas12a-targeting", "cas12a-scrambled"]
+           ood_negatives = ["epfl-as-ld", "epfl-as-hd", "epfl-dh"]
+[synth]    seed = 20261110; test_seed = 20261111; n_train = 6000; n_val = 300; n_test = 300
+           size_px = 512; margin_px = 64; bf_quality = 3; bf_upscale = 2; slice_um = 0.25
+           node_workers = -1                                              # -1 = cpu_count - 1
+           width_um = [0.85, 0.08]; length_um = [2.5, 0.30]               # normal (mean, sd); log-normal (median, sigma_log)
+           fill = [0.15, 0.6]; max_clip_frac = 0.001; prnu_pct = [0.0, 1.0]; zernike_sigma_waves = 0.03
 [train]    steps = 30000; batch = 32; crop_px = 256; lr = 1.0e-3; lr_min = 1.0e-5; warmup = 1000
            weight_decay = 1.0e-4; grad_clip = 1.0; amp = "auto"            # bf16 if supported, else fp16+GradScaler; CPU: off
-           eval_every = 1000; keep_last = 3; num_workers = 0; w_gap = 10.0; dist_weight = 1.0; dist_bg_weight = 0.1
-           oom_fallback = true
-[augment]  scale = [0.7, 1.4]; rot90_flip = true; rotate_p = 0.5; blur_p = 0.3; blur_sigma_px = [0.0, 1.5]
-           illum_p = 0.5; illum_amp = [0.0, 0.3]; gamma_p = 0.3; gamma = [0.7, 1.4]
-           noise_p = 0.3; noise_frac = [0.0, 0.05]; requant8_p = 0.2
-[export]   dtype = "F16"; post_grid_fg = [0.3, 0.4, 0.5, 0.6, 0.7]; post_grid_h = [0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5]
-           min_area_um2 = 0.1; selftest_px = 64; parity_atol = 1e-4; parity_rtol = 1e-3
-[ood]      feature = "bott.conv1"; window_px = 256; k = 5; n_reference = 400; retention = 0.95; max_synth_share = 0.25
+           eval_every = 1000; eval_subset = 64; keep_last = 3; num_workers = -1   # -1 = min(8, cpu_count - 1)
+           w_gap = 10.0; dist_weight = 1.0; dist_bg_weight = 0.1; fg_crop_share = 0.9; oom_fallback = true
+[augment]  scale = [0.85, 1.18]; scale_p = 0.5; rot90_flip = true
+           gamma_p = 0.5; gamma = [0.67, 1.5]; brightness_p = 0.3; contrast_p = 0.3; pct_jitter_p = 0.5
+           illum_p = 0.5; illum_amp = [0.0, 0.3]; hist_warp_p = 0.3; blur_p = 0.3; blur_sigma_px = [0.0, 1.0]
+           noise_p = 0.5; noise_sigma = [0.0, 0.02]; requant_p = 0.3; requant_bits = [8, 10, 12]
+[tune]     post_grid_fg = [0.3, 0.4, 0.5, 0.6, 0.7]; post_grid_h = [0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5]
+           min_area_um2 = 0.1
+[export]   dtype = "F16"; selftest_px = 64; parity_atol = 1e-4; parity_rtol = 1e-3
+[ood]      feature = "bott.conv1"; window_px = 256; k = 5; n_reference = 400; margin = 1.1
 [eval]     thresholds = "0.50:0.05:0.95"; disable_tf32 = true
-[check]    headless = false; gpu = "auto"                                    # auto = test GPU if WebGPU is available
+[check]    headless = false; gpu = "auto"                                  # auto = test the GPU if WebGPU is available
 ```
 
 In the file, each key sits on its own line; the block above is condensed. Unknown keys are an
 error naming the key, and every value is range-checked.
 
-### 13.6 Dataset registry and licences (`datasets.toml`)
+### 13.6 Source registry and licences (`datasets.toml`)
 
 ```toml
-[[dataset]]
-name = "deepbacs-ecoli-bf"                 # ^[a-z0-9-]{1,32}$
-title = "DeepBacs E. coli brightfield segmentation"
-url = "https://zenodo.org/records/5550935/files/<file>.zip"
-sha256 = ""                                # "" = unknown: download refuses unless --pin (trust on first use, written to registry.lock.json)
-size_bytes = 0
-licence = "UNVERIFIED"                     # SPDX id or LicenseRef-…; "UNVERIFIED" never allows train
-licence_url = "https://zenodo.org/records/5550935"
-licence_verified = false
-allowed_use = "test"                       # train | test | baseline
-labels = "human"                           # human | human:<annotator> | algorithm:<name>
-modality = "brightfield"; organism = "E. coli"; pixel_size_nm = 0   # 0 = read from the files
-citation = "Spahn et al., DeepBacs, Commun. Biol. 5:688 (2022)"; doi = "10.1038/s42003-022-03634-z"
-format = "zip"; layout = { images = "…/images/*.tif", labels = "…/masks/*.tif" }
+[[source]]
+name = "omnipose-bact-phase"               # ^[a-z0-9-]{1,32}$
+kind = "file"                              # file: the kit downloads it | websmlm-dataset: tests/data/download.mjs does
+url = "https://raw.githubusercontent.com/kevinjohncutler/omnipose-models/main/bact_phase_omnitorch_0"
+sha256 = "<64 hex>"; size_bytes = 26556243
+licence = "LicenseRef-Omnipose-NonCommercial"; licence_url = "https://github.com/kevinjohncutler/omnipose"
+allowed_use = "baseline"                   # train | test | baseline | generator | ood-negative
+citation = "Cutler et al., Omnipose, Nat. Methods 19:1438 (2022)"; doi = "10.1038/s41592-022-01639-4"
 ```
 
-- **v1 entries.**
-  - `cas12a-targeting` and `cas12a-scrambled`: the GitHub raw URLs at the `SPTPALM_REVISION` in
-    `tests/lib/datasets.mjs`. Licence CC-BY-4.0, test, `labels = "algorithm:fiji-watershed-macro"`,
-    119 nm/px. These are the 8-bit `procBrightfield` fields of 243×248 px (187 cells) and 242×244
-    px (337 cells). Files already verified under `temp/sptPALM-Python/experimental_data/` are
-    reused.
-  - `deepbacs-ecoli-bf` (Zenodo 5550935) and `microbeseg` (Zenodo 6497715, phase contrast): test
-    until their licences are verified.
-  - `omnipose-bact-phase`: `raw.githubusercontent.com/kevinjohncutler/omnipose-models/main/bact_phase_omnitorch_0`,
-    26,556,243 bytes, `LicenseRef-Omnipose-NonCommercial`, baseline.
-- **sha256 values.** GitHub-hosted sha256 values are filled in during implementation. Zenodo ones
-  are filled with `--pin` on the owner's PC; this environment cannot reach Zenodo.
+- **v1 sources.**
+  - `insiliscope-viewer-module` (`file`): `web/insiliscope_module.js` from
+    `raw.githubusercontent.com/kjamartens/insiliscope/<pinned commit>/`, with its sha256; licence
+    "BSD-3-Clause; embeds FPbase data CC BY-SA 4.0"; allowed use `generator`; saved to
+    `<work>/vendor/`. It is fetched, never committed (research-e §5).
+  - `omnipose-bact-phase` (`file`, above).
+  - `cas12a-targeting` and `cas12a-scrambled` (`websmlm-dataset`): fetched by
+    `node tests/data/download.mjs <js_name>`, which verifies their sha256. The JS registry calls the
+    targeting set `cas12a-segmentation`, so each entry carries `js_name`. Licence CC-BY-4.0
+    (sptPALM-Python), allowed use `test`, `labels = "algorithm:fiji-watershed-macro"`, 119 nm/px.
+    These are the 8-bit `procBrightfield` fields of 243×248 px and 242×244 px, their Fiji masks,
+    and the localisation CSVs for gate 5. Files already present under
+    `temp/sptPALM-Python/experimental_data/` are reused. `input_parameter.pkl` is never unpickled
+    (its values were read with `pickletools`).
+  - **Cas12a area gate.** The Fiji masks partition the whole field: every pixel has a label, and
+    background regions are labelled too (188 and 338 regions; the largest has 9,487 px).
+    sptPALM-Python keeps as cells only regions of 50–500 px (`cellarea_pixels_min` = 50,
+    `cellarea_pixels_max` = 500 at 0.119 µm/px in its `input_parameter.pkl`). So the reference for
+    every Cas12a score is **the Fiji regions with area in [50, 500] px**: n_ref = 175 (targeting) and
+    328 (scrambled). `prepare` writes that gated mask as `labels.tif` (other regions set to 0) and
+    keeps the raw mask as `labels_raw.tif`. The same gate removes every method's instances outside
+    [50, 500] px before scoring (§13.13), and gate 5 tracks with **Min./Max. cell area** = 50/500 px
+    for every mask.
+  - `epfl-as-ld`, `epfl-as-hd`, `epfl-dh` (`websmlm-dataset`): allowed use `ood-negative` only
+    (gate 6 class N1); never trained on, never shipped.
+- **Not in v1.** DeepBacs E. coli brightfield and microbeSEG: real data in v1 are the two Cas12a
+  fields only (A4), and microbeSEG is phase contrast (A1); both are later candidates once their
+  Zenodo licences are verified (§15). The Omnipose test sets and SC-MAPS (named in the master
+  plan): licence unverified, and SC-MAPS has no masks (research-b). With no Zenodo source left,
+  every v1 entry has a known sha256, so there is no trust-on-first-use (`--pin`) path.
 - **Enforcement.** `allowed_use = "train"` requires `licence_verified = true` and a licence in
-  {MIT, BSD-2-Clause, BSD-3-Clause, Apache-2.0, CC0-1.0, CC-BY-4.0}. Anything with
-  `labels = "algorithm:*"` is scored as **agreement**, never accuracy. `prepare` refuses to put a
-  test or baseline dataset into a train or val split.
+  {MIT, BSD-2-Clause, BSD-3-Clause, Apache-2.0, CC0-1.0, CC-BY-4.0}; v1 has no train source.
+  Anything with `labels = "algorithm:*"` is scored as **agreement**, never accuracy. `prepare`
+  refuses any real set in a train or val split.
 - **Licence acceptance.**
-  - `download` prints, per dataset: name, licence, URL, allowed use, citation and size.
-  - It requires `--accept-licences` or a typed `yes`, once per dataset and licence.
+  - `download` prints, per source: name, licence, URL, allowed use, citation and size.
+  - It requires `--accept-licences` or a typed `yes`, once per source and licence.
   - Acceptance is recorded in `data/licences_accepted.json` as `{name, licence, sha256, accepted_at}`.
   - A changed licence or sha256 asks again; a non-interactive run without the flag fails.
 - **Download behaviour.**
-  - HTTP Range resume into `<file>.part`, 3 retries with backoff; honours `HTTPS_PROXY` and
-    `--ca-bundle`.
-  - Size and sha256 are verified before renaming. A mismatch moves the file to `<file>.bad` and
-    fails.
-  - Zip extraction refuses absolute paths, `..` and over-long names.
-  - Every dataset ends in a summary table: downloaded, verified, failed with reason. Any failure
-    exits non-zero; `all` continues past a failed dataset only with `--allow-missing NAME`.
+  - `file` sources: HTTP Range resume into `<file>.part`, 3 retries with backoff; honours
+    `HTTPS_PROXY` and `--ca-bundle`. Size and sha256 are verified before renaming; a mismatch moves
+    the file to `<file>.bad` and fails. The kit downloads no archives in v1.
+  - `websmlm-dataset` sources: the kit runs the JS downloader and then checks that the expected
+    files exist.
+  - Every source ends in a summary table: downloaded, verified, failed with reason. Any failure
+    exits non-zero; `all` continues past a failed source only with `--allow-missing NAME`
+    (never for `insiliscope-viewer-module`, which `synth` needs).
 
-### 13.7 Owner's data folder (`<work>/data/owner/`)
+### 13.7 Owner data (later)
 
-```
-owner/dataset.toml   # licence = "MIT"; allowed_use = "train"; labels = "human"
-                     # [microscope] modality, objective_na, condenser_na, immersion_n, medium_n, wavelength_nm,
-                     #              pixel_size_nm, camera = "scmos"|"emccd", gain_e_per_adu, offset_adu, read_noise_e, bit_depth
-owner/manifest.csv   # image,strain,day,slide,field,frame,pixel_size_nm,modality,defocus_um,labels_A,labels_B,split,notes
-owner/defocus.csv    # file,z_step_nm,focus_index,pixel_size_nm,labels   (optional; labels = in-focus instance mask)
-owner/<any subfolders with the TIFFs named in the CSVs>
-owner/raw_unlabelled/  # optional extra brightfield images for style matching (§13.9); never scored
-```
+v1 has no owner data (A4): no labelled images, no unlabelled real images, no defocus series.
+These are therefore cut from v1, together with the code that would only serve them:
+- the owner data folder and its labelled path (annotators A and B, owner splits by
+  strain/day/slide, the human-agreement ceiling, cell statistics from human labels);
+- `calibrate` (fitting the optics to a defocus series);
+- style matching (it needs non-test real images).
 
-- Paths in the CSVs are relative to `owner/`. `day` is YYYY-MM-DD. Empty cells use defaults:
-  frame 0; pixel size and modality from `dataset.toml`; automatic split.
-- `labels_A` and `labels_B` are instance label TIFFs (0 = background).
-- Training uses annotator A. Test images are scored against A and B, and the B-vs-A score is
-  reported as the human-agreement ceiling.
-- Without `dataset.toml` the folder is ignored, with a logged line. A licence outside the train
-  allowlist makes the owner's images test-only.
+They return together when owner data exist (§15): a blind labelled test set for gate 4, with a
+written protocol (annotators see no model or Omnipose output; images in random order; rules for
+dividing cells, edge cells, debris and minimum size, §16.3); unlabelled images for a real OOD
+reference and style matching; and a defocus series for `calibrate`. v1 keeps no hook for them.
 
 ### 13.8 `prepare`
 
-- **Common format.** Per image: `prepared/<set>/<image_id>/image.tif` (float32, original values),
-  `labels_A.tif`/`labels_B.tif` (uint16, or uint32 above 65,535), and `meta.json`.
-  - `meta.json` = `{set, image_id, source_file, source_sha256, pixel_size_nm, modality, organism, strain, day, slide, field, labels_kind, annotator, licence, allowed_use, split}`.
-  - `image_id` = `<set>__<first 8 hex of source_sha256>`.
-- **Splits** (`splits.json` = `{groups:{group_key:[ids]}, train:[ids], val:[ids], test:{set:[ids]}}`):
-  - The group key is `(set, strain, day, slide)`; whole groups go to one split, never cells or
-    tiles.
-  - Owner automatic split: seeded group shuffle, then test until ≥ 20% of images (≥ 1 group), val
-    ≥ 10% (≥ 1 group), the rest train.
-  - With fewer than `min_groups` groups the split is refused:
-    `segmodel prepare: only <n> slide/day groups — fill the split column in owner/manifest.csv.`
-  - Test-only sets go wholly to `test.<set>`.
-- **Leakage check** (fails on any hit):
-  - the same group in two splits;
-  - an identical `source_sha256` in two splits;
-  - near-duplicates: 64×64 area-resampled, z-scored thumbnails with Pearson r > 0.98 across
-    splits;
-  - a synth hash collision with a real image.
-- **Cell statistics.** `cell_stats.json` per strain, from human labels on the train split:
-  - width = 2·max(EDT) − 1;
-  - length = max Feret diameter;
-  - both in µm, as median, IQR and log-normal fit.
+- **Common format** (real test sets). Per image: `prepared/<set>/<image_id>/image.tif`
+  (float32, original values), `labels.tif` (uint16, or uint32 above 65,535) and `meta.json` =
+  `{set, image_id, source_file, source_sha256, pixel_size_nm, modality, organism, labels_kind, licence, allowed_use, split}`.
+  `image_id` = `<set>__<first 8 hex of source_sha256>`.
+- **Splits** (`splits.json`). Synthetic train and val are scene-index ranges of the `[synth]
+  seed` dataset (train [0, n_train), val [n_train, n_train + n_val)); synthetic test is its own
+  dataset from `test_seed`. Splits never shuffle files. Real sets go wholly to `test.<set>`.
+- **Leakage check** (fails on any hit): a real set in train or val; `test_seed` equal to `seed`;
+  a real image whose sha256, or whose 64×64 area-resampled, z-scored thumbnail (Pearson
+  r > 0.98), matches a synthetic train or val scene.
 
-### 13.9 Synthetic generator (own code from the papers; SyMBac ideas only, no SyMBac code)
+### 13.9 Synthetic generator (geometry after SyMBac, own code; brightfield optics from inSiliScope; camera from webSMLM)
 
-Per image:
-1. **Geometry.** A canvas of size_px + 2·margin camera pixels at the model pixel size p_t (100 nm).
-   Cells are capsules: a segment (two end points) plus radius r = W/2. Defaults:
-   - W ~ N(0.85, 0.08) µm clipped [0.5, 1.4];
-   - L (tip to tip) ~ LogNormal(median 2.5 µm, σ_log 0.30) clipped [1.0, 8.0];
-   - both replaced by `cell_stats.json` fits when present.
+SyMBac (Hardo et al., BMC Biol 2022) is read for ideas only; no SyMBac code is copied.
 
-   Packing:
-   - **Scattered** (p 0.6): sequential random insertion at area fraction ~ U(0.02, 0.35). A
-     capsule is rejected if its segment distance to any placed capsule is < r1 + r2 + gap, with
+#### 13.9.1 The Node bridges (research-e §7.3, route R1)
+
+Two Node scripts share one protocol and one Python client, `segmodel/bridge.py` (class `Bridge`;
+one single-threaded process per script per Python worker):
+- **Protocol** (stdin → stdout, one request at a time, both directions framed alike): u32 LE n,
+  n bytes of UTF-8 JSON header, then for every `header.arrays[k]` a u32 LE byte length and the raw
+  little-endian bytes; a typed array inside the arguments or the result is written as
+  `{"$a": k}`. Replies are `{ok, result}` or `{ok:false, error}`.
+- **`node/websmlm-bridge.mjs`** (exists). Requests are `{op:"ping"}`, which returns the
+  `webSMLM.html` sha256, its build string and the loaded function names, and
+  `{op:"call", fn, args, out}`. It slices allow-listed top-level functions out of `webSMLM.html`
+  by name: from a column-0 `function NAME(` line to the first column-0 `}` at which the slice
+  parses. The allow-list (`APP_FUNCTIONS`) is the contract: today `hWatershedLabels`, `pcg4dInto`,
+  `makeSimNoiseRng`, `simNoiseGauss`, `simNoisePoisson`, `simNoiseGamma` and
+  `applySimCameraNoise`; Phase 1 adds `segPercentile`, `segNormalise`, `segResample`,
+  `segOodWindows`, `segOodScore` and `segPostDistanceWatershed` (and any helper they call). A name
+  that stops resolving fails at start-up. The camera step's offset and PRNU maps are composed in
+  the script from the sliced `makeSimNoiseRng` and `simNoiseGauss`.
+- **`node/isc-bridge.mjs`** (Phase 2). It loads `<work>/vendor/insiliscope_module.js` after
+  checking its sha256 against `datasets.toml`. Ops: `ping` (module sha256, `isc_abi_version()`);
+  `pcg4d`; `grid` (`isc_bf_begin` with `specimen=Slide` and `isc_bf_info` → Nx, Ny and the slice
+  rule); `bf` (`isc_bf_begin_phase`, then `isc_bf_source_image` for every source, averaged in
+  source order → T, float32, empty field = 1); `bf-world` (`isc_bf_begin` on the default
+  CellField world, for gate 6 class N2).
+- Only `isc_bf_source_image` is used for images (transmission only, no camera, no QE curve), so no
+  FPbase data enters any number.
+- **Contract test** (kit `test` and `check`): the ABI equals the pinned one; empty screens give
+  T ≡ 1; one fixed scene's ADU sha256; pcg4d parity Python = `isc_pcg4d` = `pcg4dInto`; a renamed
+  allow-listed function in `webSMLM.html` fails at start-up.
+
+#### 13.9.2 Seeds and manifest
+
+- `[synth] seed` D ∈ [0, 2^31 − 1] is separate from `[run] seed`, so a new training seed never
+  regenerates data. Synth-test has its own `test_seed`.
+- Per scene i and stage: s = `pcg4d(D, i, STAGE, a)[0] & 0x7fffffff`, with STAGE = {geometry: 1,
+  optics: 2, illumination: 3, camera: 4, scale: 5} (a number is never reused) and a = 0 except for
+  the camera's rejection redraws (step 5). Values are drawn with
+  `numpy.random.Generator(PCG64(s))`; the camera seed is webSMLM's noise seed. Every seed stays
+  below 2^31 (inSiliScope casts seeds to a 32-bit `long` on Windows and WASM).
+- synth hash = SHA-256 of the resolved `[synth]` text, the generator version, the module sha256 and
+  the sha256 of the sliced camera functions (not of the whole `webSMLM.html`, so an unrelated app
+  edit does not regenerate data; `websmlm-bridge.mjs`'s `ping` gains that slice hash in Phase 2).
+- `manifest.json`: generator version, kit commit, `seed`, `test_seed`, synth hash; inSiliScope
+  `{commit, version, abi, world_version, module_sha256}`; webSMLM `{html_sha256, build,
+  sliced_sha256}`; Node and numpy versions; the resolved config text; per scene `{index, split,
+  seeds, rejections, sha256 of image, labels, dist and meta}`.
+- `meta.json` per scene holds every drawn value (pixel size, capsules, debris, optics, the grid
+  from `isc_bf_info`, illumination, camera), so a scene re-renders from it alone.
+- `synth --verify N` regenerates N scenes spread over the index range and compares them. Drawn
+  values must match exactly; images, labels and dist bit for bit on the platform that wrote the
+  manifest. On another platform a mismatch is reported with its maximum difference, not failed.
+
+#### 13.9.3 Per scene
+
+0. **Pixel size.** p ~ LogUniform(`pixel_size_min_nm`, `pixel_size_max_nm`) (65–160 nm), from the
+   scale stream. Every size below is in µm, so cells span 5–22 px across the range.
+1. **Geometry.** A canvas of size_px + 2·margin_px camera pixels at p. Cells are capsules: a
+   segment (two end points) plus radius r = W/2.
+   - W ~ N(0.85, 0.08) µm clipped [0.5, 1.4]; L (tip to tip) ~ LogNormal(median 2.5 µm,
+     σ_log 0.30) clipped [1.0, 8.0].
+   - **Scattered** packing (p 0.6): sequential random insertion at area fraction ~ U(0.02, 0.35).
+     A capsule is rejected if its segment distance to any placed capsule is < r1 + r2 + gap, with
      gap ~ U(0, 0.1) µm. At most 20·n attempts.
-   - **Colony** (p 0.4): 1–4 founders. Cells grow and divide at 2·L_median·N(1, 0.1); daughters
-     are placed end to end with ±5° jitter; 50 push-apart relaxation iterations per generation,
-     until U(20, 200) cells.
+   - **Colony** packing (p 0.4): 1–4 founders. Cells grow and divide at 2·L_median·N(1, 0.1);
+     daughters are placed end to end with ±5° jitter; 50 push-apart relaxation iterations per
+     generation, until U(20, 200) cells.
+   - Dividing cells (p 0.2) get a septum: thickness × (1 − d·exp(−(s/0.15 µm)²)) along the axis
+     coordinate s from mid-cell, with d ~ U(0.2, 0.8); still one cell.
+   - Debris (p 0.5 of scenes): Poisson(8) discs of radius U(0.1, 0.4) µm; labelled background.
+2. **Rasterisation** on a lattice of g = 2·up sub-samples per camera pixel (up = `bf_upscale`
+   = 2, so g = 4; the optics pitch p/up ≤ 80 nm stays below λ/(4·n_m) for every prior draw).
+   - **Labels:** a sub-sample belongs to a capsule if its centre lies within r of the segment. A
+     camera pixel takes the label covering ≥ 50 % of its g² sub-samples, else background. This
+     one rule is used by the generator and the evaluator alike.
+   - **Distance target:** the per-instance max-normalised EDT on the sub-sample lattice,
+     block-averaged to camera pixels → `dist.tif` (§6.1).
+   - **Volume fractions:** a capsule lies with its axis at height r; at lateral distance d from the
+     axis it spans heights r ± √(r² − d²). Slices of `slice_um` run from 0 to zTop = the largest
+     cell diameter in the scene. Per slice, the fraction f = overlap/dz per sub-sample, box-averaged
+     2×2 to optics cells.
+3. **Screens** (inSiliScope's contract, research-e §2 and §6). phase_k = k0·dz·f·Δn and
+   atten_k = exp(−µ·dz·f/2), with:
+   - cells: Δn ~ U(0.02, 0.06) × (1 + 0.05·Gaussian-filtered noise) as texture; µ (intensity
+     absorption) ~ U(0, 0.1) µm⁻¹;
+   - debris: Δn ~ U(0, 0.1), µ ~ U(0.2, 1.0) µm⁻¹.
 
-   Dividing cells (p 0.2) get a septum: thickness × (1 − d·exp(−(s/0.15 µm)²)) along the axis
-   coordinate s from mid-cell, with d ~ U(0.2, 0.8); still one cell. Debris (p 0.5 of images):
-   Poisson(8) discs of radius U(0.1, 0.4) µm, absorption U(0.2, 1.0) µm⁻¹, Δn U(0, 0.1); labelled
-   background.
-2. **Rasterisation.**
-   - Labels on the s_geom = 4× grid: a sub-pixel belongs to a capsule if its centre is within r of
-     the segment.
-   - A camera pixel takes the label covering ≥ 50% of its 16 sub-pixels, else background.
-   - Thickness t = 2·sqrt(r² − d²) (d = distance to the segment) on the 4× grid, times
-     (1 + 0.05·Gaussian-filtered noise) as texture, box-averaged to the s_opt = 2× optics grid.
-3. **Object.** o = exp(−κ·t)·exp(i·(2π/λ)·Δn·t), with per-cell Δn ~ U(0.02, 0.06) and
-   κ ~ U(0, 0.05) µm⁻¹.
-4. **Imaging.** Abbe partially coherent imaging (Goodman; Born & Wolf) on the optics grid.
-   - I = (1/N_s) Σ_s |F⁻¹[ O(f − f_s) · P(f) · R(f) · H_z(f) ]|².
-   - Objective pupil: P = 1 for |f| ≤ min(NA_o, n_m)/λ.
-   - Defocus: H_z = exp(i·2π·z·sqrt((n_m/λ)² − |f|²)). The sign is a model convention; z is drawn
-     symmetric around 0.
-   - Source points f_s are snapped to grid frequencies, so one forward FFT of o serves all of
-     them.
-   - **Brightfield.** R ≡ 1. Source: N_s = 21 points on a Fermat spiral filling the disk
-     |f| ≤ NA_c/λ.
-   - **Phase contrast** (positive). Source: N_s = 24 equally spaced points on the annulus centre
-     radius ρ_c·NA_o/λ. Phase ring R = γ·exp(iπ/2) for | |f| − ρ_c·NA_o/λ | ≤ w·NA_o/(2λ),
-     R = 1 elsewhere.
-   - Divide by the empty-field image. Block-mean 2×2 to camera pixels. Crop the margin.
+   Nx×Ny come from `isc-bridge.mjs`'s `grid` op; objectZ = dz/2. The kit applies the engine's cosine taper to
+   the outer half of the margin, because the phase-screen path does not.
+4. **Optics** (`isc-bridge.mjs`, op `bf`). The engine spec sets modality BrightField, `pixel-nm` = p, objective
+   NA, condenser NA, wavelength, medium index, focus, `bf-quality` = 3 (24 Fibonacci source points),
+   `bf-upscale` = 2, the margin, and Zernike aberrations (option names from the pinned module).
+   Priors, drawn broad on purpose (domain randomisation, §13.10):
+   - λ ~ U(500, 650) nm; NA_o ~ U(1.25, 1.49); NA_c ~ U(0.15, 0.55); n_m ~ U(1.33, 1.34);
+   - focus Z (focal-plane height above the coverslip) = the median cell's mid-height + U(−1.0, 1.0) µm;
+   - Zernike j = 5–11 each ~ N(0, `zernike_sigma_waves` = 0.03) waves.
+5. **Illumination.** Expected signal λ_e = T·(1 + a·g + b·ramp)·B: g is a low-pass random field
+   (Gaussian σ = 0.3·size, max |g| = 1), a ~ U(0, 0.25); the ramp is linear in a random
+   direction, b ~ U(0, 0.15). The background level fills a fraction of the camera's range:
+   u ~ U(0.15, 0.6) and B = u·(2^bits − 1 − offset)·g_cam. A scene with more than 0.1 % clipped
+   pixels (`max_clip_frac`) is redrawn from the camera stage with a = 1, 2, …; redraws are
+   counted in the manifest. (Drawing B in electrons independently of the camera clipped 16 % of
+   scenes and saturated the background in 14 %, technical review I20.)
+6. **Camera** (`websmlm-bridge.mjs`: webSMLM's `applySimCameraNoise()`, `webSMLM.html:4834`). With
+   the camera seed s: the offset map is offset + offset_std·`simNoiseGauss` from webSMLM's counter
+   stream (noise seed s, frame 1); the PRNU map is 1 + prnu·`simNoiseGauss` (frame 2), multiplied
+   into λ_e before the call; frame 0 is the image noise.
+   - sCMOS (p 0.9): ADU = ⌊offset_map + (Poisson(λ_e) + σ_r·N(0,1))/g_cam + 0.5⌋, clipped to
+     [0, 2^bits − 1], with g_cam ~ U(0.25, 2.0) e⁻/ADU and σ_r ~ U(1, 3) e⁻.
+   - EMCCD (p 0.1): n = Poisson(QE·λ_e + CIC); ADU = ⌊offset_map + (Gamma(n, 1) + (σ_r/EM)·N(0,1))/g_cam + 0.5⌋,
+     clipped as above, with QE 0.9, EM ~ U(10, 300), CIC 0.002. As in webSMLM the Gamma register
+     has scale 1, so g_cam is the effective e⁻ per ADU after the register.
+   - offset ~ U(50, 500), offset_std ~ U(0, 3); bits ∈ {16: 0.7, 12: 0.3}; PRNU ~ U(0, 1) %
+     (inSiliScope notes that PRNU dominates a brightfield fixed pattern).
+   - Then, with p 0.3, a "processed 8-bit" export: a linear stretch of [P0.1, P99.9] to 0–255,
+     rounded (as the owner's `procBrightfield` files), with `percentile_linear()`.
+7. **Write** `image.tif`, `labels.tif`, `dist.tif` and `meta.json`, and the manifest line.
 
-   Parameter priors:
-   - λ ~ U(0.50, 0.65) µm; NA_o ~ U(1.25, 1.49); n_m ~ U(1.33, 1.34).
-   - BF: NA_c ~ U(0.15, 0.55), z ~ U(−1.0, 1.0) µm.
-   - PC: ρ_c ~ U(0.70, 0.85), w ~ U(0.06, 0.12), γ ~ U(0.10, 0.30), z ~ N(0, 0.3) clipped ±0.8 µm.
-   - `optics_calibration.json` replaces the priors with ±10% around the fitted values, and z with
-     the series' range.
-5. **Illumination.** × (1 + a·g + b·ramp): g is a low-pass random field (Gaussian σ = 0.3·size,
-   max |g| = 1), a ~ U(0, 0.25); the ramp is linear in a random direction, b ~ U(0, 0.15).
-6. **Camera.** The same model as webSMLM's `applySimCameraNoise()` (`webSMLM.html:4834`).
-   Expected photoelectrons λ = I·B, with background B ~ LogU(500, 20000) e⁻/px.
-   - sCMOS (p 0.9): ADU = ⌊offset_map + (Poisson(λ) + σ_r·N(0,1))/g + 0.5⌋, clipped to
-     [0, 2^bits − 1], with g ~ U(0.25, 2.0) e⁻/ADU and σ_r ~ U(1, 3) e⁻.
-   - EMCCD (p 0.1): n = Poisson(QE·λ + CIC), Gamma(n, 1), + (σ_r/EM)·N; QE 0.9, EM ~ U(10, 300),
-     CIC 0.002.
-   - offset_map ~ N(offset, offset_std) per pixel, offset ~ U(50, 500), std ~ U(0, 3); bits ∈
-     {16: 0.7, 12: 0.3}.
-   - Then with p 0.3 a "processed 8-bit" export: a linear stretch of [P0.1, P99.9] to 0–255,
-     rounded (as the owner's `procBrightfield` files).
-7. **Style matching** (p 0.5, only when real train-split or `raw_unlabelled` images exist; never
-   val or test). Pick a random real image R:
-   - radial power-spectrum matching: Fourier amplitude × sqrt(P_R(k)/P_S(k)), radially smoothed,
-     gain clipped to [0.5, 2];
-   - then histogram matching to R.
-   - Labels are unchanged.
-
-Every drawn value is written to `meta.json`. Each image is seeded by (run seed, image index), so
-images are reproducible in any order and with any number of processes. `calibrate` fits
-(NA_c, z0, Δn, λ, extra Gaussian blur σ) by Nelder–Mead (`scipy.optimize.minimize`, bounded).
-The objective is the normalised MSE between the defocus-series frames and renders of capsules fit
-to the in-focus labels (centroid, orientation and length from moments, width from EDT), over all
-z.
+Generation cost is measured in the Phase 2 smoke run and reported. `bf_quality` and
+`node_workers` are the knobs; research-e's route R4 (the native inSiliScope CLI, identical
+physics) is the fallback if a full dataset takes more than 4 h on this PC.
 
 ### 13.10 `train`
 
@@ -1429,15 +1660,12 @@ z.
     a 1×1 head with 2 logits.
   - `to_graph()` emits §4.1 nodes with the op ids of §3.4. The default config gives 1,962,354
     parameters after BN folding.
-- **Data.**
-  - Synthetic and real images are normalised as whole images (§5.2–5.3), after resampling real
-    images to p_t (§5.5; labels by nearest: source = ⌊(i+0.5)·scale⌋).
-  - Augmentation happens before normalisation for intensity terms (`[augment]`) and after it for
-    geometry. The scale aug resamples image and labels; targets (§6.1, gap weights) are computed
-    after augmentation.
-  - Crops are `crop_px` square.
-  - Batch mix: a real train crop with probability 1 − `synthetic_fraction` when real train data
-    exist.
+- **Data.** Synthetic only. Scenes are pre-generated on disk and sampled with probability
+  proportional to their cell count; a crop without a cell is redrawn until `fg_crop_share` (90 %)
+  of crops contain one. Per crop: intensity augmentation, then normalisation (`train/norm.py`,
+  pinned to the JS), then geometry: rot90 and flips, and with p 0.5 a residual scale U(0.85, 1.18)
+  (image via `F.interpolate(size=…, mode='bilinear', align_corners=False, antialias=True)`,
+  labels by nearest, `dist` bilinear). Gap weights are computed after augmentation.
 - **Loss.** L = L_fg + `dist_weight`·L_dist.
   - L_fg = Σ w·BCEwithLogits(z_fg, y) / Σ w, with w = 1 + `w_gap`·[background pixel with ≥ 2
     distinct instance labels in its 5×5 neighbourhood].
@@ -1445,24 +1673,71 @@ z.
     `dist_bg_weight` elsewhere.
 - **Optimiser.** AdamW (lr 1e-3, wd 1e-4); 1,000-step linear warm-up, then cosine to 1e-5;
   gradient clip 1.0.
-- **Mixed precision.** On CUDA: bf16 autocast if `torch.cuda.is_bf16_supported()`, else fp16 with
-  GradScaler. Master weights stay f32.
+- **Mixed precision.** On CUDA: bf16 autocast if `torch.cuda.is_bf16_supported()` (the RTX 4500
+  Ada supports it), else fp16 with GradScaler. Master weights stay f32.
 - **Defaults for 24 GB.** batch 32, crop 256. On `torch.cuda.OutOfMemoryError`:
   - halve the batch, down to 4, scaling lr linearly;
   - then crop 256 → 192 → 128;
   - log the effective values and record them in the run.
-- **Seeds.** Python, numpy and torch, plus per-worker seed = seed + 1000·epoch + worker_id.
-  Bit-exact reproducibility is promised on CPU only.
-- **Data loading.** `num_workers = 0` means min(8, cpu_count − 1). Pre-generated synth on disk;
-  `persistent_workers`; `pin_memory` on CUDA.
-- **Evaluation during training.** Every `eval_every` steps: val pooled mAP (§13.12) through the
-  full §5 pipeline at the default post params. `best.pt` is chosen by real-val mAP, or by synth
-  val when there is no real val.
+
+  Windows drivers can spill to system memory instead of raising OOM. After 50 steps, if
+  `torch.cuda.mem_get_info()` reports < 5 % free and the step time exceeds 3× the median of steps
+  2–10, the same fallback applies with the log line
+  `segmodel train: GPU memory is spilling to system memory (step time ×<k>) — lower [train] batch, or set "CUDA - Sysmem Fallback Policy" to "Prefer No Sysmem Fallback" in the NVIDIA Control Panel.`
+- **Seeds.** `[run] seed` for Python, numpy and torch; each loader worker is seeded from
+  (seed, worker_id, resume count). Bit-exact reproducibility is promised on CPU only.
+- **Data loading.** `num_workers = -1` means min(8, cpu_count − 1); `persistent_workers`;
+  `pin_memory` on CUDA.
+- **Evaluation during training.** Every `eval_every` steps: pooled mAP (§13.13) on a fixed seeded
+  subset of `eval_subset` = 64 synthetic val scenes, through the bridge's pre- and
+  post-processing at fg 0.5 and h 0.2. `best.pt` is chosen by that synthetic-val mAP (A4).
 - **Checkpoints.** Every `eval_every` steps: model, optimiser, scheduler, scaler, every RNG state,
   step and sampler state. `--resume` continues from `last.pt`. `train_log.jsonl` holds one JSON
   object per logging step.
 
-### 13.11 `export`
+**Recipe evidence** (research-f1 §6, research-f2 §1–§6; PMIDs as cited there). "To tune" names
+the ablation arm below that decides it.
+
+| Choice | Ours | Evidence (source: value there) | Status |
+|---|---|---|---|
+| Training data | 100 % synthetic, physics-based | SyMBac (36447211): 100 % synthetic, 5,000 images per 2D model, reaches or beats human-trained models; BCM3D 2.0 (36529755): simulation-only training | supported |
+| Output and post-processing | foreground + per-instance max-normalised distance; seeded watershed | BCM3D 2.0: distance normalised to the cell maximum + seeded watershed; Scherr 2020 (33290432) distance maps; Naylor 2019; MM3 (38634855) recommends centre-based targets + watershed | supported |
+| Ground truth | true footprint at ≥ 50 % coverage of a 4× lattice; distance on the lattice, block-averaged | SyMBac: masks from the render before the PSF at ~3×; research-f1 §4 | supported |
+| Touching masks | allowed, no forced gap | SyMBac (Omnipose variant); MM3 | supported |
+| Architecture | U-Net D 4, c0 16, 1.96 M parameters, receptive field 200 px | DeLTA 2.0 (35041653) slim [16..256] ≈ 1.94 M; BCM3D 2.0: depth 2 / 32 features, "increasing depth or initial features didn't produce superior results" | to tune: P2 |
+| Pixel size | scenes rendered across LogU(65, 160) nm; residual scale U(0.85, 1.18), p 0.5 | Cellpose 3 (39939718): undersampling halves AP; SyMBac Table 2: mixed sizes generalise; research-f2 §6 | supported (range set by the owner, A2) |
+| Normalisation | percentile 1/99, clip [−1, 2] | Omnipose (36253643) moved to 0.01/99.99 after 1/99 clipped sparse fields | to tune: P5 |
+| Loss | BCE fg with gap weight 10 + BCE distance | U-Net w0 = 10 (UNVERIFIED, research-f2 §8); Caicedo 2019 (31313519) ×10 boundary class; StarDist distance BCE | to tune: P1 |
+| Augmentation | flips, rot90; gamma, brightness, contrast, percentile jitter, illumination, histogram warp, blur, noise, requantisation; no elastic | Omnipose: intensity, noise, gamma, clipping, magnification, bit depth; SyMBac: rotations and flips only (warps corrupt the image-object relation); Caicedo: elastic no gain. Effect sizes for bacteria unpublished | to tune: P3 |
+| Domain randomisation | broad priors (§13.9.3) | SyMBac: ±5 % around one fitted point; Hickl 2025 (40184377): a SyMBac model over-segments elsewhere; no paper measures breadth | to tune: P3 (A0 arm) |
+| Crop and batch | 256 × 32 | Cellpose/Omnipose 224; StarDist, Scherr, MiSiC 256 | supported |
+| Optimiser and schedule | AdamW 1e-3, wd 1e-4, 1 k warm-up, cosine to 1e-5, clip 1.0 | Cellpose 3: AdamW peak 1e-3–5e-3 with warm-up; StarDist 3e-4; Scherr ~8e-4 (UNVERIFIED) | supported |
+| Length | 30 k steps (0.96 M crops); 60 k only if synthetic-val mAP still rises at 30 k | Cellpose from scratch ≈ 34 k steps at batch 8 (calculated); DeLTA 2.0 180 k at batch 1–2 | supported |
+| Sampling | scenes ∝ cell count; ≥ 90 % crops with cells | SyMBac: performance scales with cell count, not image count; StarDist `foreground_only` 0.9 | supported |
+| Checkpoint and thresholds | synthetic val (mAP; fg × hMin grid) | SyMBac: threshold by Jaccard on independent synthetic data | supported |
+| Inference | exact-halo tiling, no test-time augmentation | research-d §2.7 | supported |
+
+**Ablation grid** (Phase 3; research-f2 §7 protocol, shortened to fit a day on the 24 GB GPU).
+Each arm is a config overlay in `config/ablations/`, run with `all --from train --to eval`. One
+factor at a time from the default; screening at 15 k steps with one seed; an arm wins if its
+synthetic-val mAP is ≥ 0.02 higher. Cas12a agreement is recorded for every arm but decides
+nothing (it is test data, A4); an augmentation arm that ties on synthetic val is left to the
+owner.
+
+| Arm | Factor | Variants beyond the default |
+|---|---|---|
+| P1 | loss | `w_gap` 0; distance SmoothL1 on the sigmoid |
+| P2 | architecture | D 3, c0 24 (1.10 M); D 3, c0 16 (0.49 M) |
+| P3 | augmentation | flips and rot90 only (SyMBac style) |
+| P5 | normalisation | 0.01/99.99 |
+| F | finalists | the best two configurations × 3 seeds × 30 k steps |
+
+That is 7 screening runs (about 15 min each by research-f2's estimate) and 6 finalist runs
+(about 30 min), on one synthetic dataset. research-f1's 17 generator arms and research-f2's P4,
+P6 and P7 are not run in v1: A2 settles pixel-size handling, and the others need real labelled
+data to be decisive.
+
+### 13.11 `tune` (validation data only)
 
 1. Load `best.pt` in eval mode. Fold every BN into its conv:
    - w′ = w·γ/sqrt(var + ε);
@@ -1472,31 +1747,44 @@ z.
 2. Refuse any module outside: Conv2d (k ∈ {1,3}, stride 1, dilation 1, groups 1, zeros padding
    (k−1)/2, bias), folded BatchNorm2d, ReLU, MaxPool2d(2,2), Upsample(×2, nearest or bilinear with
    align_corners=False), Identity, and Dropout (removed).
-3. Cast the weights to `dtype`: F16 by default, or I8 symmetric per output channel with
-   s = max|w|/127. Biases stay F32. Build the **deployed** model from the dequantised weights;
-   steps 4–9 use only it.
+3. Cast the weights to `dtype`: F16 by default (a tensor with any |w| > 65,504 after folding is
+   kept F32, logged), or I8 symmetric per output channel with s = max|w|/127. Biases stay F32.
+   The dequantised weights form the **deployed** model, saved as `deployed.pt`; every later step
+   uses only it.
 4. Proxy check (`proxy32.py`, numpy direct convolution in f32 with a fixed (ci, ky, kx) order)
-   against torch on the self-test input and 2 real images. Refuse if the difference exceeds
-   tolerance/3 (research-d §2.9).
-5. Self-test: a seeded synthetic 64² image, normalised; torch CPU f32 output after output
+   against torch on the self-test input and 2 synthetic val scenes. Refuse unless p99 ≤
+   tolerance/3 and max ≤ tolerance/2; record both in `metrics.quantisation` (`proxy_p99_abs`,
+   `proxy_max_abs`).
+5. Post-processing defaults: the grid `post_grid_fg` × `post_grid_h` maximising pooled mAP on all
+   synthetic val scenes.
+6. OOD reference and threshold (§11.2.5): window features from the deployed model's FEAT through
+   `segOodWindows` and scores from `segOodScore`, both called through `websmlm-bridge.mjs`.
+
+All of it goes into `tune.json`.
+
+### 13.12 `export`
+
+`export` never scores anything; its metrics come from `eval`.
+1. Load `deployed.pt`, `tune.json` and the eval results.
+2. Self-test: a seeded synthetic 64² image, normalised; torch CPU f32 output after output
    activations.
-6. Post-processing defaults: a grid over `post_grid_fg` × `post_grid_h` maximising real-val
-   pooled mAP (synth val if there is no real val). Then metrics on every test set at those
-   defaults (§13.12), and OOD reference and threshold (§11.2).
-7. `training_data.sha256` = SHA-256 of the sorted lines `<source_sha256> <labels_sha256>` of all
-   train and val images, plus a line `synth <synth config sha256>`.
-8. Write the file with the two-pass writer. Re-read it with the kit's pure-Python reader *and*
+3. `training_data.sha256` = SHA-256 of the sorted lines `<split> <index> <image sha256> <labels sha256>`
+   of every synthetic train and val scene in the manifest, plus a line `synth <synth hash>`.
+4. Write the file with the two-pass writer. Re-read it with the kit's pure-Python reader *and*
    `safetensors`, and verify both hashes and the manifest.
-9. `parity-cases.safetensors` holds five cases:
-   - two synth test images (512²);
-   - one real test image at its native pixel size;
-   - one image at 119 nm/px (forces resampling);
-   - one 1024×1536 image (forces GPU tiling at the default limits).
+5. `parity-cases.safetensors` holds six cases:
+   - two synth-test scenes (512²);
+   - the Cas12a targeting field at 119 nm/px (inside the range: native resolution);
+   - one synth-test scene declared at 250 nm/px (resampled ×1.5625 up);
+   - one declared at 40 nm/px (resampled ×0.615 down);
+   - one 1536×1024 scene rendered with `size_px` overridden (forces GPU tiling at the default
+     limits).
 
    Per case: raw `F32` input, `pxnm` (in the case metadata), expected `fg`/`dist` (native grid),
-   `labels` (I32), `features` and `ood_score`. All are produced by `eval/pipeline.py` on CPU.
+   `labels` (I32), window features and `ood_score`. The expected values come from the torch CPU f32
+   forward (`eval/pipeline.py`) with pre- and post-processing through the bridge.
 
-### 13.12 `eval` and `baseline`: exact metric definitions (`eval/metrics.py`)
+### 13.13 `eval`, `baseline` and `downstream`: exact definitions (`eval/metrics.py`)
 
 Inputs: GT labels G and predicted labels P (integer, 0 = background) on the same native grid, and
 the pixel size p (nm). Both are relabelled to consecutive ids. Edge-touching cells are included.
@@ -1512,10 +1800,11 @@ the pixel size p (nm). Both are relabelled to consecutive ids. Edge-touching cel
 | Merge | A prediction P_j for which ≥ 2 GT cells satisfy inter_ij/\|G_i\| ≥ 0.5. Reported: `merges` (count of such P_j), `merged_gt` (GT cells involved), `merges_per_100` = 100·merges/n_G. |
 | Split | A GT cell G_i for which ≥ 2 predictions satisfy inter_ij/\|P_j\| ≥ 0.5. Reported: `splits`, `split_fragments`, `splits_per_100` = 100·splits/n_G. Independent of the TP accounting. |
 | Boundary HD95 | For each pair matched at t = 0.5: B(X) = pixels of X with a 4-neighbour outside X or outside the image. d_G→P(q) = the Euclidean distance (pixel centres) from q ∈ B(G) to the nearest pixel of B(P), via `distance_transform_edt(~B(P))`; likewise d_P→G. HD95 = max(P95(d_G→P), P95(d_P→G)) (linear percentile). Reported: median and mean over pairs, in px and nm. |
-| Width error | width(X) = 2·max(EDT(X padded by 1 px of background)) − 1 px (a straight rod w pixels across gives w). Δw = width(P_j) − width(G_i) per pair matched at 0.5. Reported: median Δw, median \|Δw\|, in px and nm. |
+| Width error | width(X) = the maximum inscribed diameter in px: the maximum of `distance_transform_edt` over X's bounding box upsampled 2× by nearest neighbour and padded by one background pixel, read in fine pixels. Exact for straight axis-aligned rods of either parity (w rows give w; the plain 2·max(EDT) − 1 reads even widths 1 px low); within 0.25 px for rods rotated 30°; a capsule's caps do not bias it. Δw = width(P_j) − width(G_i) per pair matched at 0.5. Reported: median Δw, median \|Δw\|, in px and nm. |
 | Foreground IoU | \|G>0 ∩ P>0\| / \|G>0 ∪ P>0\| (1 if both empty). |
 | Count error | (n_P − n_G)/n_G; `null` when n_G = 0. |
-| Kind | `accuracy` iff the labels are human; `agreement` otherwise. The Cas12a masks come from the lab's Fiji watershed macro, so scores against them are "agreement with Fiji watershed" and never appear in accuracy tables. |
+| Kind | `accuracy` iff the labels are human or synthetic true geometry; `agreement` otherwise. The Cas12a masks come from the lab's Fiji watershed macro, so scores against them are "agreement with Fiji watershed" and never appear in accuracy tables. |
+| Cas12a area gate | Before any Cas12a score, G is the Fiji mask restricted to regions of 50–500 px (n_G = 175 targeting, 328 scrambled; §13.6), and every method's P is restricted the same way (instances outside [50, 500] px set to 0). Without the gate, the Fiji mask's labelled background regions (up to 9,487 px) would count as missed cells for every method. |
 
 - **Result JSON** (`results.py`, one file per method × set): `{method, set, kind, labels,
   thresholds, pooled:{tp[],fp[],fn[],ap[],mAP,F1_50,precision_50,recall_50},
@@ -1523,54 +1812,68 @@ the pixel size p (nm). Both are relabelled to consecutive ids. Edge-touching cel
   hd95_nm_median, n_pairs}, width:{err_px_median, abs_err_px_median, err_nm_median, n_pairs},
   foreground_iou, count_error, ood:{flag_rate, scores[]}, images:[{id, n_gt, n_pred, ap[], mAP,
   F1_50, …}]}`.
-- **Methods.**
-  - `model:<id>-<version>`: the §5 pipeline in Python, CUDA with TF32 disabled.
-  - `watershed-default`: `h_watershed_labels` on the raw image with webSMLM's source defaults
-    (H = 5% of range, threshold = min, flooding 100, invert off).
-  - `watershed-tuned`: a grid on val per set — H ∈ {2.5, 5, 10, 20}% of range; threshold ∈ {min,
-    P10, P30}; invert ∈ {off, on}.
-  - `omnipose`: the §13.3 call, with `mask_threshold` ∈ {−1, 0, 0.3} and rescale ∈ {None, p/65}
-    tuned on val.
-- **Human ceiling.** Annotator B vs A on owner test images.
-- **Gate 5 (Phase 3, `eval --downstream`).** webSMLM CLI headless `sptTrack` on the Cas12a CSVs
-  with each method's masks. Molecule-to-cell assignment agreement = the fraction of localizations
-  with the same cell (via matched cells) or the same background status. Per-cell D: the median of
-  |D_a − D_b|/D_b over matched cells against sptPALM-Python with the owner's Omnipose masks.
+- **Methods** (`eval` writes the model; `baseline` the others). Everything tuned is tuned on
+  synthetic val; nothing is tuned on a test set.
+  - `model:<id>-<version>`: the deployed model at the `tune` defaults; torch forward on CUDA with
+    TF32 disabled; pre- and post-processing through the bridge. `eval` also scores the unfolded
+    f32 `best.pt` on synth-test for `metrics.quantisation.delta_mAP_synth_test`.
+  - `watershed-default`: `hWatershedLabels` through the bridge on the raw image with webSMLM's
+    source defaults (H = 5 % of the range, threshold = minimum, flooding 100, invert off).
+  - `watershed-tuned`: a grid on synthetic val: H ∈ {2.5, 5, 10, 20} % of the range; threshold
+    ∈ {min, P10, P30}; invert ∈ {off, on}.
+  - `omnipose-default` and `omnipose-tuned`: §13.3.
+- **OOD.** `eval` also scores every gate-6 class of §11.2.6 and writes their flag rates.
+- **Gate 5 (`downstream`).** For each Cas12a field and each mask source (the model,
+  `omnipose-tuned`, and the Fiji-watershed mask), the webSMLM CLI runs headless `sptTrack` on the
+  field's two localisation CSVs with `--segmentation <mask.tif>` and the tracker parameters
+  `SPTPALM_PARAMETERS` of `tests/lib/datasets.mjs` (pxnm 119, frame time 0.01 s, localisation
+  error 35 nm, search range 800 nm, memory 0, minimum track length 2) and **Min./Max. cell area**
+  (`segAreaMin`/`segAreaMax`, px) = 50/500, sptPALM-Python's cell gate. Only the mask varies. The
+  Fiji run is the reference. Per method: cells matched one-to-one at IoU ≥ 0.5 against the gated
+  Fiji mask; assignment agreement = the fraction of localisations that fall in a matched pair of cells,
+  or in background in both; per-cell D = the median `D_coeff` of the cell's tracks, compared as
+  the median of |D − D_ref|/D_ref over matched cells with ≥ 10 tracks in both. Result
+  `{set, method, reference:"fiji-watershed", n_locs, assignment_agreement, n_cells_matched,
+  d_rel_err_median, per_cell:[…]}`. Report-only in v1; the owner sets targets later (§16.3).
 
-**Provisional ship targets** for v1 on owner-test vs annotator A (the owner may revise them at
-STOP 3):
-- F1@0.5 ≥ 0.90;
-- merges + splits ≤ 3 per 100 cells;
-- median |Δw| ≤ 1 px;
-- mAP ≥ watershed-tuned + 0.10, and ≥ Omnipose − 0.05;
-- gate 6 as in §11.2.6.
+**Provisional v1 targets** (the owner may revise them at the Phase 3 checkpoint):
+- on synth-test: F1@0.5 ≥ 0.90; merges + splits ≤ 3 per 100 cells; median |Δw| ≤ 1 px;
+  mAP ≥ watershed-tuned + 0.10 and ≥ omnipose-tuned − 0.05;
+- on Cas12a: agreement with Fiji watershed reported for the model, watershed-tuned and Omnipose,
+  with no target (the Fiji masks are not ground truth);
+- gate 4 deferred until blind human annotations exist; gate 5 report-only; gate 6 as in §11.2.6.
 
-### 13.13 `report`
+### 13.14 `report`
 
 `runs/<id>/report.html` is one self-contained file ≤ 25 MB with no external URLs except citation
 links. It has inline SVG charts from `report/svg.py` and base64 PNG thumbnails from the stdlib
 `report/png.py` (≤ 512 px, ≤ 48 images). Sections:
 1. Run config and environment (GPU, VRAM, torch, CUDA, Node).
-2. Data sources with licence, allowed use, counts and pixel sizes.
-3. The split table with groups and the leakage-check result.
-4. Sample grids: real images, synthetic images per modality, label overlays.
-5. Training curves (loss terms, lr, val mAP).
-6. Metrics tables per set for model, watershed-default, watershed-tuned and Omnipose, with the
-   accuracy and agreement sections separate.
+2. Data: the synthetic manifest summary (seeds, versions, hashes, rejections) and the real test
+   sets with licence, allowed use, counts and pixel sizes.
+3. The split table and the leakage-check result.
+4. Sample grids: synthetic scenes across the pixel-size range with label overlays; the Cas12a
+   fields.
+5. Training curves (loss terms, lr, synthetic-val mAP).
+6. Metrics tables per set for the model, watershed default/tuned and Omnipose default/tuned, with
+   accuracy (synth-test) and agreement (Cas12a) in separate sections.
 7. Per-image predictions with TP (green), FP (magenta) and FN (red) outlines.
-8. OOD score histograms with the threshold and the negatives.
+8. OOD score histograms with the threshold and every gate-6 class, under the line
+   `!!! Gate 6 at risk: the OOD reference and threshold come from synthetic scenes only.`
 9. The post-processing grid heat map.
-10. Check (parity) results.
-11. The exported file's header summary.
+10. Gate 5 (downstream) tables.
+11. Check (parity) results.
+12. The exported file's header summary.
 
-### 13.14 `check`
+### 13.15 `check`
 
 Runs `node tests/cpu/test-segmodel-parity.mjs --model <abs> --cases <abs> --json <run>/check.json [--headless]`
-from the repository root. The test loads the file through the real **Load model** path. For every
-case it compares, on the CPU and, when WebGPU is available, the GPU:
-- maps against the §4.6 tolerances;
-- features and OOD score;
-- labels: identical count and matched IoU ≥ 0.99.
+from the repository root, after the bridge contract test (§13.9.1). The test loads the file
+through the real **Load model** path. For every case it compares, on the CPU and, when WebGPU is
+available, the GPU (§4.6):
+- gate 2a: maps, window features and OOD score;
+- gate 2b: the browser's `segPostDistanceWatershed` on the case's own maps equals the case labels;
+- gate 2c: the browser's end-to-end labels against the case labels.
 
 Any failure makes `check` exit non-zero, with the per-case table in `check.json` and the report.
 
@@ -1581,9 +1884,10 @@ Any failure makes `check` exit non-zero, with the per-case table in `check.json`
 Browser tests use `tests/lib/launch.mjs`. It gains `launchPage({headless, args})` and the
 environment variable `WEBSMLM_TEST_WEBGPU=swiftshader`, which adds `--enable-unsafe-webgpu
 --enable-features=Vulkan --use-vulkan=swiftshader --use-webgpu-adapter=swiftshader
---disable-vulkan-surface`. In the container, run them as
+--disable-vulkan-surface` for a machine without a GPU. On the owner's PC the tests use the real
+GPU; on a CI-style Linux machine without a display, run them as
 `WEBSMLM_TEST_WEBGPU=swiftshader xvfb-run -a node <test>`. GPU tests print a skip, with the
-reason, when `checkGpu()` reports no WebGPU. They read results with `writeResults()` and add
+reason, when `checkGpu()` reports no WebGPU. They write results with `writeResults()` and add
 package scripts named as below.
 
 The committed fixtures live in `tests/fixtures/segmodel/` (≤ 200 KB in total) and are made by
@@ -1593,110 +1897,181 @@ The committed fixtures live in `tests/fixtures/segmodel/` (≤ 200 KB in total) 
 - **B** `tiny-d3-nearest-i8`: D = 3, c0 = 6, n = 1, nearest, I8 with scales, plus a third
   `aux` output with act `none`, and different post-processing defaults. This is gate 3.
 
-Both are trained for 300 CPU steps on 64² synth, so the masks are meaningful. Each has a
-`*.cases.safetensors` file: inputs at 100 nm/px and at a resampled pixel size, maps, labels,
-features, OOD scores (one case below the threshold, one above), and numpy percentile and resample
-values.
+**Phase 1** makes them with seeded-init weights, so the runtime does not wait for the kit. The
+minimum kit for that is: `segmodel.py` with `setup` (training env) and `fixtures`; the writer and
+reader; `SegUNet`/`to_graph`; `fold.py`, `graph.py` and `selftest.py`; `cases.py`; and the
+bridge with its webSMLM functions only. A sanity check keeps the cases meaningful: the head's
+weights are scaled so each output's logits on the first case have standard deviation 3 (few
+pixels near any threshold); `fg_threshold` is the median of that case's foreground map; every
+case must give 2–10,000 cells and non-constant maps; and the OOD threshold is set to the
+geometric mean of the two OOD cases' scores, so one lies below it and one above. `fixtures
+--bench` writes a seeded-init file with the v1 topology into `temp/` (not committed) for the
+latency bench. **Phase 2** regenerates A and B with `fixtures --trained` (300 CPU steps on 64²
+synthetic scenes), with the same names and checks.
+
+Each fixture has a `*.cases.safetensors` file: inputs inside the pixel-size range (native) and
+outside it (resampled), maps, labels, window features, OOD scores, and independent reference
+values: percentiles from `np.percentile` on float64 and resamples from
+`torch.nn.functional.interpolate(size=…, antialias=True)`.
 
 | File | Asserts | Tolerance | run-suite |
 |---|---|---|---|
-| `tests/io/test-segmodel-format.mjs` (`io:test:segmodel-format`) | Sniff false on TIFF LE/BE, BigTIFF, ND2, FITS, JSON and CSV bytes. Fixtures A/B parse. Every R0–R14 refusal: a variant written by `tests/lib/segmodel-fixture.mjs` (Node writer with `node:crypto` SHA-256) yields the exact message prefix. Manifest swap of two same-shape tensors detected. Misaligned tensor read. F16 table equals the `Float16Array` path. BF16 and I8 decode. | exact | yes |
-| `tests/cpu/test-segmodel-cpu.mjs` (`cpu:test:segmodel-cpu`) | Naive = row-streaming conv. Upsample docstring known answers. Maxpool. `segTileHalo` = formula for D = 2..5, n = 1..3, both modes. Buffer plan for T-ref gives 2 scratch slots. Tiled = untiled with forced small tiles. Worker = main thread. Fixture A/B self-tests. Percentile and resample = numpy values. `segPostDistanceWatershed` = Python labels from the same maps. Fixture B runs with no code path specific to it. | bit-exact; self-test ≤ 1e-4 | yes |
-| `tests/gpu/test-segmodel-gpu.mjs` (`gpu:test:segmodel-gpu`) | GPU vs CPU maps and features on fixtures A/B and a 512² input. GPU tiled = untiled. Small-limit run: `limitsOverride {maxStorageBufferBindingSize: 4 MiB, maxBufferSize: 8 MiB}`, `arenaBytes 16 MiB` → ≥ 4 tiles, identical to untiled. `wg2D [8,8]` variant. Device loss simulated between tiles (test hook sets `engine.available=false`) → CPU fallback equals CPU. `shouldStop` mid-run → `{cancelled:true}`. | §4.6 | yes (skips without WebGPU) |
-| `tests/cpu/test-segmodel-ui.mjs` (`cpu:test:segmodel-ui`) | segMethod lists Watershed plus the disabled placeholder, then a named entry after load, with the placeholder gone. Load model is enabled only with Apply. Load data routes a model with the movie and `lastResult` intact. Row visibility per method. `clearSegmentationForNewData` keeps models. Imported mask then a control change regenerates. A threshold change does not re-run the network (forward counter). The `loadSegModel("name")` terminal shadow. `logCmd` lines. A settings JSON with an unknown model key → the §6.4 message and Watershed kept. Pixel-size warning and 4× refusal. OOD line for the above-threshold case and none for the below one. Show image/opacity unchanged. LRU eviction at 5 models. | exact strings | yes |
-| `tests/cpu/test-segmodel-headless.mjs` (`cpu:test:segmodel-headless`) | `analyze({segmentationModel, segmentationSource, sptTrack})` labels = the interactive run. The three throws of §9. A CLI run with `--segmentationModel --segmentationSource --out` writes `segmentation.tif` equal to `result.segmentation.labels`. | exact | yes |
-| `tests/livestream/test-segmodel-livestream.mjs` (`livestream:test:segmodel`) | During a session, `pushSourceImage` segments exactly once and chunks never segment. Two sources pushed back to back → only the second commits. A size mismatch is refused. | exact | yes |
-| `tests/cpu/test-segmodel-parity.mjs` (`cpu:test:segmodel-parity`) | §13.14. Without arguments it runs on fixtures A/B. | §4.6 | yes (fixture mode) |
-| `tests/gpu/bench-segmodel.mjs` (`gpu:bench:segmodel`) | §12 latencies, real paints, CPU workers/main/GPU, adapter info. `--full` adds 2048². | report | yes (bounded) |
-| `tools/segmodel/tests/test_registry.py` | Schema; licence acceptance (refused without the flag non-interactively; record written; re-ask on change); a train allowlist violation is refused. | — | kit |
-| `…/test_download.py` | Fixture HTTP server (`ThreadingHTTPServer` with Range): resume, size and sha mismatch → `.bad`, `--pin` writes the lock, zip traversal refused, failure summary non-zero. | — | kit |
-| `…/test_env.py` | `nvidia-smi` outputs (none, CUDA 12.6, 13.0) → the torch tag; Python discovery on Windows (mocked `py`). | — | kit |
-| `…/test_prepare.py` | Group split determinism; leakage hits (same group, same hash, near-duplicate); test-only sets never in train. | — | kit |
-| `…/test_synth.py` | Capsule area = πr² + 2r·(L−2r) ±1%; sub-pixel shift moves the centroid; labels disjoint; BF pure-phase object: low contrast in focus, contrast sign flips between ±z; PC: cell below background with a brighter halo; sCMOS variance = λ/g² + σ_r²/g² (±3%); EMCCD variance ≈ 2λ; 8-bit export; histogram matching CDF. | as stated | kit |
-| `…/test_targets.py`, `test_model.py`, `test_export.py` | EDT target max 1 per instance and septum < 0.2; gap weights; param count 1,962,354; BN fold ≤ 1e-5; exporter refusals (ConvTranspose2d, align_corners=True); hashes; reader round trip; I8 and F16 dequantisation. | — | kit |
-| `…/test_metrics.py` | Hand cases: identical → mAP 1; both empty → 1; a missed cell; a 2→1 merge counts 1 merge / 2 merged_gt; a 1→2 split; a rod shifted 1 px gives HD95 = 1; a 9-px rod width = 9; pooled vs per-image. | exact | kit |
-| `…/test_postprocess.py` | `h_watershed_labels` = labels computed by webSMLM's `hWatershedLabels` (JSON fixtures exported by a Node script); `percentile_linear` = `np.percentile` ±1 ulp; resample = torch AA ≤ 1e-5. | exact | kit |
-| `…/test_report.py`, `test_smoke.py` | Report self-contained (no external `src`/`href` except citations) and ≤ size cap. `segmodel.py all --config config/smoke.toml --offline` (synth 16×128², 50 steps, eval, export, check if Node is present) finishes on CPU in ≤ 10 min. | — | kit |
+| `tests/io/test-segmodel-format.mjs` (`io:test:segmodel-format`) | Sniff false on TIFF LE/BE, BigTIFF, ND2, FITS, JSON and CSV bytes. Fixtures A/B parse. Every R0–R14 refusal: a variant written by `tests/lib/segmodel-fixture.mjs` (Node writer with `node:crypto` SHA-256) yields the exact message prefix; R0 through a test-only size-cap override instead of a 256 MiB Blob. A BF16 tensor is refused (R11). Header strings with a control character or `!!!` are refused (R6). Manifest swap of two same-shape tensors detected. Misaligned tensor read. F16 table equals the `Float16Array` path. I8 decode. | exact | yes |
+| `tests/cpu/test-segmodel-cpu.mjs` (`cpu:test:segmodel-cpu`) | Naive = row-streaming conv. Upsample docstring known answers. Maxpool. `segTileHalo` = the formula for D = 3..5, n = 1..3, both modes, and = the forward dependency propagation for D = 2..5; the v1 topology's feature op gives 64 px. R9 rules 8–11 refuse their violations. Buffer plan for T-ref: 2 scratch slots plus FEAT; arena(E) includes the CPU scratch, and v1 gets E = 608 at 192 MiB. Tiled = untiled with forced small tiles (maps, feature map, window features). Worker = main thread. The worker pool exists (page served over http). Fixture A/B self-tests. Percentiles = the numpy float64 values exactly; resample = torch ≤ 1e-6. Gate 2b: `segPostDistanceWatershed` on the cases' maps = the case labels. Fixture B runs with no code path specific to it. | bit-exact; self-test ≤ 1e-4 | yes |
+| `tests/gpu/test-segmodel-gpu.mjs` (`gpu:test:segmodel-gpu`) | GPU vs CPU maps and window features on fixtures A/B and a 512² input. GPU tiled = untiled. Small-limit run: `limitsOverride {maxStorageBufferBindingSize: 4 MiB, maxBufferSize: 8 MiB}`, `arenaBytes 16 MiB` → ≥ 4 tiles, identical to untiled. `wg2D [8,8]` variant. `shouldStop` mid-run → `{cancelled:true}`. Last, in its own page (the engine stays disabled after it): device loss simulated between tiles (test hook sets `engine.available=false`) → CPU fallback equals CPU. | §4.6 | yes (skips without WebGPU) |
+| `tests/cpu/test-segmodel-ui.mjs` (`cpu:test:segmodel-ui`) | segMethod lists Watershed plus the disabled placeholder, then a named entry after load, with the placeholder gone. Load model is enabled only with Apply. Load data routes a model with the movie and `lastResult` intact. Row visibility per method. `clearSegmentationForNewData` keeps models. Imported mask then a control change regenerates. A threshold change and an in-range Pixel size change do not re-run the network (forward counter). The `loadSegModel("name")` terminal shadow. `logCmd` lines, including the `selectSegMethod(...)` form. A recalled `selectSegMethod('model:<unknown>')`, and a `segMethod` value of `''`, refuse instead of running watershed. After Load model, a recalled `analyze({...})` still loads the movie. A settings JSON with an unknown model key → the §6.4 message and Watershed kept. Pixel size inside the range: no line; outside: the info line and a resampled run; beyond 4×: the refusal. OOD line for the above-threshold case and none for the below one. Show image/opacity unchanged. LRU eviction at 5 models. | exact strings | yes |
+| `tests/cpu/test-segmodel-headless.mjs` (`cpu:test:segmodel-headless`) | `analyze({file, segmentationModel, segmentationSource, sptTrack})` labels = the interactive run. The three throws of §9. A CLI run with `--segmentationModel --segmentationSource --out` writes `segmentation.tif` (record kind `segtif`) equal to `result.segmentation.labels`. | exact | yes |
+| `tests/livestream/test-segmodel-livestream.mjs` (`livestream:test:segmodel`) | During a session, `pushSourceImage` segments exactly once and chunks never segment. Two sources pushed back to back → only the second commits. A size mismatch is refused; a source pushed before the first chunk is checked at the first chunk. A Blob without a name is accepted as `live-source.tif`. | exact | yes |
+| `tests/cpu/test-segmodel-parity.mjs` (`cpu:test:segmodel-parity`) | §13.15. Without arguments it runs on fixtures A/B. | §4.6 | yes (fixture mode) |
+| `tests/gpu/bench-segmodel.mjs` (`gpu:bench:segmodel`) | §12 latencies: source-load trigger, cache bypassed, network and post-processing timed separately, real paints, CPU workers/main/GPU, adapter info. `--full` adds 2048². | report | yes (bounded) |
+| `tools/segmodel/tests/test_registry.py` | Schema; licence acceptance (refused without the flag non-interactively; record written; re-ask on change); a train allowlist violation is refused; `websmlm-dataset` delegation names (`cas12a-segmentation`). | — | kit |
+| `…/test_download.py` | Fixture HTTP server (`ThreadingHTTPServer` with Range): resume, size and sha mismatch → `.bad`, failure summary non-zero, `--allow-missing`. | — | kit |
+| `…/test_env.py` | `nvidia-smi` outputs (none, CUDA 12.6, 13.2, 13.4) → `cpu`, `cpu`, `cu132`, `cu134`; Python discovery on Windows (mocked `py` and `uv`); requirement files contain no torch, torchvision, `nvidia-*` or `triton` line; `cellpose_omni` is not importable in the training env. | — | kit |
+| `…/test_paths.py` | `safe_component` refusals (reserved characters and names, trailing dot or space), `check_len`, `slug`. | exact | kit |
+| `…/test_prepare.py` | Seed-range splits are deterministic; leakage hits (real set in train, equal seeds, equal hash, near-duplicate); real sets never in train or val. | — | kit |
+| `…/test_bridge.py` (exists for `hWatershedLabels` and the camera chain) | The §13.9.1 contract test for both bridges; framing round trip of every dtype; `segPostDistanceWatershed` and `segResample` called through the bridge equal the browser's on the fixture cases. | exact | kit |
+| `…/test_synth.py` | Capsule area = πr² + 2r·(L−2r) ±1 %; a sub-pixel shift moves the centroid; labels disjoint; an isolated cell's contrast centroid lies within 0.1 px of its mask centroid in focus; a pure-phase cell has low contrast in focus and opposite contrast signs at ±z; sCMOS temporal variance on a flat offset map = (λ + σ_r²)/g² + 1/12 (±3 %); EMCCD variance ≈ 2λ/g²; ≤ 0.1 % clipped pixels after the fill rule; 8-bit export; per-scene seeds do not depend on the worker count; `synth --verify 4` passes. | as stated | kit |
+| `…/test_targets.py`, `test_model.py`, `test_export.py` | Distance target max 1 per instance; on touching 8–10-px-wide rods, contact pixels have t ≤ 0.2 and the saddle dynamic between the two maxima is ≥ 0.5; gap weights; parameter count 1,962,354; BN fold ≤ 1e-5; exporter refusals (ConvTranspose2d, align_corners=True); F16 overflow → F32; proxy gate (p99, max); hashes; reader round trip; I8 and F16 dequantisation. | — | kit |
+| `…/test_norm.py` | `percentile_linear` = `np.percentile(x.astype(np.float64))` exactly and = the JS through the bridge; the normalise mirror = the JS bit for bit; a lint test finds no `np.percentile`/`np.quantile` call on images in `segmodel/`. | exact | kit |
+| `…/test_metrics.py` (exists) | Hand cases: identical → mAP 1; both empty → 1; a missed cell; a 2→1 merge counts 1 merge / 2 merged_gt; a 1→2 split; a rod shifted 1 px gives HD95 = 1; axis-aligned rods w = 6..10 give width w exactly, a rod rotated 30° within 0.25 px; the Cas12a area gate on a mask with a labelled background region; pooled vs per-image. | exact | kit |
+| `…/test_downstream.py` | On a tiny synthetic CSV and mask: identical masks → agreement 1 and relative D error 0; a mask with one cell removed → the known agreement. | exact | kit |
+| `…/test_report.py`, `test_smoke.py` | Report self-contained (no external `src`/`href` except citations) and ≤ the size cap. Smoke: `segmodel.py all --config config/smoke.toml --from download --offline --no-baseline` (synth 16 scenes of 128², 50 steps, tune, eval, export, headless check) finishes on CPU in ≤ 10 min. It needs Node and the viewer module in `vendor/`, and it skips with the named reason when either is missing, or skips only `check` when Playwright's browser is missing. | — | kit |
 
-The kit's tests run with `python tools/segmodel/segmodel.py test` (in the cloud:
-`/home/user/venvs/segmodel/bin/python -I tools/segmodel/segmodel.py test`). The existing
-`test-watershed.mjs`, `test-watershed-ui.mjs`, `test-foundation.mjs` and `test-load-clears-state.mjs`
-are re-run after every change that touches their modules.
+The kit's tests run with `python tools/segmodel/segmodel.py test` on any machine, including
+CI-style Linux. The existing `test-watershed.mjs`, `test-watershed-ui.mjs`, `test-foundation.mjs`
+and `test-load-clears-state.mjs` are re-run after every change that touches their modules.
 
 ---------------------------------------------------------------------------------------------------
 
 ## 15. Documentation to update
 
 - **`docs/DOCUMENTATION.md`**:
-  - §2 spt prose (lines 2099–2153): methods, Load model, the model rows, OOD warnings.
+  - §2 spt prose (lines 2099–2153): methods, Load model, the model rows, pixel-size resampling,
+    OOD warnings.
   - §1 controls → terminal table: Load model → `loadSegModel(file)`.
   - §3 spt-params table (lines 3660–3666): `segMethod` values and the two new rows.
-  - §8 headless: `segmentationModel` and `segmentationSource`; CLI flags.
-  - §9 references: U-Net, Naylor 2019, SyMBac (Hardo et al., BMC Biol 2022), Omnipose (Cutler et
-    al., Nat Methods 2022) as comparator, SC-MAPS (kNN OOD idea), Abbe imaging and Zernike phase
-    contrast.
+  - §8 headless: `segmentationModel` and `segmentationSource`; CLI flags and `segmentation.tif`.
+  - §9 references: U-Net, Naylor 2019, SyMBac (Hardo et al., BMC Biol 2022), BCM3D 2.0,
+    inSiliScope (brightfield optics of the training data), Omnipose (Cutler et al., Nat Methods
+    2022) as comparator, SC-MAPS (kNN OOD idea).
   - A new subsection "Segmentation model file (contract 1)" summarising §3–4.
   - The `<!-- HINT:spt -->` block (3678–3692): a paragraph after the method paragraph, in sidebar
     order (method → Load model → model rows → OOD warning). Then run `node tools/sync_hints.mjs`
     and `--check`.
 - **`CLAUDE.md`**:
-  - a new `segmodel` module bullet (file contract, sniff, worker family, GPU kernels and
-    defaults-only limits, map cache, `segJob`);
+  - a new `segmodel` module bullet (file contract, sniff, worker family, GPU kernels sized to the
+    WebGPU default limits, map cache, `segJob`, the functions the kit's bridge slices by name);
   - spt: the method dispatch and the `'model'` source tag;
   - in/out: the safetensors sniff;
-  - pipeline: Load data routing before `loadMovieFiles()`;
+  - pipeline: Load data routing before `loadMovieFiles()`; `registerTerminalFile(f, {asDefault})`;
   - workers: the seg worker family;
   - gpu: the seg kernels;
   - validating changes: the new tests and the kit's tests.
 - **`CHANGELOG.md`**: a 0.13.5 row (or the next) describing the feature.
-- **`docs/REFACTOR_PLAN.md`**: later models and what each needs:
+- **`docs/REFACTOR_PLAN.md`**: later models and features, and what each needs:
   - Omnipose-style flows: a `flow-euler` post-processing id and a 3-channel head; no new ops.
   - Cell-TRACTR: contract 2 with matmul, softmax, layer norm, GELU and attention, plus a
     multi-frame input.
   - DINOSim: contract 2 ViT ops, a patch embedding and a prompt-similarity post-processing.
+  - Phase contrast: an annular condenser and a phase ring in inSiliScope's brightfield engine,
+    upstream (research-e §2.1 option B), then a phase-contrast training set and a modality mix.
+    Positive phase contrast for o = exp(+iφ) needs the ring R = γ·exp(−iπ/2) (technical review
+    I19). microbeSEG then becomes a test set.
+  - Owner data: a blind labelled test set with an annotation protocol (gate 4); unlabelled
+    images for a real OOD reference and style matching; a defocus series for `calibrate`
+    (§13.7).
+  - Public test sets (DeepBacs E. coli brightfield, microbeSEG) once their licences are verified.
+  - Curated self-training on real images (accept/reject only, never redrawn boundaries;
+    Hi-DFA, research-f1 A15).
+  - Brightfield delivery from the Micro-Manager plugin (WebSocket protocol and Java).
+  - Persisting loaded models across reloads (IndexedDB).
   - Also: the virtual-concat arena (v2), int8 on the GPU, and `requiredLimits` above the
     defaults.
-- **`docs/design/README.md`**: a row for this document.
+- **`docs/design/README.md`**: a row for this document, marked as the binding design kept in
+  sync while the work is open.
 - **`tools/segmodel/README.md`**: the owner's guide.
 - **Build housekeeping**: a build-letter bump, a MODULE INDEX refresh (new `segmodel` row) and the
   version log line, per CLAUDE.md.
 
 ---------------------------------------------------------------------------------------------------
 
-## 16. Left to the builder, and open questions
+## 16. Left to the builder, decisions, and open questions
 
 ### 16.1 Left to the builder (within this spec)
 
 - **CPU conv.** Loop blocking beyond the 4-output-channel row streaming, as long as it stays
   bit-identical to the naive oracle.
-- **WGSL.** Register blocking and tuning (COB, CIB, pixels per invocation); the GAP kernel's
-  internal decomposition.
+- **WGSL.** Register blocking and tuning (COB, CIB, pixels per invocation).
 - **Post-processing threading.** Whether post-processing on very large images moves into a
   worker; the main thread is acceptable in v1.
 - **Small surfaces.** The exact live-bridge CLI for pushing a source image; report styling;
-  vectorisation or torch-on-GPU acceleration of the synthetic optics.
-- **Pins.** The CUDA tag table for torch 2.15.0, the `imagecodecs` pin, and whether requirement
-  files carry hashes.
+  `isc-bridge.mjs`'s argument layout per op; GPU-side intensity augmentation in the loader.
+- **Pins.** The `torchvision` release paired with torch 2.15.0 (checked on the index), the
+  pinned inSiliScope commit and the engine's Zernike option names, and whether requirement files
+  carry hashes.
 - **Text.** Wording of log lines not quoted in this document, following CLAUDE.md conventions.
-- **Test hooks.** Their exact names (`limitsOverride`, the device-loss hook, the forward counter),
-  kept out of PARAMS and the UI.
+- **Test hooks.** Their exact names (`limitsOverride`, the device-loss hook, the forward counter,
+  the map-cache bypass, the size-cap override), kept out of PARAMS and the UI.
 
-### 16.2 Open questions for the owner (ranked; each changes what gets built)
+### 16.2 Decisions recorded
 
-1. **Licence of your own images and annotations.** May they train a model distributed under MIT
-   (allowed use `train`)? If not, v1 trains on synthetic data only, and your annotations become
-   test-only.
-2. **Distribution of the v1 model file.** Is it a GitHub release asset only (the spec's default:
-   the app has no built-in model), also committed under `models/`, or embedded in `webSMLM.html`
-   (about +5.6 MB as base64, always available offline)?
-3. **Modality scope.** One combined brightfield + phase-contrast model (the default; synthetic mix
-   70/30), or brightfield only? Brightfield only would make the phase-contrast test set
-   (microbeSEG) a secondary check.
-4. **Training pixel size.** 100 nm (the default; your 119 nm data are resampled ×1.19 at runtime),
-   or 119 nm (no resampling for your data; the 65–90 nm public sets are downsampled)?
-5. **Public data for training.** Once the DeepBacs and microbeSEG licences are verified on Zenodo,
-   may they also be used for training (they are test-only in the spec's default)?
-6. **Persistence.** Should loaded models persist across page reloads (IndexedDB, with the same
-   checks on reload), or stay session-only (the default)?
-7. **Omnipose baseline.** Is your use of the Omnipose baseline non-commercial? If not, the
-   `baseline` step drops Omnipose and keeps only watershed baselines.
+**Owner, 2026-11-03.** v1 trains on synthetic data only, made with the SyMBac approach and
+inSiliScope, each dataset reproducible from a saved seed; the recipe is grounded in the
+literature; existing code is reused before new code is written; public datasets are test-only;
+training runs on the owner's PC through one command.
+
+**Owner, 2026-11-10.**
+
+| # | Decision | Where |
+|---|---|---|
+| A1 | Brightfield only in v1; phase contrast later (upstream inSiliScope annulus and phase ring). microbeSEG is dropped from v1. | §1.2, §13.6, §15 |
+| A2 | The pixel size is dynamic: the model is trained on scenes rendered across LogU(65, 160) nm and used at native resolution inside that range; outside it the image is resampled to the nearer bound (info line), and beyond 4× refused. | §3.5, §5.4, §11.1, §13.9.3 |
+| A3 | Omnipose stays the offline comparator (academic, non-commercial use confirmed), run with its recommended settings, default and tuned. | §13.3 |
+| A4 | Real data are only the two Cas12a fields, test-only ("agreement with Fiji watershed"). All training data are synthetic: own Python geometry, inSiliScope brightfield optics and webSMLM's camera through the Node bridge. Hence no owner labels, `calibrate` or style matching; the OOD reference is synthetic; model selection and tuning use synthetic val; gate 4 is deferred. | §11.2.5, §13.7, §13.10, §13.13 |
+| A5 | Training, evaluation and the browser check run on this PC (Windows 11, RTX 4500 Ada 24 GB, driver CUDA 13.2, Node 24, Playwright 1.62.1, Python 3.12 via uv). The kit's unit tests and CPU smoke run work on any machine. | §1.4, §13.4, §14 |
+| A6 | Work stays on the local branch `feat/live-segmentation`; a pull request into `webSMLM_local` when the owner says so. | — |
+| A7 | The v1 model file is a GitHub release asset only (not committed, not embedded); loaded models are session-only; the old embedded CellField block is not synced. | §1.4, §7.2 |
+
+**Rulings** (`progress-ledger.md` and the orchestrator): parity as three gates (§4.6); one source
+of truth in `webSMLM.html`, called through the bridge, with Python mirrors only in the training
+loader (§13.2); OOD windows reduced on the CPU from copied-back feature maps, no reduction kernel
+(§7.6, §11.2); output-activation graph rules (§4.1); level-aware halo (§4.4); scope cuts: no
+BF16, a `segMethod`-only settings guard, workers holding only the selected model, up-to-date
+checks by config hash and step marker; kernels and tiles sized to the WebGPU default limits;
+segmentation once per source image (§10); a literature-grounded recipe with a short ablation grid
+(§13.10); separate data and training seeds with a manifest (§13.9.2).
+
+**Defaults chosen in this revision** (the owner may change them):
+- OOD threshold = 1.1 × the largest synthetic-val score, so no in-domain synthetic image warns
+  (§11.2.5); gate 6 targets are provisional.
+- Gate 2c allows m = max(1, ⌊1 % of n⌋) cells, because 1 % of a small count rounds to zero.
+- Cas12a agreement is scored against the Fiji regions of 50–500 px, the gate sptPALM-Python
+  applies, with the same gate on every method (§13.6, §13.13).
+- The kit's bridge is two Node scripts on one framed binary protocol: the existing
+  `websmlm-bridge.mjs` and a sibling `isc-bridge.mjs` for inSiliScope (§13.9.1).
+- `min_area_um2` gets no PARAMS control (§6.4).
+- The distance target is computed on the sub-pixel lattice (§6.1).
+
+**Builder-check questions** (`reviews/review-spec-builder-check.md`):
+
+| # | Question | Answer |
+|---|---|---|
+| 1 | What owner data exist? | None (A4); v1 runs the synthetic-only path. |
+| 2 | Phases, checkpoints, release blocking | §1.4. |
+| 3 | OOD reference without real data | Synthetic only, gate 6 marked at risk (§11.2.5). |
+| 4 | Does gate 6 count the pixel-size warning? | There is none (A2, §11.1); gate 6 counts feature flags only, and class N3 tests mis-declared scale. An in-range error changes nothing the network sees. |
+| 5 | Gate 5 reference and pass | Same tracker, only the mask varies; Fiji masks are the reference; report-only (§13.13). |
+| 6 | Annotation convention | Deferred with gate 4 (§13.7, §16.3). |
+| 7 | Micro-Manager | Out of v1; `pushSourceImage()` only; the size check moves to the first chunk (§10). |
+| 8 | Ties in the mask gate | Resolved by the three-gate parity (§4.6). |
+
+### 16.3 Open questions for the owner
+
+1. **Dividing cells in future human labels.** From what constriction depth does a dividing cell
+   count as two? Are edge cells and debris labelled, and is there a minimum size? (The generator
+   keeps a septum up to 80 % depth as one cell.)
+2. **Gate 5 and gate 6 targets.** Numeric targets for assignment agreement and per-cell D, and the
+   final gate-6 rates, once the Phase 3 numbers are in.
+3. **Phase contrast.** Who makes the upstream inSiliScope change, and when?
+4. **A real OOD reference.** If unlabelled owner brightfield images become available, may their
+   feature vectors ship inside the MIT-licensed model file?
