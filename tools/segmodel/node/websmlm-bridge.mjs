@@ -20,7 +20,11 @@ export const DEFAULT_HTML = path.resolve(HERE, '../../../webSMLM.html');
 export const APP_FUNCTIONS = [
   'hWatershedLabels',
   'pcg4dInto', 'makeSimNoiseRng', 'simNoiseGauss', 'simNoisePoisson', 'simNoiseGamma', 'applySimCameraNoise',
+  'segSelect', 'segPercentile', 'segNormalise', 'segResampleTaps', 'segResample', 'segPadReflect',
+  'segPostDistanceWatershed', 'segOodWindows', 'segOodScore',
 ];
+// Single-line top-level constants the functions above read.
+export const APP_CONSTANTS = ['SEG_DW_SCALE'];
 
 const DTYPES = { f32: Float32Array, f64: Float64Array, i32: Int32Array, u32: Uint32Array,
                  i16: Int16Array, u16: Uint16Array, i8: Int8Array, u8: Uint8Array };
@@ -29,7 +33,7 @@ const DTYPE_OF = new Map(Object.entries(DTYPES).map(([k, C]) => [C, k]));
 // A top-level function starts at column 0 with `function name(`; it ends at the first line
 // (the start line itself for a one-liner, else a column-0 `}`) where the slice parses on its own.
 export function sliceFunction(lines, name) {
-  const re = new RegExp('^(async\\s+)?function\\s+' + name + '\\s*\\(');
+  const re = new RegExp('^(async\\s+)?function\\s*\\*?\\s*' + name + '\\s*\\(');
   const i = lines.findIndex(l => re.test(l));
   if (i < 0) throw new Error(`webSMLM.html has no top-level function ${name}()`);
   for (let j = i; j < lines.length; j++) {
@@ -40,10 +44,16 @@ export function sliceFunction(lines, name) {
   throw new Error(`could not find the end of ${name}() in webSMLM.html`);
 }
 
-export function loadApp(htmlPath = DEFAULT_HTML, names = APP_FUNCTIONS) {
+export function sliceConst(lines, name) {
+  const line = lines.find(l => new RegExp('^const\\s+' + name + '\\s*=').test(l));
+  if (!line) throw new Error(`webSMLM.html has no top-level single-line const ${name}`);
+  return line;
+}
+
+export function loadApp(htmlPath = DEFAULT_HTML, names = APP_FUNCTIONS, consts = APP_CONSTANTS) {
   const text = fs.readFileSync(htmlPath, 'utf8');
   const lines = text.split('\n');
-  const srcs = names.map(n => sliceFunction(lines, n));
+  const srcs = [...consts.map(n => sliceConst(lines, n)), ...names.map(n => sliceFunction(lines, n))];
   const fns = new Function(srcs.join('\n') + `\nreturn {${names.join(',')}};`)();
   const m = text.match(/build (\d{4}-\d{2}-\d{2}[a-z]+)/);
   return { fns, sha256: crypto.createHash('sha256').update(text).digest('hex'), build: m ? m[1] : null };

@@ -6,6 +6,8 @@ Inputs are integer label images on the same grid (0 = background); ids need not 
 import numpy as np
 from scipy import ndimage
 
+from segmodel.train.norm import percentile_linear
+
 THRESHOLDS = tuple(round(0.50 + 0.05 * i, 2) for i in range(10))   # 0.50:0.05:0.95
 
 
@@ -62,7 +64,7 @@ def boundary(mask):
 
 
 def _lin_pct(v, q):
-    return float(np.percentile(np.asarray(v, dtype=np.float64), q, method="linear"))
+    return float(percentile_linear(v, q))
 
 
 def hd95(a, b):

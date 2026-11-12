@@ -6708,6 +6708,86 @@ async function isBigTiffFile(f){
   const b=new Uint8Array(await f.slice(0,4).arrayBuffer());
   return (b[0]===0x49&&b[1]===0x49&&b[2]===0x2B&&b[3]===0) || (b[0]===0x4D&&b[1]===0x4D&&b[2]===0&&b[3]===0x2B);
 }
+// Safetensors (segmentation model files, MODULE: segmodel): u64 LE header length N, N bytes of
+// JSON, then the raw little-endian tensors. stSniff() is disjoint from the TIFF/BigTIFF/ND2/FITS/
+// JSON/CSV magic bytes (a TIFF's high word is its IFD offset; the others read as N > 1e8), and it
+// never runs inside loadTiffFile(), so a model can never be decoded as a movie.
+const ST_DTYPES={F64:8,F32:4,F16:2,BF16:2,I64:8,I32:4,I16:2,I8:1,U64:8,U32:4,U16:2,U8:1,BOOL:1};
+const ST_MAX_HEADER=100000000;               // the reference (Rust) reader's MAX_HEADER_SIZE
+function stSniff(head, fileSize){            // head: the first >= 9 bytes
+  if(head.byteLength<9 || fileSize<10) return false;
+  const dv=new DataView(head.buffer, head.byteOffset, head.byteLength);
+  const lo=dv.getUint32(0,true), hi=dv.getUint32(4,true);
+  if(hi!==0 || lo<2 || lo>ST_MAX_HEADER || 8+lo>fileSize) return false;
+  return head[8]===0x7B;                      // '{'
+}
+function f16ToF32(h){
+  const s=(h&0x8000)?-1:1, e=(h>>>10)&0x1f, f=h&0x3ff;
+  if(e===0) return s*f*5.960464477539063e-8;  // 2^-24: subnormals and signed zero
+  if(e===31) return f?NaN:s*Infinity;
+  return s*(1+f/1024)*Math.pow(2,e-15);
+}
+let _f16Table=null;                          // 65,536 entries, bit-exact against numpy's float16 -> float32
+function decodeF16(u16){
+  const out=new Float32Array(u16.length);
+  if(typeof Float16Array==='function'){ out.set(new Float16Array(u16.buffer,u16.byteOffset,u16.length)); return out; }
+  if(!_f16Table){ _f16Table=new Float32Array(65536); for(let i=0;i<65536;i++) _f16Table[i]=f16ToF32(i); }
+  for(let i=0;i<u16.length;i++) out[i]=_f16Table[u16[i]];
+  return out;
+}
+// The framing only (spec docs/design/live-segmentation.md §3.2): every tensor comes back as
+// {dtype, shape, begin, end, bytes} over the file buffer; parseSegModel() decides what the dtypes mean.
+function parseSafetensors(buf){
+  if(new Uint8Array(new Uint16Array([1]).buffer)[0]!==1) throw new Error('big-endian platform: unsupported');
+  const u8=new Uint8Array(buf);
+  if(!stSniff(u8.subarray(0,9), buf.byteLength)) throw new Error('bad header length or no "{"');
+  const n=new DataView(buf).getUint32(0,true), base=8+n;
+  let hdr;
+  try{ hdr=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(u8.subarray(8,base))); }
+  catch(e){ throw new Error('header is not UTF-8 JSON: '+e.message); }
+  if(!hdr || typeof hdr!=='object' || Array.isArray(hdr)) throw new Error('header is not a JSON object');
+  let metadata={}; const list=[];
+  for(const [k,v] of Object.entries(hdr)){
+    if(k==='__metadata__'){
+      if(!v || typeof v!=='object' || Array.isArray(v)) throw new Error('__metadata__ is not an object');
+      for(const [mk,mv] of Object.entries(v)) if(typeof mv!=='string') throw new Error(`__metadata__.${mk} is not a string`);
+      metadata=v; continue;
+    }
+    const sz=v && ST_DTYPES[v.dtype];
+    if(!sz) throw new Error(`tensor ${k}: unknown dtype ${v&&v.dtype}`);
+    if(!Array.isArray(v.shape) || !v.shape.every(d=>Number.isSafeInteger(d)&&d>=0)) throw new Error(`tensor ${k}: bad shape`);
+    const o=v.data_offsets;
+    if(!Array.isArray(o) || o.length!==2 || !o.every(x=>Number.isSafeInteger(x)&&x>=0) || o[1]<o[0]) throw new Error(`tensor ${k}: bad data_offsets`);
+    const numel=v.shape.reduce((a,b)=>a*b,1);
+    if(o[1]-o[0]!==numel*sz) throw new Error(`tensor ${k}: ${o[1]-o[0]} bytes for ${numel} values of ${sz} bytes`);
+    list.push({name:k, dtype:v.dtype, shape:v.shape, begin:o[0], end:o[1]});
+  }
+  list.sort((a,b)=>a.begin-b.begin||a.end-b.end);
+  let pos=0;
+  for(const t of list){ if(t.begin!==pos) throw new Error(`tensor ${t.name}: gap or overlap at byte ${pos}`); pos=t.end; }
+  if(base+pos!==buf.byteLength) throw new Error(`the data buffer is ${buf.byteLength-base} bytes but the tensors cover ${pos}`);
+  const tensors={};
+  for(const t of list) tensors[t.name]={dtype:t.dtype, shape:t.shape, begin:t.begin, end:t.end, bytes:u8.subarray(base+t.begin, base+t.end)};
+  return {metadata, header:hdr, tensors, headerBytes:n, dataOffset:base};
+}
+// A typed view of one tensor's bytes, copied first when the offset is not a multiple of the element size.
+function stTypedView(t, Ctor){
+  const b=t.bytes, n=b.byteLength/Ctor.BYTES_PER_ELEMENT;
+  return b.byteOffset%Ctor.BYTES_PER_ELEMENT===0 ? new Ctor(b.buffer, b.byteOffset, n) : new Ctor(b.slice().buffer, 0, n);
+}
+// 'segmodel' | 'safetensors' (no webSMLM format key) | null. Reads the header only (capped at 16 MiB;
+// a larger or unreadable header returns 'segmodel' so the full parse names the problem).
+async function isSegModelFile(file){
+  if(!file || !(file.size>=10)) return null;
+  const head=new Uint8Array(await file.slice(0,9).arrayBuffer());
+  if(!stSniff(head, file.size)) return null;
+  const n=new DataView(head.buffer).getUint32(0,true);
+  if(n>16*1048576) return 'segmodel';
+  try{
+    const h=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await file.slice(8,8+n).arrayBuffer()));
+    return h && h.__metadata__ && h.__metadata__.format==='webSMLM-segmodel' ? 'segmodel' : 'safetensors';
+  }catch(e){ return 'segmodel'; }
+}
 // Several single-frame TIFFs (e.g. a per-frame camera dump) as one stack,
 // natural-sorted by name and decoded per frame on demand.
 async function loadTiffSequence(fileList, onLog=log){
@@ -19972,6 +20052,484 @@ $('smfretTraceScrubNum').addEventListener('change',e=>{ if(!smfretTraces) return
   cv.addEventListener('pointerup',end); cv.addEventListener('pointercancel',end);
   cv.addEventListener('dblclick',()=>{ if(!active()) return; smfretTraceView={x0:0,x1:fullN()-1}; drawSmfretTrace(smfretTraceIdx); });
 })();
+
+/* ===========================================================================
+   MODULE: segmodel — learned cell-segmentation models (contract 1): file validation, graph
+   compiler, CPU interpreter, tiling, input pipeline, distance-watershed post-processing and the
+   out-of-range score. The design is docs/design/live-segmentation.md (§ numbers below refer to it).
+   Everything here is DOM-free. The pure functions (no module state) are also sliced by name into
+   tools/segmodel (node/websmlm-bridge.mjs), so the training kit runs this exact code; keep them
+   pure, and keep the constants they read on lines of their own.
+   =========================================================================== */
+const SEG_FORMAT='webSMLM-segmodel';
+const SEG_CONTRACT='1';
+const SEG_MAX_FILE_BYTES=256*1048576;        // R0
+const SEG_MAX_PARAMS=33554432;               // R13: 128 MiB as f32
+const SEG_MAX_MODELS=4;                      // main-thread registry, least recently selected evicted
+const SEG_DW_SCALE=1000;                     // hWatershedLabels() floods on trunc(f32): [0,1] maps are scaled
+const SEG_MAX_RESAMPLE=4;
+const SEG_MAX_PIXELS=4096*4096;
+const SEG_GPU_ARENA_BYTES=256*1048576;       // 128 MiB on a memory-constrained device (segArenaBudget)
+const SEG_CPU_ARENA_BYTES=192*1048576;       // per worker; 64 MiB on a memory-constrained device
+
+// ---- input pipeline (§5) ----
+
+// k-th smallest of a (rearranged in place; Numerical Recipes' select, median-of-three pivot).
+function segSelect(a, k){
+  let l=0, ir=a.length-1, t;
+  for(;;){
+    if(ir<=l+1){ if(ir===l+1 && a[ir]<a[l]){ t=a[l]; a[l]=a[ir]; a[ir]=t; } return a[k]; }
+    const mid=(l+ir)>>1;
+    t=a[mid]; a[mid]=a[l+1]; a[l+1]=t;
+    if(a[l]>a[ir]){ t=a[l]; a[l]=a[ir]; a[ir]=t; }
+    if(a[l+1]>a[ir]){ t=a[l+1]; a[l+1]=a[ir]; a[ir]=t; }
+    if(a[l]>a[l+1]){ t=a[l]; a[l]=a[l+1]; a[l+1]=t; }
+    let i=l+1, j=ir; const p=a[l+1];
+    for(;;){
+      do i++; while(a[i]<p);
+      do j--; while(a[j]>p);
+      if(j<i) break;
+      t=a[i]; a[i]=a[j]; a[j]=t;
+    }
+    a[l+1]=a[j]; a[j]=p;
+    if(j>=k) ir=j-1;
+    if(j<=k) l=i;
+  }
+}
+// numpy percentile(method='linear') on float64 input, exactly: virtual index (n−1)·(p/100) and
+// numpy's _lerp branch (t ≥ 0.5 interpolates from above). Order statistics by quickselect on a copy.
+function segPercentile(img, ps){
+  const n=img.length, a=Float64Array.from(img), out=[];
+  for(const p of ps){
+    const vi=(n-1)*(p/100);
+    if(vi>=n-1){ let m=-Infinity; for(let i=0;i<n;i++) if(a[i]>m) m=a[i]; out.push(m); continue; }
+    if(vi<0){ let m=Infinity; for(let i=0;i<n;i++) if(a[i]<m) m=a[i]; out.push(m); continue; }
+    const i=Math.floor(vi), t=vi-i, lo=segSelect(a,i);
+    let hi=Infinity; for(let j=i+1;j<n;j++) if(a[j]<hi) hi=a[j];
+    const d=hi-lo;
+    out.push(t<0.5 ? lo+d*t : hi-d*(1-t));
+  }
+  return out;
+}
+// x′ = fround((x − lo)/(hi − lo)) in f64, then invert, then clip (§5.3).
+function segNormalise(img, lo, hi, norm){
+  const n=img.length, out=new Float32Array(n), r=hi-lo, inv=!!norm.invert, c=norm.clip;
+  for(let i=0;i<n;i++){
+    let v=Math.fround((img[i]-lo)/r);
+    if(inv) v=Math.fround(1-v);
+    if(c) v=v<c[0]?c[0]:(v>c[1]?c[1]:v);
+    out[i]=v;
+  }
+  return out;
+}
+// Tap table of torch's antialiased bilinear (interpolate(size=..., mode='bilinear',
+// align_corners=False, antialias=True)) for one axis, its index and weight arithmetic in float32
+// as torch's float kernel does it.
+function segResampleTaps(nIn, nOut){
+  const f=Math.fround, scale=f(nIn/nOut), support=scale>=1?scale:1, inv=scale>=1?f(1/scale):1;
+  const maxSize=Math.ceil(support)*2+1, xmin=new Int32Array(nOut), xsize=new Int32Array(nOut), w=new Float32Array(nOut*maxSize);
+  for(let i=0;i<nOut;i++){
+    const center=f(scale*(i+0.5));
+    const x0=Math.max(Math.trunc(f(center-support)+0.5),0);
+    const sz=Math.min(Math.max(Math.min(Math.trunc(f(center+support)+0.5),nIn)-x0,0),maxSize);
+    let total=0;
+    for(let j=0;j<sz;j++){
+      const x=Math.abs(f((f(f(j+x0)-center)+0.5)*inv)), wj=x<1?f(1-x):0;
+      w[i*maxSize+j]=wj; total=f(total+wj);
+    }
+    if(total!==0) for(let j=0;j<sz;j++) w[i*maxSize+j]=f(w[i*maxSize+j]/total);
+    xmin[i]=x0; xsize[i]=sz;
+  }
+  return {xmin, xsize, w, maxSize};
+}
+// Separable resample of one W×H plane to W2×H2: x pass then y pass, taps summed in f64 in
+// increasing order, each pass stored f32. An axis whose size does not change is copied.
+function segResample(src, W, H, W2, H2){
+  let cur=Float32Array.from(src);
+  if(W2!==W){
+    const t=segResampleTaps(W,W2), out=new Float32Array(W2*H);
+    for(let y=0;y<H;y++) for(let i=0;i<W2;i++){
+      let s=0; const b=y*W+t.xmin[i], wb=i*t.maxSize;
+      for(let j=0;j<t.xsize[i];j++) s+=cur[b+j]*t.w[wb+j];
+      out[y*W2+i]=s;
+    }
+    cur=out;
+  }
+  if(H2!==H){
+    const t=segResampleTaps(H,H2), out=new Float32Array(W2*H2);
+    for(let i=0;i<H2;i++){
+      const wb=i*t.maxSize;
+      for(let x=0;x<W2;x++){
+        let s=0;
+        for(let j=0;j<t.xsize[i];j++) s+=cur[(t.xmin[i]+j)*W2+x]*t.w[wb+j];
+        out[i*W2+x]=s;
+      }
+    }
+    cur=out;
+  }
+  return cur;
+}
+// Right/bottom reflect padding to Wp×Hp, numpy mode='reflect' (no edge repeat: pixel W copies W−2).
+function segPadReflect(img, W, H, Wp, Hp){
+  const out=new Float32Array(Wp*Hp);
+  for(let y=0;y<Hp;y++){
+    const sy=y<H?y:2*(H-1)-y;
+    for(let x=0;x<Wp;x++) out[y*Wp+x]=img[sy*W+(x<W?x:2*(W-1)-x)];
+  }
+  return out;
+}
+
+// ---- post-processing `distance-watershed` (§6.2) ----
+
+function segPostDistanceWatershed(fg, dist, w, h, {fgThreshold, hMin, minAreaPx}){
+  const n=w*h, E=new Float32Array(n);
+  let any=false;
+  for(let i=0;i<n;i++){
+    if(fg[i]>=fgThreshold){ E[i]=Math.fround(SEG_DW_SCALE*dist[i]); any=true; }
+    else E[i]=-1;                                  // the global minimum: never a seed, never flooded
+  }
+  if(!any) return new Int32Array(n);
+  const L=hWatershedLabels(E, w, h, {hMin:SEG_DW_SCALE*hMin, threshold:0, peakFlooding:100, invert:false});
+  let maxL=0; for(let i=0;i<n;i++) if(L[i]>maxL) maxL=L[i];
+  const area=new Int32Array(maxL+1); for(let i=0;i<n;i++) area[L[i]]++;
+  const map=new Int32Array(maxL+1).fill(-1); map[0]=0; let next=0;
+  const out=new Int32Array(n);
+  for(let i=0;i<n;i++){                            // relabel 1..N by first pixel in raster order
+    const l=L[i]; if(!l) continue;
+    if(map[l]<0) map[l]=area[l]>=minAreaPx ? ++next : 0;
+    out[i]=map[l];
+  }
+  return out;
+}
+
+// ---- out-of-range score (§11.2) ----
+
+// Window means of the feature map F (C×FW×FH, CHW, block 2^lv input px) over windows of winPx
+// input px tiled from the origin; kept when ≥ 50 % of the window lies inside the unpadded W′×H′,
+// else the whole image is one window. Sums in f64, windows and pixels in raster order.
+function segOodWindows(F, C, FW, FH, lv, W2, H2, winPx){
+  const B=1<<lv, wb=winPx/B, win=[];
+  const meanOf=(u0,u1,v0,v1)=>{
+    const g=new Float64Array(C); let cnt=0;
+    for(let v=v0;v<v1;v++){ if((v+0.5)*B>=H2) continue;
+      for(let u=u0;u<u1;u++){ if((u+0.5)*B>=W2) continue;
+        cnt++; for(let c=0;c<C;c++) g[c]+=F[(c*FH+v)*FW+u]; } }
+    for(let c=0;c<C;c++) g[c]/=cnt||1;
+    return g;
+  };
+  for(let j=0;j*winPx<H2;j++) for(let i=0;i*winPx<W2;i++){
+    const ax=Math.min((i+1)*winPx,W2)-i*winPx, ay=Math.min((j+1)*winPx,H2)-j*winPx;
+    if(ax*ay*2>=winPx*winPx) win.push(meanOf(i*wb,Math.min((i+1)*wb,FW),j*wb,Math.min((j+1)*wb,FH)));
+  }
+  if(!win.length) win.push(meanOf(0,FW,0,FH));
+  return win;
+}
+// Image score = median over windows of the mean of the k smallest RMS-standardised distances to
+// the reference vectors (ref: nRef×C, already standardised).
+function segOodScore(windows, mean, std, ref, nRef, k){
+  const C=mean.length, kk=Math.min(k,nRef), scores=[];
+  for(const g of windows){
+    const z=new Float64Array(C); for(let c=0;c<C;c++) z[c]=(g[c]-mean[c])/std[c];
+    const d=new Float64Array(nRef);
+    for(let r=0;r<nRef;r++){ let s=0; const o=r*C; for(let c=0;c<C;c++){ const e=z[c]-ref[o+c]; s+=e*e; } d[r]=Math.sqrt(s/C); }
+    d.sort(); let s=0; for(let i=0;i<kk;i++) s+=d[i];
+    scores.push(s/kk);
+  }
+  const srt=scores.slice().sort((a,b)=>a-b), m=srt.length>>1;
+  return {score: srt.length%2 ? srt[m] : (srt[m-1]+srt[m])/2, windows: scores};
+}
+
+// ---- graph compiler, halo, tiles, buffer plan (§4, §7.3) ----
+
+function segFail(code, ...args){ const e=new Error(code+': '+args.join(' | ')); e.segCode=code; e.segArgs=args; throw e; }
+// Validates the graph (R7–R9, R11 shapes) against the decoded tensors and returns the compiled
+// model: op list with levels, channels, weight offsets and buffer locations; D; the halo; the
+// packed weights; the buffer plan. tensors: name -> {data: Float32Array, shape}.
+function segCompileGraph(desc, tensors){
+  const g=desc.graph, cinIn=desc.input.channels, idx=new Map(), ops=[];
+  const consumers=[];                                   // per op: indices of ops reading it
+  g.ops.forEach((o,i)=>{
+    const known={conv2d:['id','op','in','cin','cout','k','act'], maxpool2d:['id','op','in'],
+                 upsample2d:['id','op','in','mode','align_corners'], concat:['id','op','in']}[o.op];
+    if(!known) segFail('R7', o.op, o.id);
+    for(const k of Object.keys(o)) if(!known.includes(k)) segFail('R8', o.id, k, JSON.stringify(o[k]), 'remove it (contract 1 has no such parameter)');
+    if(!Array.isArray(o.in) || !o.in.length || !o.in.every(s=>typeof s==='string')) segFail('R8', o.id, 'in', JSON.stringify(o.in), 'list the input op ids');
+    if(o.op!=='concat' && o.in.length!==1) segFail('R8', o.id, 'in', JSON.stringify(o.in), 'this op takes one input');
+    if(o.op==='concat' && o.in.length<2) segFail('R8', o.id, 'in', JSON.stringify(o.in), 'a concat takes two or more inputs');
+    if(o.op==='conv2d'){
+      if(o.k!==1 && o.k!==3) segFail('R8', o.id, 'k', JSON.stringify(o.k), 'export 1×1 or 3×3 convolutions');
+      if(!['none','relu','sigmoid'].includes(o.act)) segFail('R8', o.id, 'act', JSON.stringify(o.act), 'use none, relu or sigmoid');
+      for(const p of ['cin','cout']) if(!Number.isSafeInteger(o[p]) || o[p]<1 || o[p]>4096) segFail('R8', o.id, p, JSON.stringify(o[p]), 'give a channel count of 1–4096');
+    }
+    if(o.op==='upsample2d'){
+      if(o.mode!=='nearest' && o.mode!=='bilinear') segFail('R8', o.id, 'mode', JSON.stringify(o.mode), 'use nearest or bilinear');
+      if(o.align_corners===true) segFail('R8', o.id, 'align_corners', 'true', "export with nn.Upsample(mode='bilinear', align_corners=False)");
+      if(o.mode==='bilinear' ? o.align_corners!==false : (o.align_corners!==undefined && o.align_corners!==false))
+        segFail('R8', o.id, 'align_corners', JSON.stringify(o.align_corners), 'give align_corners: false');
+    }
+    const ins=o.in.map(s=>{
+      if(s==='input') return -1;
+      if(!idx.has(s)) segFail('R9', o.id, `input "${s}" is not an earlier op`);
+      return idx.get(s);
+    });
+    const lv=ins.map(j=>j<0?0:ops[j].level), ch=ins.map(j=>j<0?cinIn:ops[j].ch);
+    let level=lv[0], ch0=ch[0];
+    if(o.op==='maxpool2d') level++;
+    if(o.op==='upsample2d'){ level--; if(level<0) segFail('R9', o.id, 'upsamples a level-0 tensor'); }
+    if(o.op==='concat'){
+      if(lv.some(l=>l!==lv[0])) segFail('R9', o.id, 'concat inputs are at different levels');
+      for(const j of ins) if(j<0 || ops[j].op==='concat') segFail('R9', o.id, 'concat inputs must be conv2d, maxpool2d or upsample2d outputs');
+      ch0=ch.reduce((a,b)=>a+b,0);
+    }
+    if(o.op==='conv2d'){
+      if(o.cin!==ch0) segFail('R9', o.id, `cin ${o.cin} does not match its input's ${ch0} channels`);
+      ch0=o.cout;
+    }
+    if(level>6) segFail('R9', o.id, 'level above 6');
+    idx.set(o.id, i);
+    ops.push({id:o.id, op:o.op, ins, k:o.k||0, act:o.act||'none', bilinear:o.mode==='bilinear', level, ch:ch0, cin:ins.length===1?ch[0]:0});
+    consumers.push([]);
+    ins.forEach(j=>{ if(j>=0) consumers[j].push(i); });
+  });
+  const D=Math.max(0,...ops.map(o=>o.level));
+  // outputs and the OOD feature (rules 5, 8–11)
+  const outputs=g.outputs.map(q=>{
+    const j=idx.get(q.from);
+    if(j===undefined) segFail('R9', q.from, `output "${q.name}" names an op that does not exist`);
+    const o=ops[j];
+    if(o.op!=='conv2d' || consumers[j].length) segFail('R9', o.id, `output "${q.name}" must come from a conv2d that no other op reads`);
+    if(o.level!==0) segFail('R9', o.id, `output "${q.name}" is not at level 0`);
+    if(q.act==='sigmoid' && o.act!=='none') segFail('R9', o.id, `output "${q.name}" has act sigmoid, so its conv must have act none`);
+    if(q.channel>=Math.min(o.ch,32)) segFail('R9', o.id, `output "${q.name}" channel ${q.channel} is not below min(cout, 32)`);
+    return {name:q.name, op:j, channel:q.channel, act:q.act};
+  });
+  const featOp=idx.get(desc.ood.feature);
+  if(featOp===undefined) segFail('R9', desc.ood.feature, 'ood.feature names an op that does not exist');
+  if(ops[featOp].ch>512) segFail('R9', desc.ood.feature, 'ood.feature has more than 512 channels');
+  // concat membership (rules 2–4) and contribution (rule 6)
+  const memberOf=new Int32Array(ops.length).fill(-1);
+  ops.forEach((o,i)=>{ if(o.op!=='concat') return;
+    o.ins.forEach(j=>{ if(memberOf[j]>=0) segFail('R9', ops[j].id, 'is read by two concats'); memberOf[j]=i; }); });
+  ops.forEach((o,i)=>{ if(memberOf[i]>=0 && o.ins.some(j=>j>=0 && memberOf[j]===memberOf[i]))
+    segFail('R9', o.id, 'reads from and writes into the same concat'); });
+  const reach=new Uint8Array(ops.length), stack=[...outputs.map(q=>q.op), featOp];
+  while(stack.length){ const j=stack.pop(); if(reach[j]) continue; reach[j]=1; ops[j].ins.forEach(k=>{ if(k>=0) stack.push(k); }); }
+  ops.forEach((o,i)=>{ if(!reach[i]) segFail('R9', o.id, 'does not contribute to an output or to the OOD feature'); });
+  if(desc.input.pad.multiple!==(1<<D)) segFail('R9', 'input', `input.pad.multiple is ${desc.input.pad.multiple}, but the graph needs 2^D = ${1<<D}`);
+  if(desc.ood.window_px%(1<<D)) segFail('R6', 'ood.window_px', `${desc.ood.window_px} is not a multiple of 2^D = ${1<<D}`);
+  // weights (R11 shapes), packed into one Float32Array: per conv its weight then its bias
+  let nW=0;
+  ops.forEach(o=>{ if(o.op!=='conv2d') return;
+    const w=tensors[o.id+'.weight'], b=tensors[o.id+'.bias'], want=[o.ch,o.cin,o.k,o.k];
+    if(!w) segFail('R11', o.id+'.weight', 'missing');
+    if(!b) segFail('R11', o.id+'.bias', 'missing');
+    if(w.shape.join()!==want.join()) segFail('R11', o.id+'.weight', `shape [${w.shape}] should be [${want}]`);
+    if(b.shape.join()!==String(o.ch)) segFail('R11', o.id+'.bias', `shape [${b.shape}] should be [${o.ch}]`);
+    o.wOff=nW; nW+=w.data.length; o.bOff=nW; nW+=o.ch; });
+  const wts=new Float32Array(nW);
+  ops.forEach(o=>{ if(o.op==='conv2d'){ wts.set(tensors[o.id+'.weight'].data,o.wOff); wts.set(tensors[o.id+'.bias'].data,o.bOff); } });
+  // buffer plan: IN, a dedicated buffer per output op and for the feature op (unless it lives in a
+  // concat), one per concat, the rest in scratch slots by linear scan (output allocated before the
+  // inputs are released, so src ≠ dst; lowest free slot first)
+  const bufs=[{kind:'in', uses:[[cinIn,0]]}], loc=new Array(ops.length);
+  const newBuf=(kind,ch,lv)=>{ bufs.push({kind, uses:[[ch,lv]]}); return bufs.length-1; };
+  ops.forEach((o,i)=>{ if(o.op==='concat') loc[i]={buf:newBuf('concat',o.ch,o.level), ch:0}; });
+  ops.forEach((o,i)=>{ if(o.op!=='concat') return; let off=0;
+    o.ins.forEach(j=>{ loc[j]={buf:loc[i].buf, ch:off}; off+=ops[j].ch; }); });
+  outputs.forEach(q=>{ if(!loc[q.op]) loc[q.op]={buf:newBuf('out',ops[q.op].ch,0), ch:0}; });
+  if(!loc[featOp]) loc[featOp]={buf:newBuf('feat',ops[featOp].ch,ops[featOp].level), ch:0};
+  const lastUse=ops.map((o,i)=>Math.max(i,...consumers[i]));
+  const slots=[], slotOf=new Int32Array(ops.length).fill(-1);
+  ops.forEach((o,i)=>{
+    if(loc[i]) return;
+    const busy=new Set(); for(let j=0;j<i;j++) if(slotOf[j]>=0 && lastUse[j]>=i) busy.add(slotOf[j]);
+    let s=0; while(busy.has(s)) s++;
+    if(s===slots.length){ bufs.push({kind:'scratch', uses:[]}); slots.push(bufs.length-1); }
+    bufs[slots[s]].uses.push([o.ch,o.level]);
+    slotOf[i]=s; loc[i]={buf:slots[s], ch:0};
+  });
+  const c={D, ops, outputs, featOp, featCh:ops[featOp].ch, featLevel:ops[featOp].level, loc, bufs, wts, cin:cinIn,
+           paramCount:nW, scratchSlots:slots.length};
+  c.halo=segTileHalo(c);
+  return c;
+}
+// Receptive-field halo (§4.4.1), by forward propagation of each position's input interval along a
+// 1-D line (linear in the graph size, so a hostile header cannot make it blow up). For every
+// output op and the feature op, at its level l, the core pixels next to a core edge x0 (on the
+// 2^D grid) need input from x0 − lo; the halo is the largest need, rounded up to 2^D.
+function segTileHalo(c){
+  const P=1<<c.D;
+  let R=0; c.ops.forEach(o=>{ const s=1<<o.level;
+    R+= o.op==='conv2d' ? ((o.k-1)>>1)*s : o.op==='maxpool2d' ? s : o.op==='upsample2d' ? 2*s : 0; });
+  const L=Math.ceil((2*R+4*P)/P)*P*2, x0=L/2, lo=[], hi=[];
+  const at=(arr,j,u)=>j<0 ? Math.max(0,Math.min(L-1,u)) : arr[j][Math.max(0,Math.min(arr[j].length-1,u))];
+  c.ops.forEach((o,i)=>{
+    const n=L>>o.level, a=new Int32Array(n), b=new Int32Array(n), s0=o.ins[0];
+    for(let u=0;u<n;u++){
+      if(o.op==='conv2d'){ const r=(o.k-1)>>1; a[u]=at(lo,s0,u-r); b[u]=at(hi,s0,u+r); }
+      else if(o.op==='maxpool2d'){ a[u]=at(lo,s0,2*u); b[u]=at(hi,s0,2*u+1); }
+      else if(o.op==='upsample2d'){
+        const m=u>>1;
+        if(o.bilinear){ a[u]=at(lo,s0,(u&1)?m:m-1); b[u]=at(hi,s0,(u&1)?m+1:m); }
+        else { a[u]=at(lo,s0,m); b[u]=at(hi,s0,m); }
+      } else { let mn=Infinity, mx=-Infinity;
+        for(const j of o.ins){ mn=Math.min(mn,at(lo,j,u)); mx=Math.max(mx,at(hi,j,u)); }
+        a[u]=mn; b[u]=mx; }
+    }
+    lo[i]=a; hi[i]=b;
+  });
+  let need=0;
+  for(const j of [...c.outputs.map(q=>q.op), c.featOp]){
+    const s=1<<c.ops[j].level, per=P/s, u0=x0/s;
+    for(let r=0;r<per;r++){
+      need=Math.max(need, x0-lo[j][u0+r]);                       // a core starting at x0
+      need=Math.max(need, hi[j][u0-1-r]-(x0-1));                 // a core ending at x0
+    }
+  }
+  return Math.ceil(need/P)*P;
+}
+// Per-axis tiles over a padded extent N (§4.4.2): cores on the P grid; first core E−h, interior
+// E−2h, last whatever remains; one tile without halo when N ≤ E.
+function segTilePlan(N, E, h){
+  if(N<=E) return [{b:0, e:N, x0:0, x1:N}];
+  const t=[{b:0, e:E-h, x0:0, x1:E}];
+  let b=E-h;
+  while(N-b>E-h){ t.push({b, e:b+E-2*h, x0:b-h, x1:b+E-h}); b+=E-2*h; }
+  t.push({b, e:N, x0:b-h, x1:N});
+  return t;
+}
+// Bytes of the buffer plan for a tile EW×EH; the CPU adds the conv scratch (§4.5).
+function segArenaBytes(c, EW, EH, cpu){
+  let s=0;
+  for(const b of c.bufs){ let m=0; for(const [ch,lv] of b.uses) m=Math.max(m, ch*(EW>>lv)*(EH>>lv)); s+=4*m; }
+  return cpu ? s+32*EW*EH+8*(EW+2)*(EH+2) : s;
+}
+// Largest tile E (multiple of 2^D) with arena(E) within budget and E ≤ max(Wp, Hp); null when even
+// 2h + 2^D does not fit. maxBuf: the largest single buffer allowed (GPU), else Infinity.
+function segPickTile(c, Wp, Hp, budget, cpu, maxBuf=Infinity){
+  const P=1<<c.D, cap=Math.max(Wp,Hp), minE=Math.min(cap, 2*c.halo+P);
+  const fits=E=>segArenaBytes(c,E,E,cpu)<=budget && c.bufs.every(b=>b.uses.every(([ch,lv])=>4*ch*(E>>lv)*(E>>lv)<=maxBuf));
+  if(!fits(minE)) return null;
+  let E=minE; while(E+P<=cap && fits(E+P)) E+=P;
+  return E;
+}
+
+// ---- CPU interpreter (§7.4): CHW float32 tensors, f64 accumulation, f32 stores ----
+
+function segAct(v, act){ return act==='relu' ? (v>0?v:0) : act==='sigmoid' ? 1/(1+Math.exp(-v)) : v; }
+// The oracle: per output pixel, bias first, then ci → ky → kx, in f64; zero padding.
+function segConv2dCHWNaive(src, so, cin, W, H, wts, wOff, bOff, cout, k, act, dst, dOff){
+  const r=(k-1)>>1, P=W*H;
+  for(let co=0;co<cout;co++) for(let y=0;y<H;y++) for(let x=0;x<W;x++){
+    let s=wts[bOff+co];
+    for(let ci=0;ci<cin;ci++) for(let ky=0;ky<k;ky++) for(let kx=0;kx<k;kx++){
+      const yy=y+ky-r, xx=x+kx-r;
+      if(yy>=0 && yy<H && xx>=0 && xx<W) s+=wts[wOff+((co*cin+ci)*k+ky)*k+kx]*src[so+ci*P+yy*W+xx];
+    }
+    dst[dOff+co*P+y*W+x]=segAct(s,act);
+  }
+}
+// Production: one input channel padded at a time into a f64 scratch, four output channels per
+// pass, row-streaming. Each pixel sums its terms in the oracle's order (bias, then ci → ky → kx;
+// a zero-padded tap adds exactly 0), so the two are bit-identical.
+function segConv2dCHW(src, so, cin, W, H, wts, wOff, bOff, cout, k, act, dst, dOff, scr){
+  const r=(k-1)>>1, PW=W+2*r, P=W*H, KK=k*k, cs=cin*KK;
+  if(!scr || scr.pad.length<PW*(H+2*r) || scr.acc[0].length<P)
+    scr={pad:new Float64Array(PW*(H+2*r)), acc:[0,1,2,3].map(()=>new Float64Array(P))};
+  const pad=scr.pad, A=scr.acc;
+  if(r) pad.fill(0,0,PW*(H+2*r));
+  for(let c0=0;c0<cout;c0+=4){
+    const nb=Math.min(4,cout-c0);
+    for(let j=0;j<nb;j++) A[j].fill(wts[bOff+c0+j],0,P);
+    for(let ci=0;ci<cin;ci++){
+      const base=so+ci*P;
+      for(let y=0;y<H;y++){ const pr=(y+r)*PW+r, sr=base+y*W; for(let x=0;x<W;x++) pad[pr+x]=src[sr+x]; }
+      for(let ky=0;ky<k;ky++) for(let kx=0;kx<k;kx++){
+        const wi=wOff+ci*KK+ky*k+kx;
+        const w0=wts[wi+c0*cs], w1=nb>1?wts[wi+(c0+1)*cs]:0, w2=nb>2?wts[wi+(c0+2)*cs]:0, w3=nb>3?wts[wi+(c0+3)*cs]:0;
+        const a0=A[0], a1=A[1], a2=A[2], a3=A[3];
+        for(let y=0;y<H;y++){
+          const pr=(y+ky)*PW+kx, ar=y*W;
+          if(nb===4) for(let x=0;x<W;x++){ const v=pad[pr+x]; a0[ar+x]+=w0*v; a1[ar+x]+=w1*v; a2[ar+x]+=w2*v; a3[ar+x]+=w3*v; }
+          else for(let x=0;x<W;x++){ const v=pad[pr+x]; a0[ar+x]+=w0*v; if(nb>1) a1[ar+x]+=w1*v; if(nb>2) a2[ar+x]+=w2*v; }
+        }
+      }
+    }
+    for(let j=0;j<nb;j++){ const a=A[j], o=dOff+(c0+j)*P; for(let i=0;i<P;i++) dst[o+i]=segAct(a[i],act); }
+  }
+}
+// 2×2 / stride 2 max-pool; W×H is the INPUT size (even).
+function segMaxPool2(src, so, C, W, H, dst, dOff){
+  const w=W>>1, h=H>>1;
+  for(let c=0;c<C;c++){ const s=so+c*W*H, d=dOff+c*w*h;
+    for(let y=0;y<h;y++) for(let x=0;x<w;x++){ const b=s+2*y*W+2*x;
+      dst[d+y*w+x]=Math.max(Math.max(src[b],src[b+1]),Math.max(src[b+W],src[b+W+1])); } }
+}
+// ×2 upsample of a w×h input (nearest: src = dst >> 1; bilinear: PyTorch align_corners=False, in
+// f64 then stored f32; the weights are 0, 0.25, 0.75 or 1, so the f64 value is exact).
+function segUpsample2(src, so, C, w, h, bilinear, dst, dOff){
+  const W=2*w, H=2*h;
+  const axis=(d,n)=>{ const s=Math.max((d+0.5)*0.5-0.5,0), i0=Math.min(Math.floor(s),n-1);
+    const l1=Math.min(Math.max(s-i0,0),1); return [i0, i0+(i0<n-1?1:0), l1]; };
+  const ax=[], ay=[]; for(let x=0;x<W;x++) ax.push(axis(x,w)); for(let y=0;y<H;y++) ay.push(axis(y,h));
+  for(let c=0;c<C;c++){ const s=so+c*w*h, d=dOff+c*W*H;
+    for(let y=0;y<H;y++) for(let x=0;x<W;x++){
+      if(!bilinear){ dst[d+y*W+x]=src[s+(y>>1)*w+(x>>1)]; continue; }
+      const [x0,x1,lx]=ax[x], [y0,y1,ly]=ay[y];
+      dst[d+y*W+x]=(1-ly)*((1-lx)*src[s+y0*w+x0]+lx*src[s+y0*w+x1])+ly*((1-lx)*src[s+y1*w+x0]+lx*src[s+y1*w+x1]);
+    } }
+}
+// The buffers of the plan for one tile size, plus the conv scratch.
+function segAllocArena(c, EW, EH){
+  const bufs=c.bufs.map(b=>{ let m=0; for(const [ch,lv] of b.uses) m=Math.max(m, ch*(EW>>lv)*(EH>>lv)); return new Float32Array(m); });
+  return {EW, EH, bufs, scr:{pad:new Float64Array((EW+2)*(EH+2)), acc:[0,1,2,3].map(()=>new Float64Array(EW*EH))}};
+}
+// Runs the whole graph on one tile (tile: cin×EW×EH), yielding after every op so the main thread
+// can keep painting. Returns {out: the outputs after their activations, n_out×EW×EH; feat: the
+// feature op's map at its level}.
+function* segForwardTile(c, wts, tile, EW, EH, arena){
+  if(!arena || arena.EW!==EW || arena.EH!==EH) arena=segAllocArena(c, EW, EH);
+  const B=arena.bufs; B[0].set(tile);
+  const at=j=>j<0 ? {buf:0, off:0} : {buf:c.loc[j].buf, off:c.loc[j].ch*(EW>>c.ops[j].level)*(EH>>c.ops[j].level)};
+  for(let i=0;i<c.ops.length;i++){
+    const o=c.ops[i]; if(o.op==='concat') continue;            // zero-copy: its members wrote in place
+    const s=at(o.ins[0]), d=at(i), il=o.ins[0]<0?0:c.ops[o.ins[0]].level, w=EW>>il, h=EH>>il;
+    if(o.op==='conv2d') segConv2dCHW(B[s.buf], s.off, o.cin, w, h, wts, o.wOff, o.bOff, o.ch, o.k, o.act, B[d.buf], d.off, arena.scr);
+    else if(o.op==='maxpool2d') segMaxPool2(B[s.buf], s.off, o.ch, w, h, B[d.buf], d.off);
+    else segUpsample2(B[s.buf], s.off, o.ch, w, h, o.bilinear, B[d.buf], d.off);
+    yield i;
+  }
+  const n=EW*EH, out=new Float32Array(c.outputs.length*n);
+  c.outputs.forEach((q,k)=>{ const s=at(q.op), b=B[s.buf], o=s.off+q.channel*n;
+    for(let i=0;i<n;i++) out[k*n+i]=q.act==='sigmoid' ? 1/(1+Math.exp(-b[o+i])) : b[o+i]; });
+  const f=at(c.featOp), fl=c.featLevel, fn=c.featCh*(EW>>fl)*(EH>>fl);
+  return {out, feat:B[f.buf].slice(f.off, f.off+fn)};
+}
+function segRunSync(gen){ for(;;){ const r=gen.next(); if(r.done) return r.value; } }
+// The whole network on a padded Wp×Hp input (cin planes), tiled at E (§4.4). runTile(tile, EW, EH)
+// returns a tile's {out, feat}, directly or as a promise (a worker, or segForwardTile on this
+// thread). Returns {maps: n_out×Wp×Hp, feat: C×(Wp>>l)×(Hp>>l)}: cores pasted, halos discarded.
+async function segForwardTiled(c, input, Wp, Hp, E, runTile, shouldStop=()=>false){
+  const tx=segTilePlan(Wp,E,c.halo), ty=segTilePlan(Hp,E,c.halo), nOut=c.outputs.length, l=c.featLevel;
+  const maps=new Float32Array(nOut*Wp*Hp), FW=Wp>>l, FH=Hp>>l, feat=new Float32Array(c.featCh*FW*FH);
+  const jobs=[];
+  for(const ry of ty) for(const rx of tx){
+    if(shouldStop()) break;
+    const EW=rx.x1-rx.x0, EH=ry.x1-ry.x0, tile=new Float32Array(c.cin*EW*EH);
+    for(let ch=0;ch<c.cin;ch++) for(let y=0;y<EH;y++)
+      tile.set(input.subarray(ch*Wp*Hp+(ry.x0+y)*Wp+rx.x0, ch*Wp*Hp+(ry.x0+y)*Wp+rx.x1), ch*EW*EH+y*EW);
+    jobs.push(Promise.resolve(runTile(tile, EW, EH)).then(r=>{
+      for(let k=0;k<nOut;k++) for(let y=ry.b;y<ry.e;y++) for(let x=rx.b;x<rx.e;x++)
+        maps[k*Wp*Hp+y*Wp+x]=r.out[k*EW*EH+(y-ry.x0)*EW+(x-rx.x0)];
+      const fw=EW>>l, fh=EH>>l;
+      for(let ch=0;ch<c.featCh;ch++) for(let v=ry.b>>l;v<ry.e>>l;v++) for(let u=rx.b>>l;u<rx.e>>l;u++)
+        feat[(ch*FH+v)*FW+u]=r.feat[(ch*fh+v-(ry.x0>>l))*fw+u-(rx.x0>>l)];
+    }));
+  }
+  await Promise.all(jobs);
+  if(shouldStop()) return {cancelled:true};
+  return {maps, feat};
+}
 
 /* ===========================================================================
    MODULE: spt — single-particle tracking: links localizations into tracks and

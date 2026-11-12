@@ -22,6 +22,7 @@ import numpy as np
 from segmodel.bridge import KIT, Bridge
 from segmodel.download import fetch
 from segmodel.eval import metrics as M
+from segmodel.train.norm import percentile_linear
 
 REPO = KIT.parents[1]
 DATA = REPO / "temp" / "sptPALM-Python" / "experimental_data"
@@ -63,7 +64,7 @@ def watershed_settings():
 
 def watershed(bridge, img, s):
     lo, hi = float(img.min()), float(img.max())
-    thr = lo if s["threshold"] == "min" else float(np.percentile(img.astype(np.float64), float(s["threshold"][1:])))
+    thr = lo if s["threshold"] == "min" else float(percentile_linear(img, float(s["threshold"][1:])))
     lab = bridge.call("hWatershedLabels", img, img.shape[1], img.shape[0],
                       {"hMin": s["h_pct"] / 100 * (hi - lo), "threshold": thr, "peakFlooding": 100,
                        "invert": bool(s["invert"])})
