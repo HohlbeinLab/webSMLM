@@ -124,7 +124,7 @@ def _row_lattices(rng, w_um, h_um, ang, dom, gap, inside):
             end = rng.uniform(0, end_max, m)
             sc = S.min() - rng.uniform(0, 2.5) + np.cumsum(L + end) - L / 2 - end
             fit = sc < S.max() + 1.0
-            wm = W[fit].max()                                    # the row is as wide as its widest cell
+            wm = W[fit].max() if fit.any() else W[0]             # the row is as wide as its widest cell
             tc = t + wm / 2 + gap + (wm - W) / 2 * rng.uniform(-1, 1, m)
             x, y = sc * c - tc * s, sc * s + tc * c
             ok = fit & (x >= 0) & (x < w_um) & (y >= 0) & (y < h_um)

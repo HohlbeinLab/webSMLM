@@ -74,6 +74,12 @@ class TestDense(unittest.TestCase):
         self.assertGreater(min(gaps), 0.0)
         self.assertLess(min(gaps), 0.06)                                               # and they do touch
 
+    def test_a_one_pixel_domain_does_not_crash_the_row_generator(self):
+        dom = np.ones((3, 3), int)
+        dom[0, 0] = 0                                    # domain 0 is a single 1 um grid cell
+        for seed in range(30):
+            C._row_lattices(C.Generator(C.PCG64(seed)), 3.0, 3.0, np.zeros(2), dom, 0.01, np.ones((3, 3), bool))
+
     def test_labels_follow_the_half_coverage_rule_on_a_dense_scene(self):
         caps, _ = self.pack(1, 20.0, 20.0)
         lab_f, dist_f, _ = C.rasterise(caps, 200, 200, 0.1)
