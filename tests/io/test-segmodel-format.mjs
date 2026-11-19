@@ -1,0 +1,193 @@
+#!/usr/bin/env node
+// Segmentation model files (contract 1): the sniff is disjoint from the movie formats, both fixtures
+// parse with a passing CPU self-test, and every load-time refusal R0-R14 (spec §3.9) gives its exact text
+// when built from fixture A or B by tests/lib/segmodel-fixture.mjs. Also: a tensor read at a misaligned
+// offset, the F16 table against Float16Array, the I8 dequantisation, and a page without crypto.subtle.
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import { launchPage } from '../lib/launch.mjs';
+import { writeResults } from '../lib/report.mjs';
+import { FIXTURES, b64, readSegModel, writeSegModel } from '../lib/segmodel-fixture.mjs';
+
+const fileA = readFileSync(FIXTURES.A.model), fileB = readFileSync(FIXTURES.B.model);
+const A = readSegModel(fileA), B = readSegModel(fileB);
+const clone = m => ({ metadata: { ...m.metadata }, model: structuredClone(m.model), tensors: m.tensors.map(t => ({ ...t, bytes: Buffer.from(t.bytes) })) });
+const withModel = (base, edit, opts) => { const m = clone(base); edit(m.model); return writeSegModel(m, opts); };
+const withMeta = (base, edit, opts) => { const m = clone(base); edit(m.metadata); return writeSegModel(m, opts); };
+const withTensors = (base, edit, opts) => { const m = clone(base); m.tensors = edit(m.tensors) || m.tensors; return writeSegModel(m, opts); };
+const f32 = (...v) => { const b = Buffer.alloc(4 * v.length); v.forEach((x, i) => b.writeFloatLE(x, 4 * i)); return b; };
+const op = (m, id) => m.graph.ops.find(o => o.id === id);
+const F = 'v.safetensors', REFUSED = '!!! Load model: ' + F + ' ';
+const TAIL = {
+  R5: '— download or export the file again.', R6: '— re-export it with tools/segmodel.',
+  R11: '; contract 1 accepts F32, F16, and I8 with <op>.weight_scale — re-export it.',
+};
+
+const { browser, page } = await launchPage({ headless: true });
+const results = [], failures = [];
+const record = (id, ok, detail) => { results.push({ id, ok, detail }); if (!ok) failures.push(id); console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${id}${ok ? '' : ' — ' + detail}`); };
+const parse = (buf, opts = {}, withWts = false) => page.evaluate(async ({ b, name, opts, withWts }) => {
+  const bytes = Uint8Array.from(atob(b), c => c.charCodeAt(0));
+  try {
+    const m = await parseSegModel(bytes.buffer, name, opts);
+    return { ok: true, key: m.key, D: m.compiled.D, maxDiff: m.selftest.maxDiff, wts: withWts ? Array.from(m.wts) : null };
+  } catch (e) { return { ok: false, msg: e.message }; }
+}, { b: b64(buf), name: F, opts, withWts });
+try {
+  // 1. The sniff: no movie/table format reads as a safetensors file; a fixture does.
+  const heads = {
+    'TIFF LE': [0x49, 0x49, 0x2A, 0, 8, 0, 0, 0, 0], 'TIFF BE': [0x4D, 0x4D, 0, 0x2A, 0, 0, 0, 8, 0],
+    BigTIFF: [0x49, 0x49, 0x2B, 0, 8, 0, 0, 0, 0x10], ND2: [0xDA, 0xCE, 0xBE, 0x0A, 0, 0, 0, 0, 0],
+    FITS: [...Buffer.from('SIMPLE  =')], JSON: [...Buffer.from('{"a": 1} ')], CSV: [...Buffer.from('id,frame,')],
+  };
+  const sniff = await page.evaluate(({ heads, a, size }) => {
+    const o = {}; for (const [k, h] of Object.entries(heads)) o[k] = stSniff(new Uint8Array(h), 4096);
+    o.fixtureA = stSniff(new Uint8Array(a), size); return o;
+  }, { heads, a: [...fileA.subarray(0, 9)], size: fileA.length });
+  for (const k of Object.keys(heads)) record(`sniff ${k} is not a model`, sniff[k] === false, JSON.stringify(sniff[k]));
+  record('sniff fixture A is a model', sniff.fixtureA === true, JSON.stringify(sniff.fixtureA));
+
+  // 2. Both fixtures parse and pass their own CPU self-test.
+  const pa = await parse(fileA), pb = await parse(fileB);
+  record(`fixture A parses (key ${pa.key}, D ${pa.D}, self-test max difference ${pa.maxDiff?.toExponential(2)})`, pa.ok && /^[0-9a-f]{12}$/.test(pa.key) && pa.D === 2 && pa.maxDiff <= 1e-4, JSON.stringify(pa).slice(0, 300));
+  record(`fixture B parses (key ${pb.key}, D ${pb.D}, self-test max difference ${pb.maxDiff?.toExponential(2)})`, pb.ok && /^[0-9a-f]{12}$/.test(pb.key) && pb.D === 3 && pb.maxDiff <= 1e-4, JSON.stringify(pb).slice(0, 300));
+  const rewritten = await parse(writeSegModel(clone(A)));
+  record('fixture A rewritten by the test writer parses', rewritten.ok, JSON.stringify(rewritten).slice(0, 300));
+
+  // 3. Every refusal. exact: the whole message; starts/ends/contains: parts of it; match: a RegExp.
+  const R6 = (path, why) => ({ exact: `${REFUSED}has an invalid model description (${path}: ${why}) ${TAIL.R6}` });
+  const R11 = (name, why) => ({ exact: `${REFUSED}tensor ${name}: ${why}${TAIL.R11}` });
+  const R5 = what => ({ exact: `${REFUSED}is damaged (${what} does not match) ${TAIL.R5}` });
+  const variants = [
+    ['R0', fileA, { maxFileBytes: 1000 }, { starts: REFUSED + 'is ', ends: ', over the 256 MB limit for model files — use a smaller model.' }],
+    ['R1a', Buffer.concat([Buffer.from([0x49, 0x49, 0x2A, 0, 8, 0, 0, 0, 0]), Buffer.alloc(4087)]), {},
+      { exact: REFUSED + 'is not a safetensors file (bad header length or no "{") — choose a .safetensors file written by tools/segmodel.' }],
+    ['R1b', fileA.subarray(0, fileA.length - 1), {}, { starts: REFUSED + 'is not a safetensors file (the data buffer is' }],
+    ['R2', withMeta(A, m => { m.format = 'other'; }), {},
+      { exact: REFUSED + 'is a safetensors file but not a webSMLM segmentation model — export it with tools/segmodel.' }],
+    ['R3', withMeta(A, m => { m.contract = '2'; }), {},
+      { exact: REFUSED + 'uses model contract 2, but this build reads contract 1 — update webSMLM, or re-export the model for contract 1.' }],
+    ['R4', writeSegModel(clone(A), { modelText: '{not json' }), {},
+      { starts: REFUSED + 'has an invalid model description (', contains: 'JSON', ends: ') — re-export it with tools/segmodel.' }],
+    ['R5a', withModel(A, m => { m.name = 'Changed'; }, { rehash: false }), {}, R5('model_sha256')],
+    ['R5b', withTensors(A, ts => { const t = ts[ts.length - 1]; t.bytes[t.bytes.length - 1] ^= 1; }, { rehash: false, modelText: A.modelText }), {}, R5('data_sha256')],
+    ['R5c', writeSegModel(clone(A), { mutateHeader: h => {
+      const x = h['enc0.conv1.weight'], y = h['dec0.conv1.weight']; [x.data_offsets, y.data_offsets] = [y.data_offsets, x.data_offsets]; } }), {}, R5('tensor table')],
+    ['R6a', withModel(A, m => { m.name = 'a!!!b'; }), {}, R6('name', 'contains "!!!"')],
+    ['R6b', withModel(A, m => { m.description = 'bell\u0007'; }), {}, R6('description', 'contains a control character')],
+    ['R6c', withModel(A, m => { m.input.pixel_size_nm.min = 5; }), {}, R6('input.pixel_size_nm.min', 'must be a number from 10 to 1000')],
+    ['R6d', withModel(A, m => { m.input.extra = 1; }), {}, R6('input.extra', 'is not a contract-1 key')],
+    ['R7', withModel(A, m => { m.graph.ops[0].op = 'conv_transpose2d'; }), {},
+      { exact: REFUSED + 'uses op "conv_transpose2d" (node enc0.conv0), which contract 1 does not have — export with conv2d, maxpool2d, upsample2d and concat only.' }],
+    ['R8', withModel(A, m => { op(m, 'dec1.up').align_corners = true; }), {},
+      { exact: REFUSED + "node dec1.up: align_corners=true is not supported — export with nn.Upsample(mode='bilinear', align_corners=False)" }],
+    ['R9', withModel(A, m => { m.graph.outputs[0].from = 'dec0.conv1'; }), {},
+      { exact: REFUSED + 'has an invalid graph (node dec0.conv1: output "foreground" must come from a conv2d that no other op reads) — re-export it with tools/segmodel.' }],
+    ['R10a', withModel(A, m => { m.postprocess.id = 'flow-euler'; }), {},
+      { exact: REFUSED + 'asks for post-processing "flow-euler", which this build does not have (known: distance-watershed) — update webSMLM.' }],
+    ['R10b', withModel(A, m => { m.postprocess.params.extra = 1; }), {},
+      { exact: REFUSED + 'post-processing parameter "extra" is not known for distance-watershed — re-export it with tools/segmodel.' }],
+    ['R11a', withTensors(A, ts => ts.map(t => t.name === 'head.bias' ? { name: t.name, dtype: 'BF16', shape: [2], bytes: Buffer.alloc(4) } : t)), {},
+      { exact: `${REFUSED}tensor head.bias: dtype BF16 is not allowed${TAIL.R11}` }],
+    ['R11b', withTensors(A, ts => [...ts, { name: 'head.weight_zero_point', dtype: 'F32', shape: [2], bytes: Buffer.alloc(8) }]), {},
+      { starts: REFUSED + 'tensor head.weight_zero_point: is not a contract-1 tensor name;' }],
+    ['R11c', withTensors(B, ts => ts.filter(t => t.name !== 'enc0.conv0.weight_scale')), {},
+      { starts: REFUSED + 'tensor enc0.conv0.weight: I8 needs enc0.conv0.weight_scale;' }],
+    ['R11d', withTensors(A, ts => [...ts, { name: 'enc0.conv0.weight_scale', dtype: 'F32', shape: [4], bytes: Buffer.alloc(16) }]), {},
+      { starts: REFUSED + 'tensor enc0.conv0.weight_scale: is only allowed with an I8 weight;' }],
+    ['R12', withTensors(A, ts => ts.map(t => t.name === 'head.bias' ? { ...t, bytes: f32(NaN, 0) } : t)), {},
+      { exact: REFUSED + 'contains non-finite values in head.bias — re-export it.' }],
+    ['R13a', fileA, { maxParams: 100 }, { exact: REFUSED + 'has 0.01 M parameters, over the 33.5 M limit of this runtime — use a smaller model.' }],
+    ['R13b', fileA, { cpuArenaBudget: 1024 },
+      { starts: REFUSED + 'needs ', ends: 'of working memory for its smallest tile, over the 0 MB per segmentation worker — use a smaller model.' }],
+    ['R13c', fileA, { availBytes: 1000, copies: 3 },
+      { starts: REFUSED + 'needs ', ends: 'for its weights (3 copies), over the memory budget — free memory or raise Total memory budget.' }],
+    ['R14', withTensors(A, ts => { const t = ts.find(x => x.name === 'selftest.output'); t.bytes.writeFloatLE(t.bytes.readFloatLE(0) + 1, 0); }), {},
+      { match: /^!!! Load model: v\.safetensors failed its self-test on the CPU \(max difference [0-9.e+-]+, allowed 1\.00e-4\) — this build computes the model differently; report it with the file\.$/ }],
+    // paths the table above does not reach: missing keys, compile-time R6, header text as a log injection, shapes
+    ['R3b', writeSegModel(clone(A), { mutateHeader: h => { delete h.__metadata__.contract; } }), {},
+      { exact: REFUSED + 'uses model contract (none), but this build reads contract 1 — update webSMLM, or re-export the model for contract 1.' }],
+    ['R4b', writeSegModel(clone(A), { mutateHeader: h => { delete h.__metadata__.model; } }), {},
+      { starts: REFUSED + 'has an invalid model description (', contains: 'JSON', ends: ') — re-export it with tools/segmodel.' }],
+    ['R6e', withModel(A, m => { delete m.version; }), {}, R6('version', 'is missing')],
+    ['R6f', withModel(A, m => { m.graph.ops[1].id = 'enc0.conv0'; }), {}, R6('graph.ops[1].id', '"enc0.conv0" is used twice')],
+    ['R6g', withModel(A, m => { m.input['x\n!!!'] = 1; }), {}, R6('input.x !!!', 'is not a contract-1 key')],
+    ['R6h', withModel(A, m => { m.ood.window_px = 66; }), {}, R6('ood.window_px', '66 is not a multiple of 2^D = 4')],
+    ['R10c', withModel(A, m => { delete m.postprocess.params.h_min; }), {}, R6('postprocess.params.h_min', 'is missing')],
+    ['R10d', withModel(A, m => { m.postprocess.params.fg_threshold = 0.99; }), {}, R6('postprocess.params.fg_threshold', 'must be a number from 0.05 to 0.95')],
+    ['R10e', withModel(A, m => { m.graph.outputs[1].name = 'dist'; }), {}, R6('graph.outputs', 'distance-watershed needs outputs named foreground and distance')],
+    ['R11e', withTensors(A, ts => [...ts, { name: 'enc0.pool.weight', dtype: 'F32', shape: [1], bytes: f32(1) }]), {},
+      { starts: REFUSED + 'tensor enc0.pool.weight: belongs to a maxpool2d op, which has no weights;' }],
+    ['R11f', withTensors(A, ts => ts.map(t => t.name === 'ood.std' ? { ...t, bytes: Buffer.alloc(t.bytes.length) } : t)), {},
+      { starts: REFUSED + 'tensor ood.std: values must be > 0;' }],
+    ['R11g', withTensors(A, ts => ts.map(t => t.name === 'selftest.input' ? { ...t, shape: [1, 1, 30, 32], bytes: Buffer.alloc(3840) } : t)), {},
+      { starts: REFUSED + 'tensor selftest.input: shape [1,1,30,32] should be [1, 1, h, w] with h and w multiples of 4 from 32 to 256;' }],
+    ['R11h', withTensors(B, ts => ts.map(t => t.name === 'enc0.conv0.weight_scale' ? { ...t, shape: [3], bytes: Buffer.alloc(12) } : t)), {},
+      { starts: REFUSED + 'tensor enc0.conv0.weight_scale: shape [3] should be [6];' }],
+    ['R11i', withTensors(A, ts => ts.filter(t => t.name !== 'ood.std')), {}, { starts: REFUSED + 'tensor ood.std: missing;' }],
+  ];
+  for (const [id, buf, opts, want] of variants) {
+    const r = await parse(buf, opts), msg = r.ok ? '(parsed)' : r.msg;
+    const ok = !r.ok && (want.exact === undefined || msg === want.exact) && (want.starts === undefined || msg.startsWith(want.starts))
+      && (want.ends === undefined || msg.endsWith(want.ends)) && (want.contains === undefined || msg.includes(want.contains))
+      && (want.match === undefined || want.match.test(msg));
+    record(`refusal ${id}`, ok, msg);
+  }
+
+  // 4. A tensor at an offset that is not a multiple of its element size is copied, not mis-read.
+  const first = B.tensors.find(t => t.name === 'enc0.conv0.weight');
+  const rest = [...B.tensors.filter(t => t !== first)].sort((a, b) => ({ F32: 4, I8: 1 }[b.dtype] - { F32: 4, I8: 1 }[a.dtype]) || (a.name < b.name ? -1 : 1));
+  const shifted = writeSegModel({ ...clone(B), tensors: [first, ...rest].map(t => ({ ...t, bytes: Buffer.from(t.bytes) })) }, { order: 'given' });
+  const [m0, m1] = [await parse(fileB, {}, true), await parse(shifted, {}, true)];
+  record('misaligned F32 tensors read correctly', m1.ok && m0.ok && m1.wts.length === m0.wts.length && m1.wts.every((v, i) => v === m0.wts[i]), JSON.stringify(m1).slice(0, 200));
+
+  // 4b. R14's forward pass can run elsewhere (runSelfTest), and segRunAsync can be stopped.
+  const hooks = await page.evaluate(async ({ b }) => {
+    const buf = Uint8Array.from(atob(b), c => c.charCodeAt(0)).buffer;
+    const viaHook = await parseSegModel(buf, 'v.safetensors', { runSelfTest: async (m, input, W, H) => { const out = m.selftest.output.slice(); return out; } });
+    let msg = null;
+    try { await parseSegModel(buf, 'v.safetensors', { runSelfTest: async (m) => new Float32Array(m.selftest.output.length) }); } catch (e) { msg = e.message; }
+    const gen = () => (function* () { yield 1; yield 2; return 5; })();
+    return { hookDiff: viaHook.selftest.maxDiff, badHook: msg, done: await segRunAsync(gen()), stopped: await segRunAsync(gen(), () => true) };
+  }, { b: b64(fileA) });
+  record('runSelfTest hook: its output is what R14 compares', hooks.hookDiff === 0 && /failed its self-test on the CPU/.test(hooks.badHook), JSON.stringify(hooks));
+  record('segRunAsync: returns the generator value, or null once stopped', hooks.done === 5 && hooks.stopped === null, JSON.stringify(hooks));
+
+  // 5. The 65,536-entry F16 table is bit-exact against the browser's own Float16Array.
+  const f16 = await page.evaluate(() => {
+    if (typeof Float16Array !== 'function') return { skip: true };
+    const u16 = new Uint16Array(65536); for (let i = 0; i < 65536; i++) u16[i] = i;
+    const d = decodeF16(u16); let bad = 0;
+    for (let i = 0; i < 65536; i++) { const e = f16ToF32(i); if (!(Object.is(d[i], e) || (Number.isNaN(d[i]) && Number.isNaN(e)))) bad++; }
+    return { skip: false, bad };
+  });
+  if (f16.skip) console.log('SKIP F16 table check: this browser has no Float16Array');
+  else record('F16 table equals the Float16Array path (65,536 codes)', f16.bad === 0, `${f16.bad} mismatches`);
+
+  // 6. I8 weight = fround(q * scale[out channel]).
+  const i8 = await page.evaluate(async ({ b }) => {
+    const buf = Uint8Array.from(atob(b), c => c.charCodeAt(0)).buffer, m = await parseSegModel(buf, 'v.safetensors');
+    const st = parseSafetensors(buf), o = m.compiled.ops.find(x => x.id === 'enc0.conv0');
+    const q = stTypedView(st.tensors['enc0.conv0.weight'], Int8Array), s = stTypedView(st.tensors['enc0.conv0.weight_scale'], Float32Array);
+    let bad = 0; for (let i = 0; i < q.length; i++) if (m.wts[o.wOff + i] !== Math.fround(q[i] * s[Math.floor(i / 9)])) bad++;
+    return { n: q.length, bad };
+  }, { b: b64(fileB) });
+  record('I8 weights dequantise to fround(q*scale)', i8.n === 54 && i8.bad === 0, JSON.stringify(i8));
+
+  // 7. Without crypto.subtle the file still loads, unverified, with the warning.
+  const nosub = await page.evaluate(async ({ b }) => {
+    const buf = Uint8Array.from(atob(b), c => c.charCodeAt(0)).buffer, lines = [];
+    Object.defineProperty(crypto, 'subtle', { value: undefined, configurable: true });
+    try { const m = await parseSegModel(buf, 'v.safetensors', { onLog: s => lines.push(s) }); return { ok: true, verified: m.verified, lines }; }
+    catch (e) { return { ok: false, msg: e.message, lines }; }
+    finally { delete crypto.subtle; }
+  }, { b: b64(fileA) });
+  const warn = '!!! Load model: checksums not verified (this page is not in a secure context) — open webSMLM from a file or over https to verify model files.';
+  record('no crypto.subtle: loads unverified with the warning', nosub.ok && nosub.verified === false && nosub.lines.length === 1 && nosub.lines[0] === warn, JSON.stringify(nosub).slice(0, 300));
+  const verifiedA = await page.evaluate(async ({ b }) => (await parseSegModel(Uint8Array.from(atob(b), c => c.charCodeAt(0)).buffer, 'v.safetensors')).verified, { b: b64(fileA) });
+  record('with crypto.subtle: verified', verifiedA === true, String(verifiedA));
+} finally { await browser.close(); }
+
+writeResults('test-segmodel-format', { results });
+assert.equal(failures.length, 0, `failed: ${failures.join(', ')}`);
+console.log('Segmentation model format checks passed.');

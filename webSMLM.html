@@ -20248,9 +20248,285 @@ function segOodScore(windows, mean, std, ref, nRef, k){
   return {score: srt.length%2 ? srt[m] : (srt[m-1]+srt[m])/2, windows: scores};
 }
 
-// ---- graph compiler, halo, tiles, buffer plan (§4, §7.3) ----
+// ---- model file validation (§3.9), graph compiler, halo, tiles, buffer plan (§4, §7.3) ----
 
 function segFail(code, ...args){ const e=new Error(code+': '+args.join(' | ')); e.segCode=code; e.segArgs=args; throw e; }
+// The refusal texts of §3.9 in one place (R10p: unknown post-processing parameter; R13m/R13w: the
+// working-memory and weights checks of R13). Substituted values are header text, so control
+// characters are blanked: a model file cannot start a line of its own in the log.
+function segRefusal(code, file, ...a){
+  const s=v=>String(v).replace(/[\u0000-\u001f\u007f]/g,' ');
+  const m='!!! Load model: '+s(file);
+  a=a.map(s);
+  switch(code){
+    case 'R0':  return `${m} is ${a[0]}, over the 256 MB limit for model files — use a smaller model.`;
+    case 'R1':  return `${m} is not a safetensors file (${a[0]}) — choose a .safetensors file written by tools/segmodel.`;
+    case 'R2':  return `${m} is a safetensors file but not a webSMLM segmentation model — export it with tools/segmodel.`;
+    case 'R3':  return `${m} uses model contract ${a[0]}, but this build reads contract 1 — update webSMLM, or re-export the model for contract 1.`;
+    case 'R4':  return `${m} has an invalid model description (${a[0]}) — re-export it with tools/segmodel.`;
+    case 'R5':  return `${m} is damaged (${a[0]} does not match) — download or export the file again.`;
+    case 'R6':  return `${m} has an invalid model description (${a[0]}: ${a[1]}) — re-export it with tools/segmodel.`;
+    case 'R7':  return `${m} uses op "${a[0]}" (node ${a[1]}), which contract 1 does not have — export with conv2d, maxpool2d, upsample2d and concat only.`;
+    case 'R8':  return `${m} node ${a[0]}: ${a[1]}=${a[2]} is not supported — ${a[3]}`;
+    case 'R9':  return `${m} has an invalid graph (node ${a[0]}: ${a[1]}) — re-export it with tools/segmodel.`;
+    case 'R10': return `${m} asks for post-processing "${a[0]}", which this build does not have (known: distance-watershed) — update webSMLM.`;
+    case 'R10p':return `${m} post-processing parameter "${a[0]}" is not known for distance-watershed — re-export it with tools/segmodel.`;
+    case 'R11': return `${m} tensor ${a[0]}: ${a[1]}; contract 1 accepts F32, F16, and I8 with <op>.weight_scale — re-export it.`;
+    case 'R12': return `${m} contains non-finite values in ${a[0]} — re-export it.`;
+    case 'R13': return `${m} has ${a[0]} M parameters, over the 33.5 M limit of this runtime — use a smaller model.`;
+    case 'R13m':return `${m} needs ${a[0]} of working memory for its smallest tile, over the ${a[1]} per segmentation worker — use a smaller model.`;
+    case 'R13w':return `${m} needs ${a[0]} for its weights (${a[1]} copies), over the memory budget — free memory or raise Total memory budget.`;
+    case 'R14': return `${m} failed its self-test on the CPU (max difference ${a[0]}, allowed ${a[1]}) — this build computes the model differently; report it with the file.`;
+  }
+  return `${m}: ${a.join(' ')}`;
+}
+async function segSha256Hex(bytes){
+  const h=new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return Array.from(h, b=>b.toString(16).padStart(2,'0')).join('');
+}
+function segIsObj(v){ return v!==null && typeof v==='object' && !Array.isArray(v); }
+// R6 (§3.5): the description's schema. Throws segFail('R6', json path, problem); unknown keys are refused
+// only inside the sections the spec names. `postprocess` is checked by segCheckPostprocess() (R10).
+function segValidateModel(desc){
+  const bad=(path,why)=>segFail('R6',path,why), sub=(p,k)=>p?p+'.'+k:k, HEX64=/^[0-9a-f]{64}$/;
+  const isStr=v=>typeof v==='string', isNum=v=>typeof v==='number' && Number.isFinite(v);
+  const isInt=(v,lo,hi=Infinity)=>Number.isSafeInteger(v) && v>=lo && v<=hi, inRange=(v,lo,hi)=>isNum(v) && v>=lo && v<=hi;
+  const get=(o,k,p)=>{ if(o[k]===undefined) bad(sub(p,k),'is missing'); return o[k]; };
+  const check=(o,k,p,ok,why)=>{ const v=get(o,k,p); if(!ok(v)) bad(sub(p,k),why); return v; };
+  const opt=(o,k,p,ok,why)=>{ if(o[k]!==undefined && !ok(o[k])) bad(sub(p,k),why); };
+  const obj=(o,k,p)=>check(o,k,p,segIsObj,'must be an object');
+  const only=(o,keys,p)=>{ for(const k of Object.keys(o)) if(!keys.includes(k)) bad(sub(p,k),'is not a contract-1 key'); };
+  // header strings: no control characters anywhere; no "!!!" in the text shown in the UI and log
+  const walk=(v,p,depth)=>{
+    if(isStr(v)){
+      if(/[\u0000-\u001f\u007f]/.test(v)) bad(p,'contains a control character');
+      if(/^(id|name|description|licence\.spdx|citation\[\d+\]\.text)$/.test(p) && v.includes('!!!')) bad(p,'contains "!!!"');
+    } else if(v && typeof v==='object'){
+      if(depth>32) bad(p,'is nested too deeply');
+      if(Array.isArray(v)) v.forEach((x,i)=>walk(x,`${p}[${i}]`,depth+1));
+      else for(const k of Object.keys(v)) walk(v[k],sub(p,k),depth+1);
+    }
+  };
+  walk(desc,'',0);
+  check(desc,'schema','',v=>v===SEG_FORMAT+'/'+SEG_CONTRACT,`must be "${SEG_FORMAT}/${SEG_CONTRACT}"`);
+  check(desc,'id','',v=>isStr(v) && /^[a-z0-9][a-z0-9-]{0,39}$/.test(v),'must match ^[a-z0-9][a-z0-9-]{0,39}$');
+  check(desc,'name','',v=>isStr(v) && v.length>=1 && v.length<=60,'must be a string of 1–60 characters');
+  check(desc,'version','',v=>isStr(v) && /^\d+\.\d+\.\d+$/.test(v),'must be a version like 1.0.0');
+  check(desc,'created','',v=>isStr(v) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(v),'must be an ISO-8601 UTC time like 2026-12-01T10:00:00Z');
+  check(desc,'task','',v=>v==='instance-segmentation','must be "instance-segmentation"');
+  opt(desc,'description','',v=>isStr(v) && v.length<=500,'must be a string of at most 500 characters');
+  const lic=obj(desc,'licence','');
+  check(lic,'spdx','licence',v=>isStr(v) && v.length>0,'must be a non-empty string');
+  opt(lic,'url','licence',isStr,'must be a string');
+  if(desc.citation!==undefined){
+    if(!Array.isArray(desc.citation)) bad('citation','must be a list');
+    desc.citation.forEach((c,i)=>{ const p=`citation[${i}]`;
+      if(!segIsObj(c)) bad(p,'must be an object');
+      check(c,'text',p,isStr,'must be a string');
+      opt(c,'doi',p,v=>v===null || isStr(v),'must be a string'); });
+  }
+  const td=obj(desc,'training_data','');
+  check(td,'sha256','training_data',v=>isStr(v) && HEX64.test(v),'must be 64 lowercase hex characters');
+  check(td,'sources','training_data',Array.isArray,'must be a list').forEach((s,i)=>{ const p=`training_data.sources[${i}]`;
+    if(!segIsObj(s)) bad(p,'must be an object');
+    check(s,'name',p,isStr,'must be a string');
+    check(s,'kind',p,v=>v==='synthetic' || v==='real','must be synthetic or real');
+    check(s,'licence',p,isStr,'must be a string');
+    check(s,'n_images',p,v=>isInt(v,0),'must be an integer ≥ 0');
+    opt(s,'labels',p,isStr,'must be a string');
+    opt(s,'config_sha256',p,v=>isStr(v) && HEX64.test(v),'must be 64 lowercase hex characters'); });
+  check(td,'split_rule','training_data',isStr,'must be a string');
+  check(td,'test_only','training_data',v=>Array.isArray(v) && v.every(isStr),'must be a list of strings');
+  const inp=obj(desc,'input','');
+  only(inp,['channels','modality','pixel_size_nm','normalisation','pad'],'input');
+  check(inp,'channels','input',v=>v===1,'must be 1');
+  const MODALITIES=['brightfield','phase-contrast','fluorescence','dic'];
+  check(inp,'modality','input',v=>Array.isArray(v) && v.length>0 && new Set(v).size===v.length && v.every(m=>MODALITIES.includes(m)),
+    'must be a non-empty list from '+MODALITIES.join(', '));
+  const px=obj(inp,'pixel_size_nm','input'), PX='input.pixel_size_nm';
+  only(px,['min','max','nominal'],PX);
+  const pxMin=check(px,'min',PX,v=>inRange(v,10,1000),'must be a number from 10 to 1000');
+  const pxMax=check(px,'max',PX,v=>inRange(v,10,1000),'must be a number from 10 to 1000');
+  if(!(pxMin<pxMax)) bad(PX,'min must be below max');
+  opt(px,'nominal',PX,v=>isNum(v) && v>=pxMin && v<=pxMax,'must lie between min and max');
+  const nm=obj(inp,'normalisation','input'), NM='input.normalisation';
+  only(nm,['kind','lo','hi','clip','invert'],NM);
+  check(nm,'kind',NM,v=>v==='percentile','must be "percentile"');
+  const lo=check(nm,'lo',NM,v=>inRange(v,0,50),'must be a number from 0 to 50');
+  const hi=check(nm,'hi',NM,v=>inRange(v,50,100),'must be a number from 50 to 100');
+  if(!(lo<hi)) bad(NM,'lo must be below hi');
+  check(nm,'clip',NM,v=>v===null || (Array.isArray(v) && v.length===2 && isNum(v[0]) && isNum(v[1]) && v[0]<v[1]),'must be null or [a, b] with a < b');
+  check(nm,'invert',NM,v=>typeof v==='boolean','must be true or false');
+  const pad=obj(inp,'pad','input');
+  only(pad,['multiple','mode'],'input.pad');
+  check(pad,'multiple','input.pad',v=>isInt(v,1),'must be a positive integer');
+  check(pad,'mode','input.pad',v=>v==='reflect','must be "reflect"');
+  const g=obj(desc,'graph','');
+  only(g,['ops','outputs'],'graph');
+  const ids=new Set();
+  check(g,'ops','graph',v=>Array.isArray(v) && v.length>=1 && v.length<=256,'must be a list of 1–256 ops').forEach((o,i)=>{ const p=`graph.ops[${i}]`;
+    if(!segIsObj(o)) bad(p,'must be an object');
+    check(o,'id',p,v=>isStr(v) && /^[a-z][a-z0-9_.]{0,63}$/.test(v) && v!=='input' && !v.startsWith('selftest.') && !v.startsWith('ood.'),
+      'must match ^[a-z][a-z0-9_.]{0,63}$ and not be input, selftest.* or ood.*');
+    if(ids.has(o.id)) bad(p+'.id',`"${o.id}" is used twice`);
+    ids.add(o.id); });
+  const names=new Set();
+  check(g,'outputs','graph',v=>Array.isArray(v) && v.length>=1 && v.length<=8,'must be a list of 1–8 outputs').forEach((q,i)=>{ const p=`graph.outputs[${i}]`;
+    if(!segIsObj(q)) bad(p,'must be an object');
+    only(q,['name','from','channel','act'],p);
+    check(q,'name',p,v=>isStr(v) && /^[a-z_]{1,32}$/.test(v),'must match ^[a-z_]{1,32}$');
+    if(names.has(q.name)) bad(p+'.name',`"${q.name}" is used twice`);
+    names.add(q.name);
+    check(q,'from',p,isStr,'must be a string');
+    check(q,'channel',p,v=>isInt(v,0),'must be an integer ≥ 0');
+    check(q,'act',p,v=>v==='none' || v==='sigmoid','must be none or sigmoid'); });
+  const ood=obj(desc,'ood','');
+  only(ood,['feature','window_px','k','metric','threshold','margin','n_reference','n_calibration'],'ood');
+  check(ood,'feature','ood',isStr,'must be a string');
+  check(ood,'window_px','ood',v=>isInt(v,64,1024),'must be an integer from 64 to 1024');
+  check(ood,'k','ood',v=>isInt(v,1,32),'must be an integer from 1 to 32');
+  check(ood,'metric','ood',v=>v==='rms-standardised','must be "rms-standardised"');
+  check(ood,'threshold','ood',v=>isNum(v) && v>0,'must be a number > 0');
+  check(ood,'margin','ood',v=>inRange(v,1,2),'must be a number from 1 to 2');
+  check(ood,'n_reference','ood',v=>isInt(v,8,1024),'must be an integer from 8 to 1024');
+  check(ood,'n_calibration','ood',v=>isInt(v,0),'must be an integer ≥ 0');
+  obj(desc,'metrics','');
+  const par=obj(desc,'parity','');
+  only(par,['atol','rtol'],'parity');
+  check(par,'atol','parity',v=>isNum(v) && v>0,'must be a number > 0');
+  check(par,'rtol','parity',v=>isNum(v) && v>=0,'must be a number ≥ 0');
+  obj(desc,'tensors','');
+}
+// R10: the post-processing section (contract 1 knows distance-watershed only) and the outputs it reads.
+function segCheckPostprocess(desc){
+  const pp=desc.postprocess, bad=(path,why)=>segFail('R6',path,why);
+  if(!segIsObj(pp)) bad('postprocess','is missing');
+  for(const k of Object.keys(pp)) if(k!=='id' && k!=='params') bad('postprocess.'+k,'is not a contract-1 key');
+  if(pp.id!=='distance-watershed') segFail('R10',pp.id);
+  if(!segIsObj(pp.params)) bad('postprocess.params','must be an object');
+  const P=[['fg_threshold',0.05,0.95],['h_min',0,1],['min_area_um2',0,10]];
+  for(const k of Object.keys(pp.params)) if(!P.some(([n])=>n===k)) segFail('R10p',k);
+  for(const [k,lo,hi] of P){
+    const v=pp.params[k];
+    if(v===undefined) bad('postprocess.params.'+k,'is missing');
+    if(!(typeof v==='number' && v>=lo && v<=hi)) bad('postprocess.params.'+k,`must be a number from ${lo} to ${hi}`);
+  }
+  if(!['foreground','distance'].every(n=>desc.graph.outputs.some(q=>q.name===n)))
+    bad('graph.outputs','distance-watershed needs outputs named foreground and distance');
+}
+// R11 before anything is decoded (§3.6): names, dtypes and the scale pairing, from the safetensors header.
+function segCheckTensorTable(desc, T, names){
+  const bad=(n,why)=>segFail('R11',n,why);
+  const fixed=['selftest.input','selftest.output','ood.mean','ood.std','ood.reference'], allowed=new Set(fixed);
+  for(const o of desc.graph.ops) for(const s of ['weight','bias','weight_scale']) allowed.add(o.id+'.'+s);
+  for(const n of names) if(!allowed.has(n)) bad(n,'is not a contract-1 tensor name');
+  for(const n of names){
+    const t=T[n];
+    if(t.dtype!=='F32' && t.dtype!=='F16' && t.dtype!=='I8') bad(n,`dtype ${t.dtype} is not allowed`);
+    if(n.endsWith('.bias') && t.dtype==='I8') bad(n,'must be F32 or F16');
+    if(n.endsWith('.weight') && t.dtype==='I8' && !T[n+'_scale']) bad(n,`I8 needs ${n}_scale`);
+    if(n.endsWith('.weight_scale')){
+      const w=T[n.slice(0,-'_scale'.length)];
+      if(!w || w.dtype!=='I8') bad(n,'is only allowed with an I8 weight');
+      if(t.dtype==='I8') bad(n,'must be F32 or F16');
+      if(t.shape.length!==1 || t.shape[0]!==w.shape[0]) bad(n,`shape [${t.shape}] should be [${w.shape[0]}]`);
+    }
+    if((n.startsWith('selftest.') || n==='ood.mean' || n==='ood.std') && t.dtype!=='F32') bad(n,'must be F32');
+    if(n==='ood.reference' && t.dtype==='I8') bad(n,'must be F16 or F32');
+  }
+  for(const n of fixed) if(!T[n]) bad(n,'missing');
+}
+// R11 after the compile: tensors of ops that carry no weights, and the shapes and values of the OOD
+// and self-test tensors, which depend on the compiled graph.
+function segCheckTensorShapes(desc, c, dec, names){
+  const bad=(n,why)=>segFail('R11',n,why), kind=new Map(c.ops.map(o=>[o.id,o.op]));
+  for(const n of names){ const k=kind.get(n.replace(/\.(weight_scale|weight|bias)$/,''));
+    if(k && k!=='conv2d') bad(n,`belongs to a ${k} op, which has no weights`); }
+  const shape=(n,want)=>{ if(dec[n].shape.join()!==want.join()) bad(n,`shape [${dec[n].shape}] should be [${want}]`); };
+  shape('ood.mean',[c.featCh]); shape('ood.std',[c.featCh]); shape('ood.reference',[desc.ood.n_reference,c.featCh]);
+  if(dec['ood.std'].data.some(v=>!(v>0))) bad('ood.std','values must be > 0');
+  const P=1<<c.D, si=dec['selftest.input'].shape;
+  if(si.length!==4 || si[0]!==1 || si[1]!==c.cin || [si[2],si[3]].some(v=>v%P || v<32 || v>256))
+    bad('selftest.input',`shape [${si}] should be [1, ${c.cin}, h, w] with h and w multiples of ${P} from 32 to 256`);
+  shape('selftest.output',[1,c.outputs.length,si[2],si[3]]);
+}
+// Drives a segForwardTile() generator on this thread, yielding to the event loop after every op.
+async function segRunAsync(gen, shouldStop=()=>false){
+  for(;;){ const r=gen.next(); if(r.done) return r.value; if(shouldStop()) return null; await tick(); }
+}
+// Self-test comparison (§4.6): sigmoid outputs within atol, others within atol + rtol·|ref|; atol and
+// rtol capped at 1e-3 and 1e-2. Reports the worst violation (or the largest difference when none).
+function segSelfTestDiff(c, out, ref, parity){
+  const atol=Math.min(parity.atol,1e-3), rtol=Math.min(parity.rtol,1e-2), n=ref.length/c.outputs.length;
+  let maxDiff=0, worst=null;
+  c.outputs.forEach((q,k)=>{ for(let i=k*n;i<(k+1)*n;i++){
+    const d=Math.abs(out[i]-ref[i]), tol=q.act==='sigmoid' ? atol : atol+rtol*Math.abs(ref[i]);
+    if(!(d<=maxDiff)) maxDiff=d;
+    if(!(d<=tol) && (!worst || !(d-tol<=worst.d-worst.tol))) worst={d,tol};
+  } });
+  return {pass:!worst, maxDiff, d:worst?worst.d:maxDiff, tol:worst?worst.tol:atol};
+}
+// Validates and loads one model file (§3.9): every failing step throws Error(<R message>), in the order
+// R0–R14. Touches no DOM and no module state. runSelfTest(model, input, W, H) → Promise<Float32Array>
+// runs R14's forward pass elsewhere (a worker); null = this thread. availBytes/copies: R13's weights check.
+async function parseSegModel(buf, name, {onLog=()=>{}, maxFileBytes=SEG_MAX_FILE_BYTES, maxParams=SEG_MAX_PARAMS, cpuArenaBudget=Infinity, availBytes=Infinity, copies=1, runSelfTest=null}={}){
+  const refuse=(code,...a)=>{ throw new Error(segRefusal(code,name,...a)); };
+  const guard=f=>{ try{ return f(); }catch(e){ if(e.segCode) refuse(e.segCode,...e.segArgs); throw e; } };
+  if(buf.byteLength>maxFileBytes) refuse('R0',fmtBytes(buf.byteLength));
+  let st; try{ st=parseSafetensors(buf); }catch(e){ refuse('R1',e.message); }
+  const meta=st.metadata;
+  if(meta.format!==SEG_FORMAT) refuse('R2');
+  if(meta.contract!==SEG_CONTRACT) refuse('R3',meta.contract ?? '(none)');
+  let desc; try{ desc=JSON.parse(meta.model); }catch(e){ refuse('R4',e.message); }
+  if(!segIsObj(desc)) refuse('R4','not a JSON object');
+  // R5: description hash, tensor table, data hash (§3.7); without crypto.subtle only the table is checked
+  const secure=!!(globalThis.crypto && crypto.subtle), hex64=h=>typeof h==='string' && /^[0-9a-f]{64}$/.test(h);
+  const names=Object.keys(st.header).filter(k=>k!=='__metadata__'), T=st.tensors;
+  if(!hex64(meta.model_sha256) || (secure && meta.model_sha256!==await segSha256Hex(new TextEncoder().encode(meta.model)))) refuse('R5','model_sha256');
+  if(!segIsObj(desc.tensors) || Object.keys(desc.tensors).length!==names.length
+     || names.some(k=>JSON.stringify(desc.tensors[k])!==JSON.stringify(st.header[k]))) refuse('R5','tensor table');
+  if(!secure) onLog('!!! Load model: checksums not verified (this page is not in a secure context) — open webSMLM from a file or over https to verify model files.');
+  if(!hex64(meta.data_sha256) || (secure && meta.data_sha256!==await segSha256Hex(new Uint8Array(buf,st.dataOffset)))) refuse('R5','data_sha256');
+  guard(()=>segValidateModel(desc));
+  guard(()=>segCheckPostprocess(desc));
+  guard(()=>segCheckTensorTable(desc,T,names));
+  let nParams=0;
+  for(const n of names) if(/\.(weight|bias)$/.test(n)) nParams+=T[n].shape.reduce((a,b)=>a*b,1);
+  if(nParams>maxParams) refuse('R13',(nParams/1e6).toFixed(2));
+  // decode to f32: F16 by table/Float16Array; I8 weights times their per-output-channel scale
+  const dec={};
+  for(const n of names){ const t=T[n];
+    if(t.dtype==='F32') dec[n]={data:stTypedView(t,Float32Array), shape:t.shape};
+    else if(t.dtype==='F16') dec[n]={data:decodeF16(stTypedView(t,Uint16Array)), shape:t.shape}; }
+  for(const n of names){ const t=T[n]; if(t.dtype!=='I8') continue;
+    const q=stTypedView(t,Int8Array), s=dec[n+'_scale'].data, cout=t.shape[0], per=cout ? q.length/cout : 0, d=new Float32Array(q.length);
+    for(let co=0;co<cout;co++) for(let i=co*per, e=i+per; i<e; i++) d[i]=q[i]*s[co];
+    dec[n]={data:d, shape:t.shape}; }
+  const c=guard(()=>segCompileGraph(desc,dec));
+  guard(()=>segCheckTensorShapes(desc,c,dec,names));
+  for(const n of names){ const d=dec[n].data; for(let i=0;i<d.length;i++) if(!Number.isFinite(d[i])) refuse('R12',n); }
+  const E0=2*c.halo+(1<<c.D), need=segArenaBytes(c,E0,E0,true);
+  if(need>cpuArenaBudget) refuse('R13m',fmtBytes(need),fmtBytes(cpuArenaBudget));
+  const wBytes=c.wts.byteLength*copies;
+  if(wBytes>availBytes) refuse('R13w',fmtBytes(wBytes),copies);
+  // the model object (§7.2); small arrays are copied so they do not keep the file buffer alive
+  const {wts, ...compiled}=c, own=n=>dec[n].data.slice(), si=dec['selftest.input'].shape;
+  const model={key:meta.model_sha256.slice(0,6)+meta.data_sha256.slice(0,6), fileName:name, desc, name:desc.name, version:desc.version,
+    compiled, wts,
+    ood:{mean:own('ood.mean'), std:own('ood.std'), ref:own('ood.reference'), nRef:desc.ood.n_reference, k:desc.ood.k,
+         threshold:desc.ood.threshold, windowPx:desc.ood.window_px},
+    selftest:{input:own('selftest.input'), output:own('selftest.output'), W:si[3], H:si[2], maxDiff:0},
+    paramCount:c.paramCount, bytes:wts.byteLength,
+    dtypes:[...new Set(names.filter(n=>n.endsWith('.weight')).map(n=>T[n].dtype))].sort().join('+'),
+    verified:secure, gpuOk:null, gpuSelfTest:null, lastUsed:0, lastRun:''};
+  // R14: the file's own input and expected output through the CPU interpreter
+  const out=runSelfTest ? await runSelfTest(model,model.selftest.input,model.selftest.W,model.selftest.H)
+                        : (await segRunAsync(segForwardTile(compiled,wts,model.selftest.input,model.selftest.W,model.selftest.H))).out;
+  const r=segSelfTestDiff(compiled,out,model.selftest.output,desc.parity);
+  if(!r.pass) refuse('R14',r.d.toExponential(2),r.tol.toExponential(2));
+  model.selftest.maxDiff=r.maxDiff;
+  return model;
+}
 // Validates the graph (R7–R9, R11 shapes) against the decoded tensors and returns the compiled
 // model: op list with levels, channels, weight offsets and buffer locations; D; the halo; the
 // packed weights; the buffer plan. tensors: name -> {data: Float32Array, shape}.

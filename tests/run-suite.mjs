@@ -58,6 +58,7 @@ const ROSTER = [
   T('io', 'picasso', 'test-picasso-hdf5.mjs'),
   T('io', 'save-loc-formats', 'test-save-loc-formats.mjs'),
   T('io', 'resident-bytes', 'test-resident-bytes.mjs'),
+  T('io', 'segmodel-format', 'test-segmodel-format.mjs'),
   T('cpu', 'pixel-convention', 'test-pixel-convention.mjs'),
   T('harness', 'report', 'test-report-generation.mjs'),
   T('harness', 'datasets', 'datasets.test.mjs'),
