@@ -1,4 +1,4 @@
-"""Task S: score the slice model on the two real Cas12a fields and on synthetic val, with controls C1-C3.
+"""Task S: score the slice model on the two real Cas12a fields and on synthetic val, with controls C1b, C2, C3, C5.
 
     python -m segmodel.eval.slice_eval --run temp/segmodel/runs/slice-1
 
@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 from scipy import ndimage
+from skimage.filters import threshold_otsu
 from skimage.segmentation import expand_labels
 
 from segmodel.bridge import KIT, Bridge
@@ -80,18 +81,14 @@ def load_model(path, device):
     return m, ck
 
 
-_CROSS = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], bool)
+def tight_reference(img, fiji, raw=None):
+    """C5: the reference regions cut to the bright pixels (global Otsu of the image), gated again afterwards.
 
-
-def erode1(lab):
-    """Drop every pixel with a 4-neighbour of another label (background included)."""
-    mn = ndimage.minimum_filter(lab, footprint=_CROSS, mode="nearest")
-    mx = ndimage.maximum_filter(lab, footprint=_CROSS, mode="nearest")
-    return np.where(mn == mx, lab, 0)
-
-
-def dilate1(lab):
-    return expand_labels(lab, 1)
+    Fiji's regions are watershed polygons that spill into the dark gaps and background around each rod; this keeps
+    only the cell pixels, so a prediction is scored on whether it finds the same rods, not the spill.
+    `raw` = the ungated Fiji labels (C5b): those also bring in the bright part of every region the gate dropped.
+    """
+    return area_gate(np.where(img > threshold_otsu(img), fiji if raw is None else raw, 0))
 
 
 def cell_stats(lab):
@@ -145,7 +142,8 @@ def main(argv=None):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--run", type=Path, required=True)
-    ap.add_argument("--data", type=Path, default=REPO / "temp" / "segmodel" / "data" / "slice")
+    ap.add_argument("--data", type=Path, default=REPO / "temp" / "segmodel" / "data" / "slice2")
+    ap.add_argument("--prev", type=Path, help="eval.json of an earlier round; its model-slice rows join the table")
     ap.add_argument("--ckpt", default="best.pt")
     a = ap.parse_args(argv)
     torch.backends.cudnn.allow_tf32 = torch.backends.cuda.matmul.allow_tf32 = False
@@ -163,9 +161,22 @@ def main(argv=None):
         val = load_val(a.data)
         syn = synth_score(model, b, val, dev)
         rows.append({"method": "model-slice", "set": f"synth-val ({len(val)})", "kind": "accuracy", **syn})
-        # C1: label footprint vs Fiji width
-        for name, f in (("C1-erode1", erode1), ("C1-dilate1", dilate1)):
-            rows += rows_for(f"model-slice {name}", {k: f(v) for k, v in preds.items()}, refs)
+        # C3 split: the same synthetic val by packing (dense monolayers vs scattered cells)
+        packs = [json.loads(str(np.load(f)["meta"]))["geometry"]["packing"] for f in sorted((a.data / "val").glob("*.npz"))]
+        for pk in ("dense", "scattered"):
+            sub = [v for v, q in zip(val, packs) if q == pk]
+            if sub:
+                rows.append({"method": "model-slice", "set": f"synth-val {pk} ({len(sub)})", "kind": "accuracy",
+                             **synth_score(model, b, sub, dev)})
+        # C1b (diagnostic, not a selector): neighbour-bounded expansion of the predicted labels by k px, k = 0..4
+        for k_px in range(5):
+            rows += rows_for(f"model-slice C1b-expand{k_px}", {k: expand_labels(v, k_px) for k, v in preds.items()}, refs,
+                             "diagnostic")
+        # C5 (diagnostic): the unexpanded prediction against the Fiji cells cut to Otsu-bright pixels
+        tight = {k: tight_reference(sets[k][0], refs[k]) for k in refs}
+        tight_raw = {k: tight_reference(sets[k][0], None, sets[k][1]) for k in refs}
+        rows += rows_for("model-slice C5-tight-ref", preds, tight, "diagnostic")
+        rows += rows_for("model-slice C5b-tight-ref-from-raw-labels", preds, tight_raw, "diagnostic")
         # C2: post-processing grid on the test fields (optimistic: tuned on test, never selects anything)
         grid = []
         for fg_t in (0.3, 0.5, 0.7):
@@ -179,7 +190,10 @@ def main(argv=None):
     for k in refs:
         fg_ref = refs[k] > 0
         res["per_field"][k] = {"pred": cell_stats(area_gate(preds[k])), "ref": cell_stats(refs[k]),
+                               "ref_tight": cell_stats(tight[k]),
                                "pred_ungated_n": M.relabel(preds[k])[1],
+                               "pred_fragments_below_gate": int((np.bincount(preds[k].ravel())[1:] < AREA_GATE[0]).sum()
+                                                                - (np.bincount(preds[k].ravel())[1:] == 0).sum()),
                                "fg_fraction_pred": float(np.mean(maps[k][0] >= 0.5)),
                                "fg_fraction_ref_gated": float(np.mean(fg_ref))}
         overlay(a.run / f"overlay-{k}.png", sets[k][0], area_gate(preds[k]), refs[k], *maps[k])
@@ -191,12 +205,16 @@ def main(argv=None):
             f = PHASE0 / m / s / "metrics.json"
             if f.exists():
                 phase0.append(json.loads(f.read_text(encoding="utf-8")))
+    prev = []
+    if a.prev:
+        prev = [{**r, "method": "model-slice [round 1]"} for r in json.loads(a.prev.read_text(encoding="utf-8"))["rows"]
+                if r["method"] == "model-slice"]
     res["phase0_rows"] = [{"method": r["method"], "set": r["set"], "mAP": r["pooled"]["mAP"]} for r in phase0]
     (a.run / "eval.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
-    md = [table(rows + phase0), "", "C2 (optimistic, tuned on test): " +
+    md = [table(rows + prev + phase0), "", "C2 (optimistic, tuned on test): " +
           ", ".join(f"fg {g['fg_threshold']}/h {g['h_min']}: {g['mAP']:.3f}" for g in grid), ""]
     for k, v in res["per_field"].items():
-        md.append(f"{k}: pred {v['pred']} | ref {v['ref']} | ungated pred n {v['pred_ungated_n']} | "
+        md.append(f"{k}: pred {v['pred']} | ref {v['ref']} | ref tight (C5) {v['ref_tight']} | ungated pred n {v['pred_ungated_n']} | "
                   f"fg frac pred {v['fg_fraction_pred']:.3f} vs ref {v['fg_fraction_ref_gated']:.3f}")
     (a.run / "eval.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     print("\n".join(md))
