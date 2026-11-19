@@ -20178,6 +20178,15 @@ function segPadReflect(img, W, H, Wp, Hp){
   }
   return out;
 }
+// The sizes of §5.4: the pixel size the network sees (pT, clamped into the trained range), the size
+// factor f = p/pT and the resampled extent W2×H2 (unchanged when f = 1). Pure (sliced by the kit's bridge).
+function segSizePlan(range, w, h, pxnm){
+  const pT=Math.min(Math.max(pxnm, range.min), range.max), f=pxnm/pT;
+  return f===1 ? {pT, f, W2:w, H2:h} : {pT, f, W2:Math.floor(w*f+0.5), H2:Math.floor(h*f+0.5)};
+}
+// §6.2 step 4: instances smaller than this many native pixels are removed (s·s, not **, so the kit and
+// the browser round identically).
+function segMinAreaPx(minAreaUm2, pxnm){ const s=pxnm/1000; return Math.ceil(minAreaUm2/(s*s)); }
 
 // ---- post-processing `distance-watershed` (§6.2) ----
 

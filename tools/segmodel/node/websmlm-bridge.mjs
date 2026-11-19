@@ -20,7 +20,7 @@ export const DEFAULT_HTML = path.resolve(HERE, '../../../webSMLM.html');
 export const APP_FUNCTIONS = [
   'hWatershedLabels',
   'pcg4dInto', 'makeSimNoiseRng', 'simNoiseGauss', 'simNoisePoisson', 'simNoiseGamma', 'applySimCameraNoise',
-  'segSelect', 'segPercentile', 'segNormalise', 'segResampleTaps', 'segResample', 'segPadReflect',
+  'segSelect', 'segPercentile', 'segNormalise', 'segResampleTaps', 'segResample', 'segPadReflect', 'segSizePlan', 'segMinAreaPx',
   'segPostDistanceWatershed', 'segOodWindows', 'segOodScore',
 ];
 // Single-line top-level constants the functions above read.
