@@ -158,7 +158,7 @@ def place_dense(rng, w_um, h_um):
     ny, nx = int(h_um) + 1, int(w_um) + 1
     dom = cKDTree(seeds).query(np.c_[np.tile(np.arange(nx) + 0.5, ny), np.repeat(np.arange(ny) + 0.5, nx)])[1].reshape(ny, nx)
     fld = ndimage.gaussian_filter(rng.standard_normal((ny, nx)), rng.uniform(4, 10), mode="wrap")
-    cand = _row_lattices(rng, w_um, h_um, ang, dom, gap, fld >= np.quantile(fld, 1 - share))
+    cand = _row_lattices(rng, w_um, h_um, ang, dom, gap, fld >= percentile_linear(fld, 100 * (1 - share)))
     cand[:, 4] += jit * rng.standard_normal(len(cand))
     n = len(cand)
     ctr, Wt, Lt, th = np.zeros((n, 2)), np.zeros(n), np.zeros(n), np.zeros(n)   # placed cells, target sizes
