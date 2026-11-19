@@ -54,9 +54,19 @@ def seg_dist(a, b, A, B):
     return np.where(hit, 0.0, d)
 
 
-def place_capsules(rng, w_um, h_um):
-    """Scattered packing: sequential random insertion up to the drawn area fraction, at most 20*n attempts."""
-    frac, gap = rng.uniform(0.02, 0.35), rng.uniform(0.0, 0.1)
+def place_capsules(rng, w_um, h_um, packing="scattered"):
+    """Scattered packing: sequential random insertion up to the drawn area fraction, at most 20*n attempts.
+
+    packing="aligned" is the slice's control arm C4b, not in the spec: area fraction U(0.35, 0.75) and
+    orientations from a smooth nematic field (domains ~8 um, +-10 deg jitter), a cheap stand-in for colony
+    packing. The default path draws exactly the same numbers as before the option existed.
+    """
+    dense = packing == "aligned"
+    frac, gap = rng.uniform(0.35, 0.75) if dense else rng.uniform(0.02, 0.35), rng.uniform(0.0, 0.1)
+    if dense:                                        # doubled-angle unit vectors on an ~8 um grid
+        q = rng.uniform(0, 2 * np.pi, (int(h_um / 8) + 2, int(w_um / 8) + 2))
+        field = lambda x, y: 0.5 * np.arctan2(*(ndimage.map_coordinates(v, [[y / 8], [x / 8]], order=1)[0]
+                                                for v in (np.sin(q), np.cos(q))))
     n = max(1, round(frac * w_um * h_um / MEAN_AREA))
     caps, area = np.zeros((n * 2, 5)), 0.0           # rows: ax, ay, bx, by, r (um)
     k = 0
@@ -66,6 +76,8 @@ def place_capsules(rng, w_um, h_um):
         W = float(np.clip(rng.normal(0.85, 0.08), 0.5, 1.4))
         L = max(float(np.clip(2.5 * np.exp(0.30 * rng.normal()), 1.0, 8.0)), W)
         cx, cy, th = rng.uniform(0, w_um), rng.uniform(0, h_um), rng.uniform(0, np.pi)
+        if dense:
+            th = float(field(cx, cy)) + np.deg2rad(rng.uniform(-10, 10))
         r, half = W / 2, (L - W) / 2
         a = np.array([cx - half * np.cos(th), cy - half * np.sin(th)])
         b = np.array([cx + half * np.cos(th), cy + half * np.sin(th)])
@@ -74,8 +86,8 @@ def place_capsules(rng, w_um, h_um):
         caps[k] = (*a, *b, r)
         area += np.pi * r * r + W * (L - W)
         k += 1
-    return caps[:k], {"area_fraction_target": frac, "area_fraction": area / (w_um * h_um), "gap_um": gap,
-                      "n_cells": k, "attempt_limit": 20 * n}
+    return caps[:k], {"packing": packing, "area_fraction_target": frac, "area_fraction": area / (w_um * h_um),
+                      "gap_um": gap, "n_cells": k, "attempt_limit": 20 * n}
 
 
 def rasterise(caps, H, W, p_um, g=G):
@@ -123,8 +135,12 @@ def to_camera(lab_f, dist_f, g=G):
     return lab.astype(np.int32), dist
 
 
-def appearance(rng, thick_um, p_um):
-    """Toy brightfield transmission relative to background, plus illumination; returns (I, meta)."""
+def appearance(rng, thick_um, p_um, optics=None):
+    """Toy brightfield transmission relative to background, plus illumination; returns (I, meta).
+
+    optics: values that replace drawn ones after the draw (control arm C4a: {"sign": 1}), so every other
+    number in the scene stays the same.
+    """
     H, W = thick_um.shape
     t = thick_um / W_MED
     m = {"sign": -1.0 if rng.random() < 0.2 else 1.0,        # real fields: bright cells (sign +1)
@@ -136,6 +152,7 @@ def appearance(rng, thick_um, p_um):
          "texture_sigma_px": rng.uniform(0.5, 1.5),          # measured lag-1 corr. 0.26-0.37 -> ~0.6 px
          "illum_a": rng.uniform(0, 0.25), "illum_b": rng.uniform(0, 0.15),       # measured P5-P95 0.94-1.24
          "glare": rng.random() < 0.5}
+    m.update(optics or {})
     g1, g2 = (ndimage.gaussian_filter(t, m[k] / p_um, mode="reflect") for k in ("sigma1_um", "sigma2_um"))
     rel = m["sign"] * m["c"] * (g1 - m["halo_ratio"] * g2)
     tex = ndimage.gaussian_filter(rng.standard_normal((H, W)), m["texture_sigma_px"])
