@@ -1,9 +1,9 @@
 """Seeded synthetic brightfield bacteria scenes for the Task S slice (spec §13.9.3 steps 0-2, toy optics).
 
-    python -m segmodel.synth.capsule --out DIR --split train --n 1500 --seed D [--workers 12]
+    python -m segmodel.synth.capsule --out DIR --split train --n 1500 --seed D [--workers 12] [--dense 0.5]
 
-Geometry and labels follow spec §13.9.3 steps 0-2 (scattered packing only: no colony packing, septa or
-debris). The optics are a toy stand-in for inSiliScope's brightfield engine: the capsule thickness map
+Geometry and labels follow spec §13.9.3 steps 0-2: scattered packing (no septa or debris), plus place_dense()
+for the --dense share of scenes (a cheaper stand-in for the spec's colony packing). The optics are a toy stand-in for inSiliScope's brightfield engine: the capsule thickness map
 (in units of the median width 0.85 um) blurred twice, I/B - 1 = sign*(c*G(s1)*t - h*G(s2)*t), which fits
 the real Cas12a edge profile (measure_real.py). Every range is drawn around a value measured on the real
 fields (the comment beside each draw). Camera noise is webSMLM's own applySimCameraNoise() via the bridge.
@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 from numpy.random import PCG64, Generator
 from scipy import ndimage
+from scipy.spatial import cKDTree
 
 from segmodel.eval.metrics import relabel
 from segmodel.train.norm import percentile_linear
@@ -54,19 +55,9 @@ def seg_dist(a, b, A, B):
     return np.where(hit, 0.0, d)
 
 
-def place_capsules(rng, w_um, h_um, packing="scattered"):
-    """Scattered packing: sequential random insertion up to the drawn area fraction, at most 20*n attempts.
-
-    packing="aligned" is the slice's control arm C4b, not in the spec: area fraction U(0.35, 0.75) and
-    orientations from a smooth nematic field (domains ~8 um, +-10 deg jitter), a cheap stand-in for colony
-    packing. The default path draws exactly the same numbers as before the option existed.
-    """
-    dense = packing == "aligned"
-    frac, gap = rng.uniform(0.35, 0.75) if dense else rng.uniform(0.02, 0.35), rng.uniform(0.0, 0.1)
-    if dense:                                        # doubled-angle unit vectors on an ~8 um grid
-        q = rng.uniform(0, 2 * np.pi, (int(h_um / 8) + 2, int(w_um / 8) + 2))
-        field = lambda x, y: 0.5 * np.arctan2(*(ndimage.map_coordinates(v, [[y / 8], [x / 8]], order=1)[0]
-                                                for v in (np.sin(q), np.cos(q))))
+def place_capsules(rng, w_um, h_um):
+    """Scattered packing: sequential random insertion up to the drawn area fraction, at most 20*n attempts."""
+    frac, gap = rng.uniform(0.02, 0.35), rng.uniform(0.0, 0.1)
     n = max(1, round(frac * w_um * h_um / MEAN_AREA))
     caps, area = np.zeros((n * 2, 5)), 0.0           # rows: ax, ay, bx, by, r (um)
     k = 0
@@ -76,8 +67,6 @@ def place_capsules(rng, w_um, h_um, packing="scattered"):
         W = float(np.clip(rng.normal(0.85, 0.08), 0.5, 1.4))
         L = max(float(np.clip(2.5 * np.exp(0.30 * rng.normal()), 1.0, 8.0)), W)
         cx, cy, th = rng.uniform(0, w_um), rng.uniform(0, h_um), rng.uniform(0, np.pi)
-        if dense:
-            th = float(field(cx, cy)) + np.deg2rad(rng.uniform(-10, 10))
         r, half = W / 2, (L - W) / 2
         a = np.array([cx - half * np.cos(th), cy - half * np.sin(th)])
         b = np.array([cx + half * np.cos(th), cy + half * np.sin(th)])
@@ -86,8 +75,166 @@ def place_capsules(rng, w_um, h_um, packing="scattered"):
         caps[k] = (*a, *b, r)
         area += np.pi * r * r + W * (L - W)
         k += 1
-    return caps[:k], {"packing": packing, "area_fraction_target": frac, "area_fraction": area / (w_um * h_um),
+    return caps[:k], {"packing": "scattered", "area_fraction_target": frac, "area_fraction": area / (w_um * h_um),
                       "gap_um": gap, "n_cells": k, "attempt_limit": 20 * n}
+
+
+GROW_STEPS = 16          # growth steps of the dense packing: u = 1/16 ... 1
+W0, L0 = 0.85, 0.80      # a dense-packing cell starts at W0 x its drawn width and L0 x its drawn length
+FILL_TRIES = 3          # extra insertion attempts (random orientation) for lattice cells that collide at domain walls
+ROUNDS = 6              # relax / delete rounds per growth step
+TOL_UM = 1e-3            # overlap left after relaxation (um); the target gap carries 2 TOL, so cells never overlap
+
+
+def seg_closest(P0, P1, Q0, Q1):
+    """Closest points of segment pairs P0-P1 / Q0-Q1 (rows of (n, 2)); Ericson, Real-Time Collision Detection 5.1.9."""
+    d1, d2, r = P1 - P0, Q1 - Q0, P0 - Q0
+    a, e = np.maximum((d1 * d1).sum(1), 1e-12), np.maximum((d2 * d2).sum(1), 1e-12)
+    b, c, f = (d1 * d2).sum(1), (d1 * r).sum(1), (d2 * r).sum(1)
+    den = a * e - b * b
+    s = np.clip(np.where(den > 1e-9 * a * e, (b * f - c * e) / np.maximum(den, 1e-30), 0.0), 0, 1)
+    t = (b * s + f) / e
+    tc = np.clip(t, 0, 1)
+    s = np.where(t != tc, np.clip((b * tc - c) / a, 0, 1), s)
+    return P0 + s[:, None] * d1, Q0 + tc[:, None] * d2
+
+
+def _row_lattices(rng, w_um, h_um, ang, dom, gap, inside):
+    """Candidate cells (cx, cy, W, L, domain angle): per orientation domain, parallel rows of end-to-end rods.
+
+    Rows are spaced by their widest cell + gap; cells in a row follow each other with a drawn end gap and a
+    random axial start, so neighbouring rows are offset like the brick pattern of real colonies. Only cells whose
+    centre lies in their own domain (label map `dom` on a 1 um grid) and in the colony mask are kept.
+    """
+    gy, gx = np.mgrid[0:dom.shape[0], 0:dom.shape[1]]
+    X, Y = gx.ravel() + 0.5, gy.ravel() + 0.5
+    end_max = rng.uniform(0.0, 0.15)
+    out = []
+    for d in range(len(ang)):
+        mine = dom.ravel() == d
+        if not mine.any():
+            continue
+        c, s = np.cos(ang[d]), np.sin(ang[d])
+        S, T = X[mine] * c + Y[mine] * s, -X[mine] * s + Y[mine] * c
+        m = int(S.max() - S.min() + 3) + 3                       # more cells than fit (L >= 1 um)
+        t = T.min() - 1.0
+        while t < T.max() + 1.0:
+            W = np.clip(np.clip(rng.normal(0.85, 0.08), 0.5, 1.4) * (1 + 0.02 * rng.standard_normal(m)), 0.5, 1.4)
+            L = np.minimum(np.maximum(np.clip(2.5 * np.exp(0.30 * rng.standard_normal(m)), 1.0, 8.0), W), 6.0)
+            end = rng.uniform(0, end_max, m)
+            sc = S.min() - rng.uniform(0, 2.5) + np.cumsum(L + end) - L / 2 - end
+            fit = sc < S.max() + 1.0
+            wm = W[fit].max()                                    # the row is as wide as its widest cell
+            tc = t + wm / 2 + gap + (wm - W) / 2 * rng.uniform(-1, 1, m)
+            x, y = sc * c - tc * s, sc * s + tc * c
+            ok = fit & (x >= 0) & (x < w_um) & (y >= 0) & (y < h_um)
+            iy, ix = y[ok].astype(int), x[ok].astype(int)
+            ok[ok] = (dom[iy, ix] == d) & inside[iy, ix]
+            out.append(np.c_[x[ok], y[ok], W[ok], L[ok], np.full(ok.sum(), ang[d])])
+            t += wm + gap
+    return np.concatenate(out) if out else np.zeros((0, 5))
+
+
+def place_dense(rng, w_um, h_um):
+    """Dense monolayers and colonies (not in the spec's scattered step; a cheaper stand-in for its colony packing).
+
+    Orientation domains (Voronoi cells of 40-250 um^2) each hold a row lattice of parallel rods (_row_lattices),
+    kept inside a smooth colony mask covering a drawn share of the field (30 % of the scenes: all of it), with
+    N(0, 1-5 deg) orientation scatter. The cells go in shrunken (W0 x width, L0 x length) under an exact overlap
+    check; those that collide at a domain wall get FILL_TRIES more chances at a random orientation and a
+    0.5 um shift. Then they grow to the drawn size in GROW_STEPS steps; after each step a push-apart relaxation
+    (centres move along the closest-point normal, no rotation, so cells stay rigid capsules) must remove every
+    overlap, else the most conflicted cell of each overlapping pair is deleted (a defect, as at real domain
+    walls) and the rest relaxed again. Cells touch (gap 0 to 0.05 um), never overlap, and stay capsules.
+    Random sequential insertion alone saturates near 0.5 area fraction, greedy growth near 0.4, translation-only
+    compression of a random start near 0.5, which is why the start is a lattice.
+    Returns (caps rows ax, ay, bx, by, r in um, meta).
+    """
+    A = w_um * h_um
+    gap = rng.uniform(0.0, 0.05) + 2 * TOL_UM
+    share, jit = (1.0 if rng.random() < 0.3 else rng.uniform(0.4, 1.0)), np.deg2rad(rng.uniform(1, 5))
+    nd = max(2, round(A / rng.uniform(40, 250)))
+    seeds, ang = rng.uniform(0, 1, (nd, 2)) * (w_um, h_um), rng.uniform(0, np.pi, nd)
+    ny, nx = int(h_um) + 1, int(w_um) + 1
+    dom = cKDTree(seeds).query(np.c_[np.tile(np.arange(nx) + 0.5, ny), np.repeat(np.arange(ny) + 0.5, nx)])[1].reshape(ny, nx)
+    fld = ndimage.gaussian_filter(rng.standard_normal((ny, nx)), rng.uniform(4, 10), mode="wrap")
+    cand = _row_lattices(rng, w_um, h_um, ang, dom, gap, fld >= np.quantile(fld, 1 - share))
+    cand[:, 4] += jit * rng.standard_normal(len(cand))
+    n = len(cand)
+    ctr, Wt, Lt, th = np.zeros((n, 2)), np.zeros(n), np.zeros(n), np.zeros(n)   # placed cells, target sizes
+    caps, l0, k = np.zeros((n, 5)), np.zeros(n), 0
+
+    def put(x, y, W, L, t):
+        nonlocal k
+        w0 = W * W0
+        l_0 = max(L * L0, w0)
+        h, c, s = (l_0 - w0) / 2, np.cos(t), np.sin(t)
+        g = (x - h * c, y - h * s, x + h * c, y + h * s, w0 / 2)
+        if k:
+            near = np.flatnonzero(np.hypot(ctr[:k, 0] - x, ctr[:k, 1] - y) < (l0[:k] + l_0) / 2 + gap)
+            if len(near) and (seg_dist(np.array(g[0:2]), np.array(g[2:4]), caps[near, 0:2], caps[near, 2:4])
+                              < g[4] + caps[near, 4] + gap).any():
+                return False
+        caps[k], ctr[k], l0[k], Wt[k], Lt[k], th[k] = g, (x, y), l_0, W, L, t
+        k += 1
+        return True
+
+    left = [j for j in range(n) if not put(*cand[j, :4], cand[j, 4])]
+    for _ in range(FILL_TRIES):
+        again = []
+        for j in left:
+            x, y = cand[j, 0] + 0.5 * rng.standard_normal(), cand[j, 1] + 0.5 * rng.standard_normal()
+            if not put(x, y, cand[j, 2], cand[j, 3], rng.uniform(0, np.pi)):
+                again.append(j)
+        left = again
+    ctr, Wt, Lt, th = ctr[:k].copy(), Wt[:k], Lt[:k], th[:k]
+    d = np.c_[np.cos(th), np.sin(th)]
+    wu = lambda u: Wt * (W0 + (1 - W0) * u)
+    lu = lambda u: np.maximum(Lt * (L0 + (1 - L0) * u), wu(u))
+    for u in np.arange(1, GROW_STEPS + 1) / GROW_STEPS:
+        for rnd in range(ROUNDS):
+            Wu, Lu = wu(u), lu(u)
+            R, hl = Wu / 2, (Lu - Wu) / 2
+            pr = cKDTree(ctr).query_pairs(Lu.max() + gap + 0.6, output_type="ndarray")
+            pr = pr[np.hypot(*(ctr[pr[:, 0]] - ctr[pr[:, 1]]).T) < (Lu[pr[:, 0]] + Lu[pr[:, 1]]) / 2 + gap + 0.6]
+            I, J = pr[:, 0], pr[:, 1]
+
+            def contacts():
+                p, q = seg_closest(ctr[I] - hl[I, None] * d[I], ctr[I] + hl[I, None] * d[I],
+                                   ctr[J] - hl[J, None] * d[J], ctr[J] + hl[J, None] * d[J])
+                v = p - q
+                dist = np.hypot(v[:, 0], v[:, 1])
+                return v, dist, R[I] + R[J] + gap - dist
+
+            for _ in range(150):
+                v, dist, pen = contacts()
+                if not len(pen) or pen.max() < TOL_UM:
+                    break
+                hit = pen > 0
+                nrm = np.where(dist[hit, None] > 1e-9, v[hit] / np.maximum(dist[hit, None], 1e-9),
+                               d[I[hit]][:, ::-1] * (1, -1))
+                push = 0.5 * pen[hit, None] * nrm
+                for ax in (0, 1):
+                    ctr[:, ax] += np.bincount(I[hit], push[:, ax], len(ctr)) - np.bincount(J[hit], push[:, ax], len(ctr))
+            else:                                    # not relaxed: delete the most conflicted cell of each overlapping pair
+                pen = contacts()[2]
+                bad = np.flatnonzero(pen >= TOL_UM)
+                tot = np.bincount(I[bad], pen[bad], len(ctr)) + np.bincount(J[bad], pen[bad], len(ctr))
+                drop = np.zeros(len(ctr), bool)
+                for q in bad[np.argsort(-pen[bad])]:
+                    if not (drop[I[q]] or drop[J[q]]):
+                        drop[I[q] if tot[I[q]] >= tot[J[q]] else J[q]] = True
+                if rnd == ROUNDS - 1:                # last round: nothing left to verify a relaxation, drop every conflicted cell
+                    drop[I[bad]] = drop[J[bad]] = True
+                ctr, Wt, Lt, d = ctr[~drop], Wt[~drop], Lt[~drop], d[~drop]
+                continue
+            break
+    Wu, Lu = wu(1.0), lu(1.0)
+    hl = (Lu - Wu) / 2
+    caps = np.c_[ctr - hl[:, None] * d, ctr + hl[:, None] * d, Wu / 2]
+    area = float((np.pi * (Wu / 2) ** 2 + Wu * (Lu - Wu)).sum())
+    return caps, {"packing": "dense", "area_fraction": area / A, "gap_um": gap, "n_cells": len(ctr), "n_candidates": n,
+                  "n_dropped": k - len(ctr), "colony_share": share, "domains": nd, "jitter_deg": float(np.rad2deg(jit))}
 
 
 def rasterise(caps, H, W, p_um, g=G):
@@ -196,13 +343,18 @@ def camera(rng, bridge, I):
     return img, m
 
 
-def generate(d, i, bridge, size=SIZE, margin=MARGIN):
-    """One scene: {image f32, labels i32, dist f32 (size x size), meta}."""
+def generate(d, i, bridge, size=SIZE, margin=MARGIN, dense_share=0.0):
+    """One scene: {image f32, labels i32, dist f32 (size x size), meta}.
+
+    A scene is dense (place_dense) with probability dense_share, decided from its own stream so the scattered
+    scenes of a given (d, i) are the same arrays whatever dense_share is below their draw (0 = the old behaviour).
+    """
     s = scene_seed(d, i)
     rng = Generator(PCG64(s))
+    dense = Generator(PCG64([s, 1])).random() < dense_share
     p_nm = float(np.exp(rng.uniform(np.log(65), np.log(160))))
     p_um, n = p_nm / 1000, size + 2 * margin
-    caps, mg = place_capsules(rng, n * p_um, n * p_um)
+    caps, mg = (place_dense if dense else place_capsules)(rng, n * p_um, n * p_um)
     lab_f, dist_f, thick_f = rasterise(caps, n, n, p_um)
     lab, dist = to_camera(lab_f, dist_f)
     I, ma = appearance(rng, _blocks(thick_f, G).mean(-1), p_um)
@@ -223,8 +375,8 @@ def _init():
 
 
 def _job(args):
-    d, i, out = args
-    sc = generate(d, i, _B)
+    d, i, out, dense_share = args
+    sc = generate(d, i, _B, dense_share=dense_share)
     np.savez(out / f"{i:05d}.npz", image=sc["image"], labels=sc["labels"].astype(np.uint16),
              dist=sc["dist"].astype(np.float16), meta=json.dumps(sc["meta"]))
     return sc["meta"]["geometry"]["n_cells"]
@@ -238,14 +390,15 @@ def main(argv=None):
     ap.add_argument("--n", type=int, required=True)
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--workers", type=int, default=12)
+    ap.add_argument("--dense", type=float, default=0.0, help="share of dense (colony/monolayer) scenes")
     a = ap.parse_args(argv)
     out = a.out / a.split
     out.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
     with Pool(a.workers, initializer=_init) as pool:
-        cells = pool.map(_job, [(a.seed, i, out) for i in range(a.n)], chunksize=4)
+        cells = pool.map(_job, [(a.seed, i, out, a.dense) for i in range(a.n)], chunksize=4)
     dt = time.time() - t0
-    info = {"split": a.split, "n": a.n, "seed": a.seed, "workers": a.workers, "seconds": dt,
+    info = {"split": a.split, "n": a.n, "seed": a.seed, "workers": a.workers, "dense_share": a.dense, "seconds": dt,
             "scenes_per_s": a.n / dt, "cells_median": float(np.median(cells))}
     (out / "generate.json").write_text(json.dumps(info, indent=1), encoding="utf-8")
     print(json.dumps(info))

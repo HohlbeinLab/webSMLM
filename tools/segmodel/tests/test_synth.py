@@ -44,6 +44,49 @@ class TestRasterise(unittest.TestCase):
         np.testing.assert_allclose(C.seg_dist(a, b, A, B), [1.0, 0.0, 1.0])
 
 
+class TestDense(unittest.TestCase):
+    """place_dense(): rods that touch but never overlap, coverage that reaches monolayer values, the 50 % label rule."""
+
+    @staticmethod
+    def pack(seed, w=40.0, h=40.0):
+        return C.place_dense(C.Generator(C.PCG64(seed)), w, h)
+
+    def test_same_seed_same_packing(self):
+        (c1, m1), (c2, m2) = self.pack(4), self.pack(4)
+        np.testing.assert_array_equal(c1, c2)
+        self.assertEqual(m1, m2)
+        self.assertFalse(np.array_equal(c1, self.pack(5)[0]))
+
+    def test_coverage_spans_the_prior_up_to_monolayers(self):
+        frac = [self.pack(s)[1]["area_fraction"] for s in range(12)]
+        self.assertGreaterEqual(max(frac), 0.60)          # real Scrambled: Otsu coverage 0.61
+        self.assertLessEqual(min(frac), 0.45)
+        self.assertLess(max(frac), 1.0)
+
+    def test_cells_are_rods_that_never_overlap(self):
+        caps, meta = self.pack(2)
+        self.assertGreater(len(caps), 100)
+        r, seg = caps[:, 4], np.hypot(caps[:, 2] - caps[:, 0], caps[:, 3] - caps[:, 1])
+        self.assertTrue(((2 * r >= 0.5 - 1e-9) & (2 * r <= 1.4 + 1e-9)).all())       # width prior
+        self.assertTrue(((seg + 2 * r <= 6.0 + 1e-9) & (seg >= -1e-12)).all())        # length >= width, <= 6 um
+        gaps = [(C.seg_dist(caps[i, 0:2], caps[i, 2:4], caps[i + 1:, 0:2], caps[i + 1:, 2:4]) - r[i] - r[i + 1:]).min()
+                for i in range(len(caps) - 1)]
+        self.assertGreater(min(gaps), 0.0)
+        self.assertLess(min(gaps), 0.06)                                               # and they do touch
+
+    def test_labels_follow_the_half_coverage_rule_on_a_dense_scene(self):
+        caps, _ = self.pack(1, 20.0, 20.0)
+        lab_f, dist_f, _ = C.rasterise(caps, 200, 200, 0.1)
+        lab, _ = C.to_camera(lab_f, dist_f)
+        blk = C._blocks(lab_f, C.G)
+        same = (blk[..., :, None] == blk[..., None, :]) & (blk[..., :, None] > 0)
+        top = same.sum(-1).max(-1)                                                    # biggest label count per pixel
+        own = (blk == lab[..., None]).sum(-1)
+        self.assertTrue((own[lab > 0] >= C.G * C.G // 2).all())
+        self.assertTrue((top[lab == 0] < C.G * C.G // 2).all())
+        self.assertGreater((lab > 0).mean(), 0.2)
+
+
 @unittest.skipUnless(shutil.which("node"), "Node.js not found")
 class TestDeterminism(unittest.TestCase):
     def test_same_seed_same_scene(self):
@@ -56,6 +99,18 @@ class TestDeterminism(unittest.TestCase):
         self.assertEqual(s1["meta"], s2["meta"])
         self.assertFalse(np.array_equal(s1["image"], s3["image"]))
         self.assertEqual(s1["image"].shape, (96, 96))
+
+    def test_dense_scene_is_deterministic_and_scattered_is_untouched(self):
+        from segmodel.bridge import Bridge
+        with Bridge() as b:
+            d1, d2 = C.generate(5, 3, b, size=96, dense_share=1.0), C.generate(5, 3, b, size=96, dense_share=1.0)
+            plain, zero = C.generate(5, 3, b, size=96), C.generate(5, 3, b, size=96, dense_share=0.0)
+        for k in ("image", "labels", "dist"):
+            np.testing.assert_array_equal(d1[k], d2[k], err_msg=k)
+            np.testing.assert_array_equal(plain[k], zero[k], err_msg=k)
+        self.assertEqual(d1["meta"]["geometry"]["packing"], "dense")
+        self.assertEqual(plain["meta"]["geometry"]["packing"], "scattered")
+        self.assertFalse(np.array_equal(d1["labels"], plain["labels"]))
 
 
 if __name__ == "__main__":
