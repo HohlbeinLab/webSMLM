@@ -1799,9 +1799,10 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         <button id="helpBtn" class="helpbtn" title="Open the quick-reference guide (guided workflow, acknowledgements, licence)">Quick guide</button>
       </div>
       <div class="bar" id="bar"><i id="prog"></i></div>
-      <input type="file" id="file" accept=".tif,.tiff,.nd2,.fits,.fit,.csv,.smlm,.hdf5,.h5,.yaml,.yml,.json" multiple hidden>
+      <input type="file" id="file" accept=".tif,.tiff,.nd2,.fits,.fit,.csv,.smlm,.hdf5,.h5,.yaml,.yml,.json,.safetensors" multiple hidden>
       <input type="file" id="segFile" accept=".tif,.tiff,.nd2,.fits,.fit" hidden>
       <input type="file" id="segSourceFile" accept=".tif,.tiff,.nd2,.fits,.fit" hidden>
+      <input type="file" id="segModelFile" accept=".safetensors" hidden>
       <input type="file" id="setFile" accept=".json" hidden>
       <!-- Hidden conduit for tools/webSMLM-cli.mjs: Playwright's setInputFiles()
            stashes a File here for analyze(); separate from #file so its change
@@ -2557,13 +2558,15 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
       </details>
       <details class="sim" id="sptBox">
         <summary title="Link localizations into tracks and compute a diffusion coefficient per track, optionally per segmented cell. (Caution!): one specific method with real assumptions">(Caution!) Single-particle tracking</summary>
-        <label class="row" title="Generate a watershed cell mask from the loaded image or movie projection, then track each cell separately">Apply segmentation <input type="checkbox" id="applySegmentation"></label>
-        <label class="row" title="Choose how to segment the source image">Segmentation method <select id="segMethod" class="sel"><option value="watershed">Watershed</option></select></label>
+        <label class="row" title="Generate a cell mask from the loaded image or movie projection (watershed or a learned model), then track each cell separately">Apply segmentation <input type="checkbox" id="applySegmentation"></label>
+        <label class="row" title="Choose how to segment the source image: Watershed, or a learned model added with Load model">Segmentation method <select id="segMethod" class="sel"><option value="watershed">Watershed</option><option value="model" disabled title="Load a model file with Load model to add it here">Model — load a file</option></select></label>
         <div class="btnrow" style="margin-top:2px">
-          <button id="segSourceBtn" disabled title="Load a separate single image for watershed; it takes priority over the loaded data">Load source image</button>
-          <button id="segLoadBtn" disabled title="Load an integer-labelled segmentation image (0 = background, 1/2/3/… = cell number) — same file types as Load data">Load segm. image</button>
+          <button id="segSourceBtn" disabled title="Load a separate single image to segment; it takes priority over the loaded data">Load source image</button>
+          <button id="segModelBtn" disabled title="Load a learned segmentation model (.safetensors from tools/segmodel); it is added to Segmentation method and selected">Load model</button>
+          <button id="segLoadBtn" disabled style="grid-column:2" title="Load an integer-labelled segmentation image (0 = background, 1/2/3/… = cell number) — same file types as Load data">Load segm. image</button>
         </div>
         <div id="segSourceInfo" role="status" style="font-size:11px;color:var(--muted);margin:2px 0 6px">Source: loaded image/movie (when available)</div>
+        <div id="segModelInfo" role="status" title="The selected model and its last run" style="display:none;white-space:pre-line;font-size:11px;color:var(--muted);margin:-4px 0 6px">Model: none loaded — Load model adds one</div>
         <div id="segLoadRow" style="display:none">
           <div class="btnrow" style="margin-top:2px">
           <button id="segShowBtn" disabled style="grid-column:1 / -1" title="Hold to compare the source image with localizations in the reconstruction; release to restore the segmentation overlay">Show image</button>
@@ -2577,6 +2580,8 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         <label class="row" id="segThresholdRow" style="display:none;padding-left:40px" title="Fiji H_Watershed intensity threshold in the image's own pixel units">Intensity threshold <input type="number" id="segThreshold" step="any" class="num"></label>
         <label class="row" id="segPeakFloodingRow" style="display:none;padding-left:40px" title="Fiji H_Watershed peak flooding percentage; 100% reaches the intensity threshold">Peak flooding (%) <input type="number" id="segPeakFlooding" min="0" max="100" step="1" class="num"></label>
         <label class="row" id="segInvertRow" style="display:none;padding-left:40px" title="Invert intensity before watershed for images whose cells are darker than their surroundings">Invert intensity <input type="checkbox" id="segInvert"></label>
+        <label class="row" id="segModelFgRow" style="display:none;padding-left:40px" title="Pixels whose foreground probability reaches this value belong to cells (0–1); blank = the model's own value">Foreground threshold <input type="number" id="segModelFgThreshold" min="0" max="1" step="0.05" class="num"></label>
+        <label class="row" id="segModelHMinRow" style="display:none;padding-left:40px" title="Seed dynamics on the model's distance map (0–1); larger values merge touching cells, smaller values split them; blank = the model's own value">Seed dynamics (distance) <input type="number" id="segModelHMin" min="0" max="1" step="0.01" class="num"></label>
         <!-- A direct child of details.sim (not inside #segLoadRow), so the
              indent rule applies; the extra padding-left:40px marks them as
              sub-rows of "Apply segmentation", toggled by the same handler. -->
@@ -3570,10 +3575,11 @@ let logHistory=[];
 // names, so resolveTerminalConfig() maps them back (registerTerminalFile() is
 // called wherever a File enters the app). _lastTerminalFile (last write wins;
 // a Map re-set doesn't reorder) serves commands logged without file:, which
-// then act on what is currently loaded.
+// then act on what is currently loaded. Model, segmentation-source and mask files register with
+// asDefault:false: they are not the movie, so a recalled analyze({...}) still loads the movie.
 const _terminalFileRegistry = new Map();
 let _lastTerminalFile = null;
-function registerTerminalFile(f){ if(f && f.name){ _terminalFileRegistry.set(f.name, f); _lastTerminalFile=f; } }
+function registerTerminalFile(f, {asDefault=true}={}){ if(f && f.name){ _terminalFileRegistry.set(f.name, f); if(asDefault) _lastTerminalFile=f; } }
 // Word-wraps one prose line to `width`, prefixing every row with `marker`
 // ("// " or "# "), so any stretch of the log pastes as runnable script.
 function wrapCommentLine(line, marker, width=80){
@@ -20926,7 +20932,12 @@ let _segForwardCount=0;                        // test hook: network runs (a map
 // Loaded models, key -> model (§7.2): session-only, at most SEG_MAX_MODELS (Load model evicts the least
 // recently selected); survives data loads, rotation and cropping.
 const segModels=new Map();
-function segModelsResidentBytes(){ let s=0; for(const m of segModels.values()) s+=m.bytes; return s; }
+// Resident bytes of the registry: every model's weights once, plus the selected model's copy in each worker.
+function segModelsResidentBytes(){
+  let s=0; for(const m of segModels.values()) s+=m.bytes;
+  const sel=segSelectedModel();
+  return s+(sel && _segPool ? sel.bytes*_segPool.length : 0);
+}
 // Per-worker CPU arena budget (§4.5): min(cap, (B − R)/workers). R = residentBytes is the caller's: its
 // movie's decoded cache plus segModelsResidentBytes(). analyze() runs on a stack of its own, so this reads
 // neither the stack global nor the registry.
@@ -22031,8 +22042,8 @@ function clearSegmentationForNewData(){
   segJob++; segPending=false; segSource=null; segSourceLoading=null; segSourceImage=null; segDefaultsFor=null;
   $('segSourceInfo').textContent='Source: loaded image/movie (when available)';
   $('applySegmentation').checked=false;
-  $('segSourceBtn').disabled=true; $('segLoadBtn').disabled=true;
-  for(const id of ['segLoadRow','segHMinRow','segThresholdRow','segPeakFloodingRow','segInvertRow','segAreaMinRow','segAreaMaxRow']) $(id).style.display='none';
+  $('segSourceBtn').disabled=true; $('segLoadBtn').disabled=true; $('segModelBtn').disabled=true;
+  syncSegRows();
   clearSegmentationResult();
   $('segAreaMax').value='';
 }
@@ -22087,26 +22098,165 @@ function updateCsvSegmentationField(){
   setFrameAspect(fieldW,fieldH);
   return true;
 }
+// The mask's source image (a separate source image, else the cached Data projection), or null when the run
+// was superseded while it loaded; shouldStop() says whether this run is still current. Shared by the
+// watershed and the model run.
+async function segResolveSource(st,shouldStop){
+  const source=segSourceImage
+    ? {key:segSourceImage,img:segSourceImage.img,w:segSourceImage.w,h:segSourceImage.h}
+    : await ensureSegSource(st);
+  await tick(); // let the pending state paint before a large calculation
+  if(!source || shouldStop() || source.key!==currentWatershedSourceKey(st)) return null;
+  return source;
+}
 async function runAutoSegmentation(resetAreaMax=false){
+  if(paramValue('segMethod')!=='watershed') return segmentWithModel(resetAreaMax);
   const st=stack, job=++segJob;
   if(!st && !segSourceImage){ segPending=false; clearSegmentationResult(true); log('!!! Watershed needs a loaded image, movie, or separate source image. Load one, or import a segmentation mask.'); return; }
   segPending=true;
   let committed=false;
+  const shouldStop=()=>job!==segJob || stack!==st || !$('applySegmentation').checked;
   try{
-    const source=segSourceImage
-      ? {key:segSourceImage,img:segSourceImage.img,w:segSourceImage.w,h:segSourceImage.h}
-      : await ensureSegSource(st);
-    await tick(); // let the pending state paint before a large watershed calculation
-    if(!source || job!==segJob || stack!==st || !$('applySegmentation').checked || source.key!==currentWatershedSourceKey(st)) return;
+    const source=await segResolveSource(st,shouldStop);
+    if(!source) return;
     const img=hWatershedLabels(source.img,source.w,source.h,{
       hMin:paramValue('segHMin'), threshold:paramValue('segThreshold'),
       peakFlooding:paramValue('segPeakFlooding'), invert:paramValue('segInvert')
     });
-    if(job!==segJob || stack!==st || !$('applySegmentation').checked || source.key!==currentWatershedSourceKey(st)) return;
+    if(shouldStop() || source.key!==currentWatershedSourceKey(st)) return;
     acceptSegmentation(img,source.w,source.h,'watershed',resetAreaMax || !segmentedImageLabels || segmentedImageLabels.source==='imported');
     committed=true;
   }catch(err){ if(job===segJob) log(`!!! Watershed failed: ${err.message}`); }
   finally{ if(job===segJob){ segPending=false; if(!committed) clearSegmentationResult(true); } }
+}
+
+// ---- Segmentation method: Watershed or a loaded model (MODULE: segmodel holds the models and the core) ----
+const SEG_ROWS_COMMON=['segLoadRow','segAreaMinRow','segAreaMaxRow'];
+const SEG_ROWS_WATERSHED=['segHMinRow','segThresholdRow','segPeakFloodingRow','segInvertRow'];
+const SEG_ROWS_MODEL=['segModelInfo','segModelFgRow','segModelHMinRow'];
+let _segUseClock=0;                            // LRU order of model selection
+function segSelectedModel(){ const v=$('segMethod').value; return v.startsWith('model:') ? segModels.get(v.slice(6))||null : null; }
+// Rebuilds the Segmentation method list from the registry; keeps the selection while it is still an enabled
+// option, else Watershed. Header text goes in with textContent/title only.
+function syncSegMethodOptions(){
+  const sel=$('segMethod'), prev=sel.value;
+  sel.textContent='';
+  const add=(value,text,title,disabled)=>{
+    const o=document.createElement('option'); o.value=value; o.textContent=text;
+    if(title) o.title=title;
+    if(disabled) o.disabled=true;
+    sel.appendChild(o); };
+  add('watershed','Watershed');
+  if(segModels.size===0) add('model','Model — load a file','Load a model file with Load model to add it here',true);
+  for(const m of segModels.values()){
+    const t=`${m.name} ${m.version}`, r=m.desc.input.pixel_size_nm;
+    add('model:'+m.key, t.length>28 ? t.slice(0,27)+'…' : t, `${t} — ${m.desc.input.modality.join(', ')}, ${r.min}–${r.max} nm/px (${m.key})`);
+  }
+  sel.value=[...sel.options].some(o=>o.value===prev && !o.disabled) ? prev : 'watershed';
+}
+// Row visibility, and the model inputs' placeholders (the model's own postprocess values).
+function syncSegRows(){
+  const on=$('applySegmentation').checked, ws=$('segMethod').value==='watershed', m=segSelectedModel();
+  const show=(ids,v)=>{ for(const id of ids) $(id).style.display=v?'':'none'; };
+  show(SEG_ROWS_COMMON,on); show(SEG_ROWS_WATERSHED,on&&ws);
+  for(const id of SEG_ROWS_MODEL) $(id).style.display = on && !ws && (id==='segModelInfo' || m) ? '' : 'none';
+  const pp=m&&m.desc.postprocess.params;
+  $('segModelFgThreshold').placeholder=pp ? `model: ${pp.fg_threshold.toFixed(2)}` : '';
+  $('segModelHMin').placeholder=pp ? `model: ${pp.h_min.toFixed(2)}` : '';
+}
+// Line 1: the selected model; line 2: its last run.
+function syncSegModelInfo(){
+  const m=segSelectedModel();
+  $('segModelInfo').textContent=!m
+    ? (segModels.size ? 'Model: none selected — choose one in Segmentation method' : 'Model: none loaded — Load model adds one')
+    : `Model: ${m.name} ${m.version} · ${m.desc.input.pixel_size_nm.min}–${m.desc.input.pixel_size_nm.max} nm/px · ${(m.paramCount/1e6).toFixed(2)} M parameters · ${m.key}`
+      +(m.lastRun ? '\n'+m.lastRun : '');
+}
+// Terminal and logged commands: 'watershed' or 'model:<key>' of a loaded model; anything else is refused
+// and the selection stays.
+function selectSegMethod(value){
+  value=String(value);
+  if(value!=='watershed' && !(value.startsWith('model:') && segModels.has(value.slice(6)))){
+    log('!!! Segmentation model: no model selected — click Load model and choose a .safetensors file.'); return; }
+  syncSegMethodOptions(); $('segMethod').value=value; changeSegMethod();
+}
+function changeSegMethod(){
+  const m=segSelectedModel(); if(m) m.lastUsed=++_segUseClock;
+  syncSegRows(); syncSegModelInfo();
+  if($('applySegmentation').checked) runAutoSegmentation();
+}
+// Keeps at most SEG_MAX_MODELS: unloads the least recently selected.
+function segEvictModels(){
+  while(segModels.size>SEG_MAX_MODELS){
+    let old=null; for(const m of segModels.values()) if(!old || m.lastUsed<old.lastUsed) old=m;
+    segModels.delete(old.key);
+    log(`Segmentation model ${old.name} ${old.version} (${old.key}) unloaded — at most ${SEG_MAX_MODELS} models stay loaded; Load model adds it again.`);
+  }
+}
+// "Load model" and Load data: parses and self-tests a model file (R0–R14 refusals are logged), adds it to the
+// registry and selects it. The memory checks see the budget less what the movie and the other models hold.
+// Never clears the movie or the outputs and never ticks Apply segmentation. → the model, or null.
+async function loadSegModel(file){
+  if(!file) return null;
+  registerTerminalFile(file,{asDefault:false});
+  logCmd({file:file.name}, `loadSegModel("${file.name}")`);
+  if(file.size>SEG_MAX_FILE_BYTES){ log(segRefusal('R0', file.name, fmtBytes(file.size))); return null; }
+  let model;
+  try{
+    const pool=await getSegWorkerPool(), memGB=paramValue('memBudgetGB');
+    const resident=(stack&&stack.residentBytes||0)+segModelsResidentBytes();
+    model=await parseSegModel(await file.arrayBuffer(), file.name, {onLog:log,
+      cpuArenaBudget:Math.max(0,segCpuArenaBudget(1, memGB, resident)),
+      availBytes:Math.max(0,effectiveMemBudgetBytes(memGB).bytes-resident),
+      copies:1+(pool?pool.length:0),
+      runSelfTest: pool ? (m,input,W,H)=>segWorkerRunners([pool[0]], m)[0](input, W, H).then(r=>r.out) : null});
+  }catch(err){
+    const msg=err&&err.message!==undefined ? err.message : String(err);
+    log(msg.startsWith('!!! Load model:') ? msg : `!!! Load model failed: ${msg}`); return null;
+  }
+  const prev=segModels.get(model.key);
+  if(prev){
+    log(`Segmentation model ${prev.name} ${prev.version} (${prev.key}) is already loaded — selected it.`);
+    selectSegMethod('model:'+prev.key); return prev;
+  }
+  model.fileName=file.name; segModels.set(model.key, model); model.lastUsed=++_segUseClock; segEvictModels();
+  const d=model.desc, r=d.input.pixel_size_nm, t=`${model.name} ${model.version}`;
+  log(`Segmentation model loaded: ${t} (${model.key}), ${(model.paramCount/1e6).toFixed(2)} M parameters, ${model.dtypes}, trained at ${r.min}–${r.max} nm/px for ${d.input.modality.join(', ')}; self-test passed on CPU (max difference ${model.selftest.maxDiff.toExponential(2)}).`);
+  const cites=(Array.isArray(d.citation) ? d.citation : []).map(c=>c.text+(typeof c.doi==='string' && /^10\.\d{4,9}\/\S+$/.test(c.doi) ? ` (doi:${c.doi})` : ''));
+  if(cites.length) log(`Segmentation model ${t} cites: ${cites.join('; ')}.`);
+  const s=d.metrics && Array.isArray(d.metrics.sets) ? d.metrics.sets[0] : null;
+  if(s && typeof s==='object' && Number.isFinite(+s.mAP) && Number.isFinite(+s.F1_50)) log(`Segmentation model ${t}: first metrics set mAP ${+s.mAP}, F1@0.5 ${+s.F1_50}.`);
+  if(r.nominal!==undefined) log(`Segmentation model ${t}: nominal pixel size ${+r.nominal} nm.`);
+  selectSegMethod('model:'+model.key);
+  return model;
+}
+// The model run (runAutoSegmentation()'s non-watershed branch): resolves the model and the source, checks
+// them, runs the core and commits the mask. A newer run or a stop supersedes this one: it ends silently and
+// its late error is dropped.
+async function segmentWithModel(resetAreaMax=false){
+  const st=stack, job=++segJob, model=segSelectedModel();
+  if(!model){ segPending=false; clearSegmentationResult(true); log('!!! Segmentation model: no model selected — click Load model and choose a .safetensors file.'); return; }
+  if(!st && !segSourceImage){ segPending=false; clearSegmentationResult(true); log('!!! Segmentation model: no image to segment — load a movie or image, or click Load source image.'); return; }
+  segPending=true;
+  let committed=false, barMoved=false;
+  const shouldStop=()=>job!==segJob || stack!==st || !$('applySegmentation').checked;
+  try{
+    const source=await segResolveSource(st,shouldStop);
+    if(!source) return;
+    const pxnm=paramValue('pxnm');
+    if(!(pxnm>0 && Number.isFinite(pxnm))) throw new Error(`!!! Segmentation model: Pixel size (nm) must be a positive number (it is ${pxnm}) — set Pixel size (nm).`);
+    if(source.img.length!==source.w*source.h) throw new Error(`!!! Segmentation model: the source image has ${source.img.length} values for ${source.w}×${source.h} px (${source.w*source.h} expected) — choose another image.`);
+    const r=await segmentWithModelCore(model, source.img, source.w, source.h, {pxnm, useGpu:paramValue('useGpu'), shouldStop, onLog:log,
+      memBudgetGB:paramValue('memBudgetGB'), residentBytes:(st&&st.residentBytes||0)+segModelsResidentBytes(),
+      onProgress:p=>{ if(job===segJob){ barMoved=true; setProg(p); } }});
+    if(r.cancelled || shouldStop() || source.key!==currentWatershedSourceKey(st)) return;
+    acceptSegmentation(r.labels, source.w, source.h, 'model', resetAreaMax || !segmentedImageLabels || segmentedImageLabels.source==='imported');
+    committed=true;
+    model.lastRun=`Last run: ${r.nCells} cells · ${SEG_PATH_NAMES[r.info.path]} ${Math.round(r.info.msNetwork)} ms · watershed ${Math.round(r.info.msPost)} ms`
+      +(r.info.resampled?` · resampled ×${+r.info.f.toFixed(4)}`:'')+(r.ood.flagged?' · out of range — see log':'');
+    syncSegModelInfo();
+  }catch(err){ if(job===segJob) log(err.message.startsWith('!!!') ? err.message : `!!! Segmentation model failed: ${err.message}`); }
+  finally{ if(job===segJob){ segPending=false; if(barMoved) setProg(null); if(!committed) clearSegmentationResult(true); } }
 }
 // srSegOverlayBtn: SR panel blends cells over the reconstruction (drawView()).
 // Caches: _segOverlayCanvas keyed on segmentedImageLabels identity (rebuilt
@@ -22405,6 +22555,8 @@ function drawTracksColorBar(ctx,DW,DH){
 // A separate single image takes priority as watershed input; it is never used
 // for localization or the Data projection display.
 async function loadSegmentationSource(file){
+  registerTerminalFile(file,{asDefault:false});
+  logCmd({file:file.name}, `loadSegmentationSource("${file.name}")`);
   const sourceStack=stack, job=++segJob;
   segPending=true;
   try{
@@ -22513,21 +22665,28 @@ function updateSegOpacity(){
 }
 $('applySegmentation').addEventListener('change', ()=>{
   const on=$('applySegmentation').checked;
-  $('segSourceBtn').disabled=!on; $('segLoadBtn').disabled=!on;
-  for(const id of ['segLoadRow','segHMinRow','segThresholdRow','segPeakFloodingRow','segInvertRow','segAreaMinRow','segAreaMaxRow']) $(id).style.display=on?'':'none';
+  $('segSourceBtn').disabled=!on; $('segLoadBtn').disabled=!on; $('segModelBtn').disabled=!on;
+  syncSegRows();
   if(on) runAutoSegmentation();
   else{
     segJob++; segPending=false; clearSegmentationResult(true);
   }
 });
-for(const id of ['segMethod','segHMin','segThreshold','segPeakFlooding','segInvert'])
+for(const id of ['segHMin','segThreshold','segPeakFlooding','segInvert'])
   $(id).addEventListener('change',()=>{ if($('applySegmentation').checked) runAutoSegmentation(); });
+$('segMethod').addEventListener('change', changeSegMethod);
 for(const id of ['alexEnabled','alexFirstFrame','alexProjToggleBtn'])
   $(id).addEventListener(id==='alexProjToggleBtn'?'click':'change',()=>{
     if($('applySegmentation').checked && (!segmentedImageLabels || segmentedImageLabels.source==='watershed')) runAutoSegmentation();
   });
 $('segLoadBtn').addEventListener('click', ()=>$('segFile').click());
 $('segSourceBtn').addEventListener('click', ()=>$('segSourceFile').click());
+$('segModelBtn').addEventListener('click', ()=>$('segModelFile').click());
+$('segModelFile').addEventListener('change', async e=>{
+  const f=e.target.files[0]; if(!f) return;
+  e.target.value='';
+  await loadSegModel(f);
+});
 $('segSourceFile').addEventListener('change', async e=>{
   const f=e.target.files[0]; if(!f) return;
   e.target.value='';
@@ -22535,7 +22694,7 @@ $('segSourceFile').addEventListener('change', async e=>{
 });
 $('segFile').addEventListener('change', async e=>{
   const f=e.target.files[0]; if(!f) return;
-  registerTerminalFile(f);
+  registerTerminalFile(f,{asDefault:false});
   await loadSegmentedImage(f);
   e.target.value='';   // allow re-selecting the same filename later
 });
@@ -24676,7 +24835,7 @@ $('rotateMovie').addEventListener('change',applyMovieRotation);
 async function loadMovieFiles(fs){
   if(!fs.length) return;
   maybeShowMemWarning();
-  fs.forEach(registerTerminalFile);   // makes this exact selection recallable-by-name in the log terminal, see registerTerminalFile()'s own comment
+  fs.forEach(f=>registerTerminalFile(f));   // makes this exact selection recallable-by-name in the log terminal, see registerTerminalFile()'s own comment
   const myEpoch=newEpoch();   // see newEpoch()'s own comment (MODULE: in/out)
   const multi=fs.length>1;
   clearAnalysisOutputs(); setSimMovie(null);   // a loaded movie replaces the simulated one (frees its memory)
@@ -25803,9 +25962,9 @@ function terminalHistoryList(){
 // Resolves a name back to the File registered this session
 // (_terminalFileRegistry), or throws a clear "not loaded" error. A real
 // File passed in is registered, so it becomes recallable. `label` names the
-// argument in the error.
-function resolveTerminalFileValue(v, label){
-  if(v instanceof File || v instanceof Blob){ registerTerminalFile(v); return v; }
+// argument in the error. asDefault:false for files that are not the movie (model, source, mask).
+function resolveTerminalFileValue(v, label, asDefault=true){
+  if(v instanceof File || v instanceof Blob){ registerTerminalFile(v, {asDefault}); return v; }
   if(typeof v!=='string') return v;
   const f=_terminalFileRegistry.get(v);
   if(!f) throw new Error(`${label}: no in-memory file named "${v}" — `+
@@ -25845,9 +26004,10 @@ function resolveTerminalConfig(config){
 // promise is awaited. (Arbitrary code in the page's own scope: acceptable for
 // a local, single-user tool, like the headless API.)
 // Local shadows of analyze/loadFiles/loadCsvFile/loadCalibrationJson/
-// loadSettingsJson/loadSegmentedImage resolve logged filename strings to
-// real Files before calling the originals via window.<name> (the bare name
-// would be in the temporal dead zone of the local const).
+// loadSettingsJson/loadSegmentedImage/loadSegModel/loadSegmentationSource resolve
+// logged filename strings to real Files before calling the originals via
+// window.<name> (the bare name would be in the temporal dead zone of the local
+// const). Model and segmentation-source files never become the default file.
 async function runTerminalStatement(text){
   const analyze = cfg => window.webSMLM.analyze(resolveTerminalConfig(cfg));
   const loadFiles = fileList => window.loadFiles([...fileList].map(v=>resolveTerminalFileValue(v,'loadFiles()')));
@@ -25855,6 +26015,8 @@ async function runTerminalStatement(text){
   const loadCalibrationJson = f => window.loadCalibrationJson(resolveTerminalFileValue(f,'loadCalibrationJson()'));
   const loadSettingsJson = f => window.loadSettingsJson(resolveTerminalFileValue(f,'loadSettingsJson()'));
   const loadSegmentedImage = f => window.loadSegmentedImage(resolveTerminalFileValue(f,'loadSegmentedImage()'));
+  const loadSegModel = f => window.loadSegModel(resolveTerminalFileValue(f,'loadSegModel()',false));
+  const loadSegmentationSource = f => window.loadSegmentationSource(resolveTerminalFileValue(f,'loadSegmentationSource()',false));
   let body;
   try{ new Function('return (\n'+text+'\n)'); body='return (\n'+text+'\n)'; }
   catch(_){ body=text; }
@@ -25879,6 +26041,16 @@ async function loadFiles(fs){
   // A Picasso .yaml goes with the .hdf5 of the same base name.
   const isYaml=f=>/\.ya?ml$/i.test(f.name), yamlFiles=fs.filter(isYaml);
   fs=fs.filter(f=>!isYaml(f));
+  // Segmentation models (sniffed under any name) and any *.safetensors name: never passed to
+  // loadMovieFiles(), which clears the outputs first.
+  const segKinds=await Promise.all(fs.map(f=>isCsv(f) ? null : isSegModelFile(f)));
+  const modelFiles=fs.filter((f,i)=>segKinds[i] || /\.safetensors$/i.test(f.name));
+  if(modelFiles.length){
+    if(modelFiles.length!==fs.length || yamlFiles.length){ log(`!!! Load data: the selection mixes a segmentation model (${modelFiles[0].name}) with other files — pick one type at a time.`); return; }
+    if(modelFiles.length>1) log(`!!! Multiple model files selected — loading only ${modelFiles[0].name}.`);
+    await loadSegModel(modelFiles[0]);
+    return;
+  }
   const csvFiles=fs.filter(isCsv), movieFiles=fs.filter(f=>!isCsv(f));
   if(yamlFiles.length && !csvFiles.some(f=>/\.(hdf5|h5)$/i.test(f.name))){ log(`!!! Load data: ${yamlFiles[0].name} is Picasso metadata — select it together with its .hdf5 localization file.`); return; }
   if(csvFiles.length && movieFiles.length){
@@ -25978,12 +26150,13 @@ function updateMemReadout(){
   // Prospective cost of the next render with the current settings.
   const renderBytes = lastResult ? estimateReconBytes(lastResult.w*paramValue('mag'), lastResult.h*paramValue('mag'), paramValue('zcolor'), paramValue('rblur'), paramValue('renderMode'), locsN) : 0;
   const kernelBytes = psfKernelBytes();
-  const estBytes = stackBytes+locsBytes+renderBytes+kernelBytes;
+  const segBytes = segModelsResidentBytes();
+  const estBytes = stackBytes+locsBytes+renderBytes+kernelBytes+segBytes;
   const pct = budgetSet ? Math.round(100*estBytes/budget) : null;
   let text, title =
     `Estimated memory in use: ~${fmtBytes(stackBytes)} (the loaded or simulated movie, if cached) + `+
     `~${fmtBytes(locsBytes)} (${locsN.toLocaleString()} localizations) + `+
-    `~${fmtBytes(renderBytes)} (reconstruction at the current Magnification)`+(kernelBytes?` + ~${fmtBytes(kernelBytes)} (cached simulation PSF kernel)`:'')+` ≈ ${fmtBytes(estBytes)}`+
+    `~${fmtBytes(renderBytes)} (reconstruction at the current Magnification)`+(kernelBytes?` + ~${fmtBytes(kernelBytes)} (cached simulation PSF kernel)`:'')+(segBytes?` + ~${fmtBytes(segBytes)} (segmentation models)`:'')+` ≈ ${fmtBytes(estBytes)}`+
     (budgetSet ? `, ${pct}% of the ${fmtBytes(budget)} Total memory budget (Memory, rotation, GPU & streaming).\n`
                 : ` (no Total memory budget set — see Memory, rotation, GPU & streaming to set one).\n`)+
     `This is webSMLM's own ESTIMATE, not a real measurement`;
