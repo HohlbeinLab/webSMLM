@@ -64,6 +64,7 @@
     "io:test:segmodel-format": "node ../tests/io/test-segmodel-format.mjs",
     "cpu:test:segmodel-cpu": "node ../tests/cpu/test-segmodel-cpu.mjs",
     "cpu:test:segmodel-ui": "node ../tests/cpu/test-segmodel-ui.mjs",
+    "cpu:test:segmodel-headless": "node ../tests/cpu/test-segmodel-headless.mjs",
     "cpu:test:pixel-convention": "node ../tests/cpu/test-pixel-convention.mjs",
     "io:bench:multifile": "node ../tests/io/bench-multi-file-load.mjs",
     "livestream:all": "node ../tests/run-suite.mjs --livestream",

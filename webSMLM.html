@@ -1815,6 +1815,10 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
       <!-- Same conduit for a --segmentationFile mask (separate from #segFile,
            whose handler would load it into the interactive session). -->
       <input type="file" id="segmentationFileInput" hidden>
+      <!-- Same conduit for the CLI's --segmentationModel (a .safetensors model) and --segmentationSource (the
+           2D image it segments); see analyze()'s config.segmentationModel/segmentationSource. -->
+      <input type="file" id="segmentationModelInput" hidden>
+      <input type="file" id="segmentationSourceInput" hidden>
       <!-- Same conduit for window.webSMLM.liveStream.pushChunk(): the streaming
            bridge sets each chunk here (no temp file); separate from #file. -->
       <input type="file" id="liveStreamChunkInput" hidden>
@@ -22564,6 +22568,13 @@ async function loadSegModel(file){
   selectSegMethod('model:'+model.key);
   return model;
 }
+// The checks the core leaves to its callers (segmentWithModel(), analyze()): the refusal text, or '' when fine.
+function segPixelSizeProblem(pxnm){
+  return pxnm>0 && Number.isFinite(pxnm) ? '' : `!!! Segmentation model: Pixel size (nm) must be a positive number (it is ${pxnm}) — set Pixel size (nm).`;
+}
+function segSourceSizeProblem(img, w, h){
+  return img.length===w*h ? '' : `!!! Segmentation model: the source image has ${img.length} values for ${w}×${h} px (${w*h} expected) — choose another image.`;
+}
 // The model run (runAutoSegmentation()'s non-watershed branch): resolves the model and the source, checks
 // them, runs the core (on segModelMapCache's maps when they still apply; a network run logs its command)
 // and commits the mask. A newer run or a stop supersedes this one: it ends silently and its late error is
@@ -22578,10 +22589,12 @@ async function segmentWithModel(resetAreaMax=false){
   try{
     // Pixel size first: resolving the source can build a large Data projection.
     const pxnm=paramValue('pxnm');
-    if(!(pxnm>0 && Number.isFinite(pxnm))) throw new Error(`!!! Segmentation model: Pixel size (nm) must be a positive number (it is ${pxnm}) — set Pixel size (nm).`);
+    const pxProblem=segPixelSizeProblem(pxnm);
+    if(pxProblem) throw new Error(pxProblem);
     const source=await segResolveSource(st,shouldStop);
     if(!source) return;
-    if(source.img.length!==source.w*source.h) throw new Error(`!!! Segmentation model: the source image has ${source.img.length} values for ${source.w}×${source.h} px (${source.w*source.h} expected) — choose another image.`);
+    const sizeProblem=segSourceSizeProblem(source.img, source.w, source.h);
+    if(sizeProblem) throw new Error(sizeProblem);
     const f=segSizePlan(model.desc.input.pixel_size_nm, source.w, source.h, pxnm).f;
     const c0=segModelMapCache, cache=!_segBypassMapCache && c0 && c0.key===model.key && c0.sourceRef===source.img && c0.f===f ? c0 : null;
     const fgV=paramValue('segModelFgThreshold'), hV=paramValue('segModelHMin');
@@ -26334,8 +26347,8 @@ function resolveTerminalConfig(config){
   if(!out.calibrationOnly && !out.file && !out.files && _lastTerminalFile){
     out.file=_lastTerminalFile;
   }
-  for(const k of ['file','calibrationFile','segmentationFile']){
-    if(k in out) out[k]=resolveTerminalFileValue(out[k], `config.${k}`);
+  for(const k of ['file','calibrationFile','segmentationFile','segmentationModel','segmentationSource']){
+    if(k in out) out[k]=resolveTerminalFileValue(out[k], `config.${k}`, !['segmentationFile','segmentationModel','segmentationSource'].includes(k));
   }
   for(const k of ['files','calibrationFiles']){
     if(Array.isArray(out[k])) out[k]=out[k].map(v=>resolveTerminalFileValue(v, `config.${k}`));
@@ -28062,6 +28075,15 @@ function calibFromJson(o){
   const wcal = (sxc&&syc) ? {qx:{a:sxc.a,c:sxc.c,b:sxc.b},qy:{a:syc.a,c:syc.c,b:syc.b},zmin:zr.min,zmax:zr.max,px:o.pixel_size_nm} : null;
   return {zcal, wcal};
 }
+// Streams a Blob through onRecord as base64 chunks of 3 MiB (a multiple of 3 bytes: each chunk is complete
+// base64), the way a binary file (smlm, hdf5, segtif) crosses the DevTools Protocol in bounded pieces.
+async function onRecordBlob(onRecord, kind, blob){
+  for(let o=0;o<blob.size;o+=3<<20){
+    const u8=new Uint8Array(await blob.slice(o,o+(3<<20)).arrayBuffer()); let bin='';
+    for(let i=0;i<u8.length;i+=8192) bin+=String.fromCharCode.apply(null,u8.subarray(i,i+8192));
+    onRecord(kind,[btoa(bin)]);
+  }
+}
 // The headless pipeline: load -> detect/fit -> [drift] -> [NeNA/FRC] ->
 // CSV/log/settings text + a reconstruction PNG. `config` is PARTIAL — only
 // non-default PARAMS values need to appear, defaultConfig() fills the rest
@@ -28103,6 +28125,15 @@ function calibFromJson(o){
 //                          3D run axial bias+RMSE binned on true z. Needs data
 //                          generated in this same session (there is no ground
 //                          truth for a loaded file), otherwise it is skipped
+//   segmentationModel/segmentationSource — a segmentation model (.safetensors
+//                          File) and the single 2D image it segments (File;
+//                          both together, not with segmentationFile). Runs
+//                          whenever given and returns result.segmentation
+//                          {method, model, w, h, nCells, labels (Int32Array),
+//                          ood, resample, path, msNetwork, msPost}; sptTrack
+//                          then tracks per cell. With onRecord the labels also
+//                          stream as the binary record kind 'segtif' (uint16
+//                          TIFF, at most 65,535 cells)
 //   estimateGainOffset    — run PCFO gain/offset estimation (pcfoCore, see
 //                          MODULE: fit) on config.file/files BEFORE fitting,
 //                          overriding config.gain/camoffset with the estimate
@@ -28193,6 +28224,14 @@ async function analyze(config){
     csvMs:0,renderMs:0,pngEncodeMs:0,plotsMs:0};
   const cfg=Object.assign(defaultConfig(), config);
   if(!cfg.calibrationOnly && !cfg.file && !cfg.files) throw new Error('analyze(): config.file (or config.files) is required (unless config.calibrationOnly)');
+  if(cfg.segmentationFile && cfg.segmentationModel) throw new Error('analyze(): give segmentationFile or segmentationModel, not both');
+  if(cfg.segmentationModel && !cfg.segmentationSource) throw new Error('analyze(): segmentationModel needs segmentationSource (the 2D brightfield image to segment)');
+  // A model's refusal or failure as thrown to the caller: the reason without its "!!! " marker, under the model's
+  // file name. e may be any rejection value.
+  const mName=cfg.segmentationModel ? (cfg.segmentationModel.name||'model.safetensors') : '';
+  const segFail=e=>new Error(`analyze(): segmentationModel ${mName}: ${String(e&&e.message||e).replace(/^!!! /,'')}`);
+  const pxProblem=cfg.segmentationModel ? segPixelSizeProblem(cfg.pxnm) : '';
+  if(pxProblem) throw segFail(pxProblem);
   // logText collects every line; cfg.onLog/onProgress are optional live sinks
   // (the CLI forwards them to the console).
   const logLines=[], onLog=m=>{ logLines.push(m); if(cfg.onLog) cfg.onLog(m); }, onProgress=cfg.onProgress||(()=>{});
@@ -28372,6 +28411,48 @@ async function analyze(config){
   // those two. Deliberately does NOT touch the interactive
   // segmentedImageLabels/segmentedImageData globals or draw anything —
   // analyze() stays DOM-free like every other *Core() consumer here.
+  //
+  // config.segmentationModel/segmentationSource — the headless equivalent of Load model + Load source image +
+  // Apply (a learned model, MODULE: spt's segmentWithModelCore()). Runs whenever a model is given, with or
+  // without sptTrack, and its labels feed sptCore() below as segmentationFile's do. The model object is local
+  // to this call: the interactive registry, mask, method select and log are never touched (the segmentation
+  // workers and the GPU cache are shared, keyed by model.key). Memory (B and R of §4.5): this run's own stack
+  // plus the page's registry are resident; the weights count once here and once in each segmentation worker
+  // (copies). The source is the image matching the movie's final geometry; it is not rotated or cropped.
+  let segmentation=null, segLabels=null;
+  if(cfg.segmentationModel){
+    const mf=cfg.segmentationModel, resident=(stack&&stack.residentBytes||0)+segModelsResidentBytes();
+    let model;
+    try{
+      if(mf.size>SEG_MAX_FILE_BYTES) throw new Error(segRefusal('R0', mName, fmtBytes(mf.size)));
+      const pool=await getSegWorkerPool();
+      model=await parseSegModel(await mf.arrayBuffer(), mName, {onLog,
+        cpuArenaBudget:Math.max(0,segCpuArenaBudget(1, cfg.memBudgetGB, resident)),
+        availBytes:Math.max(0,effectiveMemBudgetBytes(cfg.memBudgetGB).bytes-resident),
+        copies:1+(pool?pool.length:0)});
+    }catch(e){ throw segFail(e); }
+    const src=await loadTiffFile(cfg.segmentationSource, onLog);
+    if(src.n>1) throw new Error(`analyze(): segmentationSource has ${src.n} frames — give a single 2D image`);
+    const img=(await src.getFrames(0,1))[0];
+    if(src.w!==r.w || src.h!==r.h) onLog(`!!! Segmentation image size (${src.w}×${src.h}) doesn't match the loaded movie (${r.w}×${r.h}) — pixel correspondence will be off.`);
+    let res;
+    try{
+      const sizeProblem=segSourceSizeProblem(img, src.w, src.h);
+      if(sizeProblem) throw new Error(sizeProblem);
+      res=await segmentWithModelCore(model, img, src.w, src.h, {pxnm:cfg.pxnm, useGpu:cfg.useGpu, fgThreshold:cfg.segModelFgThreshold, hMin:cfg.segModelHMin,
+        onLog, stageTimings:stageCtx.stageTimings, memBudgetGB:cfg.memBudgetGB, residentBytes:resident});
+    }catch(e){ throw segFail(e); }
+    const info=res.info;
+    segmentation={method:'model', model:{name:model.name, version:model.version, key:model.key, file:mf.name||null}, w:src.w, h:src.h, nCells:res.nCells, labels:res.labels,
+      ood:{score:res.ood.score, threshold:res.ood.threshold, flagged:res.ood.flagged},
+      resample:info.resampled ? {fromNm:cfg.pxnm, toNm:info.pT, f:info.f} : null, path:info.path, msNetwork:info.msNetwork, msPost:info.msPost};
+    segLabels={arr:res.labels, w:src.w, h:src.h};
+    if(cfg.onRecord){
+      // segmentation.tif: uint16 labels, streamed like the other binary records.
+      if(res.nCells>65535) onLog(`!!! segmentation.tif: ${res.nCells} cells do not fit a 16-bit TIFF (at most 65,535) — not written.`);
+      else await onRecordBlob(cfg.onRecord, 'segtif', new Blob(encodeTiff16([res.labels], src.w, src.h, {pxNm:cfg.pxnm}).parts));
+    }
+  }
   let spt=null;
   if(cfg.sptTrack && locs.length){
     let segCtx=null;
@@ -28382,6 +28463,7 @@ async function analyze(config){
       if(segStack.w!==r.w || segStack.h!==r.h) onLog(`!!! Segmentation image size (${segStack.w}×${segStack.h}) doesn't match the loaded movie (${r.w}×${r.h}) — pixel correspondence will be off.`);
       segCtx = { labels:{arr:segImg,w:segStack.w,h:segStack.h}, areaMin:cfg.segAreaMin, areaMax:cfg.segAreaMax };
     }
+    else if(segLabels) segCtx = { labels:segLabels, areaMin:cfg.segAreaMin, areaMax:cfg.segAreaMax };
     const sr = await runStage('spt', stageCtx,
       () => sptCore(locs, cfg.pxnm, cfg, {onLog, onProgress, onRecord:cfg.onRecord}, segCtx), null);
     locs = sr.locs;
@@ -28428,13 +28510,8 @@ async function analyze(config){
       const pr=await buildPicassoBlob(locs, cfg.pxnm, cfg.psf, 'result.hdf5', {w:r.w, h:r.h, frames:stack?stack.n:0}, ()=>{});
       blob=pr.blob; for(const n of pr.notes) onLog(n);
     }
-    if(cfg.onRecord){
-      for(let o=0;o<blob.size;o+=3<<20){   // a multiple of 3 bytes: each chunk is complete base64
-        const u8=new Uint8Array(await blob.slice(o,o+(3<<20)).arrayBuffer()); let bin='';
-        for(let i=0;i<u8.length;i+=8192) bin+=String.fromCharCode.apply(null,u8.subarray(i,i+8192));
-        cfg.onRecord(fmt,[btoa(bin)]);
-      }
-    } else (locFiles=locFiles||{})[fmt]=blob;
+    if(cfg.onRecord) await onRecordBlob(cfg.onRecord, fmt, blob);
+    else (locFiles=locFiles||{})[fmt]=blob;
   }
   // Warn about gain 1 / offset 0 here too (headless has no Save localisations click).
   if(cfg.gain===1 && cfg.camoffset===0){
@@ -28518,7 +28595,7 @@ async function analyze(config){
            // Absent for CSV input (no Run).
            stageTimings: mergedStages,
            drift, nena, frc, truthScore, w:r.w, h:r.h, px:cfg.pxnm, mag:cfg.mag,
-           calib, calibJsonText, pcfo, sSmlmPreview, sSmlmPair, spt, plots, locFiles };
+           calib, calibJsonText, pcfo, sSmlmPreview, sSmlmPair, spt, segmentation, plots, locFiles };
 }
 // analyze() over several files with one config; sequential (one shared
 // worker pool) and fail-fast.
