@@ -20252,10 +20252,15 @@ function segOodScore(windows, mean, std, ref, nRef, k){
 
 function segFail(code, ...args){ const e=new Error(code+': '+args.join(' | ')); e.segCode=code; e.segArgs=args; throw e; }
 // The refusal texts of §3.9 in one place (R10p: unknown post-processing parameter; R13m/R13w: the
-// working-memory and weights checks of R13). Substituted values are header text, so control
-// characters are blanked: a model file cannot start a line of its own in the log.
+// working-memory and weights checks of R13). Substituted values are header text, so each is cut at
+// 120 characters, has its control characters blanked (a model file cannot start a line of its own
+// in the log) and any run of three or more "!" spread out (the log marks every "!!!" as a warning).
+// The one fixed phrase that contains "!!!" (R6) passes through.
 function segRefusal(code, file, ...a){
-  const s=v=>String(v).replace(/[\u0000-\u001f\u007f]/g,' ');
+  const s=v=>{ v=String(v);
+    if(v==='contains "!!!"') return v;
+    if(v.length>120) v=v.slice(0,120)+'…';
+    return v.replace(/[\u0000-\u001f\u007f]/g,' ').replace(/!{3,}/g,run=>run.split('').join(' ')); };
   const m='!!! Load model: '+s(file);
   a=a.map(s);
   switch(code){
@@ -20505,12 +20510,14 @@ async function parseSegModel(buf, name, {onLog=()=>{}, maxFileBytes=SEG_MAX_FILE
   const c=guard(()=>segCompileGraph(desc,dec));
   guard(()=>segCheckTensorShapes(desc,c,dec,names));
   for(const n of names){ const d=dec[n].data; for(let i=0;i<d.length;i++) if(!Number.isFinite(d[i])) refuse('R12',n); }
-  const E0=2*c.halo+(1<<c.D), need=segArenaBytes(c,E0,E0,true);
+  // The first tile this load runs is the self-test's own W×H, which may exceed the smallest tile 2h+2^D,
+  // so the check sizes the larger of the two (R14 then allocates no more than this).
+  const si=dec['selftest.input'].shape, E0=2*c.halo+(1<<c.D), need=segArenaBytes(c,Math.max(E0,si[3]),Math.max(E0,si[2]),true);
   if(need>cpuArenaBudget) refuse('R13m',fmtBytes(need),fmtBytes(cpuArenaBudget));
   const wBytes=c.wts.byteLength*copies;
   if(wBytes>availBytes) refuse('R13w',fmtBytes(wBytes),copies);
   // the model object (§7.2); small arrays are copied so they do not keep the file buffer alive
-  const {wts, ...compiled}=c, own=n=>dec[n].data.slice(), si=dec['selftest.input'].shape;
+  const {wts, ...compiled}=c, own=n=>dec[n].data.slice();
   const model={key:meta.model_sha256.slice(0,6)+meta.data_sha256.slice(0,6), fileName:name, desc, name:desc.name, version:desc.version,
     compiled, wts,
     ood:{mean:own('ood.mean'), std:own('ood.std'), ref:own('ood.reference'), nRef:desc.ood.n_reference, k:desc.ood.k,

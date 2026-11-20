@@ -111,7 +111,12 @@ try {
       { starts: REFUSED + 'has an invalid model description (', contains: 'JSON', ends: ') — re-export it with tools/segmodel.' }],
     ['R6e', withModel(A, m => { delete m.version; }), {}, R6('version', 'is missing')],
     ['R6f', withModel(A, m => { m.graph.ops[1].id = 'enc0.conv0'; }), {}, R6('graph.ops[1].id', '"enc0.conv0" is used twice')],
-    ['R6g', withModel(A, m => { m.input['x\n!!!'] = 1; }), {}, R6('input.x !!!', 'is not a contract-1 key')],
+    // header text in a refusal: control characters blanked, runs of 3+ "!" spread out, values cut at 120 characters
+    ['R6g', withModel(A, m => { m.input['x\n!!!'] = 1; }), {}, R6('input.x ! ! !', 'is not a contract-1 key')],
+    ['R6i defuse', withModel(A, m => { m.input['a!!b!!!c'] = 1; }), {}, R6('input.a!!b! ! !c', 'is not a contract-1 key')],
+    ['R6j truncate', withModel(A, m => { m.input['k'.repeat(200)] = 1; }), {}, R6('input.' + 'k'.repeat(114) + '…', 'is not a contract-1 key')],
+    ['R11j truncate', withTensors(A, ts => [...ts, { name: 'z'.repeat(150), dtype: 'F32', shape: [2], bytes: Buffer.alloc(8) }]), {},
+      { starts: REFUSED + 'tensor ' + 'z'.repeat(120) + '…: is not a contract-1 tensor name;' }],
     ['R6h', withModel(A, m => { m.ood.window_px = 66; }), {}, R6('ood.window_px', '66 is not a multiple of 2^D = 4')],
     ['R10c', withModel(A, m => { delete m.postprocess.params.h_min; }), {}, R6('postprocess.params.h_min', 'is missing')],
     ['R10d', withModel(A, m => { m.postprocess.params.fg_threshold = 0.99; }), {}, R6('postprocess.params.fg_threshold', 'must be a number from 0.05 to 0.95')],
@@ -152,6 +157,64 @@ try {
   }, { b: b64(fileA) });
   record('runSelfTest hook: its output is what R14 compares', hooks.hookDiff === 0 && /failed its self-test on the CPU/.test(hooks.badHook), JSON.stringify(hooks));
   record('segRunAsync: returns the generator value, or null once stopped', hooks.done === 5 && hooks.stopped === null, JSON.stringify(hooks));
+
+  // 4c. R13's working-memory check sizes the larger of the smallest tile and the self-test's own W x H: a valid
+  // D=0 file (halo 0, so smallest tile 1 x 1) whose self-test runs a 4096-channel op at 256 x 256 is refused
+  // as R13m before any tile is allocated (R14 would allocate about 1 GiB).
+  const px = 256 * 256;
+  const hostile = (() => {
+    const m = clone(A), md = m.model;
+    md.id = 'hostile-d0'; md.name = 'Hostile D0'; md.input.pad.multiple = 1;
+    md.graph = { ops: [{ id: 'wide', op: 'conv2d', in: ['input'], cin: 1, cout: 4096, k: 1, act: 'relu' },
+                       { id: 'head', op: 'conv2d', in: ['wide'], cin: 4096, cout: 2, k: 1, act: 'none' }],
+      outputs: [{ name: 'foreground', from: 'head', channel: 0, act: 'sigmoid' }, { name: 'distance', from: 'head', channel: 1, act: 'sigmoid' }] };
+    md.ood = { feature: 'head', window_px: 64, k: 3, metric: 'rms-standardised', threshold: 1, margin: 1.1, n_reference: 8, n_calibration: 0 };
+    const zeros = n => Buffer.alloc(n), f32s = (n, v) => Buffer.from(new Float32Array(n).fill(v).buffer);
+    m.tensors = [
+      { name: 'wide.weight', dtype: 'F16', shape: [4096, 1, 1, 1], bytes: zeros(2 * 4096) }, { name: 'wide.bias', dtype: 'F32', shape: [4096], bytes: zeros(4 * 4096) },
+      { name: 'head.weight', dtype: 'F16', shape: [2, 4096, 1, 1], bytes: zeros(2 * 2 * 4096) }, { name: 'head.bias', dtype: 'F32', shape: [2], bytes: zeros(8) },
+      { name: 'ood.mean', dtype: 'F32', shape: [2], bytes: zeros(8) }, { name: 'ood.std', dtype: 'F32', shape: [2], bytes: f32s(2, 1) },
+      { name: 'ood.reference', dtype: 'F32', shape: [8, 2], bytes: zeros(64) },
+      { name: 'selftest.input', dtype: 'F32', shape: [1, 1, 256, 256], bytes: zeros(4 * px) },
+      { name: 'selftest.output', dtype: 'F32', shape: [1, 2, 256, 256], bytes: f32s(2 * px, 0.5) },   // zero weights and biases: sigmoid(0)
+    ];
+    return writeSegModel(m);
+  })();
+  // segArenaBytes for this graph at 256 x 256: IN 1 channel + the head's output buffer 2 channels + one scratch
+  // slot for the 4096-channel op, 4 bytes each, plus the CPU conv scratch (32 B per pixel + 8 B per padded pixel).
+  const arena = 4 * 1 * px + 4 * 2 * px + 4 * 4096 * px, need = arena + 32 * px + 8 * (256 + 2) * (256 + 2), budget = 64 * 1048576;
+  const gb = x => (x / 1073741824).toFixed(2) + ' GB';
+  const t0 = await page.evaluate(async ({ b, budget }) => {
+    const bytes = Uint8Array.from(atob(b), c => c.charCodeAt(0)), Orig = Float32Array;
+    let maxElems = 0;
+    globalThis.Float32Array = new Proxy(Orig, { construct(t, args) { if (typeof args[0] === 'number') maxElems = Math.max(maxElems, args[0]); return Reflect.construct(t, args); } });
+    const t = performance.now();
+    try { await parseSegModel(bytes.buffer, 'v.safetensors', { cpuArenaBudget: budget }); return { ok: true, ms: performance.now() - t, maxElems }; }
+    catch (e) { return { ok: false, msg: e.message, ms: performance.now() - t, maxElems }; }
+    finally { globalThis.Float32Array = Orig; }
+  }, { b: b64(hostile), budget });
+  record('R13m sizes the self-test tile: hostile D=0 file refused as R13m',
+    !t0.ok && t0.msg === `${REFUSED}needs ${gb(need)} of working memory for its smallest tile, over the 64 MB per segmentation worker — use a smaller model.` && need > budget,
+    JSON.stringify(t0));
+  record('R13m refusal is quick and allocates no tile (largest Float32Array < 8 MiB)', !t0.ok && t0.ms < 3000 && t0.maxElems * 4 < 8 * 1048576, `${Math.round(t0.ms)} ms, largest Float32Array ${t0.maxElems * 4} bytes (arena would be ${need})`);
+  const prod = await page.evaluate(() => SEG_CPU_ARENA_BYTES);
+  for (const [label, buf, d] of [['A', fileA, 2], ['B', fileB, 3]])
+    for (const [bl, opts] of [['default options', {}], [`production budget ${prod}`, { cpuArenaBudget: prod }], ['64 MiB budget', { cpuArenaBudget: budget }]]) {
+      const r = await parse(buf, opts); record(`fixture ${label} loads with ${bl}`, r.ok && r.D === d, JSON.stringify(r).slice(0, 200));
+    }
+
+  // 4d. segRefusal on a substituted value: cut at 120 characters (an exact 120 stays), "!!!" runs spread out, and the
+  // one fixed phrase that contains "!!!" is left alone.
+  const sr = await page.evaluate(() => ({
+    long: segRefusal('R12', 'v.safetensors', 'a'.repeat(121)), exact: segRefusal('R12', 'v.safetensors', 'a'.repeat(120)),
+    file: segRefusal('R12', 'f'.repeat(130), 't'), bangs: segRefusal('R12', 'v.safetensors', 'p!!!!!!q!!r'),
+    fixed: segRefusal('R6', 'v.safetensors', 'name', 'contains "!!!"'),
+  }));
+  record('segRefusal: values cut at 120 characters, exact 120 kept, the file name too',
+    sr.long === `${REFUSED}contains non-finite values in ${'a'.repeat(120)}… — re-export it.` && sr.exact === `${REFUSED}contains non-finite values in ${'a'.repeat(120)} — re-export it.`
+    && sr.file === `!!! Load model: ${'f'.repeat(120)}… contains non-finite values in t — re-export it.`, JSON.stringify(sr));
+  record('segRefusal: !!! runs spread out, "!!" kept, the fixed R6 phrase untouched',
+    sr.bangs === `${REFUSED}contains non-finite values in p! ! ! ! ! !q!!r — re-export it.` && sr.fixed.includes('(name: contains "!!!")'), JSON.stringify(sr));
 
   // 5. The 65,536-entry F16 table is bit-exact against the browser's own Float16Array.
   const f16 = await page.evaluate(() => {
