@@ -26313,8 +26313,8 @@ $('pxnm').addEventListener('change',()=>{
   else if(rawIsPlot && rawPlotName==='nena' && lastResult && lastResult.locs.length && !$('nenaBtn').disabled) computeNeNA();
   else if(rawIsPlot){ if(_replotRaw) _replotRaw(); }
   else drawRawView();                                     // raw-frame bar (uses the live value)
-  // A model mask depends on Pixel size (min. cell area; resampling when outside the model's range).
-  if($('applySegmentation').checked && $('segMethod').value.startsWith('model:')) runAutoSegmentation();
+  // A model mask depends on Pixel size (min. cell area; resampling when outside the model's range); an imported one does not.
+  if($('applySegmentation').checked && $('segMethod').value.startsWith('model:') && segmentedImageLabels?.source!=='imported') runAutoSegmentation();
 });
 // live preview: re-detect/re-fit the current raw frame (not the whole stack) when
 // detection/fit settings change, if "Real-time update" is checked.

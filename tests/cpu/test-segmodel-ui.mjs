@@ -326,6 +326,14 @@ try {
     { type: 'number', id: 'segModelHMin', label: 'Model seed dynamics (distance)', min: 0, max: 1, step: 0.01, default: 0, blankAtDefault: true },
     { type: 'enum', id: 'segMethod', label: 'Segmentation method', options: ['watershed', 'model'], default: 'watershed' }]), params);
 
+  // An imported mask does not depend on Pixel size: with no movie and no source image (a CSV plus a mask), a Pixel size
+  // change keeps it and runs nothing.
+  await page.setInputFiles('#segFile', { name: 'mask0.tif', mimeType: 'image/tiff', buffer: Buffer.from(maskB64, 'base64') });
+  await page.waitForFunction(() => segmentedImageLabels?.source === 'imported' && !segPending);
+  const px0 = await after(async () => { const o = await postOnly('pxnm', '110'); await fire('pxnm', '100'); await settle(); return o; });
+  record('no movie, no source image: a Pixel size change keeps the imported mask and runs nothing',
+    px0.r.source === 'imported' && !px0.r.fresh && px0.r.net === 0 && !px0.added.includes(REFUSE_NOIMG), json(px0));
+
   // 3. Commands with the fields blank (first, before any field is set), and 5: no "is outside" line at 100 nm.
   const blank = await page.evaluate(() => [$('segModelFgThreshold').value, $('segModelHMin').value]);
   const r3 = await after(() => loadSource('native.tif', 'native'));
@@ -404,6 +412,10 @@ try {
   // 7. An imported mask, then a model control change regenerates.
   await page.setInputFiles('#segFile', { name: 'mask2.tif', mimeType: 'image/tiff', buffer: Buffer.from(maskB64, 'base64') });
   await page.waitForFunction(() => segmentedImageLabels?.source === 'imported' && !segPending);
+  const px7 = await postOnly('pxnm', '110');
+  await fire('pxnm', '100'); await settle();
+  record('with a source image, a Pixel size change keeps the imported mask (no run, no network)',
+    px7.source === 'imported' && !px7.fresh && px7.net === 0 && await page.evaluate(() => segmentedImageLabels?.source === 'imported'), json(px7));
   const t7 = await postOnly('segModelHMin', '0.3');
   const m7 = await matchesPost(0, 0.3, 100);
   record('an imported mask, then Seed dynamics (distance): a model mask again, from the cached maps', t7.source === 'model' && t7.net === 0 && m7, json({ t7, m7 }));
