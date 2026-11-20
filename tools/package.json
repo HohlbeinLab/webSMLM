@@ -29,6 +29,7 @@
     "gpu:test:sim-memory": "node ../tests/gpu/test-sim-memory.mjs",
     "gpu:test:comet-drift": "node ../tests/gpu/test-comet-drift.mjs",
     "gpu:test:frame-cache": "node ../tests/gpu/test-frame-cache-integrity.mjs",
+    "gpu:test:segmodel-gpu": "node ../tests/gpu/test-segmodel-gpu.mjs",
     "gpu:bench:fit": "node ../tests/gpu/bench-fit.mjs",
     "gpu:bench:render": "node ../tests/gpu/bench-render.mjs",
     "gpu:bench:real": "node ../tests/gpu/bench-real-data.mjs",

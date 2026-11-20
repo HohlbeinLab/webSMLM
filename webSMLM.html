@@ -14211,6 +14211,269 @@ async function gpuPsfPlanesNow(engine, cfg, nx, ny){
   }
 }
 
+/* ---- Segmentation models on the GPU ---------------------------------------
+   The network of a loaded model (MODULE: segmodel: the compiled graph, its buffer plan, the tiling and the
+   CPU interpreter) as GPU buffers and one compute pass per tile; design in docs/design/live-segmentation.md
+   §7.6, kernels from research-d §2.3–2.4. Every dispatch works in tile-local coordinates (ox = oy = 0, iw×ih
+   = the tile's own extent at that level): each tile edge is the image edge or a halo edge, and what a halo
+   edge corrupts stays in the halo, which segForwardTiled() discards — so tiled equals untiled bit for bit.
+   Concats are zero-copy (members write their channel range of one buffer). No atomics.
+   Test: tests/gpu/test-segmodel-gpu.mjs. */
+// K = 3 or 1; COB output channels and CIB input channels per workgroup; TX×TY = engine.wg2D. act 1 = relu,
+// 2 = sigmoid on every channel; sigMask = sigmoid on single channels (< 32) of an act-none output conv (the
+// graph outputs with act sigmoid). wgMem: the device's maxComputeWorkgroupStorageSize.
+function wgslSegConv(K, COB, CIB, TX, TY, wgMem=16384){
+  const R=(K-1)/2, SX=TX+2*R, SY=TY+2*R, KK=K*K;
+  const bytes=4*((TX+2*R)*(TY+2*R)*CIB+COB*CIB*K*K);
+  if(bytes>wgMem) throw new Error(`seg conv kernel needs ${bytes} B of workgroup memory, over this GPU's ${wgMem}`);
+  return `
+struct P { W:u32, H:u32, cin:u32, cout:u32, inOff:u32, outOff:u32, wOff:u32, bOff:u32,
+           act:u32, sigMask:u32, ox:i32, oy:i32, iw:i32, ih:i32, p0:u32, p1:u32 }
+@group(0) @binding(0) var<uniform> p:P;
+@group(0) @binding(1) var<storage,read> src:array<f32>;
+@group(0) @binding(2) var<storage,read> wts:array<f32>;
+@group(0) @binding(3) var<storage,read_write> dst:array<f32>;
+const TX=${TX}u; const TY=${TY}u; const COB=${COB}u; const CIB=${CIB}u;
+const SX=${SX}u; const SY=${SY}u; const R=${R}; const K=${K}u; const KK=${KK}u;
+var<workgroup> tin:array<f32, ${SX*SY*CIB}>;
+var<workgroup> tw:array<f32, ${COB*CIB*KK}>;
+@compute @workgroup_size(${TX},${TY},1)
+fn main(@builtin(workgroup_id) wg:vec3u, @builtin(local_invocation_id) lid:vec3u, @builtin(local_invocation_index) li:u32){
+  let x0=i32(wg.x*TX)-R; let y0=i32(wg.y*TY)-R; let co0=wg.z*COB; let plane=p.W*p.H;
+  var acc:array<f32,COB>;
+  for(var c=0u;c<COB;c++){ acc[c]=0.0; }
+  for(var ci0=0u; ci0<p.cin; ci0+=CIB){
+    for(var i=li; i<SX*SY*CIB; i+=TX*TY){
+      let c=i/(SX*SY); let r=i-c*(SX*SY); let ty=r/SX; let tx=r-ty*SX;
+      let gx=x0+i32(tx); let gy=y0+i32(ty); let ci=ci0+c;
+      var v=0.0;
+      if(ci<p.cin && gx>=0 && gy>=0 && gx<i32(p.W) && gy<i32(p.H) &&
+         gx+p.ox>=0 && gy+p.oy>=0 && gx+p.ox<p.iw && gy+p.oy<p.ih){
+        v=src[p.inOff+ci*plane+u32(gy)*p.W+u32(gx)];
+      }
+      tin[i]=v;
+    }
+    for(var i=li; i<COB*CIB*KK; i+=TX*TY){
+      let co=i/(CIB*KK); let r=i-co*(CIB*KK); let c=r/KK; let k=r-c*KK;
+      var w=0.0;
+      if(co0+co<p.cout && ci0+c<p.cin){ w=wts[p.wOff+((co0+co)*p.cin+ci0+c)*KK+k]; }
+      tw[i]=w;
+    }
+    workgroupBarrier();
+    for(var c=0u;c<CIB;c++){
+      let tb=c*SX*SY+lid.y*SX+lid.x;
+      for(var ky=0u;ky<K;ky++){ for(var kx=0u;kx<K;kx++){
+        let v=tin[tb+ky*SX+kx]; let wb=c*KK+ky*K+kx;
+        for(var co=0u;co<COB;co++){ acc[co]=acc[co]+v*tw[co*CIB*KK+wb]; }
+      }}
+    }
+    workgroupBarrier();
+  }
+  let ox=wg.x*TX+lid.x; let oy=wg.y*TY+lid.y;
+  if(ox>=p.W || oy>=p.H){ return; }
+  for(var co=0u;co<COB;co++){
+    let o=co0+co; if(o>=p.cout){ break; }
+    var y=acc[co]+wts[p.bOff+o];
+    if(p.act==1u){ y=max(y,0.0); }
+    else if(p.act==2u || (o<32u && ((p.sigMask>>o)&1u)==1u)){ y=1.0/(1.0+exp(-y)); }
+    dst[p.outOff+o*plane+oy*p.W+ox]=y;
+  }
+}`;}
+const WGSL_SEG_POOL=`
+// WGSL_SEG_POOL: W,H = OUTPUT size (input is 2W x 2H), C channels.
+struct P { W:u32, H:u32, C:u32, inOff:u32, outOff:u32, strideX:u32, p0:u32, p1:u32 }
+@group(0) @binding(0) var<uniform> p:P;
+@group(0) @binding(1) var<storage,read> src:array<f32>;
+@group(0) @binding(2) var<storage,read_write> dst:array<f32>;
+override WG:u32=64u;
+@compute @workgroup_size(WG)
+fn main(@builtin(global_invocation_id) id:vec3u){
+  let g=id.x+id.y*p.strideX; let plane=p.W*p.H; if(g>=p.C*plane){ return; }
+  let c=g/plane; let r=g-c*plane; let y=r/p.W; let x=r-y*p.W; let IW=2u*p.W;
+  let b=p.inOff+c*plane*4u+(2u*y)*IW+2u*x;
+  dst[p.outOff+g]=max(max(src[b],src[b+1u]),max(src[b+IW],src[b+IW+1u]));
+}`;
+const WGSL_SEG_UP=`
+// WGSL_SEG_UP: output W x H (tile-local, level l); input (W/2) x (H/2) at level l+1.
+// ox,oy = tile origin at level l; iw,ih = level-(l+1) IMAGE size (for the true-border clamp).
+struct P { W:u32, H:u32, C:u32, inOff:u32, outOff:u32, strideX:u32, bilinear:u32, p0:u32,
+           ox:i32, oy:i32, iw:i32, ih:i32 }
+@group(0) @binding(0) var<uniform> p:P;
+@group(0) @binding(1) var<storage,read> src:array<f32>;
+@group(0) @binding(2) var<storage,read_write> dst:array<f32>;
+override WG:u32=64u;
+fn axis(X:i32, n:i32, o:i32, w:i32) -> vec3f {   // (local i0, local i1, lambda1)
+  let s=max((f32(X)+0.5)*0.5-0.5, 0.0);
+  let i0=min(i32(floor(s)), n-1);
+  let l1=clamp(s-f32(i0), 0.0, 1.0);
+  let i1=i0+select(0,1,i0<n-1);
+  return vec3f(f32(clamp(i0-o,0,w-1)), f32(clamp(i1-o,0,w-1)), l1);
+}
+@compute @workgroup_size(WG)
+fn main(@builtin(global_invocation_id) id:vec3u){
+  let g=id.x+id.y*p.strideX; let plane=p.W*p.H; if(g>=p.C*plane){ return; }
+  let c=g/plane; let r=g-c*plane; let y=r/p.W; let x=r-y*p.W;
+  let w=i32(p.W/2u); let h=i32(p.H/2u); let ib=p.inOff+c*u32(w*h);
+  if(p.bilinear==0u){
+    let sx=clamp(((i32(x)+p.ox)>>1u)-p.ox/2,0,w-1); let sy=clamp(((i32(y)+p.oy)>>1u)-p.oy/2,0,h-1);
+    dst[p.outOff+g]=src[ib+u32(sy*w+sx)]; return;
+  }
+  let ax=axis(i32(x)+p.ox, p.iw, p.ox/2, w); let ay=axis(i32(y)+p.oy, p.ih, p.oy/2, h);
+  let x0=u32(ax.x); let x1=u32(ax.y); let y0=u32(ay.x); let y1=u32(ay.y);
+  let wx1=ax.z; let wx0=1.0-wx1; let wy1=ay.z; let wy0=1.0-wy1;
+  let W2=u32(w);
+  dst[p.outOff+g]=wy0*(wx0*src[ib+y0*W2+x0]+wx1*src[ib+y0*W2+x1]) + wy1*(wx0*src[ib+y1*W2+x0]+wx1*src[ib+y1*W2+x1]);
+}`;
+function segGpuArenaBudget(){ return isMemoryConstrainedDevice() ? 128*1048576 : SEG_GPU_ARENA_BYTES; }
+// engine.limits, lowered by a test-only override (never raised).
+function segGpuLimits(engine, override){ const L={...engine.limits}; for(const k in override||{}) L[k]=Math.min(L[k], override[k]); return L; }
+// The GPU tile size E: the largest whose arena fits the budget and whose every buffer fits one binding; null
+// when not even 2h + 2^D fits.
+function segGpuPlan(engine, model, Wp, Hp, {limitsOverride, arenaBytes}={}){
+  const L=segGpuLimits(engine, limitsOverride);
+  return segPickTile(model.compiled, Wp, Hp, arenaBytes ?? segGpuArenaBudget(), false, Math.min(L.maxStorageBufferBindingSize, L.maxBufferSize));
+}
+// Explicit layouts, cached on the engine: conv = uniform + src + weights (read-only) + dst; elementwise
+// (pool, upsample) = uniform + src + dst. Shared by every pipeline of a kind, so one bind group per op serves
+// each workgroup-size variant.
+function segGpuLayouts(engine){
+  if(engine._segLayouts) return engine._segLayouts;
+  const mk=(name, nRead)=>{
+    const entries=[{binding:0, visibility:GPUShaderStage.COMPUTE, buffer:{type:'uniform'}}];
+    for(let i=1;i<=nRead;i++) entries.push({binding:i, visibility:GPUShaderStage.COMPUTE, buffer:{type:'read-only-storage'}});
+    entries.push({binding:nRead+1, visibility:GPUShaderStage.COMPUTE, buffer:{type:'storage'}});
+    const bgl=engine.device.createBindGroupLayout({label:'seg-bgl-'+name, entries});
+    return {bgl, layout:engine.device.createPipelineLayout({label:'seg-pl-'+name, bindGroupLayouts:[bgl]})};
+  };
+  return engine._segLayouts={conv:mk('conv',2), elem:mk('elem',1)};
+}
+// The five pipelines for workgroup tile TX×TY: 3×3 convs (8 input channels per chunk, or 1 when cin < 8),
+// 1×1 convs, max-pool and upsample. Keys encode every template parameter (gpuCompilePipeline() caches by key).
+async function segGpuPipelines(engine, TX, TY){
+  const L=segGpuLayouts(engine), wgMem=engine.limits.maxComputeWorkgroupStorageSize;
+  const conv=(K, CIB)=>engine.compilePipeline(`seg-conv-k${K}-co8-ci${CIB}-${TX}x${TY}`, wgslSegConv(K,8,CIB,TX,TY,wgMem), 'main', undefined, L.conv.layout);
+  const [k3, k3c1, k1, pool, up]=await Promise.all([conv(3,8), conv(3,1), conv(1,8),
+    engine.compilePipeline('seg-pool', WGSL_SEG_POOL, 'main', {WG:engine.wg1D}, L.elem.layout),
+    engine.compilePipeline('seg-up', WGSL_SEG_UP, 'main', {WG:engine.wg1D}, L.elem.layout)]);
+  return {k3, k3c1, k1, pool, up};
+}
+// One model at one tile size E on the device: the arena (one buffer per c.bufs entry, sized for E×E; a
+// smaller edge tile uses the front of each), the weights (written once), a 256-B uniform slot and a bind group
+// per non-concat op, and two readback staging buffers. Rebuilt when the model, E or the device changes.
+let _segGpuCache=null;
+function destroySegGpuCache(){
+  const k=_segGpuCache; _segGpuCache=null;
+  if(k) [k.weightBuf, k.uniformBuf, ...k.bufs, ...k.staging].forEach(b=>{ try{ b.destroy(); }catch(_){} });
+}
+function segGpuCacheFor(engine, model, E){
+  const old=_segGpuCache;
+  if(old && old.key===model.key && old.E===E && old.device===engine.device) return old;
+  destroySegGpuCache();
+  const c=model.compiled, U=GPUBufferUsage, L=segGpuLayouts(engine);
+  const bufs=c.bufs.map((b,i)=>{ let m=0; for(const [ch,lv] of b.uses) m=Math.max(m, ch*(E>>lv)*(E>>lv));
+    return engine.mkBuf(4*m, U.STORAGE|U.COPY_SRC|U.COPY_DST, `seg:${b.kind}${i}`); });
+  const weightBuf=engine.mkBuf(model.wts.byteLength, U.STORAGE|U.COPY_DST, 'seg:weights');
+  engine.write(weightBuf, 0, model.wts);
+  const ops=[]; c.ops.forEach((o,i)=>{ if(o.op!=='concat') ops.push(i); });
+  const uniformBuf=engine.mkBuf(256*ops.length, U.UNIFORM|U.COPY_DST, 'seg:uniforms');
+  const buf=j=>bufs[j<0 ? 0 : c.loc[j].buf];
+  const bindGroups=ops.map((i,u)=>{
+    const o=c.ops[i], conv=o.op==='conv2d', list=conv ? [buf(o.ins[0]), weightBuf, buf(i)] : [buf(o.ins[0]), buf(i)];
+    return engine.bindGroup({label:'seg:'+o.id, layout:(conv ? L.conv : L.elem).bgl,
+      entries:[{binding:0, resource:{buffer:uniformBuf, offset:u*256, size:64}}, ...list.map((buffer,k)=>({binding:k+1, resource:{buffer}}))]});
+  });
+  // readback: each distinct output op's whole slice, then the feature op's, back to back
+  const outOps=[...new Set(c.outputs.map(q=>q.op))], fl=c.featLevel;
+  const stagingBytes=4*(outOps.reduce((s,j)=>s+c.ops[j].ch*E*E, 0)+c.featCh*(E>>fl)*(E>>fl));
+  const staging=[0,1].map(s=>engine.mkBuf(stagingBytes, U.MAP_READ|U.COPY_DST, 'seg:readback'+s));
+  return _segGpuCache={device:engine.device, key:model.key, E, weightBuf, bufs, uniformBuf, bindGroups, staging, outOps};
+}
+// One tile EW×EH: IN, the uniforms, every op in one compute pass (op order; element offsets as
+// segForwardTile()), then the readback slices into staging[s], and submit.
+function segGpuEncodeTile(engine, cache, pipes, c, tile, EW, EH, TX, TY, s){
+  const lv=j=>j<0 ? 0 : c.ops[j].level;
+  const at=j=>j<0 ? {buf:0, off:0} : {buf:c.loc[j].buf, off:c.loc[j].ch*(EW>>lv(j))*(EH>>lv(j))};
+  engine.write(cache.bufs[0], 0, tile);
+  const enc=engine.device.createCommandEncoder({label:'seg:tile'}), pass=enc.beginComputePass({label:'seg:tile'});
+  let u=0;
+  c.ops.forEach((o,i)=>{
+    if(o.op==='concat') return;
+    const src=at(o.ins[0]), dst=at(i), w=EW>>lv(o.ins[0]), h=EH>>lv(o.ins[0]);    // the input's level
+    const raw=new ArrayBuffer(64), U=new Uint32Array(raw), I=new Int32Array(raw);
+    let g;
+    if(o.op==='conv2d'){
+      let mask=0; for(const q of c.outputs) if(q.op===i && q.act==='sigmoid') mask|=1<<q.channel;
+      U.set([w, h, o.cin, o.ch, src.off, dst.off, o.wOff, o.bOff, o.act==='relu' ? 1 : o.act==='sigmoid' ? 2 : 0, mask>>>0]);
+      I.set([0, 0, w, h], 10);
+      pass.setPipeline(o.k===1 ? pipes.k1 : o.cin<8 ? pipes.k3c1 : pipes.k3);
+      g=[Math.ceil(w/TX), Math.ceil(h/TY), Math.ceil(o.ch/8)];
+    } else {
+      const pool=o.op==='maxpool2d', W=pool ? w>>1 : 2*w, H=pool ? h>>1 : 2*h, d=gpuDispatch2D(engine, o.ch*W*H);
+      U.set([W, H, o.ch, src.off, dst.off, d.strideX, o.bilinear ? 1 : 0, 0]);
+      if(!pool) I.set([0, 0, w, h], 8);
+      pass.setPipeline(pool ? pipes.pool : pipes.up);
+      g=[d.gx, d.gy, 1];
+    }
+    engine.write(cache.uniformBuf, u*256, raw);
+    pass.setBindGroup(0, cache.bindGroups[u++]);
+    pass.dispatchWorkgroups(g[0], g[1], g[2]);
+  });
+  pass.end();
+  let off=0;
+  const copy=(j, P)=>{ const n=4*c.ops[j].ch*P; enc.copyBufferToBuffer(cache.bufs[c.loc[j].buf], 4*c.loc[j].ch*P, cache.staging[s], off, n); off+=n; };
+  for(const j of cache.outOps) copy(j, EW*EH);
+  copy(c.featOp, (EW>>c.featLevel)*(EH>>c.featLevel));
+  engine.submit([enc.finish()]);
+}
+// Maps staging[s] and returns segForwardTile()'s shape: {out: n_out×EW×EH in graph-output order (plane
+// q.channel of q.op's slice), feat: featCh×(EW>>l)×(EH>>l)}. The whole slices come back; segForwardTiled()
+// keeps the cores.
+async function segGpuReadTile(cache, c, EW, EH, s){
+  const n=EW*EH, fl=c.featLevel, fn=c.featCh*(EW>>fl)*(EH>>fl), st=cache.staging[s], base=new Map();
+  let nf=0; for(const j of cache.outOps){ base.set(j, nf); nf+=c.ops[j].ch*n; }
+  await st.mapAsync(GPUMapMode.READ, 0, 4*(nf+fn));
+  try{
+    const all=new Float32Array(st.getMappedRange(0, 4*(nf+fn))), out=new Float32Array(c.outputs.length*n);
+    c.outputs.forEach((q,k)=>{ const o=base.get(q.op)+q.channel*n; out.set(all.subarray(o, o+n), k*n); });
+    return {out, feat:all.slice(nf, nf+fn)};
+  } finally { st.unmap(); }
+}
+let _segGpuTileHook=null;   // test hook: called (tileIndex, engine) before each GPU tile is submitted
+// The network on the GPU (§7.6), in tiles of segGpuPlan()'s E. → {maps, feat, tiles} (segForwardTiled()'s
+// result) | {cancelled:true}; throws Error('GPU device lost during segmentation'), or when no tile fits.
+// limitsOverride, arenaBytes, wg2D: test options. A failed run drops the cache, so the next one rebuilds it
+// instead of reusing buffers in an unknown state.
+function segForwardGpu(engine, model, input, Wp, Hp, opts={}){
+  return runGpuExclusive(()=>withGpuErrorScopes(engine.device, 'GPU segmentation', ()=>segForwardGpuNow(engine, model, input, Wp, Hp, opts))
+    .catch(err=>{ destroySegGpuCache(); throw err; }));
+}
+async function segForwardGpuNow(engine, model, input, Wp, Hp, {shouldStop=()=>false, limitsOverride, arenaBytes, wg2D}={}){
+  const c=model.compiled, E=segGpuPlan(engine, model, Wp, Hp, {limitsOverride, arenaBytes});
+  if(!E) throw new Error('no GPU tile fits the limits');
+  const [TX, TY]=wg2D || engine.wg2D, pipes=await segGpuPipelines(engine, TX, TY), cache=segGpuCacheFor(engine, model, E);
+  // Tile k+1 is submitted while tile k is read back; staging slot k&1 is reused only after its readback.
+  // After a failed tile the rest resolve null without touching the device.
+  let next=0, submitTail=Promise.resolve(), failed=false;
+  const slotBusy=[Promise.resolve(), Promise.resolve()];
+  const runTile=(tile, EW, EH)=>{
+    const k=next++, s=k&1, wait=slotBusy[s];
+    const submitted=submitTail.then(async ()=>{
+      await wait;
+      if(_segGpuTileHook) _segGpuTileHook(k, engine);
+      if(!engine.available) throw new Error('GPU device lost during segmentation');
+      if(failed || shouldStop()) return null;
+      segGpuEncodeTile(engine, cache, pipes, c, tile, EW, EH, TX, TY, s);
+      return s;
+    });
+    submitTail=submitted.catch(()=>{});
+    const done=submitted.then(sl=>sl===null ? null : segGpuReadTile(cache, c, EW, EH, sl));
+    slotBusy[s]=done.catch(()=>{ failed=true; });
+    return done;
+  };
+  try{ return await segForwardTiled(c, input, Wp, Hp, E, runTile, shouldStop); }
+  finally{ await Promise.all(slotBusy); }       // no readback outlives the exclusive GPU section
+}
+
 /* ===========================================================================
    MODULE: export — ThunderSTORM-compatible CSV
    =========================================================================== */
