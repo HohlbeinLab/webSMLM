@@ -3,14 +3,17 @@
 // CPU interpreter on fixtures A and B at 64×48 and 512×512 (gate 2a on every output plane, the feature map and
 // the OOD window features), GPU tiled = untiled bit for bit under small test limits, the 8×8 workgroup
 // variant, cancellation from the per-tile hook, and the conv kernel's workgroup-memory budget. Fixture B (an
-// act-none aux output, I8 weights) goes through the same loops as A. Needs WebGPU; prints SKIP without it.
+// act-none aux output, I8 weights) goes through the same loops as A. Part 2: the network as runStage's
+// segModel stage in segmentWithModelCore (GPU = cpuOnly within gate 2a on every case, the self-test, limits
+// and graph-shape refusals, the load-time GPU self-test, a device lost between tiles in a page of its own).
+// Needs WebGPU; prints SKIP without it.
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { launchPage, checkGpu } from '../lib/launch.mjs';
 import { writeResults } from '../lib/report.mjs';
-import { FIXTURES, b64, gate2a, p99 } from '../lib/segmodel-fixture.mjs';
+import { FIXTURES, b64, gate2a, p99, readCases, readLogLines, readSegModel, writeSegModel } from '../lib/segmodel-fixture.mjs';
 
-const { browser, page } = await launchPage();
+const { browser, page, url } = await launchPage();
 const results = [], failures = [];
 const record = (id, ok, detail) => { results.push({ id, ok, detail }); if (!ok) failures.push(id); console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${id}${ok ? '' : ' — ' + detail}`); };
 const json = v => JSON.stringify(v);
@@ -105,6 +108,119 @@ try {
     });
     record('kernel budget: wgslSegConv(3,8,8,16,16) compiles; 12,672 B of workgroup memory fits a 12,672 B limit, not 12,671',
       kb.compiled && kb.at12672 === null && typeof kb.at12671 === 'string' && kb.at12671.includes('12672 B'), json(kb));
+
+    // ---- Part 2: segmentWithModelCore's network through runStage('segModel', …) ----
+    const HELPERS = String.raw`
+      window.__parse = b => parseSegModel(Uint8Array.from(atob(b), ch => ch.charCodeAt(0)).buffer, 'm.safetensors');
+      window.__core = async (m, c, o) => { const lines = [];
+        const r = await segmentWithModelCore(m, Float32Array.from(c.input), c.w, c.h, { pxnm: c.pxnm, onLog: s => lines.push(s), ...o });
+        return { r, lines }; };
+      window.__same = (a, b) => a.length === b.length && a.every((v, i) => Object.is(v, b[i]));`;
+    await page.evaluate(src => (0, eval)(src), HELPERS);
+    const casesOf = fx => { const cs = readCases(readFileSync(fx.cases)); return cs.meta.map(c => ({ name: c.name, w: c.w, h: c.h, pxnm: c.pxnm, input: Array.from(cs.t(c.name + '.input')) })); };
+    const bA = b64(readFileSync(FIXTURES.A.model)), bB = b64(readFileSync(FIXTURES.B.model));
+    const natA = casesOf(FIXTURES.A).find(c => c.name === 'native'), natB = casesOf(FIXTURES.B).find(c => c.name === 'native');
+
+    // P2.1 Every case of A and B with useGpu: the first run awaits the GPU self-test (its line goes to onLog),
+    // the network runs on the GPU, and the maps, window features and OOD score pass gate 2a against cpuOnly.
+    for (const [fname, b] of [['A', bA], ['B', bB]]) {
+      const got = await page.evaluate(async ({ b, cases }) => {
+        const m = await __parse(b), out = [];
+        for (const c of cases) {
+          const st = {}, g = await __core(m, c, { useGpu: true, stageTimings: st }), cpu = await __core(m, c, { cpuOnly: true });
+          const wins = g.r.ood.features.map((f, i) => gate2a(f, cpu.r.ood.features[i], { sigmoid: false }));
+          out.push({ name: c.name, path: g.r.info.path, cpuPath: cpu.r.info.path, gpuOk: m.gpuOk, stage: st.segModel, lines: g.lines,
+            fg: gate2a(g.r.maps.fg, cpu.r.maps.fg, { sigmoid: true }), dist: gate2a(g.r.maps.dist, cpu.r.maps.dist, { sigmoid: true }),
+            wins: g.r.ood.features.length === cpu.r.ood.features.length && wins.every(w => w.pass),
+            scoreRel: Math.abs(g.r.ood.score - cpu.r.ood.score) / Math.max(cpu.r.ood.score, 1e-30) });
+        }
+        return { name: m.name, out };
+      }, { b, cases: casesOf(FIXTURES[fname]) });
+      const passLine = `Segmentation model: GPU self-test passed for ${got.name} (max difference `;
+      record(`P2.1 fixture ${fname}: the first useGpu run logs "${passLine}…" to onLog`, got.out[0].lines.some(s => s.startsWith(passLine)), json(got.out[0].lines));
+      for (const o of got.out)
+        record(`P2.1 core ${fname} ${o.name} useGpu: path gpu, gpuOk true, stage on the GPU; gate 2a vs cpuOnly (${o.cpuPath}): fg max ${o.fg.max.toExponential(2)}, dist max ${o.dist.max.toExponential(2)}, windows, OOD score rel ${o.scoreRel.toExponential(2)}`,
+          o.path === 'gpu' && o.gpuOk === true && o.stage && o.stage.path === 'gpu' && o.cpuPath !== 'gpu' && o.fg.pass && o.dist.pass && o.wins && o.scoreRel <= 1e-3,
+          json({ ...o, lines: undefined }));
+    }
+
+    // P2.2 A failed self-test (gpuOk false) keeps the network on the CPU with reason 'self-test'; P2.3 (gpuOk
+    // restored) a 1 KiB binding limit fits no tile: reason 'limits'.
+    const el = await page.evaluate(async ({ b, c }) => {
+      const m = await __parse(b), st2 = {}, st3 = {};
+      m.gpuOk = false; const r2 = await __core(m, c, { useGpu: true, stageTimings: st2 });
+      m.gpuOk = true; const r3 = await __core(m, c, { useGpu: true, stageTimings: st3, limitsOverride: { maxStorageBufferBindingSize: 1024 } });
+      return { selfTest: { path: r2.r.info.path, reasons: st2.segModel && st2.segModel.reasons }, limits: { path: r3.r.info.path, reasons: st3.segModel && st3.segModel.reasons } };
+    }, { b: bA, c: natA });
+    record(`P2.2 gpuOk false: path ${el.selfTest.path}, stage reasons include 'self-test'`, el.selfTest.path !== 'gpu' && (el.selfTest.reasons || []).includes('self-test'), json(el.selfTest));
+    record(`P2.3 maxStorageBufferBindingSize 1024: path ${el.limits.path}, stage reasons include 'limits'`, el.limits.path !== 'gpu' && (el.limits.reasons || []).includes('limits'), json(el.limits));
+
+    // P2.6/P2.7 Graph shapes the GPU computes differently (it applies an output's sigmoid in place in the conv's
+    // buffer): (a) fixture A with the OOD feature on the output conv 'head'; (b) fixture B with a second output
+    // reading aux's channel with act sigmoid. Both load (R14 passes on the CPU); the core stays on the CPU with
+    // reason 'unsupported', runs no GPU self-test, logs why, and gives cpuOnly's maps.
+    const f32 = a => Buffer.from(Float32Array.from(a).buffer);
+    const featOnHead = (() => {
+      const p = readSegModel(readFileSync(FIXTURES.A.model)), C = 2;
+      p.model.ood.feature = 'head';
+      const ood = { 'ood.mean': [[C], new Array(C).fill(0)], 'ood.std': [[C], new Array(C).fill(1)], 'ood.reference': [[8, C], new Array(8 * C).fill(0)] };
+      p.tensors = p.tensors.map(t => ood[t.name] ? { name: t.name, dtype: 'F32', shape: ood[t.name][0], bytes: f32(ood[t.name][1]) } : t);
+      return b64(writeSegModel(p));
+    })();
+    const bothActs = (() => {
+      const p = readSegModel(readFileSync(FIXTURES.B.model)), so = p.tensors.find(t => t.name === 'selftest.output');
+      p.model.graph.outputs.push({ name: 'aux_p', from: 'head', channel: 2, act: 'sigmoid' });
+      const v = new Float32Array(Uint8Array.from(so.bytes).buffer), n = v.length / 3, ext = new Float32Array(4 * n);
+      ext.set(v); for (let i = 0; i < n; i++) ext[3 * n + i] = 1 / (1 + Math.exp(-v[2 * n + i]));
+      so.shape = [1, 4, so.shape[2], so.shape[3]]; so.bytes = Buffer.from(ext.buffer);
+      return b64(writeSegModel(p));
+    })();
+    for (const [id, b, c] of [['P2.6 OOD feature on a sigmoid output conv', featOnHead, natA], ['P2.7 one output channel read with and without the sigmoid', bothActs, natB]]) {
+      const r = await page.evaluate(async ({ b, c }) => {
+        let m; try { m = await __parse(b); } catch (e) { return { loadError: e.message }; }
+        const st = {}, g = await __core(m, c, { useGpu: true, stageTimings: st }), cpu = await __core(m, c, { cpuOnly: true });
+        const out = { path: g.r.info.path, reasons: st.segModel && st.segModel.reasons, gpuOk: m.gpuOk, selfTest: m.gpuSelfTest !== null, lines: g.lines,
+          mapsEq: __same(g.r.maps.fg, cpu.r.maps.fg) && __same(g.r.maps.dist, cpu.r.maps.dist) && __same(g.r.labels, cpu.r.labels) };
+        // the self-test, run anyway, sees the in-place sigmoid: (a) only in the feature map, (b) in aux's output
+        const stLines = []; await segGpuSelfTest(m, await getGpuEngine(), s => stLines.push(s));
+        return { ...out, direct: { gpuOk: m.gpuOk, lines: stLines } };
+      }, { b, c });
+      record(`${id}: loads; path ${r.path}, reasons include 'unsupported', no GPU self-test, the reason logged, maps = cpuOnly`,
+        !r.loadError && r.path !== 'gpu' && (r.reasons || []).includes('unsupported') && r.gpuOk === null && !r.selfTest
+          && r.lines.some(s => /^Segmentation model: .* GPU path/.test(s)) && r.mapsEq, json(r));
+      record(`${id}: segGpuSelfTest called directly fails it: ${r.direct && r.direct.lines[0]}`,
+        !r.loadError && r.direct.gpuOk === false && /^!!! Segmentation model: the GPU path failed .*'s self-test \(max difference \d\.\d\de[+-]\d+\) — using the CPU for this model\.$/.test(r.direct.lines[0] || ''), json(r.direct));
+    }
+
+    // P2.4 Load model with Use GPU acceleration ticked warms up the GPU: its self-test line follows the load.
+    await page.evaluate(() => { $('useGpu').checked = true; $('useGpu').dispatchEvent(new Event('change')); });
+    const t4 = Date.now(), wantLoad = 'Segmentation model: GPU self-test passed for Tiny A (max difference ';
+    await page.evaluate(async b => { await loadSegModel(new File([Uint8Array.from(atob(b), ch => ch.charCodeAt(0))], 'tiny-a.safetensors')); }, bA);
+    let loadLines = [];
+    while (Date.now() - t4 < 10000) { loadLines = await readLogLines(page); if (loadLines.some(s => s.startsWith(wantLoad))) break; await new Promise(r => setTimeout(r, 100)); }
+    record(`P2.4 loadSegModel with useGpu: "${wantLoad}…" logged within 10 s (${Date.now() - t4} ms)`, loadLines.some(s => s.startsWith(wantLoad)), json(loadLines.slice(-6)));
+
+    // P2.5 Last, in a page of its own (the engine stays disabled there): after a passing GPU self-test, the
+    // tile hook marks the device lost before tile 0; runStage logs its fallback line and the CPU result is
+    // cpuOnly's, bit for bit.
+    const p2 = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+    await p2.goto(url);
+    await p2.waitForFunction(() => window.webSMLM && window.webSMLM.analyze);
+    await p2.evaluate(src => (0, eval)(src), HELPERS);
+    const loss = await p2.evaluate(async ({ b, c }) => {
+      const m = await __parse(b), engine = await getGpuEngine(), st = {};
+      await segGpuSelfTest(m, engine, () => {});
+      const gpuOkBefore = m.gpuOk;
+      _segGpuTileHook = (k, e) => { if (k === 0) e.available = false; };
+      let g; try { g = await __core(m, c, { useGpu: true, stageTimings: st }); } finally { _segGpuTileHook = null; }
+      const cpu = await __core(m, c, { cpuOnly: true });
+      return { gpuOkBefore, available: engine.available, path: g.r.info.path, stage: st.segModel, lines: g.lines,
+        labelsEq: __same(g.r.labels, cpu.r.labels), fgEq: __same(g.r.maps.fg, cpu.r.maps.fg), distEq: __same(g.r.maps.dist, cpu.r.maps.dist) };
+    }, { b: bA, c: natA });
+    const lossLine = '!!! GPU Segmentation model failed (GPU device lost during segmentation) — falling back to CPU for this stage.';
+    record(`P2.5 device lost before tile 0 (after a passing self-test): path ${loss.path}, fallback line logged, labels and maps = cpuOnly`,
+      loss.gpuOkBefore === true && loss.available === false && loss.path !== 'gpu' && loss.stage && loss.stage.gpuFailed === true
+        && loss.lines.includes(lossLine) && loss.labelsEq && loss.fgEq && loss.distEq, json(loss));
     writeResults('test-segmodel-gpu', { env, results, measured });
   }
 } finally { await browser.close(); }

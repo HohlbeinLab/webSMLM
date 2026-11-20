@@ -11910,6 +11910,7 @@ const STAGE_META = {
   exportCsv: {label:'Table / export',      lane:'main'},
   simFrames: {label:'Sim splat + noise',   lane:'worker'},
   pcfo:      {label:'PCFO tile FFTs',      lane:'main'},
+  segModel:  {label:'Segmentation model',  lane:'worker'},
 };
 
 function newStageTimings(){ return {}; }
@@ -14472,6 +14473,46 @@ async function segForwardGpuNow(engine, model, input, Wp, Hp, {shouldStop=()=>fa
   };
   try{ return await segForwardTiled(c, input, Wp, Hp, E, runTile, shouldStop); }
   finally{ await Promise.all(slotBusy); }       // no readback outlives the exclusive GPU section
+}
+// The GPU applies a sigmoid output's activation in place in its conv's buffer (wgslSegConv's sigMask), so it
+// cannot serve a graph that also reads that buffer raw: (a) the OOD feature is a sigmoid output's conv, or
+// (b) one (op, channel) is an output both with and without the sigmoid. → why, or null.
+function segGpuShapeProblem(c){
+  for(const q of c.outputs){
+    if(q.act!=='sigmoid') continue;
+    if(q.op===c.featOp) return `its OOD feature (${c.ops[q.op].id}) is the conv of a sigmoid output`;
+    if(c.outputs.some(r=>r.op===q.op && r.channel===q.channel && r.act!=='sigmoid'))
+      return `channel ${q.channel} of ${c.ops[q.op].id} is an output both with and without a sigmoid`;
+  }
+  return null;
+}
+// GPU self-test (§7.6), started at load (warm-up: pipelines, weights) or by the first GPU-eligible run: the file's
+// selftest.input on the GPU, every output against selftest.output (segSelfTestDiff) and the feature map against
+// the CPU interpreter's, so a difference in either keeps the model on the CPU. Sets model.gpuOk; never throws.
+async function segGpuSelfTest(model, engine, onLog=log){
+  const s=model.selftest, c=model.compiled, fail=why=>{ model.gpuOk=false;
+    onLog(`!!! Segmentation model: the GPU path failed ${model.name}'s self-test (${why}) — using the CPU for this model.`); };
+  try{
+    const r=await segForwardGpu(engine, model, s.input, s.W, s.H);           // maps: n_out×H×W, as selftest.output
+    const cpu=await segRunAsync(segForwardTile(c, model.wts, s.input, s.W, s.H));
+    const o=segSelfTestDiff(c, r.maps, s.output, model.desc.parity);
+    const f=segSelfTestDiff({outputs:[{act:'none'}]}, r.feat, cpu.feat, model.desc.parity);
+    if(!o.pass || !f.pass) return fail(`max difference ${(o.pass ? f : o).d.toExponential(2)}`);
+    model.gpuOk=true;
+    onLog(`Segmentation model: GPU self-test passed for ${model.name} (max difference ${o.maxDiff.toExponential(2)}).`);
+  }catch(err){ fail((err && err.message) || String(err)); }
+}
+// runStage's eligibility for the segModel stage. E: segGpuPlan()'s tile, null when none fits. Waits for the
+// model's GPU self-test (starting it if needed). → true | {eligible:false, reason:'unsupported'|'self-test'|'limits'}
+async function segGpuEligibility(model, E, engine, onLog=log){
+  if(!engine || !engine.available) return {eligible:false, reason:'unsupported'};
+  const shape=segGpuShapeProblem(model.compiled);
+  if(shape){ onLog(`Segmentation model: ${model.name} runs on the CPU — ${shape}, which the GPU path does not support.`);
+    return {eligible:false, reason:'unsupported'}; }
+  if(model.gpuOk===null) await (model.gpuSelfTest ??= segGpuSelfTest(model, engine, onLog));
+  if(model.gpuOk!==true) return {eligible:false, reason:'self-test'};
+  if(!E || model.wts.byteLength>engine.limits.maxStorageBufferBindingSize) return {eligible:false, reason:'limits'};
+  return true;
 }
 
 /* ===========================================================================
@@ -21281,13 +21322,25 @@ async function segForwardCpu(model, input, Wp, Hp, {shouldStop=()=>false, onLog=
   const r=await segForwardTiled(c, input, Wp, Hp, pick.E, run, shouldStop);
   return r.cancelled ? r : {...r, path};
 }
+// The network as runStage's segModel stage (§7.6): on the GPU when useGpu is on, the model passed its GPU
+// self-test and a tile fits the limits; otherwise, or when the GPU path throws (a lost device), segForwardCpu().
+// cpuOnly skips the stage. o: segmentWithModelCore's options, passed on unchanged.
+// → {maps, feat, tiles, path} | {cancelled:true}
+async function segNetwork(model, input, Wp, Hp, o={}){
+  if(o.cpuOnly) return segForwardCpu(model, input, Wp, Hp, o);
+  const engine=o.useGpu ? await getGpuEngine() : null;
+  return runStage('segModel', {useGpu:!!o.useGpu, stageTimings:o.stageTimings, onLog:o.onLog},
+    ()=>segForwardCpu(model, input, Wp, Hp, o),
+    async ()=>{ const r=await segForwardGpu(engine, model, input, Wp, Hp, o); return r.cancelled ? r : {...r, path:'gpu'}; },
+    ctx=>segGpuEligibility(model, engine && engine.available ? segGpuPlan(engine, model, Wp, Hp, o) : null, engine, ctx.onLog));
+}
 // One segmentation (§5, §6, §11): sizes and their refusals before any per-pixel work, percentiles and
 // normalisation on the native grid, resampling into the trained pixel-size range, the tiled network,
 // crop and resample back, the OOD score, then the distance-watershed on the native grid. DOM-free;
 // throws Error(<refusal>). fgThreshold/hMin 0 = the model's postprocess.params. maps: a cached
 // {fg, dist, ood, info} of an earlier run on the same image, which skips the network and its log line.
-// memBudgetGB/residentBytes: B and R of §4.5, the caller's. useGpu, stageTimings, limitsOverride, wg2D
-// and cpuOnly are the GPU path's options; the network runs on the CPU here.
+// memBudgetGB/residentBytes: B and R of §4.5, the caller's. useGpu, cpuOnly and stageTimings pick and time
+// the network's path (segNetwork()); limitsOverride and wg2D are GPU test options.
 // → {cancelled:true} | {labels, nCells, maps:{fg, dist}, ood:{score, threshold, flagged, windows, features},
 //    info:{f, pT, W2, H2, resampled, path, tiles, msNetwork, msPost}}
 async function segmentWithModelCore(model, img, w, h, {pxnm, useGpu=false, fgThreshold=0, hMin=0,
@@ -21311,7 +21364,8 @@ async function segmentWithModelCore(model, img, w, h, {pxnm, useGpu=false, fgThr
       x=segResample(x, w, h, W2, H2);
     }
     const Wp=Math.ceil(W2/P)*P, Hp=Math.ceil(H2/P)*P, input=segPadReflect(x, W2, H2, Wp, Hp), t0=performance.now();
-    const net=await segForwardCpu(model, input, Wp, Hp, {shouldStop, onLog, onProgress, arenaBytes, memBudgetGB, residentBytes});
+    const net=await segNetwork(model, input, Wp, Hp, {shouldStop, onLog, onProgress, arenaBytes, memBudgetGB, residentBytes,
+      useGpu, cpuOnly, stageTimings, limitsOverride, wg2D});
     if(net.cancelled || shouldStop()) return {cancelled:true};
     _segForwardCount++;
     const plane=name=>{                        // crop to W2×H2, then back to the native grid
@@ -22463,6 +22517,7 @@ function segEvictModels(){
     let old=null; for(const m of segModels.values()) if(!old || m.lastUsed<old.lastUsed) old=m;
     segModels.delete(old.key);
     if(segModelMapCache && segModelMapCache.key===old.key) segModelMapCache=null;
+    if(_segGpuCache && _segGpuCache.key===old.key) destroySegGpuCache();
     log(`Segmentation model ${old.name} ${old.version} (${old.key}) unloaded — at most ${SEG_MAX_MODELS} models stay loaded; Load model adds it again.`);
   }
 }
@@ -22495,6 +22550,9 @@ async function loadSegModel(file){
   model.fileName=file.name; segModels.set(model.key, model); model.lastUsed=++_segUseClock; segEvictModels();
   const d=model.desc, r=d.input.pixel_size_nm, t=`${model.name} ${model.version}`;
   log(`Segmentation model loaded: ${t} (${model.key}), ${(model.paramCount/1e6).toFixed(2)} M parameters, ${model.dtypes}, trained at ${r.min}–${r.max} nm/px for ${d.input.modality.join(', ')}; self-test passed on CPU (max difference ${model.selftest.maxDiff.toExponential(2)}).`);
+  // GPU warm-up and self-test in the background; a run that needs it meanwhile waits for it (segGpuEligibility()).
+  if(paramValue('useGpu')) getGpuEngine().then(e=>{ if(e && e.available && model.gpuOk===null && !model.gpuSelfTest && !segGpuShapeProblem(model.compiled))
+    model.gpuSelfTest=segGpuSelfTest(model, e, log); });
   const cites=(Array.isArray(d.citation) ? d.citation : []).map(c=>c.text+(typeof c.doi==='string' && /^10\.\d{4,9}\/\S+$/.test(c.doi) ? ` (doi:${c.doi})` : ''));
   if(cites.length) log(`Segmentation model ${t} cites: ${cites.join('; ')}.`);
   const s=d.metrics && Array.isArray(d.metrics.sets) ? d.metrics.sets[0] : null;
