@@ -3031,12 +3031,15 @@ const PARAMS = {
   // apply_cell_segmentation_sptPALM.py). segAreaMax Infinity = no limit.
   segAreaMin: { type:'number', id:'segAreaMin', label:'Min. cell area (px)', min:0, max:null, step:1, default:50, int:true },
   segAreaMax: { type:'number', id:'segAreaMax', label:'Max. cell area (px)', min:0, max:null, step:1, default:Infinity, int:true },
-  segMethod: { type:'enum', id:'segMethod', label:'Segmentation method', default:'watershed' },
+  segMethod: { type:'enum', id:'segMethod', label:'Segmentation method', options:['watershed','model'], default:'watershed' },
   segHMin: { type:'number', id:'segHMin', label:'Watershed seed dynamics (H)', min:0, max:null, step:'any', default:0, int:false },
   segThreshold: { type:'number', id:'segThreshold', label:'Watershed intensity threshold', min:null, max:null, step:'any', default:0, int:false },
   segPeakFlooding: { type:'number', id:'segPeakFlooding', label:'Watershed peak flooding (%)', min:0, max:100, step:1, default:100, int:false },
   segInvert: { type:'bool', id:'segInvert', label:'Watershed invert intensity', default:false },
   segOpacity: { type:'number', id:'segOpacity', label:'Segmentation opacity (%)', min:0, max:100, step:1, default:50, int:true },
+  // Learned-model post-processing (MODULE: segmodel): 0 or blank = the selected model's own value.
+  segModelFgThreshold: { type:'number', id:'segModelFgThreshold', label:'Model foreground threshold', min:0, max:1, step:0.05, default:0, blankAtDefault:true },
+  segModelHMin: { type:'number', id:'segModelHMin', label:'Model seed dynamics (distance)', min:0, max:1, step:0.01, default:0, blankAtDefault:true },
 
   // ---- memory / streaming ----
   // memBudgetGB: opt-in total-memory ceiling for the memory guards (default
@@ -21983,6 +21986,10 @@ function hWatershedLabels(src,w,h,{hMin,threshold,peakFlooding,invert=false}){
 // segmentedImageData = one row per cell (id, centre of mass, area in px).
 let segmentedImageData=null, segmentedImageLabels=null;
 let segSource=null, segSourceLoading=null, segSourceImage=null, segDefaultsFor=null, segJob=0, segPending=false;
+// The last model run's network maps {key, sourceRef, f, w, h, fg, dist, ood, info}: reused while the model,
+// the source image (identity) and the size factor f are unchanged, so threshold, seed-dynamics and in-range
+// Pixel size edits re-run only the post-processing.
+let segModelMapCache=null, _segBypassMapCache=false;   // test hook: _segBypassMapCache forces the network
 let segSourceShowing=false, segImageHeld=false;
 function cachedSegDisplaySource(){
   return segSourceImage || (stack && segSource?.stack===stack && segSource.key===currentSegSourceKey(stack) ? segSource : null);
@@ -22039,7 +22046,7 @@ function clearSegmentationResult(restoreRaw=false){
   }
 }
 function clearSegmentationForNewData(){
-  segJob++; segPending=false; segSource=null; segSourceLoading=null; segSourceImage=null; segDefaultsFor=null;
+  segJob++; segPending=false; segSource=null; segSourceLoading=null; segSourceImage=null; segDefaultsFor=null; segModelMapCache=null;
   $('segSourceInfo').textContent='Source: loaded image/movie (when available)';
   $('applySegmentation').checked=false;
   $('segSourceBtn').disabled=true; $('segLoadBtn').disabled=true; $('segModelBtn').disabled=true;
@@ -22180,6 +22187,8 @@ function selectSegMethod(value){
     log('!!! Segmentation model: no model selected — click Load model and choose a .safetensors file.'); return; }
   syncSegMethodOptions(); $('segMethod').value=value; changeSegMethod();
 }
+// Whether a value is an enabled Segmentation method option here (Load settings and autorun apply only those).
+function segMethodAvailable(v){ return [...$('segMethod').options].some(o=>!o.disabled && o.value===String(v)); }
 function changeSegMethod(){
   const m=segSelectedModel(); if(m) m.lastUsed=++_segUseClock;
   syncSegRows(); syncSegModelInfo();
@@ -22190,6 +22199,7 @@ function segEvictModels(){
   while(segModels.size>SEG_MAX_MODELS){
     let old=null; for(const m of segModels.values()) if(!old || m.lastUsed<old.lastUsed) old=m;
     segModels.delete(old.key);
+    if(segModelMapCache && segModelMapCache.key===old.key) segModelMapCache=null;
     log(`Segmentation model ${old.name} ${old.version} (${old.key}) unloaded — at most ${SEG_MAX_MODELS} models stay loaded; Load model adds it again.`);
   }
 }
@@ -22231,8 +22241,9 @@ async function loadSegModel(file){
   return model;
 }
 // The model run (runAutoSegmentation()'s non-watershed branch): resolves the model and the source, checks
-// them, runs the core and commits the mask. A newer run or a stop supersedes this one: it ends silently and
-// its late error is dropped.
+// them, runs the core (on segModelMapCache's maps when they still apply; a network run logs its command)
+// and commits the mask. A newer run or a stop supersedes this one: it ends silently and its late error is
+// dropped.
 async function segmentWithModel(resetAreaMax=false){
   const st=stack, job=++segJob, model=segSelectedModel();
   if(!model){ segPending=false; clearSegmentationResult(true); log('!!! Segmentation model: no model selected — click Load model and choose a .safetensors file.'); return; }
@@ -22241,21 +22252,35 @@ async function segmentWithModel(resetAreaMax=false){
   let committed=false, barMoved=false;
   const shouldStop=()=>job!==segJob || stack!==st || !$('applySegmentation').checked;
   try{
-    const source=await segResolveSource(st,shouldStop);
-    if(!source) return;
+    // Pixel size first: resolving the source can build a large Data projection.
     const pxnm=paramValue('pxnm');
     if(!(pxnm>0 && Number.isFinite(pxnm))) throw new Error(`!!! Segmentation model: Pixel size (nm) must be a positive number (it is ${pxnm}) — set Pixel size (nm).`);
+    const source=await segResolveSource(st,shouldStop);
+    if(!source) return;
     if(source.img.length!==source.w*source.h) throw new Error(`!!! Segmentation model: the source image has ${source.img.length} values for ${source.w}×${source.h} px (${source.w*source.h} expected) — choose another image.`);
-    const r=await segmentWithModelCore(model, source.img, source.w, source.h, {pxnm, useGpu:paramValue('useGpu'), shouldStop, onLog:log,
-      memBudgetGB:paramValue('memBudgetGB'), residentBytes:(st&&st.residentBytes||0)+segModelsResidentBytes(),
+    const f=segSizePlan(model.desc.input.pixel_size_nm, source.w, source.h, pxnm).f;
+    const c0=segModelMapCache, cache=!_segBypassMapCache && c0 && c0.key===model.key && c0.sourceRef===source.img && c0.f===f ? c0 : null;
+    const fgV=paramValue('segModelFgThreshold'), hV=paramValue('segModelHMin');
+    if(!cache){
+      // file: the movie loadMovieFiles registered (stackName), never a later settings file; none without a movie.
+      const movie=st && _terminalFileRegistry.has(stackName) ? stackName : undefined;
+      logCmd({file:movie, segmentationModel:model.fileName, segmentationSource:segSourceImage?segSourceImage.name:undefined, segModelFgThreshold:fgV, segModelHMin:hV, pxnm},
+             overrideWithFields({segModelFgThreshold:fgV, segModelHMin:hV}, `selectSegMethod('model:${model.key}')`));
+      if(!segSourceImage) log("(segmentation source: the movie's Data projection — headless runs need segmentationSource, an image file)");
+    }
+    const r=await segmentWithModelCore(model, source.img, source.w, source.h, {pxnm, useGpu:paramValue('useGpu'), fgThreshold:fgV, hMin:hV, maps:cache,
+      shouldStop, onLog:log, memBudgetGB:paramValue('memBudgetGB'), residentBytes:(st&&st.residentBytes||0)+segModelsResidentBytes(),
       onProgress:p=>{ if(job===segJob){ barMoved=true; setProg(p); } }});
     if(r.cancelled || shouldStop() || source.key!==currentWatershedSourceKey(st)) return;
     acceptSegmentation(r.labels, source.w, source.h, 'model', resetAreaMax || !segmentedImageLabels || segmentedImageLabels.source==='imported');
+    segModelMapCache={key:model.key, sourceRef:source.img, f:r.info.f, w:source.w, h:source.h, fg:r.maps.fg, dist:r.maps.dist, ood:r.ood, info:r.info};
     committed=true;
     model.lastRun=`Last run: ${r.nCells} cells · ${SEG_PATH_NAMES[r.info.path]} ${Math.round(r.info.msNetwork)} ms · watershed ${Math.round(r.info.msPost)} ms`
       +(r.info.resampled?` · resampled ×${+r.info.f.toFixed(4)}`:'')+(r.ood.flagged?' · out of range — see log':'');
     syncSegModelInfo();
-  }catch(err){ if(job===segJob) log(err.message.startsWith('!!!') ? err.message : `!!! Segmentation model failed: ${err.message}`); }
+  }catch(err){
+    if(job===segJob){ const msg=err&&err.message!==undefined ? err.message : String(err); log(msg.startsWith('!!!') ? msg : `!!! Segmentation model failed: ${msg}`); }
+  }
   finally{ if(job===segJob){ segPending=false; if(barMoved) setProg(null); if(!committed) clearSegmentationResult(true); } }
 }
 // srSegOverlayBtn: SR panel blends cells over the reconstruction (drawView()).
@@ -22555,6 +22580,7 @@ function drawTracksColorBar(ctx,DW,DH){
 // A separate single image takes priority as watershed input; it is never used
 // for localization or the Data projection display.
 async function loadSegmentationSource(file){
+  segModelMapCache=null;
   registerTerminalFile(file,{asDefault:false});
   logCmd({file:file.name}, `loadSegmentationSource("${file.name}")`);
   const sourceStack=stack, job=++segJob;
@@ -22672,12 +22698,12 @@ $('applySegmentation').addEventListener('change', ()=>{
     segJob++; segPending=false; clearSegmentationResult(true);
   }
 });
-for(const id of ['segHMin','segThreshold','segPeakFlooding','segInvert'])
+for(const id of ['segHMin','segThreshold','segPeakFlooding','segInvert','segModelFgThreshold','segModelHMin'])
   $(id).addEventListener('change',()=>{ if($('applySegmentation').checked) runAutoSegmentation(); });
 $('segMethod').addEventListener('change', changeSegMethod);
 for(const id of ['alexEnabled','alexFirstFrame','alexProjToggleBtn'])
   $(id).addEventListener(id==='alexProjToggleBtn'?'click':'change',()=>{
-    if($('applySegmentation').checked && (!segmentedImageLabels || segmentedImageLabels.source==='watershed')) runAutoSegmentation();
+    if($('applySegmentation').checked && (!segmentedImageLabels || segmentedImageLabels.source==='watershed' || segmentedImageLabels.source==='model')) runAutoSegmentation();
   });
 $('segLoadBtn').addEventListener('click', ()=>$('segFile').click());
 $('segSourceBtn').addEventListener('click', ()=>$('segSourceFile').click());
@@ -22716,6 +22742,7 @@ $('srSegOverlayBtn').addEventListener('click', ()=>{
   $('srSegOverlayBtn').textContent = srSegOverlayOn ? 'Show recon.' : 'Show segm.';
   drawView();
 });
+syncSegRows();   // after syncParamControls(): rows and the model placeholders as the current state says
 
 /* ===========================================================================
    MODULE: pipeline
@@ -25322,6 +25349,7 @@ async function loadSettingsJson(f){
     logParamValues(v);
     const unknownKeys=[];
     for(const id in v){
+      if(id==='segMethod' && !segMethodAvailable(v[id])){ log(`!!! Segmentation method: "${v[id]}" is not available here — kept "${$('segMethod').value}". For a segmentation model, click Load model first.`); continue; }
       const spec=PARAMS[id]; if(!spec){ unknownKeys.push(id); continue; }   // unknown/legacy key — ignore
       if(spec.id){
         const el=$(spec.id); if(!el) continue;
@@ -26285,6 +26313,8 @@ $('pxnm').addEventListener('change',()=>{
   else if(rawIsPlot && rawPlotName==='nena' && lastResult && lastResult.locs.length && !$('nenaBtn').disabled) computeNeNA();
   else if(rawIsPlot){ if(_replotRaw) _replotRaw(); }
   else drawRawView();                                     // raw-frame bar (uses the live value)
+  // A model mask depends on Pixel size (min. cell area; resampling when outside the model's range).
+  if($('applySegmentation').checked && $('segMethod').value.startsWith('model:')) runAutoSegmentation();
 });
 // live preview: re-detect/re-fit the current raw frame (not the whole stack) when
 // detection/fit settings change, if "Real-time update" is checked.
@@ -28205,6 +28235,7 @@ async function runAutorun(){
   const config={};
   for(const [key,val] of qp){
     if(key==='autorun'||key==='fileUrl'||key==='calibrationUrl') continue;
+    if(key==='segMethod' && !segMethodAvailable(val)){ log(`!!! Segmentation method: "${val}" is not available here — kept "${$('segMethod').value}". For a segmentation model, click Load model first.`); continue; }
     const spec=PARAMS[key];
     if(spec){ config[key] = spec.type==='bool' ? (val==='1'||val==='true')
                           : (spec.type==='enum'||spec.type==='text') ? val : +val; continue; }

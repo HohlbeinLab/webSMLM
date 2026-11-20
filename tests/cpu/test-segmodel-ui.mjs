@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Segmentation model UI (webSMLM.html, MODULE: spt and pipeline; spec §8): Load model and Load data add a model
 // to Segmentation method, the option list / rows / status line follow the registry, a model run replaces the
-// watershed run, and the refusals of loadSegModel() / segmentWithModel() are the logged texts. The page is served
+// watershed run, and the refusals of loadSegModel() / segmentWithModel() are the logged texts. Part 2: the model
+// thresholds, the map cache, the logged commands, the segMethod guard and the re-run triggers. The page is served
 // over http so the segmentation workers exist (a file:// page may get none). Log texts are read unwrapped from
 // logHistory, never from the 80-column #logText.
 import { readFileSync } from 'node:fs';
@@ -26,7 +27,7 @@ const bA = b64(readFileSync(FIXTURES.A.model)), bB = b64(readFileSync(FIXTURES.B
 const variant = (fx, name) => { const p = readSegModel(readFileSync(fx.model)); p.model.name = name; return b64(writeSegModel(p)); };
 const notModel = (() => { const p = readSegModel(readFileSync(FIXTURES.A.model)); p.metadata.format = 'other'; return b64(writeSegModel(p, { rehash: false })); })();
 
-const { browser, page } = await launchPage({ headless: true, http: true });
+const { browser, page, url } = await launchPage({ headless: true, http: true });
 const lines = () => readLogLines(page);
 const cmds = () => page.evaluate(() => logHistory.filter(e => e.type === 'cmd').map(e => e.jsOverride || jsCommandFor(e.config)));
 const after = async action => { const before = (await lines()).length; const r = await action(); return { r, added: (await lines()).slice(before) }; };
@@ -41,6 +42,11 @@ const allRows = [...COMMON, ...WATERSHED, ...MODEL];
 const shown = (v, ids) => ids.every(id => v[id]), hidden = (v, ids) => ids.every(id => !v[id]);
 const REFUSE_NONE = '!!! Segmentation model: no model selected — click Load model and choose a .safetensors file.';
 const REFUSE_NOIMG = '!!! Segmentation model: no image to segment — load a movie or image, or click Load source image.';
+const REFUSE_METHOD = (v, cur) => `!!! Segmentation method: "${v}" is not available here — kept "${cur}". For a segmentation model, click Load model first.`;
+const PROJ_NOTE = "(segmentation source: the movie's Data projection — headless runs need segmentationSource, an image file)";
+const OOD_PREFIX = "!!! Segmentation model: this image looks unlike Tiny A's training images (feature distance ";
+const fxA = readSegModel(readFileSync(FIXTURES.A.model)).model.postprocess.params;
+const caseTiff = name => { const c = A.meta.find(m => m.name === name); return Buffer.from(encodeMultiFrameTiff16([Uint16Array.from(A.t(name + '.input'))], c.w, c.h)); };
 
 try {
   await page.evaluate(() => {
@@ -135,9 +141,9 @@ try {
   record('log: the run line, then the Segmented image line (same cell count)',
     !!runLine && +runLine.match(/: (\d+) cell/)[1] === nCells && nCells > 0 && L9.includes(`Segmented image: ${nCells} cell(s), 33×29.`), json({ runLine, nCells }));
   record('status line 2 after the run', /^Last run: \d+ cells · (CPU workers|main thread) \d+ ms · watershed \d+ ms$/.test(info.text.split('\n')[1] || ''), json(info));
-  await page.evaluate(() => { _segMaxWorkers = 0; });
+  await page.evaluate(() => { _segMaxWorkers = 0; _segBypassMapCache = true; });   // the map cache would skip the network
   await page.evaluate(() => runAutoSegmentation());
-  const mainRun = await page.evaluate(() => { _segMaxWorkers = Infinity; return $('segModelInfo').textContent.split('\n')[1]; });
+  const mainRun = await page.evaluate(() => { _segMaxWorkers = Infinity; _segBypassMapCache = false; return $('segModelInfo').textContent.split('\n')[1]; });
   record('with no workers the run and status line say main thread', /^Last run: \d+ cells · main thread \d+ ms/.test(mainRun), mainRun);
 
   // 10. Refusals instead of a watershed run.
@@ -217,7 +223,8 @@ try {
       $('memBudgetGB').value = String(budget / 1073741824);
       if (resident) Object.defineProperty(stack, 'residentBytes', { value: resident, configurable: true });
       const n = logHistory.length;
-      try { await runAutoSegmentation(); } finally { $('memBudgetGB').value = ''; if (resident) { if (own) Object.defineProperty(stack, 'residentBytes', own); else delete stack.residentBytes; } }
+      _segBypassMapCache = true;   // the memory checks are on the network path
+      try { await runAutoSegmentation(); } finally { _segBypassMapCache = false; $('memBudgetGB').value = ''; if (resident) { if (own) Object.defineProperty(stack, 'residentBytes', own); else delete stack.residentBytes; } }
       return { texts: logHistory.slice(n).filter(e => e.type === 'log').map(e => e.text), mask: segmentedImageLabels && segmentedImageLabels.source };
     };
     return { models, need1, withoutModels: await run(need1 + 1000, 0), withModels: await run(base + need1 + 1000, 0), withMovie: await run(base + need1 + 1000, 10 * 1048576) };
@@ -286,6 +293,210 @@ try {
   record('with no image the model run is refused and Load model is enabled again', g11.added.includes(REFUSE_NOIMG) && g11.r.btn === false && g11.r.mask === null, json(g11));
 
   record('no unhandled promise rejection during the whole run', json(await page.evaluate(() => window.__unhandled)) === '[]', json(await page.evaluate(() => window.__unhandled)));
+
+  // ---- Part 2. Sources are fixture A cases loaded with Load source image; part 1 ended with no movie
+  // (clearSegmentationForNewData(); stack=null;), Apply ticked and model A selected. ----
+  const settle = () => page.waitForFunction(() => !segPending);
+  const fire = (id, value, ev = 'change') => page.evaluate(({ id, value, ev }) => { $(id).value = value; $(id).dispatchEvent(new Event(ev)); }, { id, value, ev });
+  const loadSource = async (name, c) => {
+    await page.setInputFiles('#segSourceFile', { name, mimeType: 'image/tiff', buffer: caseTiff(c) });
+    await page.waitForFunction(n => segSourceImage?.name === n && !segPending, name);
+  };
+  const line2 = () => page.evaluate(() => $('segModelInfo').textContent.split('\n')[1] || '');
+  const lastCmd = () => page.evaluate(() => { const e = logHistory.filter(e => e.type === 'cmd').at(-1);
+    return { js: e.jsOverride || jsCommandFor(e.config), config: e.config, hasFile: e.config.file !== undefined, hasSource: e.config.segmentationSource !== undefined }; });
+  // Fires a control change and waits for its run: a new mask? its source? network runs?
+  const postOnly = async (id, value) => {
+    await page.evaluate(() => { window.__prev = segmentedImageLabels; window.__n = _segForwardCount; });
+    await fire(id, value); await settle();
+    return page.evaluate(() => ({ fresh: !!segmentedImageLabels && segmentedImageLabels !== window.__prev, source: segmentedImageLabels && segmentedImageLabels.source, net: _segForwardCount - window.__n }));
+  };
+  // The committed mask equals the distance-watershed of the cached maps at these settings (0 = the model's value).
+  const matchesPost = (fgT, hMin, pxnm) => page.evaluate(({ fgT, hMin, pxnm }) => {
+    if (typeof segModelMapCache === 'undefined' || !segModelMapCache || !segmentedImageLabels) return false;
+    const c = segModelMapCache, pp = segSelectedModel().desc.postprocess.params;
+    const exp = segPostDistanceWatershed(c.fg, c.dist, c.w, c.h, { fgThreshold: fgT || pp.fg_threshold, hMin: hMin || pp.h_min, minAreaPx: segMinAreaPx(pp.min_area_um2, pxnm) });
+    const got = segmentedImageLabels.arr;
+    return exp.length === got.length && exp.every((v, i) => v === got[i]);
+  }, { fgT, hMin, pxnm });
+
+  const params = await page.evaluate(() => JSON.stringify([PARAMS.segModelFgThreshold, PARAMS.segModelHMin, PARAMS.segMethod]));
+  record('PARAMS: the two model rows and the documented segMethod options', params === json([
+    { type: 'number', id: 'segModelFgThreshold', label: 'Model foreground threshold', min: 0, max: 1, step: 0.05, default: 0, blankAtDefault: true },
+    { type: 'number', id: 'segModelHMin', label: 'Model seed dynamics (distance)', min: 0, max: 1, step: 0.01, default: 0, blankAtDefault: true },
+    { type: 'enum', id: 'segMethod', label: 'Segmentation method', options: ['watershed', 'model'], default: 'watershed' }]), params);
+
+  // 3. Commands with the fields blank (first, before any field is set), and 5: no "is outside" line at 100 nm.
+  const blank = await page.evaluate(() => [$('segModelFgThreshold').value, $('segModelHMin').value]);
+  const r3 = await after(() => loadSource('native.tif', 'native'));
+  const c3 = await lastCmd();
+  record('a network run logs the threshold fields (blank = 0) and selectSegMethod',
+    json(blank) === '["",""]' && c3.js === `$('segModelFgThreshold').value=0; $('segModelHMin').value=0;\nselectSegMethod('model:${keyA}')`, json({ blank, c3 }));
+  record('with no movie the command has no file: and names the model and source files (F-9)',
+    !c3.hasFile && c3.config.segmentationModel === FILE_A && c3.config.segmentationSource === 'native.tif' && c3.config.pxnm === 100, json(c3));
+  record('a separate source image adds no Data projection note', !r3.added.includes(PROJ_NOTE), json(r3.added));
+  record('at 100 nm (inside 65–160 nm) no "is outside" line', !r3.added.some(s => s.includes('is outside'))
+    && await page.evaluate(() => segmentedImageLabels?.source === 'model'), json(r3.added));
+
+  // 2. Placeholders.
+  const ph = await page.evaluate(() => [$('segModelFgThreshold').placeholder, $('segModelHMin').placeholder]);
+  record('placeholders show the model\'s own values', ph[0] === 'model: ' + fxA.fg_threshold.toFixed(2) && ph[1] === 'model: 0.20', json(ph));
+
+  // 1. Threshold and in-range Pixel size: a new mask from the cached maps, no network run.
+  const t1 = await postOnly('segModelFgThreshold', '0.6');
+  const m1 = await matchesPost(0.6, 0, 100);
+  const d1 = await page.evaluate(() => {
+    if (typeof segModelMapCache === 'undefined' || !segModelMapCache) return null;
+    const c = segModelMapCache, pp = segSelectedModel().desc.postprocess.params, o = { hMin: pp.h_min, minAreaPx: segMinAreaPx(pp.min_area_um2, 100) };
+    const a = segPostDistanceWatershed(c.fg, c.dist, c.w, c.h, { ...o, fgThreshold: 0.6 }), b = segPostDistanceWatershed(c.fg, c.dist, c.w, c.h, { ...o, fgThreshold: pp.fg_threshold });
+    return a.some((v, i) => v !== b[i]);
+  });
+  record('Foreground threshold re-runs only the post-processing, at the new threshold (which changes the mask)',
+    t1.fresh && t1.source === 'model' && t1.net === 0 && m1 && d1 === true, json({ t1, m1, d1 }));
+  const p1 = await postOnly('pxnm', '110');
+  const mp = await matchesPost(0.6, 0, 110);
+  record('an in-range Pixel size change re-runs only the post-processing (min. area at the new size)',
+    p1.fresh && p1.source === 'model' && p1.net === 0 && mp, json({ p1, mp }));
+  await fire('pxnm', '100'); await settle();
+  await fire('segModelFgThreshold', ''); await settle();
+
+  // 4. Settings guard.
+  await page.evaluate(() => selectSegMethod('watershed'));
+  await page.waitForFunction(() => segmentedImageLabels?.source === 'watershed' && !segPending);
+  const s4 = await after(() => page.evaluate(async () => {
+    await loadSettingsJson(new File([JSON.stringify({ format: 'webSMLM-settings', values: { segMethod: 'model:ffffffffffff' } })], 's.json'));
+    return $('segMethod').value;
+  }));
+  record('Load settings with an unavailable segMethod keeps the current method and says so',
+    s4.r === 'watershed' && s4.added.includes(REFUSE_METHOD('model:ffffffffffff', 'watershed')) && s4.added.includes('0 of 1 values applied.'), json(s4));
+  const avail = await page.evaluate(k => typeof segMethodAvailable === 'function'
+    ? [segMethodAvailable('watershed'), segMethodAvailable('model:' + k), segMethodAvailable('model:ffffffffffff'), segMethodAvailable('')] : null, keyA);
+  record('segMethodAvailable: enabled options only', json(avail) === '[true,true,false,false]', json(avail));
+  const s4b = await after(() => page.evaluate(async k => {
+    await loadSettingsJson(new File([JSON.stringify({ format: 'webSMLM-settings', values: { segMethod: 'model:' + k } })], 's2.json'));
+    return $('segMethod').value;
+  }, keyA));
+  await waitModelRun();
+  record('Load settings naming a loaded model applies it', s4b.r === 'model:' + keyA && s4b.added.includes('1 of 1 values applied.')
+    && !s4b.added.some(s => s.startsWith('!!! Segmentation method')), json(s4b));
+
+  // 5. Pixel size outside the range: resampled at 250 nm, refused at 700 nm.
+  await loadSource('up.tif', 'up');
+  const r5 = await after(async () => { await fire('pxnm', '250'); await settle(); });
+  const st5 = await line2();
+  record('Pixel size 250 nm: the resampling line, and status line 2 says resampled',
+    r5.added.includes("Segmentation model: Pixel size 250 nm is outside Tiny A's 65–160 nm range — resampled ×1.5625 to 160 nm (31×28 px).")
+    && st5.includes('· resampled ×1.5625') && await page.evaluate(() => segmentedImageLabels?.source === 'model'), json({ added: r5.added, st5 }));
+  const r5b = await after(async () => { await fire('pxnm', '700'); await settle(); return page.evaluate(() => segmentedImageLabels); });
+  record('Pixel size 700 nm: the 4× refusal and no mask', r5b.r === null
+    && r5b.added.includes("!!! Segmentation model: Pixel size 700 nm is more than 4× outside Tiny A's 65–160 nm range — check Pixel size (nm)."), json(r5b));
+  await fire('pxnm', '100'); await settle();
+
+  // 6. The out-of-distribution warning.
+  const r6 = await after(() => loadSource('ood.tif', 'ood'));
+  const st6 = await line2();
+  record('an out-of-distribution source: the warning line, and status line 2 ends "out of range"',
+    r6.added.some(s => s.startsWith(OOD_PREFIX)) && st6.endsWith('· out of range — see log'), json({ added: r6.added, st6 }));
+  const r6b = await after(() => loadSource('native2.tif', 'native'));
+  record('the native source: no out-of-distribution line for that run', !r6b.added.some(s => s.startsWith(OOD_PREFIX))
+    && await page.evaluate(() => segmentedImageLabels?.source === 'model') && !(await line2()).includes('out of range'), json(r6b.added));
+
+  // 7. An imported mask, then a model control change regenerates.
+  await page.setInputFiles('#segFile', { name: 'mask2.tif', mimeType: 'image/tiff', buffer: Buffer.from(maskB64, 'base64') });
+  await page.waitForFunction(() => segmentedImageLabels?.source === 'imported' && !segPending);
+  const t7 = await postOnly('segModelHMin', '0.3');
+  const m7 = await matchesPost(0, 0.3, 100);
+  record('an imported mask, then Seed dynamics (distance): a model mask again, from the cached maps', t7.source === 'model' && t7.net === 0 && m7, json({ t7, m7 }));
+  await fire('segModelHMin', ''); await settle();
+
+  // 8. Show image and opacity read the model mask as any other.
+  const s8 = await page.evaluate(async () => {
+    await showSegmentationSourceWhileHeld(); const held = $('rawTitle').textContent;
+    restoreSegmentationAfterHold(); const back = $('rawTitle').textContent;
+    $('segOpacity').value = '0'; $('segOpacity').dispatchEvent(new Event('input')); const op = $('segOpacityValue').textContent;
+    $('segOpacity').value = '50'; $('segOpacity').dispatchEvent(new Event('input'));
+    return { held, back, op, source: segmentedImageLabels && segmentedImageLabels.source };
+  });
+  record('Show image and opacity work on a model mask', s8.held === 'Source image' && s8.back === 'Segmented image' && s8.op === '0%' && s8.source === 'model', json(s8));
+
+  // Ruling (a): a non-Error rejection is normalised; changeSegMethod's un-awaited run raises no unhandled rejection.
+  const ra = await after(() => page.evaluate(async k => {
+    const orig = segmentWithModelCore, u0 = __unhandled.length;
+    window.segmentWithModelCore = () => Promise.reject('plain string');
+    try { selectSegMethod('model:' + k); while (segPending) await new Promise(r => setTimeout(r, 10)); await new Promise(r => setTimeout(r, 50)); }
+    finally { window.segmentWithModelCore = orig; }
+    return { unhandled: __unhandled.slice(u0), mask: segmentedImageLabels };
+  }, keyA));
+  record('a non-Error rejection is logged as "Segmentation model failed", with no unhandled rejection',
+    ra.added.includes('!!! Segmentation model failed: plain string') && ra.r.unhandled.length === 0 && ra.r.mask === null, json(ra));
+  await page.evaluate(() => runAutoSegmentation());
+
+  // Ruling (b): the Pixel-size check runs before the source is resolved (no projection or image work first).
+  const rb = await after(() => page.evaluate(async () => {
+    const orig = segResolveSource; let calls = 0;
+    window.segResolveSource = (...a) => { calls++; return orig(...a); };
+    $('pxnm').value = '-5';
+    try { await segmentWithModel(); } finally { $('pxnm').value = '100'; window.segResolveSource = orig; }
+    return calls;
+  }));
+  record('a bad Pixel size is refused before the source is resolved', rb.r === 0
+    && rb.added.includes('!!! Segmentation model: Pixel size (nm) must be a positive number (it is -5) — set Pixel size (nm).'), json(rb));
+  await page.evaluate(() => runAutoSegmentation());
+
+  // 9. Switching to Watershed during a model run (forced network): immediately, and while the network runs.
+  const s9 = await page.evaluate(async k => {
+    const sleep = ms => new Promise(r => setTimeout(r, ms)), out = {};
+    _segBypassMapCache = true;
+    try {
+      const p = segmentWithModel(); selectSegMethod('watershed'); await p;
+      while (segPending) await sleep(10);
+      out.immediate = segmentedImageLabels && segmentedImageLabels.source;
+      selectSegMethod('model:' + k); while (segPending) await sleep(10);
+      const orig = segmentWithModelCore; let started; const go = new Promise(r => { started = r; });
+      window.segmentWithModelCore = (...a) => { started(); return orig(...a); };
+      try { const p2 = segmentWithModel(); await go; selectSegMethod('watershed'); await p2; while (segPending) await sleep(10); }
+      finally { window.segmentWithModelCore = orig; }
+      out.during = segmentedImageLabels && segmentedImageLabels.source;
+    } finally { _segBypassMapCache = false; }
+    return out;
+  }, keyA);
+  record('switching to Watershed during a model run leaves the watershed mask', s9.immediate === 'watershed' && s9.during === 'watershed', json(s9));
+
+  // 10. ALEX re-runs a model mask, as it does a watershed one.
+  await page.evaluate(k => selectSegMethod('model:' + k), keyA);
+  await waitModelRun();
+  const toggleAlex = () => page.evaluate(() => { $('alexEnabled').checked = !$('alexEnabled').checked; $('alexEnabled').dispatchEvent(new Event('change')); });
+  const alex = await after(async () => { await toggleAlex(); await settle(); return page.evaluate(() => segmentedImageLabels && segmentedImageLabels.source); });
+  record('toggling ALEX re-runs a model mask', alex.r === 'model' && alex.added.some(s => /^Segmented image: \d+ cell\(s\), /.test(s)), json(alex));
+  await toggleAlex(); await settle();
+
+  // 3 (cont.) and F-9: the movie's Data projection as source; file: is the movie, not the last-registered settings file.
+  await page.setInputFiles('#file', { name: 'movie.tif', mimeType: 'image/tiff', buffer: movieBytes });
+  await page.waitForFunction(() => stack?.w === 33 && !$('runBtn').disabled);
+  await page.evaluate(() => loadSettingsJson(new File([JSON.stringify({ format: 'webSMLM-settings', values: { segOpacity: 50 } })], 'later.json')));
+  const r3b = await after(async () => { await tickApply(true); await waitModelRun(); });
+  const c3b = await lastCmd();
+  record('Data projection source: the note, and the command has the movie as file: and no segmentationSource (F-9)',
+    r3b.added.includes(PROJ_NOTE) && c3b.config.file === 'movie.tif' && !c3b.hasSource && c3b.config.segmentationModel === FILE_A
+    && await page.evaluate(() => _lastTerminalFile.name) === 'later.json', json({ added: r3b.added, c3b }));
+  const cli = await page.evaluate(() => {
+    logCmdStyle = 'cli'; renderLogText();
+    const s = formatLogEntry(logHistory.filter(e => e.type === 'cmd').at(-1), true, null);
+    logCmdStyle = 'js'; renderLogText();
+    return s;
+  });
+  record('the CLI form of the command names the model file and the movie', cli.includes(`--segmentationModel ${FILE_A}`) && cli.includes('--file movie.tif'), cli);
+
+  // 4 (cont.): the autorun query guard, on a fresh page.
+  const page2 = await browser.newPage();
+  try {
+    await page2.goto(url + '?autorun=1&segMethod=' + encodeURIComponent('model:ffffffffffff'));
+    await page2.waitForFunction(() => window.webSMLM?.analyze && logHistory.some(e => e.type === 'log' && String(e.text).startsWith('autorun=1 but no ?fileUrl=')));
+    const L2 = await readLogLines(page2), v2 = await page2.evaluate(() => $('segMethod').value);
+    record('autorun: an unavailable segMethod is refused and the method stays', L2.includes(REFUSE_METHOD('model:ffffffffffff', 'watershed')) && v2 === 'watershed', json({ v2, L2: L2.slice(-4) }));
+  } finally { await page2.close(); }
+
+  record('no unhandled promise rejection in part 2', json(await page.evaluate(() => window.__unhandled)) === '[]', json(await page.evaluate(() => window.__unhandled)));
 } finally { await browser.close(); }
 
 writeResults('test-segmodel-ui', { results });
