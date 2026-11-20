@@ -20069,7 +20069,7 @@ const SEG_MAX_MODELS=4;                      // main-thread registry, least rece
 const SEG_DW_SCALE=1000;                     // hWatershedLabels() floods on trunc(f32): [0,1] maps are scaled
 const SEG_MAX_RESAMPLE=4;
 const SEG_MAX_PIXELS=4096*4096;
-const SEG_GPU_ARENA_BYTES=256*1048576;       // 128 MiB on a memory-constrained device (segArenaBudget)
+const SEG_GPU_ARENA_BYTES=256*1048576;       // 128 MiB on a memory-constrained device (segGpuArenaBudget, MODULE: gpu)
 const SEG_CPU_ARENA_BYTES=192*1048576;       // per worker; 64 MiB on a memory-constrained device
 
 // ---- input pipeline (§5) ----
@@ -20799,8 +20799,9 @@ function* segForwardTile(c, wts, tile, EW, EH, arena){
 }
 function segRunSync(gen){ for(;;){ const r=gen.next(); if(r.done) return r.value; } }
 // The whole network on a padded Wp×Hp input (cin planes), tiled at E (§4.4). runTile(tile, EW, EH)
-// returns a tile's {out, feat}, directly or as a promise (a worker, or segForwardTile on this
-// thread). Returns {maps: n_out×Wp×Hp, feat: C×(Wp>>l)×(Hp>>l)}: cores pasted, halos discarded.
+// returns a tile's {out, feat}, or null for a tile skipped after a stop, directly or as a promise (a
+// worker, or segForwardTile on this thread). Returns {maps: n_out×Wp×Hp, feat: C×(Wp>>l)×(Hp>>l),
+// tiles}: cores pasted, halos discarded.
 async function segForwardTiled(c, input, Wp, Hp, E, runTile, shouldStop=()=>false){
   const tx=segTilePlan(Wp,E,c.halo), ty=segTilePlan(Hp,E,c.halo), nOut=c.outputs.length, l=c.featLevel;
   const maps=new Float32Array(nOut*Wp*Hp), FW=Wp>>l, FH=Hp>>l, feat=new Float32Array(c.featCh*FW*FH);
@@ -20811,6 +20812,7 @@ async function segForwardTiled(c, input, Wp, Hp, E, runTile, shouldStop=()=>fals
     for(let ch=0;ch<c.cin;ch++) for(let y=0;y<EH;y++)
       tile.set(input.subarray(ch*Wp*Hp+(ry.x0+y)*Wp+rx.x0, ch*Wp*Hp+(ry.x0+y)*Wp+rx.x1), ch*EW*EH+y*EW);
     jobs.push(Promise.resolve(runTile(tile, EW, EH)).then(r=>{
+      if(!r) return;
       for(let k=0;k<nOut;k++) for(let y=ry.b;y<ry.e;y++) for(let x=rx.b;x<rx.e;x++)
         maps[k*Wp*Hp+y*Wp+x]=r.out[k*EW*EH+(y-ry.x0)*EW+(x-rx.x0)];
       const fw=EW>>l, fh=EH>>l;
@@ -20820,7 +20822,116 @@ async function segForwardTiled(c, input, Wp, Hp, E, runTile, shouldStop=()=>fals
   }
   await Promise.all(jobs);
   if(shouldStop()) return {cancelled:true};
-  return {maps, feat};
+  return {maps, feat, tiles:tx.length*ty.length};
+}
+
+// ---- registry, budgets, the network on this thread and the core entry point (§4.5, §5, §7) ----
+
+const SEG_PATH_NAMES={gpu:'GPU', 'cpu-workers':'CPU workers', 'cpu-main':'main thread'};
+let _segForwardCount=0;                        // test hook: network runs (a map-cache hit adds none)
+// Loaded models, key -> model (§7.2): session-only, at most SEG_MAX_MODELS (Load model evicts the least
+// recently selected); survives data loads, rotation and cropping.
+const segModels=new Map();
+function segModelsResidentBytes(){ let s=0; for(const m of segModels.values()) s+=m.bytes; return s; }
+// Per-worker CPU arena budget (§4.5): min(cap, (B − R)/workers). R = residentBytes is the caller's: its
+// movie's decoded cache plus segModelsResidentBytes(). analyze() runs on a stack of its own, so this reads
+// neither the stack global nor the registry.
+function segCpuArenaBudget(nWorkers=1, memBudgetGB=Infinity, residentBytes=0){
+  const cap=isMemoryConstrainedDevice() ? 64*1048576 : SEG_CPU_ARENA_BYTES;
+  return Math.min(cap, (effectiveMemBudgetBytes(memBudgetGB).bytes-residentBytes)/Math.max(1,nWorkers));
+}
+// Tile runners that each take one tile at a time (a worker, or this thread); tiles are dealt round-robin.
+// Once shouldStop() is true no further tile starts, and a skipped tile resolves to null.
+function segChainRunner(runners, shouldStop){
+  const tails=runners.map(()=>Promise.resolve()); let next=0;
+  return (tile, EW, EH)=>{
+    const k=next++%runners.length;
+    const p=tails[k].then(()=>shouldStop() ? null : runners[k](tile, EW, EH));
+    tails[k]=p.catch(()=>{});
+    return p;
+  };
+}
+// The source plane as float32 (§5.1): exact for integers below 2^24, logged when wider ones round;
+// a non-finite pixel is refused.
+function segSourceFloat32(img, onLog){
+  const out=img instanceof Float32Array ? img : Float32Array.from(img);
+  for(let i=0;i<out.length;i++) if(!Number.isFinite(out[i])) throw new Error('!!! Segmentation model: the source image contains a non-finite pixel — choose another image.');
+  if((img instanceof Int32Array || img instanceof Uint32Array) && img.some(v=>Math.abs(v)>=16777216))
+    onLog('Segmentation model: the source image has integer values above 2^24 — converted to float32 with rounding.');
+  return out;
+}
+// The network on this thread: one runner reusing one arena, tile size from the CPU arena budget (§4.5).
+// Refuses when one tile of 2h + 2^D does not fit. → {maps, feat, tiles, path:'cpu-main'} | {cancelled:true}
+async function segForwardCpu(model, input, Wp, Hp, {shouldStop=()=>false, onLog=()=>{}, onProgress=()=>{}, arenaBytes, memBudgetGB, residentBytes}={}){
+  const c=model.compiled, budget=arenaBytes ?? segCpuArenaBudget(1, memBudgetGB, residentBytes), E=segPickTile(c, Wp, Hp, budget, true);
+  if(!E){ const m=2*c.halo+(1<<c.D);
+    throw new Error(`!!! Segmentation model: not enough memory for one tile (${fmtBytes(segArenaBytes(c,m,m,true))} needed, ${fmtBytes(Math.max(0,budget))} available) — free memory or raise Total memory budget.`); }
+  onLog('!!! Segmentation model: running on the main thread (no workers); the page may pause for a few seconds.');
+  const nTiles=segTilePlan(Wp,E,c.halo).length*segTilePlan(Hp,E,c.halo).length;
+  let done=0, ar=null;
+  const run=segChainRunner([async (t, EW, EH)=>{
+    if(!ar || ar.EW!==EW || ar.EH!==EH) ar=segAllocArena(c, EW, EH);
+    const r=await segRunAsync(segForwardTile(c, model.wts, t, EW, EH, ar), shouldStop);
+    onProgress(100*(++done)/nTiles);
+    return r;
+  }], shouldStop);
+  const r=await segForwardTiled(c, input, Wp, Hp, E, run, shouldStop);
+  return r.cancelled ? r : {...r, path:'cpu-main'};
+}
+// One segmentation (§5, §6, §11): sizes and their refusals before any per-pixel work, percentiles and
+// normalisation on the native grid, resampling into the trained pixel-size range, the tiled network,
+// crop and resample back, the OOD score, then the distance-watershed on the native grid. DOM-free;
+// throws Error(<refusal>). fgThreshold/hMin 0 = the model's postprocess.params. maps: a cached
+// {fg, dist, ood, info} of an earlier run on the same image, which skips the network and its log line.
+// memBudgetGB/residentBytes: B and R of §4.5, the caller's. useGpu, stageTimings, limitsOverride, wg2D
+// and cpuOnly are the GPU path's options; the network runs on the CPU here.
+// → {cancelled:true} | {labels, nCells, maps:{fg, dist}, ood:{score, threshold, flagged, windows, features},
+//    info:{f, pT, W2, H2, resampled, path, tiles, msNetwork, msPost}}
+async function segmentWithModelCore(model, img, w, h, {pxnm, useGpu=false, fgThreshold=0, hMin=0,
+    shouldStop=()=>false, onLog=()=>{}, onProgress=()=>{}, stageTimings=null, maps=null,
+    limitsOverride, arenaBytes, wg2D, cpuOnly=false, memBudgetGB, residentBytes=0}={}){
+  const d=model.desc, c=model.compiled, P=1<<c.D, rng=d.input.pixel_size_nm, norm=d.input.normalisation, pp=d.postprocess.params;
+  const fgT=fgThreshold || pp.fg_threshold, hM=hMin || pp.h_min;
+  const refuse=s=>{ throw new Error('!!! Segmentation model: '+s); };
+  let fg, dist, ood, info;
+  if(maps){ ({fg, dist, ood}=maps); info={...maps.info}; }
+  else {
+    const {pT, f, W2, H2}=segSizePlan(rng, w, h, pxnm), range=`${model.name}'s ${rng.min}–${rng.max} nm range`;
+    if(!(f<=SEG_MAX_RESAMPLE && f>=1/SEG_MAX_RESAMPLE)) refuse(`Pixel size ${pxnm} nm is more than 4× outside ${range} — check Pixel size (nm).`);
+    if(w*h>SEG_MAX_PIXELS || W2*H2>SEG_MAX_PIXELS) refuse(`the image is ${w}×${h} px (${W2}×${H2} px at ${pT} nm/px), over the 16.8-megapixel limit — crop the source image.`);
+    if(W2<P || H2<P) refuse(`the image is ${W2}×${H2} px at ${pT} nm/px, smaller than the ${P}-px minimum — use a larger image.`);
+    const src=segSourceFloat32(img, onLog), [lo, hi]=segPercentile(src, [norm.lo, norm.hi]);
+    if(hi-lo<=1e-6*Math.max(1,Math.abs(hi))) refuse(`the source image is flat (no contrast between the ${norm.lo}th and ${norm.hi}th percentiles) — choose another image.`);
+    let x=segNormalise(src, lo, hi, norm);
+    if(f!==1){
+      onLog(`Segmentation model: Pixel size ${pxnm} nm is outside ${range} — resampled ×${String(+f.toFixed(4))} to ${pT} nm (${W2}×${H2} px).`);
+      x=segResample(x, w, h, W2, H2);
+    }
+    const Wp=Math.ceil(W2/P)*P, Hp=Math.ceil(H2/P)*P, input=segPadReflect(x, W2, H2, Wp, Hp), t0=performance.now();
+    const net=await segForwardCpu(model, input, Wp, Hp, {shouldStop, onLog, onProgress, arenaBytes, memBudgetGB, residentBytes});
+    if(net.cancelled || shouldStop()) return {cancelled:true};
+    _segForwardCount++;
+    const plane=name=>{                        // crop to W2×H2, then back to the native grid
+      const o=new Float32Array(W2*H2), b=c.outputs.findIndex(q=>q.name===name)*Wp*Hp;
+      for(let y=0;y<H2;y++) o.set(net.maps.subarray(b+y*Wp, b+y*Wp+W2), y*W2);
+      return f!==1 ? segResample(o, W2, H2, w, h) : o;
+    };
+    fg=plane('foreground'); dist=plane('distance');
+    const msNetwork=performance.now()-t0, l=c.featLevel;
+    const features=segOodWindows(net.feat, c.featCh, Wp>>l, Hp>>l, l, W2, H2, d.ood.window_px);
+    const sc=segOodScore(features, model.ood.mean, model.ood.std, model.ood.ref, model.ood.nRef, model.ood.k);
+    ood={score:sc.score, threshold:model.ood.threshold, flagged:sc.score>model.ood.threshold, windows:sc.windows, features};
+    if(ood.flagged) onLog(`!!! Segmentation model: this image looks unlike ${model.name}'s training images (feature distance ${ood.score.toFixed(2)}, typical ≤ ${ood.threshold.toFixed(2)}) — check the result, the image type and Pixel size (nm); masks may be wrong.`);
+    info={f, pT, W2, H2, resampled:f!==1, path:net.path, tiles:net.tiles, msNetwork, msPost:0};
+  }
+  const t1=performance.now();
+  const labels=segPostDistanceWatershed(fg, dist, w, h, {fgThreshold:fgT, hMin:hM, minAreaPx:segMinAreaPx(pp.min_area_um2, pxnm)});
+  info.msPost=performance.now()-t1;
+  let nCells=0; for(let i=0;i<labels.length;i++) if(labels[i]>nCells) nCells=labels[i];
+  if(!maps) onLog(`Segmentation model ${model.name} ${model.version}: ${nCells} cell(s) in ${w}×${h} px; pixel size ${pxnm} nm`
+    +(info.resampled ? `, resampled ×${String(+info.f.toFixed(4))} to ${info.pT} nm (${info.W2}×${info.H2} px)` : '')
+    +`; network on ${SEG_PATH_NAMES[info.path]} in ${info.tiles} tile(s), ${Math.round(info.msNetwork)} ms; distance-watershed (foreground ≥ ${fgT.toFixed(2)}, seed dynamics ${hM.toFixed(2)}) ${Math.round(info.msPost)} ms.`);
+  return {labels, nCells, maps:{fg, dist}, ood, info};
 }
 
 /* ===========================================================================

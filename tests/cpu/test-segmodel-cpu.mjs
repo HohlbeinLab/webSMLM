@@ -4,12 +4,14 @@
 // closed formula and against an independent backward computation, the R9 graph rules 8-11, the T-ref buffer
 // plan, tiled = untiled on both fixtures, the fixtures' self-tests, and the percentile / resample /
 // watershed results the kit stored in the fixtures' .cases.safetensors files. Fixture B goes through the
-// same loops as A; nothing here is specific to either.
+// same loops as A; nothing here is specific to either. The core section runs segmentWithModelCore end to end
+// on every case (gates 2a and 2c, sizes, the network counter and the map cache), then fixture A's refusals,
+// memory and source checks, the minimum size, cancellation and the log lines.
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { launchPage } from '../lib/launch.mjs';
 import { writeResults } from '../lib/report.mjs';
-import { FIXTURES, b64, readCases, TREF_SRC, BACK_HALO_SRC } from '../lib/segmodel-fixture.mjs';
+import { FIXTURES, b64, readCases, TREF_SRC, BACK_HALO_SRC, gate2a, gate2c } from '../lib/segmodel-fixture.mjs';
 
 const { browser, page } = await launchPage({ headless: true });
 const results = [], failures = [];
@@ -168,6 +170,107 @@ try {
         g.minArea === c.min_area_px && sameArr(g.labels, want) && Math.max(...want) === c.n_cells, json({ minArea: g.minArea, want: c.min_area_px, maxLabel: Math.max(...g.labels), cells: c.n_cells }));
     });
   }
+
+  // 13. Core: segmentWithModelCore on every case against the kit's stored results. Gate 2a on the maps, the
+  // window features and the OOD score (the flag against each case's stored flag: not every case is in range),
+  // gate 2c on the labels, the size plan; one network run per call, none for a map-cache call.
+  const coreLines = {};
+  for (const [name, fx] of Object.entries(FIXTURES)) {
+    const cs = readCases(readFileSync(fx.cases));
+    const payload = cs.meta.map(c => Array.from(cs.t(c.name + '.input')));
+    const core = await page.evaluate(async ({ b, meta, payload }) => {
+      const m = await parseSegModel(Uint8Array.from(atob(b), ch => ch.charCodeAt(0)).buffer, 'm.safetensors');
+      const same = (a, b) => a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+      const out = [];
+      for (let i = 0; i < meta.length; i++) {
+        const c = meta[i], img = Float32Array.from(payload[i]), lines = [], n0 = _segForwardCount;
+        const r = await segmentWithModelCore(m, img, c.w, c.h, { pxnm: c.pxnm, useGpu: false, onLog: s => lines.push(s) });
+        const n1 = _segForwardCount;
+        const r2 = await segmentWithModelCore(m, img, c.w, c.h, { pxnm: c.pxnm, useGpu: false, maps: { fg: r.maps.fg, dist: r.maps.dist, ood: r.ood, info: r.info } });
+        out.push({ fg: Array.from(r.maps.fg), dist: Array.from(r.maps.dist), labels: Array.from(r.labels), nCells: r.nCells,
+          score: r.ood.score, threshold: r.ood.threshold, flagged: r.ood.flagged, features: r.ood.features.map(g => Array.from(g)),
+          info: r.info, lines, ran: n1 - n0, cachedRan: _segForwardCount - n1, cachedSame: same(r2.labels, r.labels) && r2.nCells === r.nCells });
+      }
+      return { name: m.name, out };
+    }, { b: b64(readFileSync(fx.model)), meta: cs.meta, payload });
+    coreLines[name] = Object.fromEntries(cs.meta.map((c, i) => [c.name, core.out[i].lines]));
+    cs.meta.forEach((c, i) => {
+      const g = core.out[i], tag = `core ${name} ${c.name}`;
+      const fg = gate2a(g.fg, cs.t(c.name + '.fg'), { sigmoid: true }), dist = gate2a(g.dist, cs.t(c.name + '.dist'), { sigmoid: true });
+      record(`${tag}: gate 2a foreground (max ${fg.max.toExponential(2)}, p99 ${fg.p99.toExponential(2)}) and distance (max ${dist.max.toExponential(2)}, p99 ${dist.p99.toExponential(2)})`,
+        fg.pass && dist.pass, json({ fg, dist }));
+      const wref = cs.t(c.name + '.windows');
+      const wins = g.features.map((f, j) => gate2a(f, wref.subarray(j * c.C, (j + 1) * c.C), { sigmoid: false }));
+      const rel = Math.abs(g.score - c.ood_score) / c.ood_score, nearT = Math.abs(g.score - g.threshold) <= 0.01 * g.threshold;
+      const warn = `!!! Segmentation model: this image looks unlike ${core.name}'s training images (feature distance ${g.score.toFixed(2)}, typical ≤ ${g.threshold.toFixed(2)}) — check the result, the image type and Pixel size (nm); masks may be wrong.`;
+      record(`${tag}: gate 2a window features (${wins.length}), OOD score ${g.score.toFixed(3)} (relative ${rel.toExponential(2)}), flagged ${g.flagged} = stored ${c.ood_flagged}, warning logged iff flagged`,
+        g.features.length === c.n_windows && wins.every(w => w.pass) && rel <= 1e-3 && (g.flagged === c.ood_flagged || nearT) && g.lines.includes(warn) === g.flagged,
+        json({ wins, rel, flagged: g.flagged, want: c.ood_flagged, nearT, lines: g.lines }));
+      const l = gate2c(g.labels, cs.t(c.name + '.labels'));
+      record(`${tag}: gate 2c labels (${l.nA} cells, ${l.matched}/${l.nRef} matched at IoU >= 0.95)`, l.pass && g.nCells === l.nA, json(l));
+      const inf = g.info;
+      record(`${tag}: info f ${inf.f}, pT ${inf.pT}, ${inf.W2}x${inf.H2}, resampled ${inf.resampled}, path ${inf.path}`,
+        inf.f === c.f && inf.pT === c.pT && inf.W2 === c.W2 && inf.H2 === c.H2 && inf.resampled === c.resampled && ['cpu-main', 'cpu-workers'].includes(inf.path), json(inf));
+      record(`${tag}: one network run per call; a map-cache call runs none and gives the same labels`,
+        g.ran === 1 && g.cachedRan === 0 && g.cachedSame, json({ ran: g.ran, cachedRan: g.cachedRan, cachedSame: g.cachedSame }));
+    });
+  }
+  const runLine = /^Segmentation model Tiny A 1\.0\.0: \d+ cell\(s\) in 33×29 px; pixel size 100 nm; network on (main thread|CPU workers) in 1 tile\(s\), \d+ ms; distance-watershed \(foreground ≥ \d\.\d\d, seed dynamics 0\.20\) \d+ ms\.$/;
+  record('core A native: run log line', coreLines.A.native.some(s => runLine.test(s)), json(coreLines.A.native));
+  const upInfo = "Segmentation model: Pixel size 250 nm is outside Tiny A's 65–160 nm range — resampled ×1.5625 to 160 nm (31×28 px).";
+  record('core A up: resample info line, and the run line names the resampling',
+    coreLines.A.up.includes(upInfo) && coreLines.A.up.some(s => s.includes('; pixel size 250 nm, resampled ×1.5625 to 160 nm (31×28 px); network on ')), json(coreLines.A.up));
+
+  // 14. Core, fixture A: each refusal's exact text (sizes before the source, the source before the network),
+  // the memory refusal, integer and non-finite sources, the 2^D minimum, cancellation.
+  const A = readCases(readFileSync(FIXTURES.A.cases)), nat = A.meta.find(c => c.name === 'native');
+  const misc = await page.evaluate(async ({ b, nat, input }) => {
+    const m = await parseSegModel(Uint8Array.from(atob(b), ch => ch.charCodeAt(0)).buffer, 'm.safetensors');
+    const run = async (img, w, h, o) => {
+      const lines = [];
+      try { const r = await segmentWithModelCore(m, img, w, h, { useGpu: false, onLog: s => lines.push(s), ...o }); return { r, lines }; }
+      catch (e) { return { err: e.message, lines }; }
+    };
+    const rnd = mulberry32(11);
+    const rod = new Float32Array(1600);
+    for (let y = 0; y < 40; y++) for (let x = 0; x < 40; x++) rod[y * 40 + x] = ((x - 20) / 12) ** 2 + ((y - 20) / 4) ** 2 < 1 ? 200 : 100;
+    const nan = Float32Array.from(input); nan[5] = NaN;
+    const i32 = Int32Array.from(input); i32[0] = 2 ** 25;
+    const wide = await run(i32, nat.w, nat.h, { pxnm: nat.pxnm });
+    const tiny = await run(Float32Array.from({ length: 16 }, () => Math.floor(1000 * rnd())), 4, 4, { pxnm: 100 });
+    const stop = await run(Float32Array.from(input), nat.w, nat.h, { pxnm: nat.pxnm, shouldStop: () => true });
+    let calls = 0;                                // false while the tile is queued, true when it would start
+    const late = await run(Float32Array.from(input), nat.w, nat.h, { pxnm: nat.pxnm, shouldStop: () => ++calls > 1 });
+    return {
+      late: late.err ?? late.r,
+      flat: (await run(new Float32Array(1600).fill(7), 40, 40, { pxnm: 100 })).err,
+      rod: (await run(rod, 40, 40, { pxnm: 700 })).err,
+      big: (await run(Float32Array.from({ length: 2048 * 2048 }, () => rnd()), 2048, 2048, { pxnm: 640 })).err,
+      small: (await run(Float32Array.from({ length: 144 }, () => rnd()), 12, 12, { pxnm: 16.25 })).err,
+      nan: (await run(nan, nat.w, nat.h, { pxnm: nat.pxnm })).err,
+      mem: (await run(Float32Array.from(input), nat.w, nat.h, { pxnm: nat.pxnm, memBudgetGB: 1e-6 })).err,
+      wide: { err: wide.err, lines: wide.lines, n: wide.r && wide.r.labels.length },
+      tiny: { err: tiny.err, n: tiny.r && tiny.r.labels.length },
+      stop: stop.err ?? stop.r,
+    };
+  }, { b: b64(readFileSync(FIXTURES.A.model)), nat, input: Array.from(A.t('native.input')) });
+  const refusals = {
+    flat: '!!! Segmentation model: the source image is flat (no contrast between the 1th and 99th percentiles) — choose another image.',
+    rod: "!!! Segmentation model: Pixel size 700 nm is more than 4× outside Tiny A's 65–160 nm range — check Pixel size (nm).",
+    big: '!!! Segmentation model: the image is 2048×2048 px (8192×8192 px at 160 nm/px), over the 16.8-megapixel limit — crop the source image.',
+    small: '!!! Segmentation model: the image is 3×3 px at 65 nm/px, smaller than the 4-px minimum — use a larger image.',
+    nan: '!!! Segmentation model: the source image contains a non-finite pixel — choose another image.',
+  };
+  for (const [k, want] of Object.entries(refusals)) record(`core A refusal (${k}): exact text`, misc[k] === want, json(misc[k]));
+  record('core A refusal (memory budget 1e-6 GB): not enough memory for one tile',
+    typeof misc.mem === 'string' && misc.mem.startsWith('!!! Segmentation model: not enough memory for one tile (')
+    && misc.mem.endsWith('available) — free memory or raise Total memory budget.'), json(misc.mem));
+  record('core A: an Int32 source above 2^24 runs, converted with a log line',
+    misc.wide.err === undefined && misc.wide.n === nat.w * nat.h
+    && misc.wide.lines.includes('Segmentation model: the source image has integer values above 2^24 — converted to float32 with rounding.'), json(misc.wide));
+  record('core A: a 4x4 image at 100 nm (the 2^D minimum) runs', misc.tiny.err === undefined && misc.tiny.n === 16, json(misc.tiny));
+  record('core A: shouldStop true gives {cancelled:true}', json(misc.stop) === json({ cancelled: true }), json(misc.stop));
+  record('core A: a stop after the tile was queued skips it and gives {cancelled:true}', json(misc.late) === json({ cancelled: true }), json(misc.late));
 } finally { await browser.close(); }
 
 writeResults('test-segmodel-cpu', { results });

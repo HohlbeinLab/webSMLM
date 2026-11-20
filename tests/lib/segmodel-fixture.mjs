@@ -47,6 +47,31 @@ export function readCases(buf) {
   };
 }
 
+// Parity gates of spec §4.6. p99: the value at index floor(0.99 (n − 1)) of the ascending absolute differences.
+export const p99 = d => { const s = Float64Array.from(d).sort(); return s.length ? s[Math.floor(0.99 * (s.length - 1))] : 0; };
+// Gate 2a: sigmoid maps max ≤ 1e-4 and p99 ≤ 2e-5; other values |Δ| ≤ 1e-4 + 1e-3·|ref|.
+export function gate2a(a, ref, { sigmoid }) {
+  const d = Array.from(ref, (r, i) => Math.abs(a[i] - r));
+  const max = d.reduce((m, v) => (v > m || Number.isNaN(v) ? v : m), 0);
+  const pass = sigmoid ? max <= 1e-4 && p99(d) <= 2e-5 : d.every((v, i) => v <= 1e-4 + 1e-3 * Math.abs(ref[i]));
+  return { pass, max, p99: p99(d) };
+}
+// Gate 2c: |nA − nRef| ≤ m and ≥ nRef − m reference cells matched one-to-one at IoU ≥ 0.95 (IoU > 0.5 is
+// one-to-one by construction), m = max(1, ⌊0.01·nRef⌋).
+export function gate2c(a, ref) {
+  const area = new Map(), areaR = new Map(), inter = new Map();
+  for (let i = 0; i < ref.length; i++) {
+    const x = a[i], y = ref[i];
+    if (x) area.set(x, (area.get(x) || 0) + 1);
+    if (y) areaR.set(y, (areaR.get(y) || 0) + 1);
+    if (x && y) inter.set(x + ',' + y, (inter.get(x + ',' + y) || 0) + 1);
+  }
+  let matched = 0;
+  for (const [k, n] of inter) { const [x, y] = k.split(',').map(Number); if (n / (area.get(x) + areaR.get(y) - n) >= 0.95) matched++; }
+  const nA = area.size, nRef = areaR.size, m = Math.max(1, Math.floor(0.01 * nRef));
+  return { pass: Math.abs(nA - nRef) <= m && matched >= nRef - m, nA, nRef, matched, m };
+}
+
 // Page-side source (eval it with page.evaluate(src => (0,eval)(src), TREF_SRC)): the reference U-Net T-ref of
 // spec §1 "Terms" with zero weights and the §3.4 op ids. trefModel(D, c0, n, mode, {nOut, featCout}) ->
 // {desc, tensors} for segCompileGraph(desc, tensors). featCout replaces the last bottleneck conv's cout
