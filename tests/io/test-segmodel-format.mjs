@@ -153,9 +153,16 @@ try {
     let msg = null;
     try { await parseSegModel(buf, 'v.safetensors', { runSelfTest: async (m) => new Float32Array(m.selftest.output.length) }); } catch (e) { msg = e.message; }
     const gen = () => (function* () { yield 1; yield 2; return 5; })();
-    return { hookDiff: viaHook.selftest.maxDiff, badHook: msg, done: await segRunAsync(gen()), stopped: await segRunAsync(gen(), () => true) };
+    // R14 on this thread keeps its feature map for the GPU self-test; a hook that returns only the outputs leaves it unset
+    const here = await parseSegModel(buf, 'h.safetensors'), s = here.selftest, l = here.compiled.featLevel;
+    const ref = segRunSync(segForwardTile(here.compiled, here.wts, s.input, s.W, s.H)).feat;
+    const feat = { len: s.feat ? s.feat.length : -1, want: here.compiled.featCh * (s.W >> l) * (s.H >> l),
+      same: s.feat instanceof Float32Array && s.feat.length === ref.length && s.feat.every((v, i) => Object.is(v, ref[i])), hook: viaHook.selftest.feat == null };
+    return { hookDiff: viaHook.selftest.maxDiff, badHook: msg, done: await segRunAsync(gen()), stopped: await segRunAsync(gen(), () => true), feat };
   }, { b: b64(fileA) });
   record('runSelfTest hook: its output is what R14 compares', hooks.hookDiff === 0 && /failed its self-test on the CPU/.test(hooks.badHook), JSON.stringify(hooks));
+  record(`R14 on this thread keeps its feature map (selftest.feat, ${hooks.feat.len} values = a fresh forward's, bit for bit); a runSelfTest hook leaves it unset`,
+    hooks.feat.len === hooks.feat.want && hooks.feat.same && hooks.feat.hook, JSON.stringify(hooks.feat));
   record('segRunAsync: returns the generator value, or null once stopped', hooks.done === 5 && hooks.stopped === null, JSON.stringify(hooks));
 
   // 4c. R13's working-memory check sizes the larger of the smallest tile and the self-test's own W x H: a valid

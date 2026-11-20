@@ -192,6 +192,35 @@ try {
         !r.loadError && r.direct.gpuOk === false && /^!!! Segmentation model: the GPU path failed .*'s self-test \(max difference \d\.\d\de[+-]\d+\) — using the CPU for this model\.$/.test(r.direct.lines[0] || ''), json(r.direct));
     }
 
+    // P2.8 The GPU self-test compares with R14's own feature map (selftest.feat): no CPU forward on this thread
+    // during it (segForwardTile spied only around the call; the worker pool exists already, so no worker source
+    // is built from the spy), for A and B parsed here (R14 on this thread) and B loaded by loadSegModel (R14 in
+    // a worker). With selftest.feat gone it falls back to one forward here and still passes.
+    const r8 = await page.evaluate(async ({ bA, bB }) => {
+      const engine = await getGpuEngine(), orig = segForwardTile, workers = !!(await getSegWorkerPool());
+      const spied = async m => { const lines = []; let n = 0;
+        segForwardTile = function (...a) { n++; return orig.apply(this, a); };
+        try { await segGpuSelfTest(m, engine, s => lines.push(s)); } finally { segForwardTile = orig; }
+        return { name: m.name, forwards: n, gpuOk: m.gpuOk, lines }; };
+      const out = { workers, A: await spied(await __parse(bA)), B: await spied(await __parse(bB)) };
+      const wasGpu = $('useGpu').checked;
+      $('useGpu').checked = false; $('useGpu').dispatchEvent(new Event('change'));     // no warm-up: the spy times the call below only
+      const loaded = await loadSegModel(new File([Uint8Array.from(atob(bB), ch => ch.charCodeAt(0))], 'tiny-b.safetensors'));
+      $('useGpu').checked = wasGpu; $('useGpu').dispatchEvent(new Event('change'));
+      out.loadedHasFeat = !!(loaded && loaded.selftest.feat instanceof Float32Array);
+      out.loaded = loaded ? await spied(loaded) : null;
+      const mF = await __parse(bA); mF.selftest.feat = undefined;
+      out.fallback = await spied(mF);
+      return out;
+    }, { bA, bB });
+    const passed = r => !!r && r.gpuOk === true && r.lines.length === 1 && r.lines[0].startsWith(`Segmentation model: GPU self-test passed for ${r.name} (max difference `)
+      && /\(max difference \d\.\d\de[+-]\d+\)\.$/.test(r.lines[0]);
+    for (const k of ['A', 'B'])
+      record(`P2.8 fixture ${k} parsed here: the GPU self-test passes with no CPU forward (${r8[k].forwards})`, r8[k].forwards === 0 && passed(r8[k]), json(r8[k]));
+    record(`P2.8 fixture B via loadSegModel (R14 in a worker: ${r8.workers}): selftest.feat kept; the GPU self-test passes with no CPU forward (${r8.loaded && r8.loaded.forwards})`,
+      r8.workers && r8.loadedHasFeat && r8.loaded.forwards === 0 && passed(r8.loaded), json({ workers: r8.workers, hasFeat: r8.loadedHasFeat, loaded: r8.loaded }));
+    record(`P2.8 selftest.feat undefined: the self-test falls back to ${r8.fallback.forwards} forward on this thread and passes`, r8.fallback.forwards === 1 && passed(r8.fallback), json(r8.fallback));
+
     // P2.4 Load model with Use GPU acceleration ticked warms up the GPU: its self-test line follows the load.
     await page.evaluate(() => { $('useGpu').checked = true; $('useGpu').dispatchEvent(new Event('change')); });
     const t4 = Date.now(), wantLoad = 'Segmentation model: GPU self-test passed for Tiny A (max difference ';

@@ -14488,15 +14488,16 @@ function segGpuShapeProblem(c){
 }
 // GPU self-test (§7.6), started at load (warm-up: pipelines, weights) or by the first GPU-eligible run: the file's
 // selftest.input on the GPU, every output against selftest.output (segSelfTestDiff) and the feature map against
-// the CPU interpreter's, so a difference in either keeps the model on the CPU. Sets model.gpuOk; never throws.
+// R14's (selftest.feat), so a difference in either keeps the model on the CPU. A model without selftest.feat
+// (not built by parseSegModel's R14) gets it from one CPU forward on this thread. Sets model.gpuOk; never throws.
 async function segGpuSelfTest(model, engine, onLog=log){
   const s=model.selftest, c=model.compiled, fail=why=>{ model.gpuOk=false;
     onLog(`!!! Segmentation model: the GPU path failed ${model.name}'s self-test (${why}) — using the CPU for this model.`); };
   try{
     const r=await segForwardGpu(engine, model, s.input, s.W, s.H);           // maps: n_out×H×W, as selftest.output
-    const cpu=await segRunAsync(segForwardTile(c, model.wts, s.input, s.W, s.H));
+    const ref=s.feat || (await segRunAsync(segForwardTile(c, model.wts, s.input, s.W, s.H))).feat;
     const o=segSelfTestDiff(c, r.maps, s.output, model.desc.parity);
-    const f=segSelfTestDiff({outputs:[{act:'none'}]}, r.feat, cpu.feat, model.desc.parity);
+    const f=segSelfTestDiff({outputs:[{act:'none'}]}, r.feat, ref, model.desc.parity);
     if(!o.pass || !f.pass) return fail(`max difference ${(o.pass ? f : o).d.toExponential(2)}`);
     model.gpuOk=true;
     onLog(`Segmentation model: GPU self-test passed for ${model.name} (max difference ${o.maxDiff.toExponential(2)}).`);
@@ -20879,7 +20880,7 @@ function segSelfTestDiff(c, out, ref, parity){
 }
 // Validates and loads one model file (§3.9): every failing step throws Error(<R message>), in the order
 // R0–R14. Touches no DOM and no module state. runSelfTest(model, input, W, H) → Promise<Float32Array>
-// runs R14's forward pass elsewhere (a worker); null = this thread. availBytes/copies: R13's weights check.
+// runs R14's forward pass elsewhere (a worker; it may set model.selftest.feat); null = this thread. availBytes/copies: R13's weights check.
 async function parseSegModel(buf, name, {onLog=()=>{}, maxFileBytes=SEG_MAX_FILE_BYTES, maxParams=SEG_MAX_PARAMS, cpuArenaBudget=Infinity, availBytes=Infinity, copies=1, runSelfTest=null}={}){
   const refuse=(code,...a)=>{ throw new Error(segRefusal(code,name,...a)); };
   const guard=f=>{ try{ return f(); }catch(e){ if(e.segCode) refuse(e.segCode,...e.segArgs); throw e; } };
@@ -20928,13 +20929,15 @@ async function parseSegModel(buf, name, {onLog=()=>{}, maxFileBytes=SEG_MAX_FILE
     compiled, wts,
     ood:{mean:own('ood.mean'), std:own('ood.std'), ref:own('ood.reference'), nRef:desc.ood.n_reference, k:desc.ood.k,
          threshold:desc.ood.threshold, windowPx:desc.ood.window_px},
-    selftest:{input:own('selftest.input'), output:own('selftest.output'), W:si[3], H:si[2], maxDiff:0},
+    selftest:{input:own('selftest.input'), output:own('selftest.output'), W:si[3], H:si[2], maxDiff:0, feat:null},
     paramCount:c.paramCount, bytes:wts.byteLength,
     dtypes:[...new Set(names.filter(n=>n.endsWith('.weight')).map(n=>T[n].dtype))].sort().join('+'),
     verified:secure, gpuOk:null, gpuSelfTest:null, lastUsed:0, lastRun:''};
-  // R14: the file's own input and expected output through the CPU interpreter
-  const out=runSelfTest ? await runSelfTest(model,model.selftest.input,model.selftest.W,model.selftest.H)
-                        : (await segRunAsync(segForwardTile(compiled,wts,model.selftest.input,model.selftest.W,model.selftest.H))).out;
+  // R14: the file's own input and expected output through the CPU interpreter. Its feature map is kept as
+  // selftest.feat, what the GPU self-test compares with (segGpuSelfTest()); a runSelfTest hook sets it itself.
+  let out;
+  if(runSelfTest) out=await runSelfTest(model,model.selftest.input,model.selftest.W,model.selftest.H);
+  else { const t=await segRunAsync(segForwardTile(compiled,wts,model.selftest.input,model.selftest.W,model.selftest.H)); out=t.out; model.selftest.feat=t.feat; }
   const r=segSelfTestDiff(compiled,out,model.selftest.output,desc.parity);
   if(!r.pass) refuse('R14',r.d.toExponential(2),r.tol.toExponential(2));
   model.selftest.maxDiff=r.maxDiff;
@@ -22537,7 +22540,7 @@ async function loadSegModel(file){
       cpuArenaBudget:Math.max(0,segCpuArenaBudget(1, memGB, resident)),
       availBytes:Math.max(0,effectiveMemBudgetBytes(memGB).bytes-resident),
       copies:1+(pool?pool.length:0),
-      runSelfTest: pool ? (m,input,W,H)=>segWorkerRunners([pool[0]], m)[0](input, W, H).then(r=>r.out) : null});
+      runSelfTest: pool ? (m,input,W,H)=>segWorkerRunners([pool[0]], m)[0](input, W, H).then(r=>{ m.selftest.feat=r.feat; return r.out; }) : null});
   }catch(err){
     const msg=err&&err.message!==undefined ? err.message : String(err);
     log(msg.startsWith('!!! Load model:') ? msg : `!!! Load model failed: ${msg}`); return null;
