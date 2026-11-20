@@ -11439,32 +11439,39 @@ function renderWorkerSource(){
   if(missing.length) throw new Error('render worker prelude is missing: '+missing.join(', '));
   return RENDER_WORKER_PRELUDE+'\n'+body;
 }
-// One persistent onmessage/onerror: the single worker processes requests in
-// order; each carries a seq so the matching promise resolves.
-const _renderWorkerPending=new Map();
-let _renderWorkerSeq=0;
-function wireRenderWorker(worker){
-  worker.onmessage=ev=>{
-    const d=ev.data, pending=_renderWorkerPending.get(d.seq);
-    if(!pending) return;
-    _renderWorkerPending.delete(d.seq);
-    if(d.err) pending.reject(new Error(d.err)); else pending.resolve(d);
-  };
-  worker.onerror=ev=>{
-    // A worker-level error (e.g. an uncaught exception outside the
-    // onmessage handler's own try/catch) carries no seq — reject every
-    // still-pending request rather than leaving it hanging forever.
-    for(const {reject} of _renderWorkerPending.values()) reject(new Error(ev.message||'render worker error'));
-    _renderWorkerPending.clear();
+// A seq-keyed request channel for the workers of one family: wire() installs the one persistent
+// onmessage/onerror of a worker, dispatch() posts {seq, ...payload} and settles with the reply that carries
+// the same seq ({err} rejects). Workers of one family share the channel (seq is unique across them); an
+// uncaught exception outside a handler's own try/catch carries no seq, so a worker's onerror rejects the
+// requests posted to that worker and leaves the other workers' alone.
+function makeSeqChannel(label){
+  const pending=new Map(); let seq=0;
+  return {
+    pending,
+    wire(worker){
+      worker.onmessage=ev=>{
+        const d=ev.data||{}, p=pending.get(d.seq);
+        if(!p) return;
+        pending.delete(d.seq);
+        if(d.err) p.reject(new Error(d.err)); else p.resolve(d);
+      };
+      worker.onerror=ev=>{
+        for(const [s,p] of pending) if(p.worker===worker){ pending.delete(s); p.reject(new Error(ev.message||label+' error')); }
+      };
+    },
+    dispatch(worker,payload,transfer=[]){
+      return new Promise((resolve,reject)=>{
+        const s=++seq;
+        pending.set(s,{resolve,reject,worker});
+        try{ worker.postMessage({seq:s,...payload},transfer); }catch(err){ pending.delete(s); reject(err); }
+      });
+    }
   };
 }
-function dispatchRenderWorker(worker,payload,transfer=[]){
-  return new Promise((resolve,reject)=>{
-    const seq=++_renderWorkerSeq;
-    _renderWorkerPending.set(seq,{resolve,reject});
-    worker.postMessage({seq,...payload},transfer);
-  });
-}
+// The single render worker processes requests in order.
+const _renderChannel=makeSeqChannel('render worker');
+function wireRenderWorker(worker){ _renderChannel.wire(worker); }
+function dispatchRenderWorker(worker,payload,transfer=[]){ return _renderChannel.dispatch(worker,payload,transfer); }
 let _renderWorker=undefined;                        // undefined = not probed yet
 async function getRenderWorker(){
   if(_renderWorker!==undefined) return _renderWorker;
@@ -11495,6 +11502,92 @@ const FFT_WORKER_STATE="let _fftN=-1, _fftTable=null, _fftBitrev=null, _fftWidth
 function fftWorkerSource(){
   return [FFT_WORKER_STATE, _fftPrepare.toString(), _fftSingle2.toString(), _fftSingle4.toString(),
     _fftTransform4.toString(), fft1d.toString()].join('\n');
+}
+
+// Segmentation-model workers (MODULE: segmodel): their own family, never the detect/fit pool. Each holds
+// only the selected model. Messages: {ping} -> {pong}; {segInit, key, compiled, wts} replaces the held model;
+// {segTile, seq, key, tile, EW, EH} -> {seq, out, feat} (both transferred) or {seq, err}; another key than
+// the held one -> {seq, err:'model not loaded'}.
+const SEG_WORKER_PRELUDE="let _segNet=null;";
+function segWorkerSource(){
+  const body=[segAct.toString(), segConv2dCHW.toString(), segMaxPool2.toString(), segUpsample2.toString(),
+    segAllocArena.toString(), segForwardTile.toString(), segRunSync.toString(),
+    `onmessage=function(e){
+      const d=e.data;
+      if(d.ping){
+        // Numeric self-test: a 3x3 delta convolution returns its input; PyTorch's two nn.Upsample bilinear docstring examples.
+        try{
+          const W=5, H=4, src=new Float32Array(W*H).map(function(_,i){ return i*0.5-3; }), wts=new Float32Array(10), dst=new Float32Array(W*H);
+          wts[4]=1;
+          segConv2dCHW(src,0,1,W,H,wts,0,9,1,3,'none',dst,0,null);
+          for(let i=0;i<W*H;i++) if(dst[i]!==src[i]) throw new Error('conv self-test failed');
+          const up=function(a,w,h){ const o=new Float32Array(4*w*h); segUpsample2(Float32Array.from(a),0,1,w,h,true,o,0); return Array.from(o).join(); };
+          if(up([1,2,3,4],2,2)!=='1,1.25,1.75,2,1.5,1.75,2.25,2.5,2.5,2.75,3.25,3.5,3,3.25,3.75,4') throw new Error('bilinear 2x2 self-test failed');
+          if(up([1,2,0,3,4,0,0,0,0],3,3)!=='1,1.25,1.75,1.5,0.5,0,1.5,1.75,2.25,1.875,0.625,0,2.5,2.75,3.25,2.625,0.875,0,2.25,2.4375,2.8125,2.25,0.75,0,0.75,0.8125,0.9375,0.75,0.25,0,0,0,0,0,0,0') throw new Error('bilinear 3x3 self-test failed');
+          postMessage({pong:1});
+        }catch(err){ postMessage({pong:0,err:String(err&&err.message||err)}); }
+        return;
+      }
+      if(d.segInit){ _segNet={key:d.key, c:d.compiled, wts:d.wts, arena:null}; return; }
+      if(d.segTile){
+        if(!_segNet || _segNet.key!==d.key){ postMessage({seq:d.seq, err:'model not loaded'}); return; }
+        try{
+          if(!_segNet.arena || _segNet.arena.EW!==d.EW || _segNet.arena.EH!==d.EH) _segNet.arena=segAllocArena(_segNet.c,d.EW,d.EH);
+          const r=segRunSync(segForwardTile(_segNet.c,_segNet.wts,d.tile,d.EW,d.EH,_segNet.arena));
+          postMessage({seq:d.seq, out:r.out, feat:r.feat},[r.out.buffer, r.feat.buffer]);
+        }catch(err){ postMessage({seq:d.seq, err:String(err&&err.message||err)}); }
+      }
+    };`
+  ].join('\n');
+  const declared=new Set(SEG_WORKER_PRELUDE.match(/_[A-Za-z]\w*/g)||[]);
+  const missing=[...new Set(body.match(/\b_[A-Za-z]\w*/g)||[])].filter(x=>!declared.has(x));
+  if(missing.length) throw new Error('segmentation worker prelude is missing: '+missing.join(', '));
+  return SEG_WORKER_PRELUDE+'\n'+body;
+}
+const _segChannel=makeSeqChannel('segmentation worker');
+function wireSegWorker(worker){ _segChannel.wire(worker); }
+function dispatchSegWorker(worker,payload,transfer=[]){ return _segChannel.dispatch(worker,payload,transfer); }
+let _segPool=undefined;                              // undefined = not probed yet
+let _segPoolProbe=null;                              // the probe in flight, so concurrent callers share one pool
+let _segMaxWorkers=Infinity;                         // test hook: 0 = run on the main thread, n = use at most n workers
+async function probeSegWorkerPool(){
+  try{
+    const url=URL.createObjectURL(new Blob([segWorkerSource()],{type:'text/javascript'}));
+    const probe=new Worker(url);
+    const ok=await new Promise(res=>{
+      const t=setTimeout(()=>res({pong:0,err:'timeout'}),3000);
+      probe.onmessage=ev=>{clearTimeout(t);res(ev.data||{pong:0});};
+      probe.onerror  =ev=>{clearTimeout(t);res({pong:0,err:ev.message||'worker error'});};
+      probe.postMessage({ping:1});
+    });
+    probe.terminate();
+    if(!ok.pong){
+      log(`(segmentation workers unavailable${ok.err?' — '+ok.err:''}; models will run on the main thread)`);
+      return null;
+    }
+    // One worker on a memory-constrained device: each holds the model's weights and a tile arena.
+    const nw=isMemoryConstrainedDevice() ? 1 : Math.max(1,Math.min(4,(navigator.hardwareConcurrency||2)-1));
+    const pool=[];
+    for(let i=0;i<nw;i++){ const wk=new Worker(url); wireSegWorker(wk); wk._segKey=null; pool.push(wk); }
+    return pool;
+  }catch(err){ log(`(segmentation workers unavailable — ${err.message}; models will run on the main thread)`); return null; }
+}
+async function getSegWorkerPool(){
+  if(_segPool!==undefined) return _segPool;
+  return _segPool=await (_segPoolProbe||(_segPoolProbe=probeSegWorkerPool()));
+}
+// One tile runner per worker: (re)initialises the worker with this model when it holds another one;
+// a 'model not loaded' reply (the worker lost it) re-initialises once. The tile is copied before transfer
+// so a retry still has it.
+function segWorkerRunners(workers, model){
+  return workers.map(wk=>async (tile, EW, EH)=>{
+    for(let attempt=0;;attempt++){
+      if(wk._segKey!==model.key){ wk.postMessage({segInit:1, key:model.key, compiled:model.compiled, wts:model.wts}); wk._segKey=model.key; }
+      const t=tile.slice();
+      try{ const r=await dispatchSegWorker(wk, {segTile:1, key:model.key, tile:t, EW, EH}, [t.buffer]); return {out:r.out, feat:r.feat}; }
+      catch(err){ if(attempt===0 && err.message==='model not loaded'){ wk._segKey=null; continue; } throw err; }
+    }
+  });
 }
 /* ---------------------------------------------------------------------------
    Dedicated PSF-kernel-build worker POOL (MODULE: simulation's
@@ -20800,19 +20893,20 @@ function* segForwardTile(c, wts, tile, EW, EH, arena){
 function segRunSync(gen){ for(;;){ const r=gen.next(); if(r.done) return r.value; } }
 // The whole network on a padded Wp×Hp input (cin planes), tiled at E (§4.4). runTile(tile, EW, EH)
 // returns a tile's {out, feat}, or null for a tile skipped after a stop, directly or as a promise (a
-// worker, or segForwardTile on this thread). Returns {maps: n_out×Wp×Hp, feat: C×(Wp>>l)×(Hp>>l),
-// tiles}: cores pasted, halos discarded.
+// worker, or segForwardTile on this thread). A skipped tile leaves zeros in the maps, so one null result
+// ends the run as cancelled whatever shouldStop() says by then (it need not stay true).
+// Returns {maps: n_out×Wp×Hp, feat: C×(Wp>>l)×(Hp>>l), tiles}: cores pasted, halos discarded.
 async function segForwardTiled(c, input, Wp, Hp, E, runTile, shouldStop=()=>false){
   const tx=segTilePlan(Wp,E,c.halo), ty=segTilePlan(Hp,E,c.halo), nOut=c.outputs.length, l=c.featLevel;
   const maps=new Float32Array(nOut*Wp*Hp), FW=Wp>>l, FH=Hp>>l, feat=new Float32Array(c.featCh*FW*FH);
-  const jobs=[];
+  const jobs=[]; let skipped=false;
   for(const ry of ty) for(const rx of tx){
-    if(shouldStop()) break;
+    if(shouldStop()){ skipped=true; break; }
     const EW=rx.x1-rx.x0, EH=ry.x1-ry.x0, tile=new Float32Array(c.cin*EW*EH);
     for(let ch=0;ch<c.cin;ch++) for(let y=0;y<EH;y++)
       tile.set(input.subarray(ch*Wp*Hp+(ry.x0+y)*Wp+rx.x0, ch*Wp*Hp+(ry.x0+y)*Wp+rx.x1), ch*EW*EH+y*EW);
     jobs.push(Promise.resolve(runTile(tile, EW, EH)).then(r=>{
-      if(!r) return;
+      if(!r){ skipped=true; return; }
       for(let k=0;k<nOut;k++) for(let y=ry.b;y<ry.e;y++) for(let x=rx.b;x<rx.e;x++)
         maps[k*Wp*Hp+y*Wp+x]=r.out[k*EW*EH+(y-ry.x0)*EW+(x-rx.x0)];
       const fw=EW>>l, fh=EH>>l;
@@ -20821,7 +20915,7 @@ async function segForwardTiled(c, input, Wp, Hp, E, runTile, shouldStop=()=>fals
     }));
   }
   await Promise.all(jobs);
-  if(shouldStop()) return {cancelled:true};
+  if(skipped || shouldStop()) return {cancelled:true};
   return {maps, feat, tiles:tx.length*ty.length};
 }
 
@@ -20836,17 +20930,27 @@ function segModelsResidentBytes(){ let s=0; for(const m of segModels.values()) s
 // Per-worker CPU arena budget (§4.5): min(cap, (B − R)/workers). R = residentBytes is the caller's: its
 // movie's decoded cache plus segModelsResidentBytes(). analyze() runs on a stack of its own, so this reads
 // neither the stack global nor the registry.
+function segCpuArenaCap(){ return isMemoryConstrainedDevice() ? 64*1048576 : SEG_CPU_ARENA_BYTES; }
 function segCpuArenaBudget(nWorkers=1, memBudgetGB=Infinity, residentBytes=0){
-  const cap=isMemoryConstrainedDevice() ? 64*1048576 : SEG_CPU_ARENA_BYTES;
-  return Math.min(cap, (effectiveMemBudgetBytes(memBudgetGB).bytes-residentBytes)/Math.max(1,nWorkers));
+  return Math.min(segCpuArenaCap(), (effectiveMemBudgetBytes(memBudgetGB).bytes-residentBytes)/Math.max(1,nWorkers));
 }
 // Tile runners that each take one tile at a time (a worker, or this thread); tiles are dealt round-robin.
-// Once shouldStop() is true no further tile starts, and a skipped tile resolves to null.
-function segChainRunner(runners, shouldStop){
-  const tails=runners.map(()=>Promise.resolve()); let next=0;
+// A tile starts only while shouldStop() is false and no runner has failed; otherwise it resolves to null
+// (skipped). A failed runner rejects its own tile and ends the chain for every runner: later tiles never
+// start, and tiles still in flight on other runners finish without calling onTileDone, which is called
+// once per finished tile otherwise.
+function segChainRunner(runners, shouldStop, onTileDone){
+  const tails=runners.map(()=>Promise.resolve()); let next=0, failed=false;
   return (tile, EW, EH)=>{
     const k=next++%runners.length;
-    const p=tails[k].then(()=>shouldStop() ? null : runners[k](tile, EW, EH));
+    const p=tails[k].then(async ()=>{
+      if(failed || shouldStop()) return null;
+      try{
+        const r=await runners[k](tile, EW, EH);
+        if(r && !failed && onTileDone) onTileDone();
+        return r;
+      }catch(err){ failed=true; throw err; }
+    });
     tails[k]=p.catch(()=>{});
     return p;
   };
@@ -20860,23 +20964,45 @@ function segSourceFloat32(img, onLog){
     onLog('Segmentation model: the source image has integer values above 2^24 — converted to float32 with rounding.');
   return out;
 }
-// The network on this thread: one runner reusing one arena, tile size from the CPU arena budget (§4.5).
-// Refuses when one tile of 2h + 2^D does not fit. → {maps, feat, tiles, path:'cpu-main'} | {cancelled:true}
+// Workers and tile size for the network on the CPU (§4.5). capBytes: the per-worker budget without memory
+// pressure; budgetFor(n): the per-worker budget with n workers. The tile is the largest capBytes allows; the
+// run takes the most workers (up to maxN) whose budget still holds that tile ("fewer workers first"), else
+// one worker with whatever tile its budget holds ("then E"), and never more workers than tiles.
+// → {n, E}, or null when one worker cannot hold a tile of 2h + 2^D.
+function segPickWorkers(c, Wp, Hp, maxN, capBytes, budgetFor){
+  const fit=n=>segPickTile(c, Wp, Hp, Math.min(capBytes, budgetFor(n)), true), capE=segPickTile(c, Wp, Hp, capBytes, true);
+  if(!capE) return null;
+  let n=Math.max(1, maxN);
+  while(n>1 && fit(n)!==capE) n--;
+  const E=fit(n);
+  if(!E) return null;
+  return {n:Math.min(n, segTilePlan(Wp,E,c.halo).length*segTilePlan(Hp,E,c.halo).length), E};
+}
+// The network on the CPU: tiles dealt round-robin over up to _segMaxWorkers segmentation workers
+// (getSegWorkerPool(), §7.5), or one runner on this thread when there are none. Worker count and tile size
+// from segPickWorkers() with the per-worker budget of segCpuArenaBudget(n, …); refuses when one tile of
+// 2h + 2^D does not fit. → {maps, feat, tiles, path:'cpu-workers'|'cpu-main'} | {cancelled:true}
 async function segForwardCpu(model, input, Wp, Hp, {shouldStop=()=>false, onLog=()=>{}, onProgress=()=>{}, arenaBytes, memBudgetGB, residentBytes}={}){
-  const c=model.compiled, budget=arenaBytes ?? segCpuArenaBudget(1, memBudgetGB, residentBytes), E=segPickTile(c, Wp, Hp, budget, true);
-  if(!E){ const m=2*c.halo+(1<<c.D);
-    throw new Error(`!!! Segmentation model: not enough memory for one tile (${fmtBytes(segArenaBytes(c,m,m,true))} needed, ${fmtBytes(Math.max(0,budget))} available) — free memory or raise Total memory budget.`); }
-  onLog('!!! Segmentation model: running on the main thread (no workers); the page may pause for a few seconds.');
-  const nTiles=segTilePlan(Wp,E,c.halo).length*segTilePlan(Hp,E,c.halo).length;
-  let done=0, ar=null;
-  const run=segChainRunner([async (t, EW, EH)=>{
-    if(!ar || ar.EW!==EW || ar.EH!==EH) ar=segAllocArena(c, EW, EH);
-    const r=await segRunAsync(segForwardTile(c, model.wts, t, EW, EH, ar), shouldStop);
-    onProgress(100*(++done)/nTiles);
-    return r;
-  }], shouldStop);
-  const r=await segForwardTiled(c, input, Wp, Hp, E, run, shouldStop);
-  return r.cancelled ? r : {...r, path:'cpu-main'};
+  const c=model.compiled, budgetFor=n=>arenaBytes ?? segCpuArenaBudget(n, memBudgetGB, residentBytes);
+  const pool=_segMaxWorkers>0 ? await getSegWorkerPool() : null;
+  const pick=segPickWorkers(c, Wp, Hp, pool ? Math.min(pool.length, _segMaxWorkers) : 1, arenaBytes ?? segCpuArenaCap(), budgetFor);
+  if(!pick){ const m=2*c.halo+(1<<c.D);
+    throw new Error(`!!! Segmentation model: not enough memory for one tile (${fmtBytes(segArenaBytes(c,m,m,true))} needed, ${fmtBytes(Math.max(0,budgetFor(1)))} available) — free memory or raise Total memory budget.`); }
+  const nTiles=segTilePlan(Wp,pick.E,c.halo).length*segTilePlan(Hp,pick.E,c.halo).length;
+  let runners, path, done=0;
+  if(pool){ runners=segWorkerRunners(pool.slice(0, pick.n), model); path='cpu-workers'; }
+  else {
+    onLog('!!! Segmentation model: running on the main thread (no workers); the page may pause for a few seconds.');
+    let ar=null;
+    runners=[(t, EW, EH)=>{
+      if(!ar || ar.EW!==EW || ar.EH!==EH) ar=segAllocArena(c, EW, EH);
+      return segRunAsync(segForwardTile(c, model.wts, t, EW, EH, ar), shouldStop);
+    }];
+    path='cpu-main';
+  }
+  const run=segChainRunner(runners, shouldStop, ()=>onProgress(100*(++done)/nTiles));
+  const r=await segForwardTiled(c, input, Wp, Hp, pick.E, run, shouldStop);
+  return r.cancelled ? r : {...r, path};
 }
 // One segmentation (§5, §6, §11): sizes and their refusals before any per-pixel work, percentiles and
 // normalisation on the native grid, resampling into the trained pixel-size range, the tiled network,

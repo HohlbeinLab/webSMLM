@@ -14,6 +14,8 @@
 // visible window removes that as a variable. Pass {headless:true} to force
 // headless anyway once you've confirmed it behaves the same on your machine.
 import { createRequire } from 'node:module';
+import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -23,13 +25,31 @@ export const htmlUrl = pathToFileURL(join(repoRoot, 'webSMLM.html')).href;
 const requireFromTools = createRequire(pathToFileURL(join(repoRoot, 'tools', 'package.json')));
 const { chromium } = requireFromTools('playwright');
 
-export async function launchPage({ headless = false } = {}) {
+// args: extra Chrome flags. WEBSMLM_TEST_WEBGPU=swiftshader adds the software-WebGPU flags (no GPU needed).
+// http: true serves webSMLM.html from 127.0.0.1 instead of file:// (a file:// page may get no Web Workers);
+// 127.0.0.1 is a secure context, so crypto.subtle stays available. launchPage returns {browser, page, url}.
+const SWIFTSHADER = ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader',
+  '--use-webgpu-adapter=swiftshader', '--disable-vulkan-surface'];
+async function serveApp() {
+  const server = createServer((req, res) => {
+    const path = req.url.split('?')[0];
+    if (path === '/favicon.ico') { res.writeHead(204); res.end(); return; }      // keeps the page's error log clean
+    if (path !== '/webSMLM.html') { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end(readFileSync(join(repoRoot, 'webSMLM.html')));
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  return server;
+}
+
+export async function launchPage({ headless = false, args = [], http = false } = {}) {
+  const all = [...(process.env.WEBSMLM_TEST_WEBGPU === 'swiftshader' ? SWIFTSHADER : []), ...args];
   let browser;
   try {
-    browser = await chromium.launch({ headless, channel: 'chrome' });
+    browser = await chromium.launch({ headless, channel: 'chrome', args: all });
   } catch (err) {
     console.error(`(couldn't launch system Chrome (${err.message}) — trying Playwright's own Chromium. If that also fails: cd tools && npm install)`);
-    browser = await chromium.launch({ headless });
+    browser = await chromium.launch({ headless, args: all });
   }
   // Explicit desktop-sized viewport: Playwright's own default (1280x720) has
   // a height of 720px, at or under isMemoryConstrainedDevice()'s own
@@ -43,9 +63,12 @@ export async function launchPage({ headless = false } = {}) {
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
   page.on('console', msg => { if (msg.type() === 'error') console.error('  [page error]', msg.text()); });
   page.on('pageerror', err => console.error('  [page exception]', err.message));
-  await page.goto(htmlUrl);
+  const server = http ? await serveApp() : null;
+  const url = server ? `http://127.0.0.1:${server.address().port}/webSMLM.html` : htmlUrl;
+  await page.goto(url);
   await page.waitForFunction(() => window.webSMLM && window.webSMLM.analyze);
-  return { browser, page };
+  if (server) { const close = browser.close.bind(browser); browser.close = async () => { await close(); server.close(); }; }
+  return { browser, page, url };
 }
 
 // One-time GPU probe, reused by every script so a missing/broken WebGPU

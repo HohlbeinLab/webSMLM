@@ -7,6 +7,10 @@
 // same loops as A; nothing here is specific to either. The core section runs segmentWithModelCore end to end
 // on every case (gates 2a and 2c, sizes, the network counter and the map cache), then fixture A's refusals,
 // memory and source checks, the minimum size, cancellation and the log lines.
+// The tile-runner section checks that a skipped or failed tile never yields maps and stops its chain. The worker
+// section (a second page, served over http because a file:// page may get no Web Workers) checks the
+// segmentation worker pool against the main thread bit for bit, the model hand-over between workers, the
+// per-worker error channel and the worker count under a short memory budget.
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { launchPage } from '../lib/launch.mjs';
@@ -271,7 +275,208 @@ try {
   record('core A: a 4x4 image at 100 nm (the 2^D minimum) runs', misc.tiny.err === undefined && misc.tiny.n === 16, json(misc.tiny));
   record('core A: shouldStop true gives {cancelled:true}', json(misc.stop) === json({ cancelled: true }), json(misc.stop));
   record('core A: a stop after the tile was queued skips it and gives {cancelled:true}', json(misc.late) === json({ cancelled: true }), json(misc.late));
+
+  // 15. Tile runners: a tile that resolved to null (skipped) never lets the maps through, even when shouldStop
+  // is not monotonic; a failed tile ends its chain (no later tile starts, no progress is reported) and the
+  // error reaches the caller.
+  const hard = await page.evaluate(async ({ b }) => {
+    const m = await parseSegModel(Uint8Array.from(atob(b), ch => ch.charCodeAt(0)).buffer, 'm.safetensors'), c = m.compiled;
+    const Wp = 100, Hp = 84, E = 2 * c.halo + (1 << c.D), rnd = mulberry32(5);
+    const input = Float32Array.from({ length: c.cin * Wp * Hp }, () => rnd());
+    const real = (t, w, h) => segRunSync(segForwardTile(c, m.wts, t, w, h));
+    const nTiles = segTilePlan(Wp, E, c.halo).length * segTilePlan(Hp, E, c.halo).length;
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    let i = 0;
+    const direct = await segForwardTiled(c, input, Wp, Hp, E, (t, w, h) => (i++ === 1 ? null : real(t, w, h)), () => false);
+    let n = 0, fired = 0;                     // true on exactly one call: the chain's check of the second tile
+    const once = () => { const v = ++n === nTiles + 2; if (v) fired++; return v; };
+    const chained = await segForwardTiled(c, input, Wp, Hp, E, segChainRunner([real], once), once);
+    const one = { calls: 0, progress: 0, msg: null };
+    const bad = async () => { one.calls++; throw new Error('tile failed'); };
+    try { await segForwardTiled(c, input, Wp, Hp, E, segChainRunner([bad], () => false, () => one.progress++), () => false); }
+    catch (e) { one.msg = e.message; }
+    await sleep(30);
+    const two = { calls: [0, 0], progress: 0, msg: null };
+    const slow = async (t, w, h) => { two.calls[1]++; await sleep(20); return real(t, w, h); };
+    const bad0 = async () => { two.calls[0]++; throw new Error('worker 0 failed'); };
+    try { await segForwardTiled(c, input, Wp, Hp, E, segChainRunner([bad0, slow], () => false, () => two.progress++), () => false); }
+    catch (e) { two.msg = e.message; }
+    await sleep(80);
+    return { nTiles, direct, chained, fired, one, two };
+  }, { b: b64(readFileSync(FIXTURES.A.model)) });
+  record('a tile skipped by its runner gives {cancelled:true} even when shouldStop stays false',
+    json(hard.direct) === json({ cancelled: true }) && hard.nTiles > 3, json({ keys: Object.keys(hard.direct), nTiles: hard.nTiles }));
+  record('a skipped tile gives {cancelled:true} when shouldStop is true for one call only (non-monotonic)',
+    json(hard.chained) === json({ cancelled: true }) && hard.fired === 1, json({ keys: Object.keys(hard.chained), fired: hard.fired }));
+  record('a failed tile: the error reaches the caller, the later tiles never run, no progress is reported',
+    hard.one.msg === 'tile failed' && hard.one.calls === 1 && hard.one.progress === 0, json(hard.one));
+  record('a failed tile on one of two runners stops the other runner\'s later tiles and its progress',
+    hard.two.msg === 'worker 0 failed' && hard.two.calls.join() === '1,1' && hard.two.progress === 0, json(hard.two));
 } finally { await browser.close(); }
+
+// Worker section: a second page over http, since a file:// page may get no Web Workers.
+const wl = await launchPage({ headless: true, http: true });
+try {
+  const wp = wl.page;
+  const bA = b64(readFileSync(FIXTURES.A.model)), bB = b64(readFileSync(FIXTURES.B.model));
+  const CA = readCases(readFileSync(FIXTURES.A.cases)), CB = readCases(readFileSync(FIXTURES.B.cases));
+  const natA = CA.meta.find(c => c.name === 'native'), natB = CB.meta.find(c => c.name === 'native');
+
+  // 16. The pool: size, its self-test (a pool exists only after the ping passed), the message protocol.
+  const pool = await wp.evaluate(async ({ bA }) => {
+    const p = await getSegWorkerPool(), again = await getSegWorkerPool();
+    const wrong = await dispatchSegWorker(p[0], { segTile: 1, key: 'no-such-key', tile: new Float32Array(4), EW: 2, EH: 2 }).then(() => null, e => e.message);
+    const src = segWorkerSource();
+    return { n: p && p.length, hc: navigator.hardwareConcurrency, same: p === again, wrong, pingTest: src.includes('conv self-test failed') && src.includes('bilinear 3x3 self-test failed'),
+      prelude: SEG_WORKER_PRELUDE, pending: _segChannel.pending.size, max: _segMaxWorkers };
+  }, { bA });
+  const wantN = Math.max(1, Math.min(4, (pool.hc || 2) - 1));
+  record(`segment worker pool: ${pool.n} workers = max(1, min(4, hardwareConcurrency ${pool.hc} - 1)); cached; prelude declares _segNet`,
+    pool.n === wantN && pool.same && pool.prelude === 'let _segNet=null;' && pool.max === Infinity, json(pool));
+  record('worker source carries the ping self-test; a wrong key replies "model not loaded"; no request is left pending',
+    pool.pingTest && pool.wrong === 'model not loaded' && pool.pending === 0, json(pool));
+
+  // 17. Worker = main thread, element for element: fixture A, padded 100x84, many tiles over every worker.
+  const same = await wp.evaluate(async ({ bA }) => {
+    const m = await parseSegModel(Uint8Array.from(atob(bA), ch => ch.charCodeAt(0)).buffer, 'm.safetensors'), c = m.compiled, pool = await getSegWorkerPool();
+    const Wp = 100, Hp = 84, E = 2 * c.halo + (1 << c.D), rnd = mulberry32(7), l = c.featLevel;
+    const input = Float32Array.from({ length: c.cin * Wp * Hp }, () => -1 + 3 * rnd());
+    const eq = (a, b) => a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+    const main = await segForwardTiled(c, input, Wp, Hp, E, (t, w, h) => segRunSync(segForwardTile(c, m.wts, t, w, h)));
+    const used = pool.map(() => 0), runners = segWorkerRunners(pool, m).map((r, i) => (...a) => { used[i]++; return r(...a); });
+    const wk = await segForwardTiled(c, input, Wp, Hp, E, segChainRunner(runners, () => false));
+    const win = r => segOodWindows(r.feat, c.featCh, Wp >> l, Hp >> l, l, Wp, Hp, m.ood.windowPx), a = win(main), b = win(wk);
+    return { tiles: main.tiles, wtiles: wk.tiles, used, maps: eq(main.maps, wk.maps), feat: eq(main.feat, wk.feat),
+      win: a.length === b.length && a.every((g, i) => eq(g, b[i])), nWin: a.length, pending: _segChannel.pending.size };
+  }, { bA });
+  record(`worker = main thread: maps, feature map and ${same.nWin} window features identical over ${same.tiles} tiles (per worker ${same.used.join('/')})`,
+    same.maps && same.feat && same.win && same.tiles === same.wtiles && same.tiles > 3 && same.used.reduce((x, y) => x + y) === same.tiles
+    && (same.used.length === 1 || same.used.every(u => u > 0)) && same.pending === 0, json(same));
+
+  // 18. The core: path cpu-workers, and cpu-main with _segMaxWorkers 0, same labels and maps; the progress and
+  // the main-thread warning; then fixture B on workers that hold A (re-initialised); a worker that lost its model.
+  const coreRun = (b, c, input, extra) => wp.evaluate(async ({ b, c, input, extra }) => {
+    const m = await parseSegModel(Uint8Array.from(atob(b), ch => ch.charCodeAt(0)).buffer, 'm.safetensors');
+    const eq = (a, b) => a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+    const run = async max => {
+      _segMaxWorkers = max; const lines = [], prog = [];
+      try { const r = await segmentWithModelCore(m, Float32Array.from(input), c.w, c.h, { pxnm: c.pxnm, onLog: s => lines.push(s), onProgress: p => prog.push(p), ...extra }); return { r, lines, prog }; }
+      finally { _segMaxWorkers = Infinity; }
+    };
+    const w = await run(Infinity), mn = await run(0);
+    return { wPath: w.r.info.path, mPath: mn.r.info.path, tiles: w.r.info.tiles, mTiles: mn.r.info.tiles, labels: eq(w.r.labels, mn.r.labels), fg: eq(w.r.maps.fg, mn.r.maps.fg),
+      dist: eq(w.r.maps.dist, mn.r.maps.dist), nCells: w.r.nCells, wWarn: w.lines.some(s => s.includes('running on the main thread')), mWarn: mn.lines.some(s => s.includes('running on the main thread')),
+      wProg: w.prog, mProg: mn.prog, wRunLine: w.lines.find(s => s.includes('network on ')) };
+  }, { b, c, input, extra });
+  const ca = await coreRun(bA, natA, Array.from(CA.t('native.input')), {});
+  record(`core A native: path cpu-workers; _segMaxWorkers 0 gives cpu-main; labels (${ca.nCells} cells) and both maps identical`,
+    ca.wPath === 'cpu-workers' && ca.mPath === 'cpu-main' && ca.labels && ca.fg && ca.dist && ca.nCells === natA.n_cells, json(ca));
+  record('core A native: the main-thread warning only without workers; the run line names "CPU workers"',
+    !ca.wWarn && ca.mWarn && ca.wRunLine.includes('network on CPU workers in 1 tile(s)'), json({ w: ca.wWarn, m: ca.mWarn, line: ca.wRunLine }));
+  record('core A native: progress ends at 100 on both paths', ca.wProg.at(-1) === 100 && ca.mProg.at(-1) === 100 && ca.wProg.length === ca.tiles, json({ w: ca.wProg, m: ca.mProg }));
+  const big = Array.from({ length: 100 * 84 }, (_, i) => Math.floor(500 + 400 * Math.sin(i * 0.37) + 90 * Math.sin(i * 1.91)));
+  const arenaSmall = await wp.evaluate(async ({ bA }) => { const m = await parseSegModel(Uint8Array.from(atob(bA), ch => ch.charCodeAt(0)).buffer, 'm.safetensors'), e = 2 * m.compiled.halo + 4; return segArenaBytes(m.compiled, e, e, true); }, { bA });
+  const cm = await coreRun(bA, { w: 100, h: 84, pxnm: 100 }, big, { arenaBytes: arenaSmall });
+  record(`core A, 100x84 in ${cm.tiles} tiles: workers = main thread (labels, maps), one progress report per tile ending at 100`,
+    cm.wPath === 'cpu-workers' && cm.mPath === 'cpu-main' && cm.tiles > 3 && cm.tiles === cm.mTiles && cm.labels && cm.fg && cm.dist
+    && cm.wProg.length === cm.tiles && cm.wProg.at(-1) === 100 && cm.wProg.every((p, i, a) => i === 0 || p > a[i - 1]), json({ tiles: cm.tiles, wProg: cm.wProg.length, last: cm.wProg.at(-1) }));
+  const cap = await wp.evaluate(async ({ bA, big, arenaSmall }) => {
+    const m = await parseSegModel(Uint8Array.from(atob(bA), ch => ch.charCodeAt(0)).buffer, 'm.safetensors'), pool = await getSegWorkerPool(), sent = pool.map(() => 0);
+    pool.forEach((w, i) => { const post = w.postMessage.bind(w); w.postMessage = (...a) => { if (a[0] && a[0].segTile) sent[i]++; return post(...a); }; });
+    _segMaxWorkers = 2;
+    try { const r = await segmentWithModelCore(m, Float32Array.from(big), 100, 84, { pxnm: 100, arenaBytes: arenaSmall }); return { sent, tiles: r.info.tiles, path: r.info.path, n: pool.length }; }
+    finally { _segMaxWorkers = Infinity; pool.forEach(w => { delete w.postMessage; }); }
+  }, { bA, big, arenaSmall });
+  record(`_segMaxWorkers 2 of ${cap.n}: only the first two workers get tiles (${cap.sent.join('/')} of ${cap.tiles})`,
+    cap.path === 'cpu-workers' && cap.sent.slice(0, 2).reduce((x, y) => x + y) === cap.tiles && cap.sent.slice(2).every(x => x === 0)
+    && cap.sent[0] > 0 && (cap.n < 2 || cap.sent[1] > 0), json(cap));
+  const cb = await coreRun(bB, natB, Array.from(CB.t('native.input')), {});
+  record(`core B native after A (workers re-initialised): path cpu-workers, labels (${cb.nCells} cells) = the main-thread run`,
+    cb.wPath === 'cpu-workers' && cb.mPath === 'cpu-main' && cb.labels && cb.fg && cb.dist && cb.nCells === natB.n_cells, json(cb));
+  const lost = await wp.evaluate(async ({ bA, bB }) => {
+    const mA = await parseSegModel(Uint8Array.from(atob(bA), ch => ch.charCodeAt(0)).buffer, 'a.safetensors'), mB = await parseSegModel(Uint8Array.from(atob(bB), ch => ch.charCodeAt(0)).buffer, 'b.safetensors');
+    const pool = await getSegWorkerPool(), wk = pool[0], cB = mB.compiled, rnd = mulberry32(3);
+    const EW = 2 * cB.halo + (1 << cB.D), tile = Float32Array.from({ length: cB.cin * EW * EW }, () => rnd());
+    const want = segRunSync(segForwardTile(cB, mB.wts, tile, EW, EW));
+    await segWorkerRunners([wk], mA)[0](Float32Array.from({ length: mA.compiled.cin * 16 * 16 }, () => rnd()), 16, 16);   // the worker holds A
+    wk._segKey = mB.key;                                                                                              // the page believes it holds B
+    const got = await segWorkerRunners([wk], mB)[0](tile, EW, EW);
+    const eq = (a, b) => a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+    return { out: eq(want.out, got.out), feat: eq(want.feat, got.feat), key: wk._segKey === mB.key, distinct: mA.key !== mB.key, kept: tile.byteLength };
+  }, { bA, bB });
+  record('a worker that lost its model ("model not loaded"): re-initialised once, the tile (kept by the caller) gives the main-thread result',
+    lost.out && lost.feat && lost.key && lost.distinct && lost.kept > 0, json(lost));
+
+  // 19. The error channel: a worker's onerror rejects only the requests posted to that worker.
+  const chan = await wp.evaluate(async () => {
+    const ch = makeSeqChannel('test worker'), fake = () => ({ sent: [], postMessage(m) { this.sent.push(m); } }), w1 = fake(), w2 = fake();
+    ch.wire(w1); ch.wire(w2);
+    const settle = p => p.then(v => ({ ok: v }), e => ({ err: e.message }));
+    const p1 = settle(ch.dispatch(w1, { a: 1 })), p2 = settle(ch.dispatch(w2, { a: 2 })), p3 = settle(ch.dispatch(w2, { a: 3 }));
+    w1.onerror({ message: 'boom' });
+    const r1 = await p1, pendingAfter = ch.pending.size;
+    w2.onmessage({ data: { seq: w2.sent[0].seq, v: 'two' } });
+    w2.onmessage({ data: { seq: w2.sent[1].seq, err: 'bad tile' } });
+    const r2 = await p2, r3 = await p3;
+    const q = settle(ch.dispatch(w1, {})); w1.onerror({}); const r4 = await q;
+    return { r1, pendingAfter, r2: r2.ok && r2.ok.v, r3, seqs: [w1.sent[0].seq, w2.sent[0].seq, w2.sent[1].seq], r4, left: ch.pending.size };
+  });
+  record('seq channel: onerror rejects only that worker\'s requests (default text names the family); replies resolve or reject by seq',
+    chan.r1.err === 'boom' && chan.pendingAfter === 2 && chan.r2 === 'two' && chan.r3.err === 'bad tile' && chan.seqs.join() === '1,2,3'
+    && chan.r4.err === 'test worker error' && chan.left === 0, json(chan));
+
+  // 20. Worker count under a memory budget (R = 0, nothing loaded): fixture A native pads to 36x32, one tile.
+  const bud = await wp.evaluate(async ({ bA, input }) => {
+    const empty = stack === null && segModels.size === 0;
+    const m = await parseSegModel(Uint8Array.from(atob(bA), ch => ch.charCodeAt(0)).buffer, 'm.safetensors'), c = m.compiled;
+    const E = segPickTile(c, 36, 32, Infinity, true), need = segArenaBytes(c, E, E, true), GB = 2 ** 30;
+    const run = async gb => {
+      try { const r = await segmentWithModelCore(m, Float32Array.from(input), 33, 29, { pxnm: 100, memBudgetGB: gb }); return { path: r.info.path, tiles: r.info.tiles }; }
+      catch (e) { return { err: e.message }; }
+    };
+    // segPickWorkers(c, Wp, Hp, maxN, capBytes, budgetFor) on a 100x84 padded image (halo 28): the cap budget
+    // picks the tile (E 80 here, several tiles), budgetFor(n) the per-worker budget with n workers.
+    const arena = e => segArenaBytes(c, e, e, true), eMin = 2 * c.halo + (1 << c.D), cap = arena(80);
+    const pick = (maxN, capBytes, budgetFor) => segPickWorkers(c, 100, 84, maxN, capBytes, budgetFor);
+    return { empty, E, need, fits: await run(need * 1.5 / GB), refuse: await run(1e-6), eMin,
+      many: pick(4, cap, () => cap), fewer: pick(4, cap, n => 2.5 * cap / n), thenE: pick(4, cap, n => 1.5 * arena(eMin) / n),
+      none: pick(4, cap, () => 0.5 * arena(eMin)), one: pick(1, cap, () => cap), whole: pick(4, 2 ** 40, () => 2 ** 40) };
+  }, { bA, input: Array.from(CA.t('native.input')) });
+  record(`worker budget: native 36x32 (E ${bud.E}, need ${bud.need} B) at 1.5x need succeeds on cpu-workers; at 1e-6 GB it is refused`,
+    bud.empty && bud.E === 36 && bud.fits.path === 'cpu-workers' && typeof bud.refuse.err === 'string'
+    && bud.refuse.err.startsWith('!!! Segmentation model: not enough memory for one tile ('), json(bud));
+  record('segPickWorkers: all workers when the cap tile fits each; fewer workers before a smaller tile; then a smaller tile; none when one tile does not fit; never more workers than tiles',
+    bud.many.E === 80 && bud.many.n === 4 && bud.fewer.E === 80 && bud.fewer.n === 2
+    && bud.thenE.n === 1 && bud.thenE.E < 80 && bud.thenE.E > bud.eMin && bud.none === null && bud.one.n === 1 && bud.one.E === 80
+    && bud.whole.E === 100 && bud.whole.n === 1, json(bud));
+
+  // 21. A pool whose self-test fails is not used: getSegWorkerPool() gives null with the logged reason, and the
+  // core falls back to the main thread (a broken upsample is built into the worker source, then restored).
+  const broken = await wp.evaluate(async ({ bA, input, c }) => {
+    const m = await parseSegModel(Uint8Array.from(atob(bA), ch => ch.charCodeAt(0)).buffer, 'm.safetensors'), lines = [];
+    const good = segUpsample2, was = { pool: _segPool, probe: _segPoolProbe };
+    (0, eval)('segUpsample2 = function segUpsample2(src, so, C, w, h, bilinear, dst, dOff) { dst.fill(0); }');
+    _segPool = undefined; _segPoolProbe = null;
+    try {
+      const p = await getSegWorkerPool();
+      const r = await segmentWithModelCore(m, Float32Array.from(input), c.w, c.h, { pxnm: c.pxnm, onLog: s => lines.push(s) });
+      return { pool: p, path: r.info.path, warn: lines.some(s => s.includes('running on the main thread (no workers)')),
+        log: document.getElementById('logText').textContent.replace(/\s*\n\/\/\s*/g, ' ') };
+    } finally { (0, eval)('segUpsample2 = ' + good.toString()); _segPool = was.pool; _segPoolProbe = was.probe; }
+  }, { bA, input: Array.from(CA.t('native.input')), c: natA });
+  record('a pool whose self-test fails: null with the logged reason; the core runs on the main thread with the warning',
+    broken.pool === null && broken.path === 'cpu-main' && broken.warn
+    && broken.log.includes('(segmentation workers unavailable — bilinear 2x2 self-test failed; models will run on the main thread)'), json(broken));
+
+  // 22. A memory-constrained device (the smaller viewport side at most 860 px) gets one worker.
+  const small = await wl.browser.newPage({ viewport: { width: 700, height: 600 } });
+  try {
+    await small.goto(wl.url);
+    await small.waitForFunction(() => window.webSMLM && window.webSMLM.analyze);
+    const one = await small.evaluate(async () => ({ constrained: isMemoryConstrainedDevice(), n: (await getSegWorkerPool()).length }));
+    record('a memory-constrained device (700x600 viewport): one segmentation worker', one.constrained && one.n === 1, json(one));
+  } finally { await small.close(); }
+} finally { await wl.browser.close(); }
 
 writeResults('test-segmodel-cpu', { results });
 assert.equal(failures.length, 0, `failed: ${failures.join('; ')}`);
