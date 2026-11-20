@@ -30,6 +30,94 @@ export function readSegModel(buf) {
   return { metadata, model: JSON.parse(modelText), modelText, tensors };
 }
 
+// The fixtures' companion files (<model>.cases.safetensors): -> {meta:[case ...], t:name => typed array}.
+// meta is the file's `cases` metadata; t() copies a tensor out aligned (F32/F64/I32).
+export function readCases(buf) {
+  buf = Buffer.from(buf);
+  const n = Number(buf.readBigUInt64LE(0)), header = JSON.parse(buf.subarray(8, 8 + n).toString('utf8'));
+  const TA = { F32: Float32Array, F64: Float64Array, I32: Int32Array };
+  return {
+    meta: JSON.parse(header.__metadata__.cases),
+    t(name) {
+      const v = header[name];
+      if (!v) throw new Error('readCases: no tensor ' + name);
+      const raw = Uint8Array.from(buf.subarray(8 + n + v.data_offsets[0], 8 + n + v.data_offsets[1]));
+      return new TA[v.dtype](raw.buffer);
+    },
+  };
+}
+
+// Page-side source (eval it with page.evaluate(src => (0,eval)(src), TREF_SRC)): the reference U-Net T-ref of
+// spec §1 "Terms" with zero weights and the §3.4 op ids. trefModel(D, c0, n, mode, {nOut, featCout}) ->
+// {desc, tensors} for segCompileGraph(desc, tensors). featCout replaces the last bottleneck conv's cout
+// (the OOD feature) and flows into the first decoder concat and conv.
+export const TREF_SRC = String.raw`
+window.trefModel = function trefModel(D, c0, n, mode, {nOut = 2, featCout} = {}) {
+  const ops = [], tensors = {}, ch = l => c0 * 2 ** l;
+  const conv = (id, from, cin, cout, k, act) => {
+    ops.push({ id, op: 'conv2d', in: [from], cin, cout, k, act });
+    tensors[id + '.weight'] = { data: new Float32Array(cout * cin * k * k), shape: [cout, cin, k, k] };
+    tensors[id + '.bias'] = { data: new Float32Array(cout), shape: [cout] };
+    return id;
+  };
+  let prev = 'input', prevCh = 1;
+  for (let l = 0; l < D; l++) {
+    for (let i = 0; i < n; i++) { prev = conv('enc' + l + '.conv' + i, prev, prevCh, ch(l), 3, 'relu'); prevCh = ch(l); }
+    ops.push({ id: 'enc' + l + '.pool', op: 'maxpool2d', in: [prev] }); prev = 'enc' + l + '.pool';
+  }
+  let bCh = ch(D);
+  for (let i = 0; i < n; i++) {
+    const cout = i === n - 1 && featCout !== undefined ? featCout : ch(D);
+    prev = conv('bott.conv' + i, prev, prevCh, cout, 3, 'relu'); prevCh = cout; bCh = cout;
+  }
+  let upCh = bCh;
+  for (let l = D - 1; l >= 0; l--) {
+    const up = { id: 'dec' + l + '.up', op: 'upsample2d', in: [prev], mode };
+    if (mode === 'bilinear') up.align_corners = false;
+    ops.push(up);
+    ops.push({ id: 'dec' + l + '.cat', op: 'concat', in: ['enc' + l + '.conv' + (n - 1), 'dec' + l + '.up'] });
+    prev = 'dec' + l + '.cat'; prevCh = ch(l) + upCh;
+    for (let i = 0; i < n; i++) { prev = conv('dec' + l + '.conv' + i, prev, prevCh, ch(l), 3, 'relu'); prevCh = ch(l); }
+    upCh = ch(l);
+  }
+  conv('head', prev, prevCh, nOut, 1, 'none');
+  const desc = {
+    input: { channels: 1, pad: { multiple: 2 ** D } },
+    graph: { ops, outputs: [{ name: 'foreground', from: 'head', channel: 0, act: 'sigmoid' }, { name: 'distance', from: 'head', channel: 1, act: 'sigmoid' }] },
+    ood: { feature: 'bott.conv' + (n - 1), window_px: 16 * 2 ** D },
+  };
+  return { desc, tensors };
+};
+`;
+
+// Page-side source: backHalo(c), the tile halo of spec §4.4.1 computed backwards (an output pixel's input
+// interval, via the rules in the spec) instead of by the forward propagation segTileHalo uses. c is a
+// compiled graph; the probe core edge sits at X = 64 * 2^D.
+export const BACK_HALO_SRC = String.raw`
+window.backInterval = function backInterval(c, j, a, b){
+  if(j<0) return [a,b];
+  const o=c.ops[j];
+  if(o.op==='conv2d'){ const r=(o.k-1)>>1; return backInterval(c,o.ins[0],a-r,b+r); }
+  if(o.op==='maxpool2d') return backInterval(c,o.ins[0],2*a,2*b+1);
+  if(o.op==='upsample2d') return o.bilinear ? backInterval(c,o.ins[0],Math.floor((a-1)/2),Math.floor((b+1)/2))
+                                           : backInterval(c,o.ins[0],Math.floor(a/2),Math.floor(b/2));
+  let lo=Infinity, hi=-Infinity;
+  for(const k of o.ins){ const [l,h]=backInterval(c,k,a,b); lo=Math.min(lo,l); hi=Math.max(hi,h); }
+  return [lo,hi];
+};
+window.backHalo = function(c){
+  const P=1<<c.D, X=64*P; let need=0;
+  for(const j of [...c.outputs.map(q=>q.op), c.featOp]){
+    const l=c.ops[j].level, per=P>>l;
+    for(let r=0;r<per;r++){
+      need=Math.max(need, X-backInterval(c,j,(X>>l)+r,(X>>l)+r)[0]);
+      need=Math.max(need, backInterval(c,j,(X>>l)-1-r,(X>>l)-1-r)[1]-(X-1));
+    }
+  }
+  return Math.ceil(need/P)*P;
+};
+`;
+
 // rehash: sync model.tensors with the new layout and recompute both hashes. rehash=false keeps the old
 // hashes. The stored model text is opts.modelText when given (written as is; hashed when rehash), else
 // JSON.stringify of the (possibly edited) model. order 'width' (writer order: wider dtypes first, then

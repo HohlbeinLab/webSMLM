@@ -50,6 +50,7 @@ const ROSTER = [
   T('cpu', 'smfret-fit-robustness', 'test-smfret-fit-robustness.mjs'),
   T('cpu', 'watershed', 'test-watershed.mjs'),
   T('cpu', 'watershed-ui', 'test-watershed-ui.mjs'),
+  T('cpu', 'segmodel-cpu', 'test-segmodel-cpu.mjs'),
   T('io', 'bigtiff', 'test-bigtiff.mjs'),
   T('io', 'rotate', 'test-rotate-movie.mjs'),
   T('io', 'save-sim', 'test-save-sim-movie.mjs'),
