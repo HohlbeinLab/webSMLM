@@ -28,7 +28,9 @@ try {
   await page.evaluate(src => (0, eval)(src), TREF_SRC);
   await page.evaluate(src => (0, eval)(src), BACK_HALO_SRC);
 
-  // 1. Naive = row-streaming, every element (Object.is), with non-zero offsets and one shared scratch.
+  // 1. Naive = row-streaming, every element (Object.is), with non-zero offsets and one shared scratch. Each combination
+  // runs twice: into Float32Array destinations (the stored values) and into Float64Array ones, where the f64 sums are
+  // kept whole, so a different summation order cannot hide behind the f32 rounding.
   const conv = await page.evaluate(() => {
     const scr = { pad: new Float64Array(18 * 18), acc: [0, 1, 2, 3].map(() => new Float64Array(256)) };
     let combos = 0, elems = 0; const bad = [];
@@ -36,17 +38,20 @@ try {
       for (const [W, H] of [[7, 5], [16, 16]]) {
         const rnd = mulberry32(1000 + combos), u = () => 2 * rnd() - 1, P = W * H, nw = cout * cin * k * k;
         const src = Float32Array.from({ length: 3 + cin * P }, u), wts = Float32Array.from({ length: 2 + nw + cout }, u);
-        const a = new Float32Array(5 + cout * P), b = new Float32Array(5 + cout * P);
-        segConv2dCHWNaive(src, 3, cin, W, H, wts, 2, 2 + nw, cout, k, act, a, 5);
-        segConv2dCHW(src, 3, cin, W, H, wts, 2, 2 + nw, cout, k, act, b, 5, scr);
-        let diff = 0; for (let i = 5; i < a.length; i++) if (!Object.is(a[i], b[i])) diff++;
-        for (let i = 0; i < 5; i++) if (a[i] !== 0 || b[i] !== 0) diff++;     // nothing written below dOff
-        if (diff) bad.push(`cin${cin} cout${cout} k${k} ${act} ${W}x${H}: ${diff}`);
-        combos++; elems += cout * P;
+        for (const Dst of [Float32Array, Float64Array]) {
+          const a = new Dst(5 + cout * P), b = new Dst(5 + cout * P);
+          segConv2dCHWNaive(src, 3, cin, W, H, wts, 2, 2 + nw, cout, k, act, a, 5);
+          segConv2dCHW(src, 3, cin, W, H, wts, 2, 2 + nw, cout, k, act, b, 5, scr);
+          let diff = 0; for (let i = 5; i < a.length; i++) if (!Object.is(a[i], b[i])) diff++;
+          for (let i = 0; i < 5; i++) if (a[i] !== 0 || b[i] !== 0) diff++;     // nothing written below dOff
+          if (diff) bad.push(`${Dst.name} cin${cin} cout${cout} k${k} ${act} ${W}x${H}: ${diff}`);
+          elems += cout * P;
+        }
+        combos++;
       }
     return { combos, elems, bad };
   });
-  record(`naive = row-streaming conv, bit-identical (${conv.combos} combinations, ${conv.elems} values)`, conv.combos === 108 && conv.bad.length === 0, json(conv.bad.slice(0, 5)));
+  record(`naive = row-streaming conv, bit-identical into f32 and f64 destinations (${conv.combos} combinations, ${conv.elems} values)`, conv.combos === 108 && conv.bad.length === 0, json(conv.bad.slice(0, 5)));
 
   // 2. Upsample known answers (the docstring examples) and 3. maxpool.
   const ups = await page.evaluate(() => {
@@ -62,7 +67,8 @@ try {
   // numpy 2.5.4 np.percentile on float64 arrays where numpy's two lerp branches (t < 0.5 from below, else from
   // above) round differently; the fixture percentiles alone do not tell them apart.
   const pctRef = [[[-0.838, -0.143, 0.15, 0.225], 33, -0.14995], [[-0.838, -0.143, 0.15, 0.225], 99, 0.22274999999999998],
-    [[-0.864, -0.854, -0.296, 0.957, 1.998], 67, 0.5560400000000002], [[-0.864, -0.854, -0.296, 0.957, 1.998], 99.5, 1.97718]];
+    [[-0.864, -0.854, -0.296, 0.957, 1.998], 67, 0.5560400000000002], [[-0.864, -0.854, -0.296, 0.957, 1.998], 99.5, 1.97718],
+    [[-0.609, 0.422, 0.778, 1.748], 42.5, 0.5198999999999999]];      // t = 0.275 < 0.5: the branch from below
   const pctGot = await page.evaluate(refs => refs.map(([x, p]) => segPercentile(x.slice().reverse(), [p])[0]), pctRef);
   record('percentile = numpy where the two lerp branches differ', sameArr(pctGot, pctRef.map(r => r[2])), json({ got: pctGot, want: pctRef.map(r => r[2]) }));
 

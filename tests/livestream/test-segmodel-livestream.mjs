@@ -19,6 +19,7 @@ const json = v => JSON.stringify(v);
 const A = readCases(readFileSync(FIXTURES.A.cases));
 const natA = A.meta.find(c => c.name === 'native'), oodA = A.meta.find(c => c.name === 'ood');
 const W = natA.w, H = natA.h;
+assert.deepEqual([W, H, oodA.w, oodA.h], [33, 29, 24, 20], 'fixture A native and ood sizes (the size checks below rely on them differing)');
 const natPx = Uint16Array.from(A.t('native.input')), oodPx = Uint16Array.from(A.t('ood.input'));
 const mirrorPx = natPx.map((_, i) => natPx[(Math.floor(i / W) + 1) * W - 1 - (i % W)]);   // a second 33x29 source with another mask
 const tiff = (px, w, h) => Buffer.from(encodeSingleFrameTiff16(px, w, h));
@@ -89,7 +90,7 @@ try {
     name2 === 'b.tif' && ran2 === 1 && !pending2 && mk2.source === 'model' && same(mk2.arr, refB) && !same(refA, refB), json({ name2, ran2, pending2, source: mk2.source, eqB: same(mk2.arr, refB), eqA: same(mk2.arr, refA) }));
   record('back to back: both calls resolve (the superseded one does not throw) and the newest reports accepted: true',
     Array.isArray(rs2) && rs2.length === 2 && rs2[0].name === 'a.tif' && rs2[1].name === 'b.tif' && rs2[1].accepted === true, json(rs2));
-  const L2 = await readLogLines(page), before2b = L2.length;
+  const L2 = await readLogLines(page), before2b = L2.length, n2b = await count(page);
   await page.evaluate(async ([a, b]) => {
     const orig = segmentWithModelCore; let started; const go = new Promise(r => { started = r; });
     window.segmentWithModelCore = (...x) => { started(); return orig(...x); };
@@ -100,16 +101,17 @@ try {
       await Promise.all([p1, p2]);
     } finally { window.segmentWithModelCore = orig; }
   }, [b64(SRC.a), b64(SRC.b)]);
-  const mk2b = await maskNow(page), L2b = (await readLogLines(page)).slice(before2b);
-  record('a source pushed while the older one runs the network: the older run is cancelled silently, the newest mask commits',
-    (await page.evaluate(() => segSourceImage.name)) === 'b.tif' && mk2b.source === 'model' && same(mk2b.arr, refB) && !L2b.some(s => /failed/.test(s)), json({ source: mk2b.source, eqB: same(mk2b.arr, refB), L2b }));
+  const mk2b = await maskNow(page), L2b = (await readLogLines(page)).slice(before2b), ran2b = (await count(page)) - n2b;
+  record('a source pushed while the older one runs the network: the older run is cancelled silently (one network run counted), the newest mask commits',
+    (await page.evaluate(() => segSourceImage.name)) === 'b.tif' && mk2b.source === 'model' && same(mk2b.arr, refB) && !L2b.some(s => /failed/.test(s)) && ran2b === 1,
+    json({ source: mk2b.source, eqB: same(mk2b.arr, refB), ran2b, L2b }));
   record('no unhandled rejection or page error through the back-to-back pushes', json(await unhandled(page)) === '[]' && pageErrors.length === 0, json({ unhandled: await unhandled(page), pageErrors }));
 
   // 3. A source of another size during a session: refused with the text, the previous source and mask stay.
   await page.evaluate(() => { window.__keep = { src: segSourceImage, labels: segmentedImageLabels, n: _segForwardCount }; });
   const L3a = (await readLogLines(page)).filter(s => s === MISMATCH).length;
   const r3 = await page.evaluate(b => webSMLM.liveStream.pushSourceImage(__mk('ood.tif', b)), b64(SRC.ood));
-  const k3 =await page.evaluate(() => ({ sameSrc: segSourceImage === __keep.src, name: segSourceImage.name, sameLabels: segmentedImageLabels === __keep.labels, ran: _segForwardCount - __keep.n, pending: segPending }));
+  const k3 = await page.evaluate(() => ({ sameSrc: segSourceImage === __keep.src, name: segSourceImage.name, sameLabels: segmentedImageLabels === __keep.labels, ran: _segForwardCount - __keep.n, pending: segPending }));
   record('a source of another size during a session: the logged text, the previous source and mask stay',
     (await readLogLines(page)).filter(s => s === MISMATCH).length === L3a + 1 && k3.sameSrc && k3.name === 'b.tif' && k3.sameLabels && k3.ran === 0 && !k3.pending, json({ k3, L3a }));
   record('the refused push resolves with accepted: false (an external driver can tell)', r3.accepted === false && r3.name === 'ood.tif', json(r3));

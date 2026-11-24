@@ -191,6 +191,16 @@ try {
   }, maskB64);
   record('terminal loadSegmentedImage(<File>) registers the mask without making it the default file; loadSegmentationSource() without a file does nothing',
     viaTerm.last === 'movie.tif' && viaTerm.known && viaTerm.source === 'imported' && viaTerm.noArg === 'ok', json(viaTerm));
+  // A source of another size than the loaded movie (not live): refused with the size message, the source in use stays.
+  const upC = A.meta.find(m => m.name === 'up');
+  const wrong = await after(async () => {
+    await page.evaluate(() => { window.__nLog = logHistory.length; });
+    await page.setInputFiles('#segSourceFile', { name: 'small.tif', mimeType: 'image/tiff', buffer: caseTiff('up') });
+    await page.waitForFunction(() => !segPending && logHistory.slice(__nLog).some(e => e.type === 'log' && String(e.text).startsWith('!!! Load source image failed')));
+    return page.evaluate(() => segSourceImage && segSourceImage.name);
+  });
+  record('a source image of another size than the loaded movie is refused with the size message; the source in use stays',
+    wrong.r === 'source.tif' && wrong.added.includes(`!!! Load source image failed: image is ${upC.w}×${upC.h}, but the loaded movie is 33×29. Use an image of the same pixel dimensions.`), json(wrong));
   await page.evaluate(() => runAutoSegmentation(true));
   record('a run with a separate source image replaces the imported mask', await page.evaluate(() => segmentedImageLabels.source === 'model'));
 
@@ -271,20 +281,24 @@ try {
   }, bA));
   record('R13m fires through Load model with a tiny budget; nothing is added',
     g4.r === null && g4.added.some(s => /^!!! Load model: tight\.safetensors needs \d+ MB of working memory for its smallest tile, over the 0 MB per segmentation worker — use a smaller model\.$/.test(s)), json(g4));
-  const w13 = await page.evaluate(async b => {
-    const m = await parseSegModel(Uint8Array.from(atob(b), c => c.charCodeAt(0)).buffer, 'B.safetensors'), c = m.compiled, pool = await getSegWorkerPool();
-    const si = m.selftest, e0 = 2 * c.halo + (1 << c.D), need = segArenaBytes(c, Math.max(e0, si.W), Math.max(e0, si.H), true), copies = 1 + (pool ? pool.length : 0);
-    return { need, w: m.bytes, copies, resident: (stack.residentBytes || 0) + segModelsResidentBytes() };
-  }, bB);
-  if (w13.w * w13.copies > w13.need) {
-    const g5 = await after(() => page.evaluate(async ({ b, avail }) => {
-      const resident = (stack.residentBytes || 0) + segModelsResidentBytes();
+  // R13w needs more weight copies than one tile's bytes, which the real pool (1-4 workers) may not give: a stand-in pool
+  // of n references to the first real worker (restored after) sets the copies to 1 + n on any machine. R13w refuses
+  // before the self-test, so no tile is posted to it.
+  const g5 = await after(() => page.evaluate(async b => {
+    const m = await parseSegModel(Uint8Array.from(atob(b), c => c.charCodeAt(0)).buffer, 'B.safetensors'), c = m.compiled, real = await getSegWorkerPool();
+    const si = m.selftest, e0 = 2 * c.halo + (1 << c.D), need = segArenaBytes(c, Math.max(e0, si.W), Math.max(e0, si.H), true);
+    const n = Math.ceil(2 * need / m.bytes), copies = 1 + n, keep = _segPool, n0 = segModels.size;
+    _segPool = new Array(n).fill(real ? real[0] : {});
+    try {
+      const resident = (stack.residentBytes || 0) + segModelsResidentBytes(), avail = Math.floor((need + m.bytes * copies) / 2);
       $('memBudgetGB').value = String((resident + avail) / 1073741824);
-      try { return await loadSegModel(__mk('weights.safetensors', b)); } finally { $('memBudgetGB').value = ''; }
-    }, { b: bB, avail: Math.floor((w13.need + w13.w * w13.copies) / 2) }));
-    record(`R13w fires through Load model (${w13.copies} copies of ${w13.w} B over a budget that holds one ${w13.need} B tile); nothing is added`,
-      g5.r === null && g5.added.includes(`!!! Load model: weights.safetensors needs ${(w13.w * w13.copies / 1048576).toFixed(0)} MB for its weights (${w13.copies} copies), over the memory budget — free memory or raise Total memory budget.`), json(g5));
-  } else console.log(`SKIP R13w through Load model: ${w13.copies} copies of fixture B (${w13.w} B) fit under one ${w13.need} B tile on this machine; needs ≥ ${Math.ceil(w13.need / w13.w)} copies`);
+      const r = await loadSegModel(__mk('weights.safetensors', b));
+      return { refused: r === null, added: segModels.size - n0, need, w: m.bytes, copies };
+    } finally { _segPool = keep; $('memBudgetGB').value = ''; }
+  }, bB));
+  const w13 = g5.r;
+  record(`R13w fires through Load model (${w13.copies} copies of ${w13.w} B over a budget that holds one ${w13.need} B tile); nothing is added`,
+    w13.refused && w13.added === 0 && g5.added.includes(`!!! Load model: weights.safetensors needs ${(w13.w * w13.copies / 1048576).toFixed(0)} MB for its weights (${w13.copies} copies), over the memory budget — free memory or raise Total memory budget.`), json(g5));
 
   // 15. LRU at four models: the least recently selected one goes.
   await tickApply(false);
@@ -420,6 +434,8 @@ try {
   record('Pixel size 700 nm: the 4× refusal and no mask', r5b.r === null
     && r5b.added.includes("!!! Segmentation model: Pixel size 700 nm is more than 4× outside Tiny A's 65–160 nm range — check Pixel size (nm)."), json(r5b));
   await fire('pxnm', '100'); await settle();
+  record('with no mask (after the refusal), a Pixel size change back into range runs the model again',
+    await page.evaluate(() => segmentedImageLabels?.source === 'model'), json(await page.evaluate(() => segmentedImageLabels && segmentedImageLabels.source)));
 
   // 6. The out-of-distribution warning.
   const r6 = await after(() => loadSource('ood.tif', 'ood'));
@@ -429,6 +445,22 @@ try {
   const r6b = await after(() => loadSource('native2.tif', 'native'));
   record('the native source: no out-of-distribution line for that run', !r6b.added.some(s => s.startsWith(OOD_PREFIX))
     && await page.evaluate(() => segmentedImageLabels?.source === 'model') && !(await line2()).includes('out of range'), json(r6b.added));
+
+  // A superseded run never writes the map cache: the first run is held at the core until a newer run has committed.
+  const sup = await page.evaluate(async () => {
+    const orig = segmentWithModelCore; let calls = 0, gate; const gated = new Promise(r => { gate = r; });
+    window.segmentWithModelCore = async (...a) => { if (calls++ === 0) await gated; return orig(...a); };
+    _segBypassMapCache = true;
+    try {
+      const p1 = segmentWithModel();
+      while (calls < 1) await new Promise(r => setTimeout(r, 5));
+      await segmentWithModel();
+      const newer = segModelMapCache;
+      gate(); await p1;
+      return { kept: !!newer && segModelMapCache === newer, source: segmentedImageLabels && segmentedImageLabels.source, calls, pending: segPending };
+    } finally { window.segmentWithModelCore = orig; _segBypassMapCache = false; }
+  });
+  record('a superseded run leaves the map cache to the newer run', sup.kept && sup.source === 'model' && sup.calls === 2 && !sup.pending, json(sup));
 
   // 7. An imported mask, then a model control change regenerates.
   await page.setInputFiles('#segFile', { name: 'mask2.tif', mimeType: 'image/tiff', buffer: Buffer.from(maskB64, 'base64') });

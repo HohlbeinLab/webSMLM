@@ -69,9 +69,11 @@ export async function launchPage({ headless = false, args = [], http = false, hi
   page.on('pageerror', err => console.error('  [page exception]', err.message));
   const server = http ? await serveApp() : null;
   const url = server ? `http://127.0.0.1:${server.address().port}/webSMLM.html` : htmlUrl;
-  await page.goto(url);
-  await page.waitForFunction(() => window.webSMLM && window.webSMLM.analyze);
   if (server) { const close = browser.close.bind(browser); browser.close = async () => { await close(); server.close(); }; }
+  try {
+    await page.goto(url);
+    await page.waitForFunction(() => window.webSMLM && window.webSMLM.analyze);
+  } catch (err) { await browser.close(); throw err; }   // a failed start leaves no browser or server running
   return { browser, page, url };
 }
 

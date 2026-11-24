@@ -20,7 +20,14 @@ import { printTable, writeResults } from '../lib/report.mjs';
 import { FIXTURES, gate2a, gate2c, readCases, readLogLines } from '../lib/segmodel-fixture.mjs';
 
 const argv = process.argv.slice(2);
-const opt = name => { const i = argv.findIndex(a => a === name || a.startsWith(name + '=')); return i < 0 ? null : argv[i].includes('=') ? argv[i].slice(name.length + 1) : argv[i + 1]; };
+// A flag given without a value (last, or followed by another flag) is a usage error, never its default.
+const opt = name => {
+  const i = argv.findIndex(a => a === name || a.startsWith(name + '='));
+  if (i < 0) return null;
+  const v = argv[i].includes('=') ? argv[i].slice(name.length + 1) : argv[i + 1];
+  if (v === undefined || v === '' || v.startsWith('--')) usage(`${name} needs a value`);
+  return v;
+};
 const usage = msg => { console.error(`${msg}\nusage: node tests/cpu/test-segmodel-parity.mjs [--model <abs> --cases <abs>] [--json <path>] [--headless] [--adapter default|high|both]`); process.exit(2); };
 const adapterArg = opt('--adapter') ?? 'default', modelArg = opt('--model'), casesArg = opt('--cases'), jsonArg = opt('--json');
 if (!['default', 'high', 'both'].includes(adapterArg)) usage(`--adapter must be default, high or both (got ${adapterArg})`);

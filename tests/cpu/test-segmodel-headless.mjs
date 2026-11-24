@@ -2,7 +2,8 @@
 // Segmentation model, headless (webSMLM.html, MODULE: pipeline analyze(); tools/webSMLM-cli.mjs; spec §9):
 // analyze({segmentationModel, segmentationSource}) gives the interactive run's labels and a result.segmentation;
 // every refusal carries the `analyze(): segmentationModel <name>: ` prefix (argument checks, R0/R2, a rejection
-// that is not an Error, Pixel size, the source's pixel count, the memory refusals R13m/R13w); the CLI writes
+// that is not an Error, Pixel size, the source's pixel count, the memory refusals R13m/R13w); R14 runs in a worker;
+// segmentation.tif's 65,535-cell limit and onRecordBlob's chunks; the CLI writes
 // segmentation.tif and a summary without the labels and refuses --segmentation together with --segmentationModel.
 // The page is served over http so the segmentation workers exist (the CLI's own page is file://: main thread).
 // Log texts come from onLog or the unwrapped logHistory, never from the 80-column #logText.
@@ -215,14 +216,46 @@ try {
     const refused = r => !r.ok && /needs \d+ (MB|KB|B) of working memory for its smallest tile/.test(r.message || '') && r.net === 0;
     return { ok: refused(under) && over.net === 1 && !refused(over), detail: json({ under: under.message, over: { ok: over.ok, message: over.message, net: over.net } }) };
   });
-  if (M.wB * M.copies > M.needB) {
-    await check(`R13w fires through analyze() (${M.copies} copies of ${M.wB} B over a budget that holds one ${M.needB} B tile)`, async () => {
-      const avail = Math.floor((M.needB + M.wB * M.copies) / 2);
-      const r = await page.evaluate(({ budget }) => __try({ segmentationModel: '@modelB', memBudgetGB: budget }), { budget: (R + avail) / GB });
-      const text = `Load model: ${FILE_B} needs ${(M.wB * M.copies / 1048576).toFixed(0)} MB for its weights (${M.copies} copies), over the memory budget — free memory or raise Total memory budget.`;
-      return { ok: !r.ok && r.message === PREFIX(FILE_B) + text && r.net === 0, detail: json({ message: r.message, net: r.net }) };
-    });
-  } else console.log(`SKIP R13w through analyze(): ${M.copies} copies of fixture B (${M.wB} B) fit under one ${M.needB} B tile on this machine; needs >= ${Math.ceil(M.needB / M.wB)} copies`);
+  // R13w needs more weight copies than one tile's bytes: a stand-in pool of n references to the first real worker (restored
+  // after) sets the copies to 1 + n on any machine; R13w refuses before the self-test, so nothing is posted to it.
+  const w13 = await page.evaluate(async () => {
+    const m = await parseSegModel(await __f.modelB.arrayBuffer(), 'p.safetensors'), c = m.compiled, e0 = 2 * c.halo + (1 << c.D);
+    const need = segArenaBytes(c, Math.max(e0, m.selftest.W), Math.max(e0, m.selftest.H), true), real = await getSegWorkerPool();
+    const n = Math.ceil(2 * need / m.bytes), copies = 1 + n, keep = _segPool;
+    _segPool = new Array(n).fill(real ? real[0] : {});
+    try {
+      const R = ((await loadTiffFile(__f.movie, () => {})).residentBytes || 0) + segModelsResidentBytes(), avail = Math.floor((need + m.bytes * copies) / 2);
+      return { ...(await __try({ segmentationModel: '@modelB', memBudgetGB: (R + avail) / 1073741824 })), need, w: m.bytes, copies };
+    } finally { _segPool = keep; }
+  });
+  await check(`R13w fires through analyze() (${w13.copies} copies of ${w13.w} B over a budget that holds one ${w13.need} B tile)`, () => {
+    const text = `Load model: ${FILE_B} needs ${(w13.w * w13.copies / 1048576).toFixed(0)} MB for its weights (${w13.copies} copies), over the memory budget — free memory or raise Total memory budget.`;
+    return { ok: !w13.ok && w13.message === PREFIX(FILE_B) + text && w13.net === 0, detail: json({ message: w13.message, net: w13.net, want: PREFIX(FILE_B) + text }) };
+  });
+
+  // segmentation.tif: a mask of more than 65,535 cells is not written (the core is shimmed to report 65,536 cells), while the
+  // same run with the real count writes one segtif record.
+  const big = await page.evaluate(async () => {
+    const run = async () => { const kinds = []; const t = await __try({ onRecord: (k) => kinds.push(k) }); return { ok: t.ok, message: t.message, lines: t.lines, segtif: kinds.filter(k => k === 'segtif').length }; };
+    const real = await run(), orig = segmentWithModelCore;
+    window.segmentWithModelCore = async (...a) => { const r = await orig(...a); return r.cancelled ? r : { ...r, nCells: 65536 }; };
+    try { return { real, shim: await run() }; } finally { window.segmentWithModelCore = orig; }
+  });
+  await check('more than 65,535 cells: the refusal line and no segtif record (the real count writes one)', () => ({
+    ok: big.real.ok && big.real.segtif === 1 && big.shim.ok && big.shim.segtif === 0
+      && big.shim.lines.includes('!!! segmentation.tif: 65536 cells do not fit a 16-bit TIFF (at most 65,535) — not written.'),
+    detail: json({ real: { ...big.real, lines: undefined }, shim: { ...big.shim, lines: big.shim.lines.filter(l => l.startsWith('!!!')) } }) }));
+
+  // onRecordBlob: a blob over 3 MiB crosses as complete base64 chunks (each a multiple of 4 characters) that reassemble exactly.
+  const blob = await page.evaluate(async () => {
+    const n = 3 * 1048576 + 1001, u8 = new Uint8Array(n); for (let i = 0; i < n; i++) u8[i] = Math.imul(i, 2654435761) >>> 24;
+    const parts = []; await onRecordBlob((kind, a) => parts.push({ kind, s: a[0] }), 'segtif', new Blob([u8]));
+    const dec = parts.map(p => Uint8Array.from(atob(p.s), c => c.charCodeAt(0)));
+    const all = new Uint8Array(dec.reduce((s, d) => s + d.length, 0)); let o = 0; for (const d of dec) { all.set(d, o); o += d.length; }
+    return { n: parts.length, kinds: [...new Set(parts.map(p => p.kind))].join(), lens: parts.map(p => p.s.length), sizes: dec.map(d => d.length), same: all.length === n && all.every((v, i) => v === u8[i]) };
+  });
+  await check('onRecordBlob: 3 MiB + 1001 B cross as 2 complete base64 chunks (3 MiB, then the rest) that reassemble exactly', () => ({
+    ok: blob.n === 2 && blob.kinds === 'segtif' && blob.lens.every(l => l % 4 === 0) && blob.sizes.join() === `${3 * 1048576},1001` && blob.same, detail: json(blob) }));
 
   record('no unhandled promise rejection in the page', json(await page.evaluate(() => window.__unhandled)) === '[]', json(await page.evaluate(() => window.__unhandled)));
 

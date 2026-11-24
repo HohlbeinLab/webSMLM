@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Segmentation model latency (webSMLM.html, MODULE: segmodel; spec §12, Phase 1 gate 7): a source load through the page's own
-// Load model / Load source image controls, timed from the source input's change event to the first requestAnimationFrame
-// after the mask is drawn, warm, the median of 5 alternating sources, with the map cache bypassed so every run is a network
-// run. Network and post-processing time are reported separately (segModelMapCache.info), against the §12 targets.
+// Load model / Load source image controls, timed in the page from the source input's change event to the first
+// requestAnimationFrame after the mask is drawn, with the map cache bypassed so every run is a network run. 244x242: after one
+// warm-up run, the median of 5 alternating sources; 2048x2048 (--full): one cold run. Network and post-processing time are
+// reported separately (segModelMapCache.info), against the §12 targets. A row that could not be measured as its mode (no
+// WebGPU, or the run fell back to another path) prints a SKIP line.
 // Modes: gpu, cpu-4 (4 workers), cpu-1 (1 worker), main (main thread). The model is the seeded v1-topology file
 // (`python tools/segmodel/segmodel.py fixtures --bench`): latency does not depend on the weights.
 //
@@ -118,7 +120,7 @@ async function measurePage(selection, modes, skipSameAs) {
           runs: runs.map(r => ({ total: r.total, network: r.msNetwork, post: r.msPost })),
           ...(valid ? {} : { note: `ran on ${paths.join('+')}, ${runs.map(r => r.network).join('/')} network run(s) per call: not a ${mode.id} measurement` }) });
         const last = rows.at(-1);
-        console.log(`  ${selection} ${mode.id} ${s.id}: ${last.valid ? '' : 'INVALID '}total ${total.toFixed(0)} ms (network ${network.toFixed(0)}, post ${post.toFixed(0)}) on ${last.path}`);
+        console.log(`  ${selection} ${mode.id} ${s.id}: ${last.valid ? '' : 'INVALID '}total ${total.toFixed(0)} ms (network ${network.toFixed(0)}, post ${post.toFixed(0)}) on ${last.path}${mode.gpu ? ` [${name}]` : ''}`);
       }
     }
     return { adapter, rows, model, hardware, poolWorkers: workers };
@@ -134,13 +136,18 @@ for (const a of [first.adapter, second.adapter]) console.log(`GPU (${a.selection
 console.log(`Model: ${first.model.name} ${first.model.version} (${first.model.key}), ${(first.model.parameters / 1e6).toFixed(2)} M parameters, ${first.model.dtypes}; ${PXNM} nm/px; ${first.poolWorkers} segmentation workers in the pool`);
 console.log('The "high" adapter is taken as the discrete GPU of the §12 table and "default" as the integrated one: check the adapter lines above.\n');
 const ms = v => (v == null ? '' : v < 100 ? v.toFixed(1) : v.toFixed(0));
-printTable(rows.map(r => ({ ...r, flag: !r.valid ? 'NOT MEASURED' : r.missed === null ? 'info' : r.missed ? 'MISSED' : 'ok' })), [
-  { key: 'adapter', label: 'Adapter', width: 7 }, { key: 'size', label: 'Size', width: 9 }, { key: 'mode', label: 'Mode', width: 5 }, { key: 'path', label: 'Ran on', width: 11 },
+printTable(rows.map(r => ({ ...r, device: r.mode === 'gpu' ? r.adapterName || '' : 'CPU', flag: !r.valid ? 'NOT MEASURED' : r.missed === null ? 'info' : r.missed ? 'MISSED' : 'ok' })), [
+  { key: 'adapter', label: 'Adapter', width: 7 }, { key: 'device', label: 'Device', width: 18 }, { key: 'size', label: 'Size', width: 9 }, { key: 'mode', label: 'Mode', width: 5 }, { key: 'path', label: 'Ran on', width: 11 },
   { key: 'totalMs', label: 'Total ms', width: 9, fmt: ms }, { key: 'networkMs', label: 'Network', width: 9, fmt: ms }, { key: 'postMs', label: 'Post', width: 8, fmt: ms },
   { key: 'warmupMs', label: 'Warm-up', width: 9, fmt: ms }, { key: 'target', label: 'Target', width: 8, fmt: ms }, { key: 'flag', label: 'Target met', width: 12 }]);
 for (const r of rows.filter(r => r.postMissed != null)) console.log(`post-processing at 4 MP, ${r.adapter} ${r.mode}: ${r.postMs.toFixed(0)} ms (target ${POST_4MP_MS} ms): ${r.postMissed ? 'MISSED' : 'ok'}`);
 for (const r of rows.filter(r => r.note)) console.log(`note: ${r.adapter} ${r.mode} ${r.size}: ${r.note}`);
 const missed = rows.filter(r => r.missed || r.postMissed), unmeasured = rows.filter(r => !r.valid);
 console.log(`\n${missed.length ? `Missed targets: ${missed.map(r => `${r.adapter} ${r.mode} ${r.size}`).join(', ')}.` : 'No target missed.'}${unmeasured.length ? ` Not measured: ${unmeasured.map(r => `${r.adapter} ${r.mode} ${r.size}`).join(', ')}.` : ''}`);
+// Missing data is a skip, never a measurement: one SKIP line per row that was not measured as its mode.
+for (const r of unmeasured) console.log(`SKIP: ${r.adapter} ${r.mode} ${r.size} not measured (${r.note})`);
 
-writeResults('bench-segmodel', { full, pxnm: PXNM, hardware: first.hardware, adapters: [first.adapter, second.adapter], model: first.model, targets: TARGET, post4mpTargetMs: POST_4MP_MS, rows });
+const CAVEAT = 'The bench model is seeded, not trained: its maps are near-uniform, so the post-processing times (above all at 4 MP) '
+  + 'are not those of a trained model; the network times do not depend on the weights. 2048x2048 rows are single cold runs.';
+writeResults('bench-segmodel', { full, pxnm: PXNM, timing: 'in-page rAF loop', caveat: CAVEAT, hardware: first.hardware, adapters: [first.adapter, second.adapter],
+  model: first.model, targets: TARGET, post4mpTargetMs: POST_4MP_MS, rows });
