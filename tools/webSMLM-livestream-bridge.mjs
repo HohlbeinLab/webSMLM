@@ -32,12 +32,16 @@
 //                                    TIFF; same pixel size as the streamed
 //                                    frames; segmented once per source, the
 //                                    newest source wins; chunks never trigger
-//                                    a segmentation)
+//                                    a segmentation). A source refused or
+//                                    failing to load replies ok:false; one
+//                                    pushed before the first chunk and
+//                                    dropped at it (wrong size) is only
+//                                    logged in the webSMLM window, not here.
 //   {"cmd":"stop"}\n                 finalize the session, then this
 //                                    process exits
 // Reply (this process -> stdout, one JSON line per command):
 //   {"ok":true, chunkFrames, chunkLocs, totalFrames, totalLocs}   (push)
-//   {"ok":true, name, w, h, cells}                                (source)
+//   {"ok":true, name, w, h, cells, accepted:true}                 (source)
 //   {"ok":true, "stopped":true}                                   (stop)
 //   {"ok":false, "error":"..."}
 //
@@ -72,7 +76,8 @@ async function handleFile(inputId, name, method, buf) {
   await page.setInputFiles(inputId, { name, mimeType: 'image/tiff', buffer: buf });
   try {
     const result = await page.evaluate(m => window.webSMLM.liveStream[m](), method);
-    reply({ ok: true, ...result });
+    if (result.accepted === false) reply({ ok: false, error: 'source image not accepted — see the webSMLM log' });   // only pushSourceImage() has `accepted`
+    else reply({ ok: true, ...result });
   } catch (err) {
     reply({ ok: false, error: (err && err.message) || String(err) });
   }

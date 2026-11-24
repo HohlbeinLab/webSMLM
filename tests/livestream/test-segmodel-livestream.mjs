@@ -74,18 +74,21 @@ try {
   const m1 = await page.evaluate(() => { window.__m1 = segmentedImageLabels; return { source: segmentedImageLabels && segmentedImageLabels.source, name: segSourceImage && segSourceImage.name, active: webSMLM.liveStream.isActive() }; });
   record('a pushed source is segmented once with the model, through the bridge conduit',
     (await count(page)) === n1 + 1 && m1.source === 'model' && m1.name === 'source.tif' && m1.active && r1.name === 'source.tif' && r1.w === W && r1.h === H && r1.cells > 0, json({ n1, now: await count(page), m1, r1 }));
+  record('a successful push reports accepted: true', r1.accepted === true, json(r1));
   await pushChunk(page, 1); await pushChunk(page, 2);
   const c1 = await page.evaluate(() => ({ n: _segForwardCount, same: segmentedImageLabels === window.__m1, frames: liveStreamState.frameOffset }));
   record('two further chunks run no network and leave the mask alone', c1.n === n1 + 1 && c1.same && c1.frames === 3, json(c1));
 
   // 2. The newest source wins: both pushed back to back, then the older one pushed first and cancelled mid-run.
   const n2 = await count(page);
-  await page.evaluate(([a, b]) => Promise.all([webSMLM.liveStream.pushSourceImage(__mk('a.tif', a)), webSMLM.liveStream.pushSourceImage(__mk('b.tif', b))]), [b64(SRC.a), b64(SRC.b)]);
+  const rs2 = await page.evaluate(([a, b]) => Promise.all([webSMLM.liveStream.pushSourceImage(__mk('a.tif', a)), webSMLM.liveStream.pushSourceImage(__mk('b.tif', b))]), [b64(SRC.a), b64(SRC.b)]);
   const ran2 = (await count(page)) - n2, mk2 = await maskNow(page);
   const name2 = await page.evaluate(() => segSourceImage.name), pending2 = await page.evaluate(() => segPending);
   const refA = await coreLabels(page, 'a.tif', SRC.a), refB = await coreLabels(page, 'b.tif', SRC.b);
   record('two sources back to back: the newest is the source and its mask is the core run on it',
     name2 === 'b.tif' && ran2 === 1 && !pending2 && mk2.source === 'model' && same(mk2.arr, refB) && !same(refA, refB), json({ name2, ran2, pending2, source: mk2.source, eqB: same(mk2.arr, refB), eqA: same(mk2.arr, refA) }));
+  record('back to back: both calls resolve (the superseded one does not throw) and the newest reports accepted: true',
+    Array.isArray(rs2) && rs2.length === 2 && rs2[0].name === 'a.tif' && rs2[1].name === 'b.tif' && rs2[1].accepted === true, json(rs2));
   const L2 = await readLogLines(page), before2b = L2.length;
   await page.evaluate(async ([a, b]) => {
     const orig = segmentWithModelCore; let started; const go = new Promise(r => { started = r; });
@@ -105,10 +108,11 @@ try {
   // 3. A source of another size during a session: refused with the text, the previous source and mask stay.
   await page.evaluate(() => { window.__keep = { src: segSourceImage, labels: segmentedImageLabels, n: _segForwardCount }; });
   const L3a = (await readLogLines(page)).filter(s => s === MISMATCH).length;
-  await page.evaluate(b => webSMLM.liveStream.pushSourceImage(__mk('ood.tif', b)), b64(SRC.ood));
-  const k3 = await page.evaluate(() => ({ sameSrc: segSourceImage === __keep.src, name: segSourceImage.name, sameLabels: segmentedImageLabels === __keep.labels, ran: _segForwardCount - __keep.n, pending: segPending }));
+  const r3 = await page.evaluate(b => webSMLM.liveStream.pushSourceImage(__mk('ood.tif', b)), b64(SRC.ood));
+  const k3 =await page.evaluate(() => ({ sameSrc: segSourceImage === __keep.src, name: segSourceImage.name, sameLabels: segmentedImageLabels === __keep.labels, ran: _segForwardCount - __keep.n, pending: segPending }));
   record('a source of another size during a session: the logged text, the previous source and mask stay',
     (await readLogLines(page)).filter(s => s === MISMATCH).length === L3a + 1 && k3.sameSrc && k3.name === 'b.tif' && k3.sameLabels && k3.ran === 0 && !k3.pending, json({ k3, L3a }));
+  record('the refused push resolves with accepted: false (an external driver can tell)', r3.accepted === false && r3.name === 'ood.tif', json(r3));
 
   // 5. A Blob without a name is called live-source.tif.
   const r5 = await page.evaluate(b => webSMLM.liveStream.pushSourceImage(new Blob([Uint8Array.from(atob(b), c => c.charCodeAt(0))])), b64(SRC.a));
@@ -124,7 +128,7 @@ try {
   ({ browser, page } = await setup());
   const r4 = await page.evaluate(b => webSMLM.liveStream.pushSourceImage(__mk('ood.tif', b)), b64(SRC.ood));
   const pre = await page.evaluate(() => ({ name: segSourceImage && segSourceImage.name, session: liveStreamState, source: segmentedImageLabels && segmentedImageLabels.source }));
-  record('before any chunk the source is accepted whatever its size and segmented', pre.name === 'ood.tif' && pre.session === null && pre.source === 'model' && r4.w === oodA.w, json({ pre, r4 }));
+  record('before any chunk the source is accepted whatever its size and segmented', pre.name === 'ood.tif' && pre.session === null && pre.source === 'model' && r4.w === oodA.w && r4.accepted === true, json({ pre, r4 }));
   const l4 = (await readLogLines(page)).length;
   await pushChunk(page, 0);
   const post = await page.evaluate(() => ({ src: segSourceImage, labels: segmentedImageLabels, w: liveStreamState.w, h: liveStreamState.h, pending: segPending, info: $('segSourceInfo').textContent }));

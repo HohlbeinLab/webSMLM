@@ -24366,13 +24366,16 @@ async function liveStreamPushChunk(){
 // window.webSMLM.liveStream.pushSourceImage(file?): the brightfield frame to segment during a session
 // (segmentation runs once per source, never per chunk; the newest source wins). Without an argument it
 // reads #liveStreamSourceInput, filled by a bridge with setInputFiles(); a Blob without a name is named
-// live-source.tif.
+// live-source.tif. It never rejects for a refused, failed or superseded source (that is logged): `accepted` is
+// false when the source in use did not change, so a driver can tell; a source accepted before the first chunk
+// and dropped at it (liveStreamCheckSegSource()) can only be logged. w/h/cells describe the source in use.
 async function liveStreamPushSourceImage(file){
   let f=file || $('liveStreamSourceInput').files[0];
   if(!f) throw new Error('webSMLM.liveStream.pushSourceImage(): no file — pass a File or Blob, or call setInputFiles() on #liveStreamSourceInput first.');
   if(!f.name) f=new File([f], 'live-source.tif');
+  const before=segSourceImage;
   await loadSegmentationSource(f);
-  return {name:f.name, w:segSourceImage?segSourceImage.w:null, h:segSourceImage?segSourceImage.h:null, cells:segmentedImageData?segmentedImageData.length:null};
+  return {name:f.name, w:segSourceImage?segSourceImage.w:null, h:segSourceImage?segSourceImage.h:null, cells:segmentedImageData?segmentedImageData.length:null, accepted:segSourceImage!==before};
 }
 // A source pushed before the first chunk is checked against the streamed frame size once it is known.
 function liveStreamCheckSegSource(){
