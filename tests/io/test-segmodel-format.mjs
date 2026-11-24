@@ -85,6 +85,9 @@ try {
       { exact: REFUSED + 'has an invalid graph (node dec0.conv1: output "foreground" must come from a conv2d that no other op reads) — re-export it with tools/segmodel.' }],
     ['R10a', withModel(A, m => { m.postprocess.id = 'flow-euler'; }), {},
       { exact: REFUSED + 'asks for post-processing "flow-euler", which this build does not have (known: distance-watershed) — update webSMLM.' }],
+    // a header value equal to R6's own phrase is header text all the same: its "!!!" is spread out
+    ['R10 bangs', withModel(A, m => { m.postprocess.id = 'contains "!!!"'; }), {},
+      { exact: REFUSED + 'asks for post-processing "contains "! ! !"", which this build does not have (known: distance-watershed) — update webSMLM.' }],
     ['R10b', withModel(A, m => { m.postprocess.params.extra = 1; }), {},
       { exact: REFUSED + 'post-processing parameter "extra" is not known for distance-watershed — re-export it with tools/segmodel.' }],
     ['R11a', withTensors(A, ts => ts.map(t => t.name === 'head.bias' ? { name: t.name, dtype: 'BF16', shape: [2], bytes: Buffer.alloc(4) } : t)), {},
@@ -210,18 +213,21 @@ try {
       const r = await parse(buf, opts); record(`fixture ${label} loads with ${bl}`, r.ok && r.D === d, JSON.stringify(r).slice(0, 200));
     }
 
-  // 4d. segRefusal on a substituted value: cut at 120 characters (an exact 120 stays), "!!!" runs spread out, and the
-  // one fixed phrase that contains "!!!" is left alone.
+  // 4d. segRefusal on a substituted value: cut at 120 characters (an exact 120 stays), "!!!" runs spread out, and
+  // R6's problem text (its second value, the app's own, which may be the phrase that contains "!!!") is left alone;
+  // the same phrase in any other position is header text.
   const sr = await page.evaluate(() => ({
     long: segRefusal('R12', 'v.safetensors', 'a'.repeat(121)), exact: segRefusal('R12', 'v.safetensors', 'a'.repeat(120)),
     file: segRefusal('R12', 'f'.repeat(130), 't'), bangs: segRefusal('R12', 'v.safetensors', 'p!!!!!!q!!r'),
     fixed: segRefusal('R6', 'v.safetensors', 'name', 'contains "!!!"'),
+    path: segRefusal('R6', 'v.safetensors', 'contains "!!!"', 'is not a contract-1 key'),
   }));
   record('segRefusal: values cut at 120 characters, exact 120 kept, the file name too',
     sr.long === `${REFUSED}contains non-finite values in ${'a'.repeat(120)}… — re-export it.` && sr.exact === `${REFUSED}contains non-finite values in ${'a'.repeat(120)} — re-export it.`
     && sr.file === `!!! Load model: ${'f'.repeat(120)}… contains non-finite values in t — re-export it.`, JSON.stringify(sr));
-  record('segRefusal: !!! runs spread out, "!!" kept, the fixed R6 phrase untouched',
-    sr.bangs === `${REFUSED}contains non-finite values in p! ! ! ! ! !q!!r — re-export it.` && sr.fixed.includes('(name: contains "!!!")'), JSON.stringify(sr));
+  record('segRefusal: !!! runs spread out, "!!" kept, the fixed R6 phrase untouched only as R6\'s problem text',
+    sr.bangs === `${REFUSED}contains non-finite values in p! ! ! ! ! !q!!r — re-export it.` && sr.fixed.includes('(name: contains "!!!")')
+    && sr.path.includes('(contains "! ! !": is not a contract-1 key)'), JSON.stringify(sr));
 
   // 5. The 65,536-entry F16 table is bit-exact against the browser's own Float16Array.
   const f16 = await page.evaluate(() => {

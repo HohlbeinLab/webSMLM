@@ -7,10 +7,11 @@
 // same loops as A; nothing here is specific to either. The core section runs segmentWithModelCore end to end
 // on every case (gates 2a and 2c, sizes, the network counter and the map cache), then fixture A's refusals,
 // memory and source checks, the minimum size, cancellation and the log lines.
-// The tile-runner section checks that a skipped or failed tile never yields maps and stops its chain. The worker
-// section (a second page, served over http because a file:// page may get no Web Workers) checks the
-// segmentation worker pool against the main thread bit for bit, the model hand-over between workers, the
-// per-worker error channel and the worker count under a short memory budget.
+// The tile-runner section checks that a skipped or failed tile never yields maps and stops its chain, and the
+// bounded tile admission. The worker section (a second page, served over http because a file:// page may get no
+// Web Workers) checks the segmentation worker pool against the main thread bit for bit, the model hand-over
+// between workers, the per-worker error channel, the worker count under a short memory budget, and the workers'
+// arenas (reused for smaller tiles, freed after a run).
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { launchPage } from '../lib/launch.mjs';
@@ -125,16 +126,21 @@ try {
   const tiledRun = (file, Wp, Hp, seed) => page.evaluate(async ({ b, Wp, Hp, seed }) => {
     const m = await parseSegModel(Uint8Array.from(atob(b), ch => ch.charCodeAt(0)).buffer, 'm.safetensors'), c = m.compiled;
     const rnd = mulberry32(seed), input = Float32Array.from({ length: c.cin * Wp * Hp }, () => -1 + 3 * rnd());
-    const run = async E => {
-      let calls = 0;
-      const r = await segForwardTiled(c, input, Wp, Hp, E, (t, w, h) => { calls++; return segRunSync(segForwardTile(c, m.wts, t, w, h)); });
-      return { r, calls };
+    // arena: one arena for every tile (sized for the untiled run, so larger than each small tile); used counts the
+    // tiles that ran in it rather than in a fresh one (segForwardTile writes the tile into its first buffer).
+    const run = async (E, arena) => {
+      let calls = 0, used = 0;
+      const r = await segForwardTiled(c, input, Wp, Hp, E, (t, w, h) => { calls++; const o = segRunSync(segForwardTile(c, m.wts, t, w, h, arena));
+        if (arena && t.every((v, i) => Object.is(v, arena.bufs[0][i]))) used++; return o; });
+      return { r, calls, used };
     };
     const same = (a, b) => a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
     const E1 = Math.max(Wp, Hp), E2 = 2 * c.halo + (1 << c.D), u = await run(E1), s = await run(E2), l = c.featLevel;
+    const big = await run(E2, segAllocArena(c, E1, E1));
     const win = r => segOodWindows(r.feat, c.featCh, Wp >> l, Hp >> l, l, Wp, Hp, m.ood.windowPx), wu = win(u.r), ws = win(s.r);
     const spread = a => { let lo = Infinity, hi = -Infinity; for (const v of a) { if (v < lo) lo = v; if (v > hi) hi = v; } return hi - lo; };
     return { D: c.D, halo: c.halo, E1, E2, callsUntiled: u.calls, callsSmall: s.calls,
+      reuse: { calls: big.calls, used: big.used, maps: same(u.r.maps, big.r.maps), feat: same(u.r.feat, big.r.feat) },
       mapsEq: same(u.r.maps, s.r.maps), featEq: same(u.r.feat, s.r.feat), nWin: wu.length,
       winEq: wu.length === ws.length && wu.every((g, i) => same(g, ws[i])), mapSpread: spread(u.r.maps), featSpread: spread(u.r.feat) };
   }, { b: b64(readFileSync(file)), Wp, Hp, seed });
@@ -142,6 +148,8 @@ try {
     const t = await tiledRun(fx.model, Wp, Hp, 7);
     record(`tiled = untiled, fixture ${name} (D ${t.D}, halo ${t.halo}, ${t.callsSmall} tiles at E ${t.E2}, ${t.nWin} OOD windows)`,
       t.callsUntiled === 1 && t.callsSmall > 1 && t.mapsEq && t.featEq && t.winEq && t.nWin >= 1 && t.mapSpread > 0 && t.featSpread > 0, json(t));
+    record(`fixture ${name}: one arena of the untiled size serves all ${t.reuse.calls} smaller tiles; maps and feature map = untiled`,
+      t.reuse.calls === t.callsSmall && t.reuse.used === t.reuse.calls && t.reuse.maps && t.reuse.feat, json(t.reuse));
   }
 
   // 10. The fixtures' self-tests, 11. percentiles and resample, 12. Gate 2b: the watershed on the stored maps.
@@ -312,6 +320,33 @@ try {
     hard.one.msg === 'tile failed' && hard.one.calls === 1 && hard.one.progress === 0, json(hard.one));
   record('a failed tile on one of two runners stops the other runner\'s later tiles and its progress',
     hard.two.msg === 'worker 0 failed' && hard.two.calls.join() === '1,1' && hard.two.progress === 0, json(hard.two));
+
+  // 15b. Bounded admission: a slow runner never has more than 8 tiles cut and unfinished (maxLive) while the run has
+  // many more; the maps still equal the untiled run; a rejected tile rejects the run, no tile is cut after the
+  // failure is seen, and no rejection goes unhandled while the loop waits.
+  const adm = await page.evaluate(async ({ b }) => {
+    const m = await parseSegModel(Uint8Array.from(atob(b), ch => ch.charCodeAt(0)).buffer, 'm.safetensors'), c = m.compiled;
+    const Wp = 100, Hp = 84, E = 2 * c.halo + (1 << c.D), rnd = mulberry32(9);
+    const input = Float32Array.from({ length: c.cin * Wp * Hp }, () => -1 + 3 * rnd());
+    const real = (t, w, h) => segRunSync(segForwardTile(c, m.wts, t, w, h)), sleep = ms => new Promise(r => setTimeout(r, ms));
+    const eq = (a, b) => a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+    const unhandled = [], onU = e => unhandled.push(String(e.reason && e.reason.message || e.reason));
+    addEventListener('unhandledrejection', onU);
+    try {
+      let live = 0, peak = 0, calls = 0;
+      const slow = async (t, w, h) => { calls++; live++; peak = Math.max(peak, live); await sleep(1); live--; return real(t, w, h); };
+      const tiled = await segForwardTiled(c, input, Wp, Hp, E, slow), whole = await segForwardTiled(c, input, Wp, Hp, Math.max(Wp, Hp), real);
+      let cut = 0, msg = null;
+      const failing = (t, w, h) => (cut++ === 1 ? Promise.reject(new Error('tile 1 failed')) : sleep(20).then(() => real(t, w, h)));
+      try { await segForwardTiled(c, input, Wp, Hp, E, failing); } catch (e) { msg = e.message; }
+      await sleep(60);
+      return { calls, peak, tiles: tiled.tiles, maps: eq(tiled.maps, whole.maps), feat: eq(tiled.feat, whole.feat), msg, cut, unhandled };
+    } finally { removeEventListener('unhandledrejection', onU); }
+  }, { b: b64(readFileSync(FIXTURES.A.model)) });
+  record(`bounded admission: at most 8 of ${adm.tiles} tiles cut and unfinished at a time (peak ${adm.peak}); maps and feature map = the untiled run`,
+    adm.tiles > 8 && adm.calls === adm.tiles && adm.peak >= 2 && adm.peak <= 8 && adm.maps && adm.feat, json(adm));
+  record('bounded admission: a rejected tile rejects the run, no tile is cut after the failure is seen, no unhandled rejection',
+    adm.msg === 'tile 1 failed' && adm.cut <= 9 && adm.unhandled.length === 0, json(adm));
 } finally { await browser.close(); }
 
 // Worker section: a second page over http, since a file:// page may get no Web Workers.
@@ -476,6 +511,33 @@ try {
     const one = await small.evaluate(async () => ({ constrained: isMemoryConstrainedDevice(), n: (await getSegWorkerPool()).length }));
     record('a memory-constrained device (700x600 viewport): one segmentation worker', one.constrained && one.n === 1, json(one));
   } finally { await small.close(); }
+
+  // 23. Worker arenas: a worker reuses its arena for a smaller tile (same result as this thread), every pool worker
+  // frees its arena after a core run and after a load's self-test (the model stays), and the registry's resident
+  // bytes count each model's self-test feature map.
+  const ar = await wp.evaluate(async ({ bA, input }) => {
+    const m = await parseSegModel(Uint8Array.from(atob(bA), ch => ch.charCodeAt(0)).buffer, 'm.safetensors'), c = m.compiled, pool = await getSegWorkerPool();
+    const stat = () => Promise.all(pool.map(wk => dispatchSegWorker(wk, { segStat: 1 }).then(r => ({ key: r.key, arena: r.arena }))));
+    const eq = (a, b) => a.length === b.length && a.every((v, i) => Object.is(v, b[i])), rnd = mulberry32(13);
+    const tile = (w, h) => Float32Array.from({ length: c.cin * w * h }, () => rnd());
+    const e0 = 2 * c.halo + (1 << c.D), big = tile(e0 + 8, e0 + 4), small = tile(e0, e0), run = segWorkerRunners([pool[0]], m)[0];
+    await run(big, e0 + 8, e0 + 4);
+    const got = await run(small, e0, e0), afterSmall = (await stat())[0];
+    const want = segRunSync(segForwardTile(c, m.wts, small, e0, e0));
+    const r = await segmentWithModelCore(m, Float32Array.from(input), 33, 29, { pxnm: 100 }), afterRun = await stat();
+    const m2 = await parseSegModel(Uint8Array.from(atob(bA), ch => ch.charCodeAt(0)).buffer, 'm2.safetensors', { runSelfTest: segWorkerSelfTest(pool) });
+    const afterLoad = (await stat())[0];
+    const keep = new Map(segModels); segModels.clear(); segModels.set(m2.key, m2);
+    const resident = segModelsResidentBytes(), sel = segSelectedModel();
+    segModels.clear(); for (const [k, v] of keep) segModels.set(k, v);
+    return { n: pool.length, bigDims: [e0 + 8, e0 + 4].join(), afterSmall, same: eq(got.out, want.out) && eq(got.feat, want.feat), path: r.info.path, afterRun, afterLoad, key: m2.key,
+      feat: m2.selftest.feat ? m2.selftest.feat.byteLength : 0, bytes: m2.bytes, resident, sel: sel && sel.key };
+  }, { bA, input: Array.from(CA.t('native.input')) });
+  record('a worker keeps its larger arena for a smaller tile, with the same result as this thread',
+    !!ar.afterSmall.arena && ar.afterSmall.arena.join() === ar.bigDims && ar.same, json(ar));
+  record(`after a core run (${ar.path}) all ${ar.n} workers have freed their arenas`, ar.path === 'cpu-workers' && ar.afterRun.every(s => s.arena === null), json(ar.afterRun));
+  record('after a load\'s self-test on worker 0 its arena is freed and the model stays', ar.afterLoad.arena === null && ar.afterLoad.key === ar.key, json(ar.afterLoad));
+  record('the registry\'s resident bytes count the self-test feature map', ar.feat > 0 && ar.sel === null && ar.resident === ar.bytes + ar.feat, json(ar));
 } finally { await wl.browser.close(); }
 
 writeResults('test-segmodel-cpu', { results });

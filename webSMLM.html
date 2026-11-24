@@ -11524,7 +11524,8 @@ function fftWorkerSource(){
 // Segmentation-model workers (MODULE: segmodel): their own family, never the detect/fit pool. Each holds
 // only the selected model. Messages: {ping} -> {pong}; {segInit, key, compiled, wts} replaces the held model;
 // {segTile, seq, key, tile, EW, EH} -> {seq, out, feat} (both transferred) or {seq, err}; another key than
-// the held one -> {seq, err:'model not loaded'}.
+// the held one -> {seq, err:'model not loaded'}. The tile arena is reused for any tile no larger than it;
+// {segFree} drops it (the weights stay), {segStat, seq} -> {seq, key, arena:[EW, EH] or null}.
 const SEG_WORKER_PRELUDE="let _segNet=null;";
 function segWorkerSource(){
   const body=[segAct.toString(), segConv2dCHW.toString(), segMaxPool2.toString(), segUpsample2.toString(),
@@ -11546,10 +11547,12 @@ function segWorkerSource(){
         return;
       }
       if(d.segInit){ _segNet={key:d.key, c:d.compiled, wts:d.wts, arena:null}; return; }
+      if(d.segFree){ if(_segNet) _segNet.arena=null; return; }
+      if(d.segStat){ postMessage({seq:d.seq, key:_segNet?_segNet.key:null, arena:_segNet&&_segNet.arena?[_segNet.arena.EW,_segNet.arena.EH]:null}); return; }
       if(d.segTile){
         if(!_segNet || _segNet.key!==d.key){ postMessage({seq:d.seq, err:'model not loaded'}); return; }
         try{
-          if(!_segNet.arena || _segNet.arena.EW!==d.EW || _segNet.arena.EH!==d.EH) _segNet.arena=segAllocArena(_segNet.c,d.EW,d.EH);
+          if(!_segNet.arena || _segNet.arena.EW<d.EW || _segNet.arena.EH<d.EH) _segNet.arena=segAllocArena(_segNet.c,d.EW,d.EH);
           const r=segRunSync(segForwardTile(_segNet.c,_segNet.wts,d.tile,d.EW,d.EH,_segNet.arena));
           postMessage({seq:d.seq, out:r.out, feat:r.feat},[r.out.buffer, r.feat.buffer]);
         }catch(err){ postMessage({seq:d.seq, err:String(err&&err.message||err)}); }
@@ -20670,14 +20673,14 @@ function segFail(code, ...args){ const e=new Error(code+': '+args.join(' | ')); 
 // working-memory and weights checks of R13). Substituted values are header text, so each is cut at
 // 120 characters, has its control characters blanked (a model file cannot start a line of its own
 // in the log) and any run of three or more "!" spread out (the log marks every "!!!" as a warning).
-// The one fixed phrase that contains "!!!" (R6) passes through.
+// R6's problem text (its second value) is the app's own and passes through: it may be the fixed phrase
+// that contains "!!!".
 function segRefusal(code, file, ...a){
   const s=v=>{ v=String(v);
-    if(v==='contains "!!!"') return v;
     if(v.length>120) v=v.slice(0,120)+'…';
     return v.replace(/[\u0000-\u001f\u007f]/g,' ').replace(/!{3,}/g,run=>run.split('').join(' ')); };
   const m='!!! Load model: '+s(file);
-  a=a.map(s);
+  a=a.map((v,i)=>code==='R6' && i===1 ? String(v) : s(v));
   switch(code){
     case 'R0':  return `${m} is ${a[0]}, over the 256 MB limit for model files — use a smaller model.`;
     case 'R1':  return `${m} is not a safetensors file (${a[0]}) — choose a .safetensors file written by tools/segmodel.`;
@@ -21188,7 +21191,8 @@ function segUpsample2(src, so, C, w, h, bilinear, dst, dOff){
       dst[d+y*W+x]=(1-ly)*((1-lx)*src[s+y0*w+x0]+lx*src[s+y0*w+x1])+ly*((1-lx)*src[s+y1*w+x0]+lx*src[s+y1*w+x1]);
     } }
 }
-// The buffers of the plan for one tile size, plus the conv scratch.
+// The buffers of the plan for one tile size, plus the conv scratch. An arena serves any tile no larger than
+// its EW×EH: the element offsets come from the tile's own size and the conv scratch is checked by length.
 function segAllocArena(c, EW, EH){
   const bufs=c.bufs.map(b=>{ let m=0; for(const [ch,lv] of b.uses) m=Math.max(m, ch*(EW>>lv)*(EH>>lv)); return new Float32Array(m); });
   return {EW, EH, bufs, scr:{pad:new Float64Array((EW+2)*(EH+2)), acc:[0,1,2,3].map(()=>new Float64Array(EW*EH))}};
@@ -21197,7 +21201,7 @@ function segAllocArena(c, EW, EH){
 // can keep painting. Returns {out: the outputs after their activations, n_out×EW×EH; feat: the
 // feature op's map at its level}.
 function* segForwardTile(c, wts, tile, EW, EH, arena){
-  if(!arena || arena.EW!==EW || arena.EH!==EH) arena=segAllocArena(c, EW, EH);
+  if(!arena || arena.EW<EW || arena.EH<EH) arena=segAllocArena(c, EW, EH);
   const B=arena.bufs; B[0].set(tile);
   const at=j=>j<0 ? {buf:0, off:0} : {buf:c.loc[j].buf, off:c.loc[j].ch*(EW>>c.ops[j].level)*(EH>>c.ops[j].level)};
   for(let i=0;i<c.ops.length;i++){
@@ -21220,23 +21224,29 @@ function segRunSync(gen){ for(;;){ const r=gen.next(); if(r.done) return r.value
 // worker, or segForwardTile on this thread). A skipped tile leaves zeros in the maps, so one null result
 // ends the run as cancelled whatever shouldStop() says by then (it need not stay true).
 // Returns {maps: n_out×Wp×Hp, feat: C×(Wp>>l)×(Hp>>l), tiles}: cores pasted, halos discarded.
-async function segForwardTiled(c, input, Wp, Hp, E, runTile, shouldStop=()=>false){
+// At most maxLive tiles are cut and unfinished at a time (tile i is cut once tile i − maxLive has settled), so
+// the tile copies stay bounded however small E is; maxLive must cover the runners' concurrency (the segmentation
+// workers, the GPU's two staging slots). After a failed tile no further tile is cut.
+async function segForwardTiled(c, input, Wp, Hp, E, runTile, shouldStop=()=>false, {maxLive=8}={}){
   const tx=segTilePlan(Wp,E,c.halo), ty=segTilePlan(Hp,E,c.halo), nOut=c.outputs.length, l=c.featLevel;
   const maps=new Float32Array(nOut*Wp*Hp), FW=Wp>>l, FH=Hp>>l, feat=new Float32Array(c.featCh*FW*FH);
   const jobs=[]; let skipped=false;
-  for(const ry of ty) for(const rx of tx){
-    if(shouldStop()){ skipped=true; break; }
+  tiles: for(const ry of ty) for(const rx of tx){
+    if(jobs.length>=maxLive && await jobs[jobs.length-maxLive].then(()=>false, ()=>true)) break tiles;   // Promise.all rethrows it
+    if(shouldStop()){ skipped=true; break tiles; }
     const EW=rx.x1-rx.x0, EH=ry.x1-ry.x0, tile=new Float32Array(c.cin*EW*EH);
     for(let ch=0;ch<c.cin;ch++) for(let y=0;y<EH;y++)
       tile.set(input.subarray(ch*Wp*Hp+(ry.x0+y)*Wp+rx.x0, ch*Wp*Hp+(ry.x0+y)*Wp+rx.x1), ch*EW*EH+y*EW);
-    jobs.push(Promise.resolve(runTile(tile, EW, EH)).then(r=>{
+    const job=Promise.resolve(runTile(tile, EW, EH)).then(r=>{
       if(!r){ skipped=true; return; }
       for(let k=0;k<nOut;k++) for(let y=ry.b;y<ry.e;y++) for(let x=rx.b;x<rx.e;x++)
         maps[k*Wp*Hp+y*Wp+x]=r.out[k*EW*EH+(y-ry.x0)*EW+(x-rx.x0)];
       const fw=EW>>l, fh=EH>>l;
       for(let ch=0;ch<c.featCh;ch++) for(let v=ry.b>>l;v<ry.e>>l;v++) for(let u=rx.b>>l;u<rx.e>>l;u++)
         feat[(ch*FH+v)*FW+u]=r.feat[(ch*fh+v-(ry.x0>>l))*fw+u-(rx.x0>>l)];
-    }));
+    });
+    job.catch(()=>{});            // a rejection during the loop's waits is handled; Promise.all below still rethrows it
+    jobs.push(job);
   }
   await Promise.all(jobs);
   if(skipped || shouldStop()) return {cancelled:true};
@@ -21250,9 +21260,10 @@ let _segForwardCount=0;                        // test hook: network runs (a map
 // Loaded models, key -> model (§7.2): session-only, at most SEG_MAX_MODELS (Load model evicts the least
 // recently selected); survives data loads, rotation and cropping.
 const segModels=new Map();
-// Resident bytes of the registry: every model's weights once, plus the selected model's copy in each worker.
+// Resident bytes of the registry: every model's weights and self-test feature map once, plus the selected
+// model's copy in each worker (a worker's tile arena is freed after every run).
 function segModelsResidentBytes(){
-  let s=0; for(const m of segModels.values()) s+=m.bytes;
+  let s=0; for(const m of segModels.values()) s+=m.bytes+(m.selftest.feat ? m.selftest.feat.byteLength : 0);
   const sel=segSelectedModel();
   return s+(sel && _segPool ? sel.bytes*_segPool.length : 0);
 }
@@ -21310,7 +21321,8 @@ function segPickWorkers(c, Wp, Hp, maxN, capBytes, budgetFor){
 // The network on the CPU: tiles dealt round-robin over up to _segMaxWorkers segmentation workers
 // (getSegWorkerPool(), §7.5), or one runner on this thread when there are none. Worker count and tile size
 // from segPickWorkers() with the per-worker budget of segCpuArenaBudget(n, …); refuses when one tile of
-// 2h + 2^D does not fit. → {maps, feat, tiles, path:'cpu-workers'|'cpu-main'} | {cancelled:true}
+// 2h + 2^D does not fit. Every pool worker frees its tile arena after the run (kept: the weights).
+// → {maps, feat, tiles, path:'cpu-workers'|'cpu-main'} | {cancelled:true}
 async function segForwardCpu(model, input, Wp, Hp, {shouldStop=()=>false, onLog=()=>{}, onProgress=()=>{}, arenaBytes, memBudgetGB, residentBytes}={}){
   const c=model.compiled, budgetFor=n=>arenaBytes ?? segCpuArenaBudget(n, memBudgetGB, residentBytes);
   const pool=_segMaxWorkers>0 ? await getSegWorkerPool() : null;
@@ -21324,14 +21336,16 @@ async function segForwardCpu(model, input, Wp, Hp, {shouldStop=()=>false, onLog=
     onLog('!!! Segmentation model: running on the main thread (no workers); the page may pause for a few seconds.');
     let ar=null;
     runners=[(t, EW, EH)=>{
-      if(!ar || ar.EW!==EW || ar.EH!==EH) ar=segAllocArena(c, EW, EH);
+      if(!ar || ar.EW<EW || ar.EH<EH) ar=segAllocArena(c, EW, EH);
       return segRunAsync(segForwardTile(c, model.wts, t, EW, EH, ar), shouldStop);
     }];
     path='cpu-main';
   }
   const run=segChainRunner(runners, shouldStop, ()=>onProgress(100*(++done)/nTiles));
-  const r=await segForwardTiled(c, input, Wp, Hp, pick.E, run, shouldStop);
-  return r.cancelled ? r : {...r, path};
+  try{
+    const r=await segForwardTiled(c, input, Wp, Hp, pick.E, run, shouldStop);
+    return r.cancelled ? r : {...r, path};
+  } finally { if(pool) for(const wk of pool) wk.postMessage({segFree:1}); }   // queued after any tile still in flight
 }
 // The network as runStage's segModel stage (§7.6): on the GPU when useGpu is on, the model passed its GPU
 // self-test and a tile fits the limits; otherwise, or when the GPU path throws (a lost device), segForwardCpu().
@@ -22532,6 +22546,13 @@ function segEvictModels(){
     log(`Segmentation model ${old.name} ${old.version} (${old.key}) unloaded — at most ${SEG_MAX_MODELS} models stay loaded; Load model adds it again.`);
   }
 }
+// parseSegModel()'s runSelfTest on the first segmentation worker (R14 off this thread, §3.9), which then frees
+// its tile arena; null without a pool (R14 runs on this thread).
+function segWorkerSelfTest(pool){
+  if(!pool) return null;
+  return (m,input,W,H)=>segWorkerRunners([pool[0]], m)[0](input, W, H)
+    .then(r=>{ m.selftest.feat=r.feat; return r.out; }).finally(()=>pool[0].postMessage({segFree:1}));
+}
 // "Load model" and Load data: parses and self-tests a model file (R0–R14 refusals are logged), adds it to the
 // registry and selects it. The memory checks see the budget less what the movie and the other models hold.
 // Never clears the movie or the outputs and never ticks Apply segmentation. → the model, or null.
@@ -22547,8 +22568,7 @@ async function loadSegModel(file){
     model=await parseSegModel(await file.arrayBuffer(), file.name, {onLog:log,
       cpuArenaBudget:Math.max(0,segCpuArenaBudget(1, memGB, resident)),
       availBytes:Math.max(0,effectiveMemBudgetBytes(memGB).bytes-resident),
-      copies:1+(pool?pool.length:0),
-      runSelfTest: pool ? (m,input,W,H)=>segWorkerRunners([pool[0]], m)[0](input, W, H).then(r=>{ m.selftest.feat=r.feat; return r.out; }) : null});
+      copies:1+(pool?pool.length:0), runSelfTest:segWorkerSelfTest(pool)});
   }catch(err){
     const msg=err&&err.message!==undefined ? err.message : String(err);
     log(msg.startsWith('!!! Load model:') ? msg : `!!! Load model failed: ${msg}`); return null;
