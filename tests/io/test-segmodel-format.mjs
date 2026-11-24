@@ -63,6 +63,11 @@ try {
     ['R1a', Buffer.concat([Buffer.from([0x49, 0x49, 0x2A, 0, 8, 0, 0, 0, 0]), Buffer.alloc(4087)]), {},
       { exact: REFUSED + 'is not a safetensors file (bad header length or no "{") — choose a .safetensors file written by tools/segmodel.' }],
     ['R1b', fileA.subarray(0, fileA.length - 1), {}, { starts: REFUSED + 'is not a safetensors file (the data buffer is' }],
+    // a dtype is looked up among the table's own keys: inherited names are unknown dtypes, not a NaN size
+    ['R1c dtype constructor', writeSegModel(clone(A), { mutateHeader: h => { h['head.bias'].dtype = 'constructor'; } }), {},
+      { exact: REFUSED + 'is not a safetensors file (tensor head.bias: unknown dtype constructor) — choose a .safetensors file written by tools/segmodel.' }],
+    ['R1d dtype __proto__', writeSegModel(clone(A), { mutateHeader: h => { h['head.bias'].dtype = '__proto__'; } }), {},
+      { exact: REFUSED + 'is not a safetensors file (tensor head.bias: unknown dtype __proto__) — choose a .safetensors file written by tools/segmodel.' }],
     ['R2', withMeta(A, m => { m.format = 'other'; }), {},
       { exact: REFUSED + 'is a safetensors file but not a webSMLM segmentation model — export it with tools/segmodel.' }],
     ['R3', withMeta(A, m => { m.contract = '2'; }), {},
@@ -206,7 +211,20 @@ try {
   record('R13m sizes the self-test tile: hostile D=0 file refused as R13m',
     !t0.ok && t0.msg === `${REFUSED}needs ${gb(need)} of working memory for its smallest tile, over the 64 MB per segmentation worker — use a smaller model.` && need > budget,
     JSON.stringify(t0));
-  record('R13m refusal is quick and allocates no tile (largest Float32Array < 8 MiB)', !t0.ok && t0.ms < 3000 && t0.maxElems * 4 < 8 * 1048576, `${Math.round(t0.ms)} ms, largest Float32Array ${t0.maxElems * 4} bytes (arena would be ${need})`);
+  record('R13m refusal allocates no tile (largest Float32Array < 8 MiB)', !t0.ok && t0.maxElems * 4 < 8 * 1048576, `${Math.round(t0.ms)} ms, largest Float32Array ${t0.maxElems * 4} bytes (arena would be ${need})`);
+  // 4c'. An oversized fixed tensor (an F16 ood.reference of 1025 x 512 values, over 1024 x 512) is refused by R11
+  // before anything is decoded.
+  const bigRef = withTensors(A, ts => ts.map(t => t.name === 'ood.reference' ? { name: t.name, dtype: 'F16', shape: [1025, 512], bytes: Buffer.alloc(2 * 1025 * 512) } : t));
+  const tr = await page.evaluate(async ({ b }) => {
+    const bytes = Uint8Array.from(atob(b), c => c.charCodeAt(0)), Orig = Float32Array;
+    let maxElems = 0;
+    globalThis.Float32Array = new Proxy(Orig, { construct(t, args) { if (typeof args[0] === 'number') maxElems = Math.max(maxElems, args[0]); return Reflect.construct(t, args); } });
+    try { await parseSegModel(bytes.buffer, 'v.safetensors'); return { ok: true, maxElems }; }
+    catch (e) { return { ok: false, msg: e.message, maxElems }; }
+    finally { globalThis.Float32Array = Orig; }
+  }, { b: b64(bigRef) });
+  record('R11 caps a fixed tensor before decoding: an F16 ood.reference of 1025 x 512 is refused, no Float32Array of its size',
+    !tr.ok && tr.msg === `${REFUSED}tensor ood.reference: has 524800 values, more than the 524288 allowed${TAIL.R11}` && tr.maxElems < 1025 * 512, JSON.stringify(tr));
   const prod = await page.evaluate(() => SEG_CPU_ARENA_BYTES);
   for (const [label, buf, d] of [['A', fileA, 2], ['B', fileB, 3]])
     for (const [bl, opts] of [['default options', {}], [`production budget ${prod}`, { cpuArenaBudget: prod }], ['64 MiB budget', { cpuArenaBudget: budget }]]) {

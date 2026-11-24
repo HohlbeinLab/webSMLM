@@ -161,6 +161,17 @@ try {
   record('terminal: loadSegModel("<name>") re-selects the loaded model', t13.r === 'model:' + keyA && t13.added.some(s => s.endsWith('is already loaded — selected it.')), json(t13));
   await waitModelRun();
   record('a recalled analyze() still loads the movie, not the model file', await page.evaluate(() => resolveTerminalConfig({}).file.name) === 'movie.tif');
+  // A file name with a double quote: the logged command is still one valid string, and the terminal recalls it.
+  const qName = 'tiny "quoted".safetensors';
+  const tq = await after(async () => {
+    const js = await page.evaluate(async ({ b, name }) => { await loadSegModel(__mk(name, b)); return logHistory.filter(e => e.type === 'cmd').at(-1).jsOverride; }, { b: bA, name: qName });
+    await waitModelRun();
+    const err = await page.evaluate(js => runTerminalStatement(js).then(() => null, e => String(e && e.message || e)), js);
+    await waitModelRun();
+    return { js, err };
+  });
+  record('a model file name with a double quote is logged as a valid command, and the terminal recalls it',
+    tq.r.js === `loadSegModel(${JSON.stringify(qName)})` && tq.r.err === null && tq.added.filter(s => s.endsWith('is already loaded — selected it.')).length === 2, json(tq));
 
   // Source and mask files register without becoming the default file; a model run reads the source image.
   await page.setInputFiles('#segSourceFile', { name: 'source.tif', mimeType: 'image/tiff', buffer: Buffer.from(imageB64, 'base64') });
@@ -170,6 +181,16 @@ try {
   const reg = await page.evaluate(() => ({ source: _terminalFileRegistry.has('source.tif'), mask: _terminalFileRegistry.has('mask.tif'), last: _lastTerminalFile.name }));
   record('source and mask files are recallable by name but never the default file; loadSegmentationSource logs its command',
     reg.source && reg.mask && reg.last === 'movie.tif' && (await cmds()).includes('loadSegmentationSource("source.tif")'), json(reg));
+  record('the source image line names a segmentation source (not a watershed one)', (await lines()).includes('Segmentation source image: source.tif (33×29).'), json((await lines()).filter(s => /source image/.test(s))));
+  const viaTerm = await page.evaluate(async b => {
+    window.__mask9 = __mk('mask9.tif', b);
+    await runTerminalStatement('loadSegmentedImage(__mask9)');
+    while (segPending) await new Promise(r => setTimeout(r, 10));
+    let noArg = 'ok'; try { await loadSegmentationSource(); } catch (e) { noArg = e.message; }
+    return { last: _lastTerminalFile.name, known: _terminalFileRegistry.has('mask9.tif'), source: segmentedImageLabels && segmentedImageLabels.source, noArg };
+  }, maskB64);
+  record('terminal loadSegmentedImage(<File>) registers the mask without making it the default file; loadSegmentationSource() without a file does nothing',
+    viaTerm.last === 'movie.tif' && viaTerm.known && viaTerm.source === 'imported' && viaTerm.noArg === 'ok', json(viaTerm));
   await page.evaluate(() => runAutoSegmentation(true));
   record('a run with a separate source image replaces the imported mask', await page.evaluate(() => segmentedImageLabels.source === 'model'));
 

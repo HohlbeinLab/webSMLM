@@ -126,6 +126,20 @@ try {
       detail: json({ spotsAt, model: [viaModel.ok, viaModel.message, viaModel.nLocs, viaModel.cellIds && viaModel.cellIds.slice(0, 12)], file: [viaFile.ok, viaFile.message, viaFile.nLocs, viaFile.cellIds && viaFile.cellIds.slice(0, 12)] }) }));
   const bare = await page.evaluate(() => __try());
   await check('without sptTrack the model still runs and spt stays null', () => ({ ok: bare.ok && bare.net === 1 && bare.seg.nCells > 0 && bare.spt === null, detail: json({ ok: bare.ok, net: bare.net, spt: bare.spt }) }));
+  // R14 runs in a segmentation worker, as for Load model: no forward pass on this thread during the whole call (the
+  // network runs on the workers too), one network run, and worker 0 has freed its arena afterwards.
+  const r14 = await page.evaluate(async () => {
+    const orig = segForwardTile; let n = 0;
+    segForwardTile = function (...a) { n++; return orig.apply(this, a); };
+    let res; try { res = await __try(); } finally { segForwardTile = orig; }
+    const pool = await getSegWorkerPool(), st = pool ? await dispatchSegWorker(pool[0], { segStat: 1 }) : null;
+    return { ok: res.ok, message: res.message, net: res.net, path: res.seg && res.seg.path, forwards: n, workers: pool ? pool.length : 0, arena: st && st.arena };
+  });
+  await check('analyze(): R14 runs in a segmentation worker (no forward pass on this thread), one network run, worker 0\'s arena freed',
+    () => ({ ok: r14.ok && r14.workers > 0 && r14.path === 'cpu-workers' && r14.forwards === 0 && r14.net === 1 && r14.arena === null, detail: json(r14) }));
+  const srcOnly = await page.evaluate(() => __try({ segmentationModel: null }));
+  await check('segmentationSource without segmentationModel: the run goes on and says the source is ignored',
+    () => ({ ok: srcOnly.ok && !srcOnly.seg && srcOnly.lines.includes('!!! segmentationSource is ignored without segmentationModel — give both.'), detail: json({ ok: srcOnly.ok, message: srcOnly.message, lines: srcOnly.lines.filter(l => l.startsWith('!!!')) }) }));
 
   // 2. Argument checks and refusals, exact messages.
   const thrown = async (id, spec, expected, before = false) => check(id, async () => {

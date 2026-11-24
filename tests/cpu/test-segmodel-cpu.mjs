@@ -233,8 +233,8 @@ try {
   record('core A up: resample info line, and the run line names the resampling',
     coreLines.A.up.includes(upInfo) && coreLines.A.up.some(s => s.includes('; pixel size 250 nm, resampled ×1.5625 to 160 nm (31×28 px); network on ')), json(coreLines.A.up));
 
-  // 14. Core, fixture A: each refusal's exact text (sizes before the source, the source before the network),
-  // the memory refusal, integer and non-finite sources, the 2^D minimum, cancellation.
+  // 14. Core, fixture A: each refusal's exact text (sizes before the source, the source before the network) and
+  // their order, the memory refusal and its figure, integer and non-finite sources, the 2^D minimum, cancellation.
   const A = readCases(readFileSync(FIXTURES.A.cases)), nat = A.meta.find(c => c.name === 'native');
   const misc = await page.evaluate(async ({ b, nat, input }) => {
     const m = await parseSegModel(Uint8Array.from(atob(b), ch => ch.charCodeAt(0)).buffer, 'm.safetensors');
@@ -251,8 +251,14 @@ try {
     const wide = await run(i32, nat.w, nat.h, { pxnm: nat.pxnm });
     const tiny = await run(Float32Array.from({ length: 16 }, () => Math.floor(1000 * rnd())), 4, 4, { pxnm: 100 });
     const stop = await run(Float32Array.from(input), nat.w, nat.h, { pxnm: nat.pxnm, shouldStop: () => true });
-    let calls = 0;                                // false while the tile is queued, true when it would start
-    const late = await run(Float32Array.from(input), nat.w, nat.h, { pxnm: nat.pxnm, shouldStop: () => ++calls > 1 });
+    const stopAtEntry = await run(Float32Array.from(input), nat.w, nat.h, { pxnm: 250, shouldStop: () => true });   // 250 nm would log the resample line first
+    let calls = 0;                                // false at entry and while the tile is queued, true when it would start
+    const late = await run(Float32Array.from(input), nat.w, nat.h, { pxnm: nat.pxnm, shouldStop: () => ++calls > 2 });
+    // The memory refusal names the smallest tile this image needs: a 64x64 image under the v1 topology (2h + 2^D = 240)
+    // is one 64x64 tile.
+    const v1 = (() => { const { desc, tensors } = trefModel(4, 16, 2, 'bilinear'), c = segCompileGraph(desc, tensors); return { compiled: c, wts: c.wts }; })();
+    let v1mem = null;
+    try { await segForwardCpu(v1, new Float32Array(v1.compiled.cin * 64 * 64), 64, 64, { memBudgetGB: 1e-6 }); } catch (e) { v1mem = e.message; }
     return {
       late: late.err ?? late.r,
       flat: (await run(new Float32Array(1600).fill(7), 40, 40, { pxnm: 100 })).err,
@@ -264,6 +270,11 @@ try {
       wide: { err: wide.err, lines: wide.lines, n: wide.r && wide.r.labels.length },
       tiny: { err: tiny.err, n: tiny.r && tiny.r.labels.length },
       stop: stop.err ?? stop.r,
+      stopAtEntry: { r: stopAtEntry.err ?? stopAtEntry.r, lines: stopAtEntry.lines },
+      v1mem, v1want: `!!! Segmentation model: not enough memory for one tile (${fmtBytes(segArenaBytes(v1.compiled, 64, 64, true))} needed, 0 MB available) — free memory or raise Total memory budget.`,
+      v1old: fmtBytes(segArenaBytes(v1.compiled, 240, 240, true)),
+      flatFar: (await run(new Float32Array(1600).fill(7), 40, 40, { pxnm: 700 })).err,
+      nanFar: (await run(nan, nat.w, nat.h, { pxnm: 700 })).err,
     };
   }, { b: b64(readFileSync(FIXTURES.A.model)), nat, input: Array.from(A.t('native.input')) });
   const refusals = {
@@ -282,11 +293,18 @@ try {
     && misc.wide.lines.includes('Segmentation model: the source image has integer values above 2^24 — converted to float32 with rounding.'), json(misc.wide));
   record('core A: a 4x4 image at 100 nm (the 2^D minimum) runs', misc.tiny.err === undefined && misc.tiny.n === 16, json(misc.tiny));
   record('core A: shouldStop true gives {cancelled:true}', json(misc.stop) === json({ cancelled: true }), json(misc.stop));
+  record('core A: a stop at entry returns {cancelled:true} before any work: no log line (not even the resample line at 250 nm)',
+    json(misc.stopAtEntry.r) === json({ cancelled: true }) && misc.stopAtEntry.lines.length === 0, json(misc.stopAtEntry));
   record('core A: a stop after the tile was queued skips it and gives {cancelled:true}', json(misc.late) === json({ cancelled: true }), json(misc.late));
+  record(`memory refusal: a 64x64 image under the v1 topology names its one 64x64 tile (${misc.v1want.match(/\((\d+ MB) needed/)[1]}), not a 240x240 one (${misc.v1old})`,
+    misc.v1mem === misc.v1want && !misc.v1want.includes(`(${misc.v1old} needed`), json({ got: misc.v1mem, want: misc.v1want }));
+  record('refusal order: a flat image and a NaN image at 700 nm get the Pixel size (4×) refusal first',
+    misc.flatFar === refusals.rod && misc.nanFar === refusals.rod, json({ flat: misc.flatFar, nan: misc.nanFar }));
 
   // 15. Tile runners: a tile that resolved to null (skipped) never lets the maps through, even when shouldStop
-  // is not monotonic; a failed tile ends its chain (no later tile starts, no progress is reported) and the
-  // error reaches the caller.
+  // is not monotonic, and every later tile of the chain is skipped too; a tile finishing after a stop reports no
+  // progress; a failed tile ends its chain (no later tile starts, no progress is reported) and the error reaches
+  // the caller.
   const hard = await page.evaluate(async ({ b }) => {
     const m = await parseSegModel(Uint8Array.from(atob(b), ch => ch.charCodeAt(0)).buffer, 'm.safetensors'), c = m.compiled;
     const Wp = 100, Hp = 84, E = 2 * c.halo + (1 << c.D), rnd = mulberry32(5);
@@ -296,9 +314,16 @@ try {
     const sleep = ms => new Promise(r => setTimeout(r, ms));
     let i = 0;
     const direct = await segForwardTiled(c, input, Wp, Hp, E, (t, w, h) => (i++ === 1 ? null : real(t, w, h)), () => false);
-    let n = 0, fired = 0;                     // true on exactly one call: the chain's check of the second tile
-    const once = () => { const v = ++n === nTiles + 2; if (v) fired++; return v; };
-    const chained = await segForwardTiled(c, input, Wp, Hp, E, segChainRunner([real], once), once);
+    // The chain's stop is true on exactly one call, its check before the second tile (its calls: tile 0's start check,
+    // tile 0's progress check, tile 1's start check); segForwardTiled's is always false.
+    let n = 0, fired = 0, ran = 0, done = 0;
+    const once = () => { const v = ++n === 3; if (v) fired++; return v; };
+    const counted = (t, w, h) => { ran++; return real(t, w, h); };
+    const chained = await segForwardTiled(c, input, Wp, Hp, E, segChainRunner([counted], once, () => done++), () => false);
+    // A stop raised while tile 0 runs: tile 0 finishes after the stop and reports no progress.
+    let stopNow = false, late = 0;
+    const raising = (t, w, h) => { stopNow = true; return real(t, w, h); };
+    const afterStop = await segForwardTiled(c, input, Wp, Hp, E, segChainRunner([raising], () => stopNow, () => late++), () => false);
     const one = { calls: 0, progress: 0, msg: null };
     const bad = async () => { one.calls++; throw new Error('tile failed'); };
     try { await segForwardTiled(c, input, Wp, Hp, E, segChainRunner([bad], () => false, () => one.progress++), () => false); }
@@ -310,12 +335,14 @@ try {
     try { await segForwardTiled(c, input, Wp, Hp, E, segChainRunner([bad0, slow], () => false, () => two.progress++), () => false); }
     catch (e) { two.msg = e.message; }
     await sleep(80);
-    return { nTiles, direct, chained, fired, one, two };
+    return { nTiles, direct, chained, fired, ran, done, afterStop, late, one, two };
   }, { b: b64(readFileSync(FIXTURES.A.model)) });
   record('a tile skipped by its runner gives {cancelled:true} even when shouldStop stays false',
     json(hard.direct) === json({ cancelled: true }) && hard.nTiles > 3, json({ keys: Object.keys(hard.direct), nTiles: hard.nTiles }));
-  record('a skipped tile gives {cancelled:true} when shouldStop is true for one call only (non-monotonic)',
-    json(hard.chained) === json({ cancelled: true }) && hard.fired === 1, json({ keys: Object.keys(hard.chained), fired: hard.fired }));
+  record('the chain\'s stop true for one call only (non-monotonic): that tile and every later one are skipped, {cancelled:true}',
+    json(hard.chained) === json({ cancelled: true }) && hard.fired === 1 && hard.ran === 1 && hard.done === 1, json({ keys: Object.keys(hard.chained), fired: hard.fired, ran: hard.ran, done: hard.done, nTiles: hard.nTiles }));
+  record('a tile that finishes after a stop reports no progress; the run is cancelled',
+    json(hard.afterStop) === json({ cancelled: true }) && hard.late === 0, json({ afterStop: hard.afterStop, late: hard.late }));
   record('a failed tile: the error reaches the caller, the later tiles never run, no progress is reported',
     hard.one.msg === 'tile failed' && hard.one.calls === 1 && hard.one.progress === 0, json(hard.one));
   record('a failed tile on one of two runners stops the other runner\'s later tiles and its progress',

@@ -54,7 +54,7 @@ try {
       };
       function json(v) { return JSON.stringify(v); }
       const g1 = await segForwardGpu(engine, m, x, Wp, Hp), g8 = await segForwardGpu(engine, m, x, Wp, Hp, { wg2D: [8, 8] });
-      const out = { D: c.D, halo: c.halo, nOut: c.outputs.length, def: vsCpu(g1), wg8: vsCpu(g8) };
+      const out = { D: c.D, halo: c.halo, nOut: c.outputs.length, def: vsCpu(g1), wg8: vsCpu(g8), untiled: g1.tiles };
       if (tiledCheck) {
         const gs = await segForwardGpu(engine, m, x, Wp, Hp, SMALL), w1 = win(g1), ws = gs.maps ? win(gs) : [];
         const same = (a, b) => !!a && !!b && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
@@ -77,7 +77,7 @@ try {
       record(`GPU 8x8 workgroups = CPU within gate 2a, ${tag}: ${summary(r.wg8)}`, passes(r.wg8), json(r.wg8));
       if (tiledCheck) {
         const t = r.tiled;
-        record(`GPU tiled = untiled bit for bit, ${tag} (E ${t.E}, ${t.tiles} tiles)`, t.tiles >= 4 && t.mapsEq && t.featEq && t.winEq, json(t));
+        record(`GPU tiled = untiled bit for bit, ${tag} (E ${t.E}, ${t.tiles} tiles; the baseline ${r.untiled} tile)`, r.untiled === 1 && t.tiles >= 4 && t.mapsEq && t.featEq && t.winEq, json({ ...t, untiled: r.untiled }));
       }
     }
 
@@ -175,19 +175,22 @@ try {
       so.shape = [1, 4, so.shape[2], so.shape[3]]; so.bytes = Buffer.from(ext.buffer);
       return b64(writeSegModel(p));
     })();
+    const shapes = { 'P2.6': 'its OOD feature (head) is the conv of a sigmoid output', 'P2.7': 'channel 2 of head is an output both with and without a sigmoid' };
     for (const [id, b, c] of [['P2.6 OOD feature on a sigmoid output conv', featOnHead, natA], ['P2.7 one output channel read with and without the sigmoid', bothActs, natB]]) {
-      const r = await page.evaluate(async ({ b, c }) => {
+      const r = await page.evaluate(async ({ b, c, shape }) => {
         let m; try { m = await __parse(b); } catch (e) { return { loadError: e.message }; }
         const st = {}, g = await __core(m, c, { useGpu: true, stageTimings: st }), cpu = await __core(m, c, { cpuOnly: true });
+        const want = `Segmentation model: ${m.name} runs on the CPU — ${shape}, which the GPU path does not support.`, again = await __core(m, c, { useGpu: true });
         const out = { path: g.r.info.path, reasons: st.segModel && st.segModel.reasons, gpuOk: m.gpuOk, selfTest: m.gpuSelfTest !== null, lines: g.lines,
+          said: g.lines.filter(s => s === want).length, saidAgain: again.lines.filter(s => s === want).length, want,
           mapsEq: __same(g.r.maps.fg, cpu.r.maps.fg) && __same(g.r.maps.dist, cpu.r.maps.dist) && __same(g.r.labels, cpu.r.labels) };
         // the self-test, run anyway, sees the in-place sigmoid: (a) only in the feature map, (b) in aux's output
         const stLines = []; await segGpuSelfTest(m, await getGpuEngine(), s => stLines.push(s));
         return { ...out, direct: { gpuOk: m.gpuOk, lines: stLines } };
-      }, { b, c });
-      record(`${id}: loads; path ${r.path}, reasons include 'unsupported', no GPU self-test, the reason logged, maps = cpuOnly`,
+      }, { b, c, shape: shapes[id.slice(0, 4)] });
+      record(`${id}: loads; path ${r.path}, reasons include 'unsupported', no GPU self-test, its own reason logged once (not on the next run), maps = cpuOnly`,
         !r.loadError && r.path !== 'gpu' && (r.reasons || []).includes('unsupported') && r.gpuOk === null && !r.selfTest
-          && r.lines.some(s => /^Segmentation model: .* GPU path/.test(s)) && r.mapsEq, json(r));
+          && r.said === 1 && r.saidAgain === 0 && r.mapsEq, json(r));
       record(`${id}: segGpuSelfTest called directly fails it: ${r.direct && r.direct.lines[0]}`,
         !r.loadError && r.direct.gpuOk === false && /^!!! Segmentation model: the GPU path failed .*'s self-test \(max difference \d\.\d\de[+-]\d+\) — using the CPU for this model\.$/.test(r.direct.lines[0] || ''), json(r.direct));
     }

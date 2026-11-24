@@ -71,9 +71,10 @@ console.error('Ready — set pxnm/gain/method/etc. in the webSMLM window, then s
 
 function reply(obj) { process.stdout.write(JSON.stringify(obj) + '\n'); }
 
-// Places one file in its hidden input, then calls the matching window.webSMLM.liveStream method on it.
-async function handleFile(inputId, name, method, buf) {
-  await page.setInputFiles(inputId, { name, mimeType: 'image/tiff', buffer: buf });
+// Places one file in its hidden input (selector: a CSS selector such as '#liveStreamChunkInput'), then calls the
+// matching window.webSMLM.liveStream method on it.
+async function handleFile(selector, name, method, buf) {
+  await page.setInputFiles(selector, { name, mimeType: 'image/tiff', buffer: buf });
   try {
     const result = await page.evaluate(m => window.webSMLM.liveStream[m](), method);
     if (result.accepted === false) reply({ ok: false, error: 'source image not accepted — see the webSMLM log' });   // only pushSourceImage() has `accepted`
@@ -92,8 +93,8 @@ async function handleStop() {
   process.exit(0);
 }
 
-// ---- stdin framing: a JSON header line, then (for "push") exactly nBytes
-// raw bytes immediately after it, with no separator — buf accumulates
+// ---- stdin framing: a JSON header line, then (for "push" and "source") exactly
+// nBytes raw bytes immediately after it, with no separator — buf accumulates
 // whatever async iteration over process.stdin hands us and this drains as
 // many complete header(+body) frames as are currently available. Processing
 // one command is awaited before draining the next, so two pushChunk() calls

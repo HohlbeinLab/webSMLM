@@ -3039,6 +3039,8 @@ const PARAMS = {
   // apply_cell_segmentation_sptPALM.py). segAreaMax Infinity = no limit.
   segAreaMin: { type:'number', id:'segAreaMin', label:'Min. cell area (px)', min:0, max:null, step:1, default:50, int:true },
   segAreaMax: { type:'number', id:'segAreaMax', label:'Max. cell area (px)', min:0, max:null, step:1, default:Infinity, int:true },
+  // options names the two kinds only: the real values are 'watershed' and 'model:<key>' of a loaded model
+  // (syncSegMethodOptions()); no code reads options.
   segMethod: { type:'enum', id:'segMethod', label:'Segmentation method', options:['watershed','model'], default:'watershed' },
   segHMin: { type:'number', id:'segHMin', label:'Watershed seed dynamics (H)', min:0, max:null, step:'any', default:0, int:false },
   segThreshold: { type:'number', id:'segThreshold', label:'Watershed intensity threshold', min:null, max:null, step:'any', default:0, int:false },
@@ -6770,7 +6772,7 @@ function parseSafetensors(buf){
       for(const [mk,mv] of Object.entries(v)) if(typeof mv!=='string') throw new Error(`__metadata__.${mk} is not a string`);
       metadata=v; continue;
     }
-    const sz=v && ST_DTYPES[v.dtype];
+    const sz=v && Object.hasOwn(ST_DTYPES, v.dtype) ? ST_DTYPES[v.dtype] : 0;     // own keys only: a dtype "constructor" is unknown
     if(!sz) throw new Error(`tensor ${k}: unknown dtype ${v&&v.dtype}`);
     if(!Array.isArray(v.shape) || !v.shape.every(d=>Number.isSafeInteger(d)&&d>=0)) throw new Error(`tensor ${k}: bad shape`);
     const o=v.data_offsets;
@@ -6783,7 +6785,7 @@ function parseSafetensors(buf){
   let pos=0;
   for(const t of list){ if(t.begin!==pos) throw new Error(`tensor ${t.name}: gap or overlap at byte ${pos}`); pos=t.end; }
   if(base+pos!==buf.byteLength) throw new Error(`the data buffer is ${buf.byteLength-base} bytes but the tensors cover ${pos}`);
-  const tensors={};
+  const tensors=Object.create(null);           // keyed by header names: a tensor named __proto__ is just a key
   for(const t of list) tensors[t.name]={dtype:t.dtype, shape:t.shape, begin:t.begin, end:t.end, bytes:u8.subarray(base+t.begin, base+t.end)};
   return {metadata, header:hdr, tensors, headerBytes:n, dataOffset:base};
 }
@@ -14307,7 +14309,7 @@ fn main(@builtin(global_invocation_id) id:vec3u){
 }`;
 const WGSL_SEG_UP=`
 // WGSL_SEG_UP: output W x H (tile-local, level l); input (W/2) x (H/2) at level l+1.
-// ox,oy = tile origin at level l; iw,ih = level-(l+1) IMAGE size (for the true-border clamp).
+// ox,oy = 0 and iw,ih = the tile-local input extent (W/2, H/2): segGpuEncodeTile() runs each tile as an image of its own.
 struct P { W:u32, H:u32, C:u32, inOff:u32, outOff:u32, strideX:u32, bilinear:u32, p0:u32,
            ox:i32, oy:i32, iw:i32, ih:i32 }
 @group(0) @binding(0) var<uniform> p:P;
@@ -14508,7 +14510,8 @@ async function segGpuSelfTest(model, engine, onLog=log){
     const r=await segForwardGpu(engine, model, s.input, s.W, s.H);           // maps: n_out×H×W, as selftest.output
     const ref=s.feat || (await segRunAsync(segForwardTile(c, model.wts, s.input, s.W, s.H))).feat;
     const o=segSelfTestDiff(c, r.maps, s.output, model.desc.parity);
-    const f=segSelfTestDiff({outputs:[{act:'none'}]}, r.feat, ref, model.desc.parity);
+    // the feature map at §4.6's own GPU tolerance, whatever parity the file declares
+    const f=segSelfTestDiff({outputs:[{act:'none'}]}, r.feat, ref, {atol:1e-4, rtol:1e-3});
     if(!o.pass || !f.pass) return fail(`max difference ${(o.pass ? f : o).d.toExponential(2)}`);
     model.gpuOk=true;
     onLog(`Segmentation model: GPU self-test passed for ${model.name} (max difference ${o.maxDiff.toExponential(2)}).`);
@@ -14519,7 +14522,9 @@ async function segGpuSelfTest(model, engine, onLog=log){
 async function segGpuEligibility(model, E, engine, onLog=log){
   if(!engine || !engine.available) return {eligible:false, reason:'unsupported'};
   const shape=segGpuShapeProblem(model.compiled);
-  if(shape){ onLog(`Segmentation model: ${model.name} runs on the CPU — ${shape}, which the GPU path does not support.`);
+  if(shape){                                    // said once per model, not on every run
+    if(!model.gpuShapeLogged) onLog(`Segmentation model: ${model.name} runs on the CPU — ${shape}, which the GPU path does not support.`);
+    model.gpuShapeLogged=true;
     return {eligible:false, reason:'unsupported'}; }
   if(model.gpuOk===null) await (model.gpuSelfTest ??= segGpuSelfTest(model, engine, onLog));
   if(model.gpuOk!==true) return {eligible:false, reason:'self-test'};
@@ -20858,6 +20863,10 @@ function segCheckTensorTable(desc, T, names){
     if(n==='ood.reference' && t.dtype==='I8') bad(n,'must be F16 or F32');
   }
   for(const n of fixed) if(!T[n]) bad(n,'missing');
+  // Element caps of the fixed tensors (≤ 512 feature channels, ≤ 1024 references, ≤ 8 outputs of ≤ 256×256), so
+  // an oversized one is refused before it is decoded; segCheckTensorShapes() checks the exact shapes later.
+  const CAP={'ood.mean':512, 'ood.std':512, 'ood.reference':1024*512, 'selftest.input':8*65536, 'selftest.output':8*65536};
+  for(const n of fixed){ const k=T[n].shape.reduce((a,b)=>a*b,1); if(k>CAP[n]) bad(n,`has ${k} values, more than the ${CAP[n]} allowed`); }
 }
 // R11 after the compile: tensors of ops that carry no weights, and the shapes and values of the OOD
 // and self-test tensors, which depend on the compiled graph.
@@ -20943,7 +20952,7 @@ async function parseSegModel(buf, name, {onLog=()=>{}, maxFileBytes=SEG_MAX_FILE
     selftest:{input:own('selftest.input'), output:own('selftest.output'), W:si[3], H:si[2], maxDiff:0, feat:null},
     paramCount:c.paramCount, bytes:wts.byteLength,
     dtypes:[...new Set(names.filter(n=>n.endsWith('.weight')).map(n=>T[n].dtype))].sort().join('+'),
-    verified:secure, gpuOk:null, gpuSelfTest:null, lastUsed:0, lastRun:''};
+    verified:secure, gpuOk:null, gpuSelfTest:null, gpuShapeLogged:false, lastUsed:0, lastRun:''};
   // R14: the file's own input and expected output through the CPU interpreter. Its feature map is kept as
   // selftest.feat, what the GPU self-test compares with (segGpuSelfTest()); a runSelfTest hook sets it itself.
   let out;
@@ -21276,18 +21285,20 @@ function segCpuArenaBudget(nWorkers=1, memBudgetGB=Infinity, residentBytes=0){
 }
 // Tile runners that each take one tile at a time (a worker, or this thread); tiles are dealt round-robin.
 // A tile starts only while shouldStop() is false and no runner has failed; otherwise it resolves to null
-// (skipped). A failed runner rejects its own tile and ends the chain for every runner: later tiles never
-// start, and tiles still in flight on other runners finish without calling onTileDone, which is called
-// once per finished tile otherwise.
+// (skipped), and once one tile is skipped every later tile is too, even if shouldStop() turns false again.
+// A failed runner rejects its own tile and ends the chain for every runner: later tiles never start, and
+// tiles still in flight on other runners finish without calling onTileDone, which is called once per
+// finished tile otherwise (not for a tile that finishes after a stop).
 function segChainRunner(runners, shouldStop, onTileDone){
-  const tails=runners.map(()=>Promise.resolve()); let next=0, failed=false;
+  const tails=runners.map(()=>Promise.resolve()); let next=0, failed=false, skipped=false;
   return (tile, EW, EH)=>{
     const k=next++%runners.length;
     const p=tails[k].then(async ()=>{
-      if(failed || shouldStop()) return null;
+      if(failed || skipped) return null;
+      if(shouldStop()){ skipped=true; return null; }
       try{
         const r=await runners[k](tile, EW, EH);
-        if(r && !failed && onTileDone) onTileDone();
+        if(r && !failed && !shouldStop() && onTileDone) onTileDone();
         return r;
       }catch(err){ failed=true; throw err; }
     });
@@ -21327,7 +21338,7 @@ async function segForwardCpu(model, input, Wp, Hp, {shouldStop=()=>false, onLog=
   const c=model.compiled, budgetFor=n=>arenaBytes ?? segCpuArenaBudget(n, memBudgetGB, residentBytes);
   const pool=_segMaxWorkers>0 ? await getSegWorkerPool() : null;
   const pick=segPickWorkers(c, Wp, Hp, pool ? Math.min(pool.length, _segMaxWorkers) : 1, arenaBytes ?? segCpuArenaCap(), budgetFor);
-  if(!pick){ const m=2*c.halo+(1<<c.D);
+  if(!pick){ const m=Math.min(Math.max(Wp,Hp), 2*c.halo+(1<<c.D));    // segPickTile()'s smallest tile: an image below 2h + 2^D is one tile
     throw new Error(`!!! Segmentation model: not enough memory for one tile (${fmtBytes(segArenaBytes(c,m,m,true))} needed, ${fmtBytes(Math.max(0,budgetFor(1)))} available) — free memory or raise Total memory budget.`); }
   const nTiles=segTilePlan(Wp,pick.E,c.halo).length*segTilePlan(Hp,pick.E,c.halo).length;
   let runners, path, done=0;
@@ -21371,6 +21382,7 @@ async function segNetwork(model, input, Wp, Hp, o={}){
 async function segmentWithModelCore(model, img, w, h, {pxnm, useGpu=false, fgThreshold=0, hMin=0,
     shouldStop=()=>false, onLog=()=>{}, onProgress=()=>{}, stageTimings=null, maps=null,
     limitsOverride, arenaBytes, wg2D, cpuOnly=false, memBudgetGB, residentBytes=0}={}){
+  if(shouldStop()) return {cancelled:true};          // stopped before it started: no work, no log line
   const d=model.desc, c=model.compiled, P=1<<c.D, rng=d.input.pixel_size_nm, norm=d.input.normalisation, pp=d.postprocess.params;
   const fgT=fgThreshold || pp.fg_threshold, hM=hMin || pp.h_min;
   const refuse=s=>{ throw new Error('!!! Segmentation model: '+s); };
@@ -22542,7 +22554,8 @@ function segEvictModels(){
     let old=null; for(const m of segModels.values()) if(!old || m.lastUsed<old.lastUsed) old=m;
     segModels.delete(old.key);
     if(segModelMapCache && segModelMapCache.key===old.key) segModelMapCache=null;
-    if(_segGpuCache && _segGpuCache.key===old.key) destroySegGpuCache();
+    // after any GPU work in flight (a run may still be using the cache); the key is checked again then
+    const key=old.key; runGpuExclusive(()=>{ if(_segGpuCache && _segGpuCache.key===key) destroySegGpuCache(); });
     log(`Segmentation model ${old.name} ${old.version} (${old.key}) unloaded — at most ${SEG_MAX_MODELS} models stay loaded; Load model adds it again.`);
   }
 }
@@ -22559,7 +22572,7 @@ function segWorkerSelfTest(pool){
 async function loadSegModel(file){
   if(!file) return null;
   registerTerminalFile(file,{asDefault:false});
-  logCmd({file:file.name}, `loadSegModel("${file.name}")`);
+  logCmd({file:file.name}, `loadSegModel(${JSON.stringify(file.name)})`);   // a quote or newline in the name stays inside the string
   if(file.size>SEG_MAX_FILE_BYTES){ log(segRefusal('R0', file.name, fmtBytes(file.size))); return null; }
   let model;
   try{
@@ -22938,12 +22951,13 @@ function drawTracksColorBar(ctx,DW,DH){
   // Unit label above the bar.
   ctx.textAlign='left'; ctx.textBaseline='bottom'; ctx.fillText('µm²/s', x, y-8);
 }
-// A separate single image takes priority as watershed input; it is never used
+// A separate single image takes priority as segmentation input (watershed or model); it is never used
 // for localization or the Data projection display.
 async function loadSegmentationSource(file){
+  if(!file) return;
   segModelMapCache=null;
   registerTerminalFile(file,{asDefault:false});
-  logCmd({file:file.name}, `loadSegmentationSource("${file.name}")`);
+  logCmd({file:file.name}, `loadSegmentationSource(${JSON.stringify(file.name)})`);
   const sourceStack=stack, job=++segJob;
   segPending=true;
   try{
@@ -22959,7 +22973,7 @@ async function loadSegmentationSource(file){
     segSourceImage={name:file.name,img,w:image.w,h:image.h};
     setSegmentationDefaults(img,segSourceImage);
     $('segSourceInfo').textContent=`Source: ${file.name}`;
-    log(`Watershed source image: ${file.name} (${image.w}×${image.h}).`);
+    log(`Segmentation source image: ${file.name} (${image.w}×${image.h}).`);
     if($('applySegmentation').checked) await runAutoSegmentation(true);
   }catch(err){ if(job===segJob) log(`!!! Load source image failed: ${err.message}`); }
   finally{ if(job===segJob) segPending=false; }
@@ -24389,8 +24403,10 @@ async function liveStreamPushChunk(){
 // (segmentation runs once per source, never per chunk; the newest source wins). Without an argument it
 // reads #liveStreamSourceInput, filled by a bridge with setInputFiles(); a Blob without a name is named
 // live-source.tif. It never rejects for a refused, failed or superseded source (that is logged): `accepted` is
-// false when the source in use did not change, so a driver can tell; a source accepted before the first chunk
-// and dropped at it (liveStreamCheckSegSource()) can only be logged. w/h/cells describe the source in use.
+// false when the source in use did not change, so a driver can tell; with two overlapping pushes it tells only
+// whether the source in use changed during the call, so the older push may read true for the newer one's source.
+// A source accepted before the first chunk and dropped at it (liveStreamCheckSegSource()) can only be logged.
+// w/h/cells describe the source in use.
 async function liveStreamPushSourceImage(file){
   let f=file || $('liveStreamSourceInput').files[0];
   if(!f) throw new Error('webSMLM.liveStream.pushSourceImage(): no file — pass a File or Blob, or call setInputFiles() on #liveStreamSourceInput first.');
@@ -26423,14 +26439,14 @@ function resolveTerminalConfig(config){
 // loadSettingsJson/loadSegmentedImage/loadSegModel/loadSegmentationSource resolve
 // logged filename strings to real Files before calling the originals via
 // window.<name> (the bare name would be in the temporal dead zone of the local
-// const). Model and segmentation-source files never become the default file.
+// const). Model, segmentation-source and mask files never become the default file.
 async function runTerminalStatement(text){
   const analyze = cfg => window.webSMLM.analyze(resolveTerminalConfig(cfg));
   const loadFiles = fileList => window.loadFiles([...fileList].map(v=>resolveTerminalFileValue(v,'loadFiles()')));
   const loadCsvFile = f => window.loadCsvFile(resolveTerminalFileValue(f,'loadCsvFile()'));
   const loadCalibrationJson = f => window.loadCalibrationJson(resolveTerminalFileValue(f,'loadCalibrationJson()'));
   const loadSettingsJson = f => window.loadSettingsJson(resolveTerminalFileValue(f,'loadSettingsJson()'));
-  const loadSegmentedImage = f => window.loadSegmentedImage(resolveTerminalFileValue(f,'loadSegmentedImage()'));
+  const loadSegmentedImage = f => window.loadSegmentedImage(resolveTerminalFileValue(f,'loadSegmentedImage()',false));
   const loadSegModel = f => window.loadSegModel(resolveTerminalFileValue(f,'loadSegModel()',false));
   const loadSegmentationSource = f => window.loadSegmentationSource(resolveTerminalFileValue(f,'loadSegmentationSource()',false));
   let body;
@@ -28280,9 +28296,9 @@ async function analyze(config){
   // A model's refusal or failure as thrown to the caller: the reason without its "!!! " marker, under the model's
   // file name. e may be any rejection value.
   const mName=cfg.segmentationModel ? (cfg.segmentationModel.name||'model.safetensors') : '';
-  const segFail=e=>new Error(`analyze(): segmentationModel ${mName}: ${String(e&&e.message||e).replace(/^!!! /,'')}`);
+  const segErr=e=>new Error(`analyze(): segmentationModel ${mName}: ${String(e&&e.message||e).replace(/^!!! /,'')}`);
   const pxProblem=cfg.segmentationModel ? segPixelSizeProblem(cfg.pxnm) : '';
-  if(pxProblem) throw segFail(pxProblem);
+  if(pxProblem) throw segErr(pxProblem);
   // logText collects every line; cfg.onLog/onProgress are optional live sinks
   // (the CLI forwards them to the console).
   const logLines=[], onLog=m=>{ logLines.push(m); if(cfg.onLog) cfg.onLog(m); }, onProgress=cfg.onProgress||(()=>{});
@@ -28464,13 +28480,15 @@ async function analyze(config){
   // analyze() stays DOM-free like every other *Core() consumer here.
   //
   // config.segmentationModel/segmentationSource — the headless equivalent of Load model + Load source image +
-  // Apply (a learned model, MODULE: spt's segmentWithModelCore()). Runs whenever a model is given, with or
+  // Apply (a learned model, MODULE: segmodel's segmentWithModelCore()). Runs whenever a model is given, with or
   // without sptTrack, and its labels feed sptCore() below as segmentationFile's do. The model object is local
   // to this call: the interactive registry, mask, method select and log are never touched (the segmentation
   // workers and the GPU cache are shared, keyed by model.key). Memory (B and R of §4.5): this run's own stack
   // plus the page's registry are resident; the weights count once here and once in each segmentation worker
-  // (copies). The source is the image matching the movie's final geometry; it is not rotated or cropped.
+  // (copies). The source is the image matching the movie's final geometry; it is not rotated or cropped. R14 runs
+  // in a segmentation worker when the pool exists, as for Load model.
   let segmentation=null, segLabels=null;
+  if(!cfg.segmentationModel && cfg.segmentationSource) onLog('!!! segmentationSource is ignored without segmentationModel — give both.');
   if(cfg.segmentationModel){
     const mf=cfg.segmentationModel, resident=(stack&&stack.residentBytes||0)+segModelsResidentBytes();
     let model;
@@ -28480,8 +28498,8 @@ async function analyze(config){
       model=await parseSegModel(await mf.arrayBuffer(), mName, {onLog,
         cpuArenaBudget:Math.max(0,segCpuArenaBudget(1, cfg.memBudgetGB, resident)),
         availBytes:Math.max(0,effectiveMemBudgetBytes(cfg.memBudgetGB).bytes-resident),
-        copies:1+(pool?pool.length:0)});
-    }catch(e){ throw segFail(e); }
+        copies:1+(pool?pool.length:0), runSelfTest:segWorkerSelfTest(pool)});
+    }catch(e){ throw segErr(e); }
     const src=await loadTiffFile(cfg.segmentationSource, onLog);
     if(src.n>1) throw new Error(`analyze(): segmentationSource has ${src.n} frames — give a single 2D image`);
     const img=(await src.getFrames(0,1))[0];
@@ -28492,7 +28510,7 @@ async function analyze(config){
       if(sizeProblem) throw new Error(sizeProblem);
       res=await segmentWithModelCore(model, img, src.w, src.h, {pxnm:cfg.pxnm, useGpu:cfg.useGpu, fgThreshold:cfg.segModelFgThreshold, hMin:cfg.segModelHMin,
         onLog, stageTimings:stageCtx.stageTimings, memBudgetGB:cfg.memBudgetGB, residentBytes:resident});
-    }catch(e){ throw segFail(e); }
+    }catch(e){ throw segErr(e); }
     const info=res.info;
     segmentation={method:'model', model:{name:model.name, version:model.version, key:model.key, file:mf.name||null}, w:src.w, h:src.h, nCells:res.nCells, labels:res.labels,
       ood:{score:res.ood.score, threshold:res.ood.threshold, flagged:res.ood.flagged},
