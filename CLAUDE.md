@@ -19,8 +19,8 @@ super-resolution image, **entirely client-side** (no upload, no server, no netwo
 `webSMLM.html` has **no build system, no package.json, no dependency install**. Running the app =
 opening the file in a browser. Don't introduce a bundler, framework or npm dependency into the app;
 new third-party code is inlined with its licence honoured in the head banner. `tools/` (Node +
-Playwright CLI and test tooling, with its own `package.json`) is the one exception and stays outside
-the app.
+Playwright CLI and test tooling, with its own `package.json`, and the Python training kit
+`tools/segmodel/`) is the one exception and stays outside the app.
 
 ## CellField (microtubule cell field) = generated insiliscope block
 
@@ -340,8 +340,10 @@ what makes GUI and command-line use interchangeable.
   workers, 1 on a memory-constrained device, each holding one model (`segInit`) and a reusable tile arena,
   `segTile` → the whole tile's maps and feature map (the main thread cuts the cores). The render worker and
   this family share `makeSeqChannel()` (a seq-keyed promise map, one persistent `onmessage`, per-worker
-  errors). A worker keeps its last model and arena (up to 192 MiB) until it is used again; this is not in
-  the memory figures.
+  errors). `segForwardTiled()` cuts at most `maxLive` (8) tiles ahead of the finished ones. A worker reuses its
+  arena for any tile no larger than it and frees it after every run (`{segFree}` from `segForwardCpu()` and the
+  load's worker self-test, `segWorkerSelfTest()`); it keeps only the weights of the model it last ran, counted
+  while that model is selected.
 
 - **gpu** — WebGPU engine (experimental; probed once, disabled for the session on failure or device
   loss). `runStage()` picks CPU/GPU per stage and times both for the A/B table (`logStageTable()`).
@@ -355,7 +357,7 @@ what makes GUI and command-line use interchangeable.
   O(n log n) `pcfoJackknife()`. Test: `tests/gpu/test-pcfo.mjs`. The simulator's two GPU stages
   (frames, PSF planes) are described under **Simulation**. WGSL strings can't share
   functions (e.g. `erfApprox()` is duplicated); no backticks or `${` in comments inside them.
-  The segmentation network has its own kernels (`wgslSegConv(K,COB,CIB,TX,TY)`, `WGSL_SEG_POOL`, `WGSL_SEG_UP`;
+  The segmentation network has its own kernels (`wgslSegConv(K,COB,CIB,TX,TY,wgMem)`, `WGSL_SEG_POOL`, `WGSL_SEG_UP`;
   `segForwardGpu()`, stage `STAGE_META.segModel`): sized to the WebGPU **default** limits (128 MiB per storage
   binding, 8 storage buffers, 16 KiB workgroup memory; the device is requested without `requiredLimits`), a
   persistent `_segGpuCache` (weights, arena, staging) per model, and `segGpuEligibility()` (load-time GPU

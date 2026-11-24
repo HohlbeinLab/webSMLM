@@ -86,26 +86,26 @@
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
     params           2782  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3801  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4029  synthetic stack generator ("Simulate movie")
-    validation       7174  ground-truth scoring for simulated data ("Compare to GT")
-    detect           8157  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8413  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           9070  super-resolution accumulation, view, colour maps, plots
-    workers         11139  frame-parallel detect/fit worker pool
-    gpu             11876  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          14528  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15148  astigmatic width-vs-z bead calibration
-    drift           15560  AIM and cross-correlation drift correction
-    locprecision    16591  NeNA and FRC
-    sSMLM           17758  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          18364  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        20472  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             21406  single-particle tracking and diffusion coefficients
-    pipeline        23091  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   24175  Micro-Manager/pycromanager bridge (experimental)
-    table           27397  localizations table, filters, histograms, clustering
-    headless API    28088  window.webSMLM.analyze()/analyzeBatch()
+    in/out           3803  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4031  synthetic stack generator ("Simulate movie")
+    validation       7176  ground-truth scoring for simulated data ("Compare to GT")
+    detect           8159  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8415  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           9072  super-resolution accumulation, view, colour maps, plots
+    workers         11141  frame-parallel detect/fit worker pool
+    gpu             11881  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          14536  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15156  astigmatic width-vs-z bead calibration
+    drift           15568  AIM and cross-correlation drift correction
+    locprecision    16599  NeNA and FRC
+    sSMLM           17766  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          18372  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        20480  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             21432  single-particle tracking and diffusion coefficients
+    pipeline        23125  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   24209  Micro-Manager/pycromanager bridge (experimental)
+    table           27433  localizations table, filters, histograms, clustering
+    headless API    28124  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1762,7 +1762,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-11-24a</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-11-24b</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -27337,7 +27337,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.5-dev · build 2026-11-24a — learned cell-segmentation models in the SPT section (Load model).`);
+log(`webSMLM v0.13.5-dev · build 2026-11-24b — learned cell-segmentation models: bounded tiles, worker arenas freed after each run.`);
 
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
 $('themeDarkBtn').addEventListener('click', ()=>applyTheme('dark'));

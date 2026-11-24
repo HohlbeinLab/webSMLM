@@ -2176,9 +2176,13 @@ splits them); 0 or blank means the model's own value, shown as the placeholder
 (`model: 0.50`). The cell-size floor `min_area_um2` is part of the model file and
 has no control. Changing either row, or **Pixel size (nm)** within the model's
 range, re-runs only this post-processing from the cached network output; the
-cache is dropped by new data, a new source image, a different size factor (see
-below) and the model's unloading. Choosing a model with Apply ticked runs it at
-once.
+cache is dropped by new data, a new source image and the model's unloading, and
+left unused when the size factor (see below) differs, which runs the network
+again. Choosing a model with Apply ticked runs it at once. A network run logs
+its command (the two model rows and `selectSegMethod('model:<key>')`; its
+`analyze()` form names the model and source files and the movie as `file:`); it
+carries no crop or rotation, and no `file:` for a multi-file or simulated movie,
+so a headless re-run needs the same files at the same geometry.
 
 A model is trained across a **pixel-size range**, shown in the status line and
 the option's tooltip. Inside it the image is used at its native resolution and
@@ -2212,15 +2216,19 @@ sigmoid, runs on the CPU (one info line). A settings file or an autorun
 logs `!!! Segmentation method: "<value>" is not available here — kept
 "<current>". For a segmentation model, click Load model first.`
 
-Limits. An image of more than 4096² = 16,777,216 px (also after resampling) is
-refused. The load
-self-test of a model file (R14) runs a forward pass of the file's own test input;
+**Limits.** An image of more than 4096² = 16,777,216 px (also after resampling)
+is refused. The load self-test of a model file (R14) runs a forward pass of the
+file's own test input;
 a hostile file can make it cost seconds to minutes of CPU, which on the
 main-thread fallback freezes the page, and no CPU-time bound exists yet.
-Idle segmentation workers keep the model and tile arena (up to 192 MiB each)
-they last used until they are used again, which the memory figures do not count;
-the cached maps (about 8 bytes per source pixel) and the Data projection they
-keep alive are not in the Mem readout either. The GPU cache (weights, staging
+Segmentation workers free their tile arena after every run and keep only the
+weights of the model they last ran, which the memory figures count only while
+that model is selected; the cached maps (about 8 bytes per source pixel) and the
+Data projection they keep alive are not in the Mem readout either. While it
+runs, a segmentation also holds about ten full-size float planes of the image
+(the float32 source, the normalised, resampled and padded input, the network
+maps, the feature map, the foreground and distance planes and the labels),
+about 640 MB at 4096², which no memory budget counts. The GPU cache (weights, staging
 and a tile arena of up to 256 MiB, 128 MiB on a memory-constrained device) is
 dropped when its model is unloaded or the GPU fails, not when **Use GPU
 acceleration** is unticked, and a headless `analyze()` GPU run with a model
@@ -2325,7 +2333,7 @@ loader and a model is never decoded as a movie.
 **`__metadata__` keys.** `format` (`webSMLM-segmodel`), `contract` (`1`),
 `model` (the JSON text of the description), `model_sha256` (SHA-256 of that
 text's UTF-8 bytes), `data_sha256` (SHA-256 of the data bytes) and an optional
-`producer` (logged only). Unknown keys are ignored. The model **key** is the
+`producer` (ignored: the app never reads it). Unknown keys are ignored. The model **key** is the
 first six hex digits of `model_sha256` followed by the first six of
 `data_sha256`: the identity in the interface, the logs, the caches and the
 `segMethod` value `model:<key>`. The description's `tensors` object must equal
@@ -2354,12 +2362,16 @@ channel's scale), `<op>.bias` (`[cout]`), `selftest.input` (`[1, cin, h, w]`,
 `h` and `w` multiples of 2^D from 32 to 256, already normalised and padded),
 `selftest.output` (`[1, n_outputs, h, w]`, the reference's result after the
 output activations), `ood.mean` and `ood.std` (`[C]`, C ≤ 512, every `std` > 0)
-and `ood.reference` (`[n_reference, C]`, F16 or F32). Any other name is refused.
-Everything is decoded once to float32 and must be finite.
+and `ood.reference` (`[n_reference, C]`, F16 or F32). Any other name is refused,
+and so is a `selftest.*` tensor of more than 8 × 256² values, an `ood.mean` or
+`ood.std` of more than 512 or an `ood.reference` of more than 1024 × 512, before
+anything is decoded. Everything is decoded once to float32 and must be finite.
 
-**Refusals, in the order they are raised** (the post-processing, tensor-name and
-parameter-count checks run before the graph is compiled, so a file with several
-faults can show a different first message than the numbering suggests):
+**Refusals by code** (a load checks them roughly in this order, but the
+post-processing, tensor-name and parameter-count checks run before the graph is
+compiled, so a file with several faults can show a different first message than
+the numbering suggests). Sizes in these lines are rounded to whole MB (GB above
+1 GiB), so a small amount reads `0 MB`:
 
 | # | Refused when |
 |---|---|
@@ -2374,7 +2386,7 @@ faults can show a different first message than the numbering suggests):
 | R8 | an op parameter is unsupported (`k` not 1 or 3, `align_corners` true, …; the fix is in the line) |
 | R9 | the graph breaks a rule (below) |
 | R10 | the post-processing id is not `distance-watershed`, or one of its parameters is unknown |
-| R11 | a tensor name, dtype or shape is wrong |
+| R11 | a tensor name, dtype, shape or size is wrong |
 | R12 | a weight is not finite |
 | R13 | more than 33,554,432 parameters (33.5 M); or the working memory of its smallest tile (the self-test tile when that is larger) is over the per-worker arena budget; or the weights (once on the main thread and once per segmentation worker) do not fit the memory budget |
 | R14 | the CPU self-test of the file's own input differs from `selftest.output` beyond `parity` (the tolerances are capped at 1e-3 and 1e-2) |
@@ -2409,7 +2421,7 @@ worker, 64 MiB there, less what the memory budget leaves). **Post-processing
 it (seed dynamics `h_min` × 1000, threshold 0, peak flooding 100), cells with an
 area below `min_area_um2` (µm², at the current Pixel size) are removed, and the
 labels are renumbered 1…N in raster order of their first pixel. Results agree between paths to float32 rounding:
-GPU against CPU within 1e-4 on the sigmoid maps and 1e-4 + 1e-3·|value| on the
+each path against the reference within 1e-4 on the sigmoid maps and 1e-4 + 1e-3·|value| on the
 others, and end-to-end labels equal up to max(1, ⌊1 %⌋) cells (IoU ≥ 0.95
 per matched cell), because a label can flip at a tie.
 
@@ -4536,7 +4548,8 @@ const result = await window.webSMLM.analyze({
   entries: the segmentation model file ([§2](#segmodel)) and the single 2D image
   it segments (frame 0 of a TIFF/ND2/FITS file; more than one frame throws).
   Headless runs never compute a Data projection, so **both are required
-  together** (`segmentationSource` alone is ignored), and `segmentationModel`
+  together** (`segmentationSource` alone is ignored, with a `!!!` line in the
+  log), and `segmentationModel`
   cannot be combined with `segmentationFile`; `config.file` is still required.
   The headless equivalent of **Load model** + **Load source image** +
   **Apply segmentation**: it runs whenever `segmentationModel` is given, with or
