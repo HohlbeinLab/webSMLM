@@ -28,6 +28,9 @@ const { chromium } = requireFromTools('playwright');
 // args: extra Chrome flags. WEBSMLM_TEST_WEBGPU=swiftshader adds the software-WebGPU flags (no GPU needed).
 // http: true serves webSMLM.html from 127.0.0.1 instead of file:// (a file:// page may get no Web Workers);
 // 127.0.0.1 is a secure context, so crypto.subtle stays available. launchPage returns {browser, page, url}.
+// highPerfGpu: true (or WEBSMLM_HIGH_PERF_GPU=1) adds --force_high_performance_gpu: on a machine with an integrated
+// and a discrete GPU, Chrome's default WebGPU adapter is the integrated one and only this flag gives the discrete
+// one. Opt-in, so no existing test changes adapter; an explicit false beats the environment variable.
 const SWIFTSHADER = ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader',
   '--use-webgpu-adapter=swiftshader', '--disable-vulkan-surface'];
 async function serveApp() {
@@ -42,8 +45,9 @@ async function serveApp() {
   return server;
 }
 
-export async function launchPage({ headless = false, args = [], http = false } = {}) {
-  const all = [...(process.env.WEBSMLM_TEST_WEBGPU === 'swiftshader' ? SWIFTSHADER : []), ...args];
+export async function launchPage({ headless = false, args = [], http = false, highPerfGpu = process.env.WEBSMLM_HIGH_PERF_GPU === '1' } = {}) {
+  const all = [...(process.env.WEBSMLM_TEST_WEBGPU === 'swiftshader' ? SWIFTSHADER : []),
+    ...(highPerfGpu ? ['--force_high_performance_gpu'] : []), ...args];
   let browser;
   try {
     browser = await chromium.launch({ headless, channel: 'chrome', args: all });
