@@ -557,3 +557,29 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
   drift and, untested on real data, z drift where AIM's 1-D z pass returns flat lines. Compare on a real 3D dataset
   before promoting it; it needs tight settings (Max drift, final length scale, window size, smoothing) where AIM
   needs two.
+- **Learned segmentation models, next steps** (the runtime and its documentation are in 0.13.5-dev; the binding
+  design is `docs/design/live-segmentation.md`, the training kit's guide `tools/segmodel/README.md`):
+  - *The model itself.* webSMLM ships no model file. The training kit still needs its remaining commands
+    (setup, data preparation, the synthetic generator with inSiliScope's brightfield optics, training, tuning,
+    export, evaluation, report and the browser check), then the first v1 model with its report and the gates
+    measured on it (parity on the real file, the out-of-range rates, latency with trained maps).
+  - *Memory and limits.* Idle segmentation workers keep the previous model and a tile arena (up to 192 MiB each)
+    that the memory figures do not count: a `segDrop` message on eviction or selection change, and freeing the
+    arena after a run, would make them hold only the selected model. The load-time self-test of a hostile model
+    has no CPU-time bound (seconds to minutes on the main-thread fallback): it needs a limit and a refusal text;
+    an open question. The cached maps and the Data projection they keep alive are not in the Mem readout.
+  - *Other models and post-processing.* Omnipose-style flows: a `flow-euler` post-processing id and a 3-channel
+    head, no new ops. Cell-TRACTR: contract 2 with matmul, softmax, layer norm, GELU and attention, plus a
+    multi-frame input. DINOSim: contract 2 ViT ops, a patch embedding and a prompt-similarity post-processing.
+  - *Phase contrast.* An annular condenser and a phase ring in inSiliScope's brightfield engine, upstream (positive
+    contrast for o = exp(+iφ) needs the ring R = γ·exp(−iπ/2)), then a phase-contrast training set and a modality
+    mix; microbeSEG then becomes a test set.
+  - *Owner data.* A blind labelled test set with an annotation protocol; unlabelled brightfield images for a real
+    out-of-range reference and style matching (their feature vectors would ship inside the MIT-licensed model
+    file); a defocus series for the kit's `calibrate`. Public test sets (DeepBacs E. coli brightfield, microbeSEG)
+    once their licences are verified. Curated self-training on real images (accept/reject only, never redrawn
+    boundaries).
+  - *Delivery and persistence.* Brightfield images from the Micro-Manager plugin to `pushSourceImage()` (a
+    WebSocket protocol addition and Java work); persisting loaded models across reloads (IndexedDB).
+  - *GPU.* The virtual-concat arena, int8 weights on the GPU, and `requiredLimits` above the WebGPU defaults
+    (larger tiles).

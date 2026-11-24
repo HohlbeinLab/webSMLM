@@ -446,6 +446,8 @@ A representative sample (module order matches [§2](#2-module-reference)):
 | Save track data | `exportSptSummary()` | |
 | Show track data | `openTrackTable()` | |
 | Load segm. image | `loadSegmentedImage(file)` | |
+| Load model | `loadSegModel(file)` | a learned segmentation model (`.safetensors`, [§2](#segmodel)); it is added to **Segmentation method** and selected; **Load data** routes such a file here too |
+| Segmentation method | `selectSegMethod(value)` | `'watershed'` or `'model:<key>'` of a loaded model (the key is in the option's tooltip and the status line); re-runs the segmentation when **Apply segmentation** is ticked |
 | Localize SOI (smFRET) | `locateSmfretSOI()` | |
 | Pair DD + DA (smFRET) | `pairSmfretSites()` | no args — dispatches to `getSmfretPairingFromDonor()` (Via distances and angles) or `alignSmfretChannels()` (Via channel matching), whichever Pairing method selects |
 | Get traces (smFRET) | `getSmfretTimeTraces()` | `getSmfretTimeTraces(true)` (the settings-toggle listeners' own call) keeps showing the current site/zoom instead of resetting to site 1; no standalone "E(S) histogram" button any more — a fresh run shows it automatically once a real DD+DA pairing exists (`showSmfretEHist()` itself still exists, terminal-callable, for re-showing it without recomputing traces) |
@@ -2152,6 +2154,79 @@ is checked but no mask is ready, **Track** reports the problem and stops.
 The headless API still uses [§8](#8-headless-api-window-websmlm)'s
 `config.segmentationFile` for cell-by-cell tracking.
 
+**Segmentation method** (`segMethod`, default **Watershed**) chooses what makes
+the mask from the source image: **Watershed** (above) or a learned model.
+**Load model** (`loadSegModel()`, enabled with **Apply segmentation** like the
+two other loading buttons) adds a segmentation model file, a `.safetensors` file
+written by `tools/segmodel` ([Segmentation model file (contract 1)](#segmodel)),
+to the list and selects it; **Load data** accepts such a file too. Loading a
+model never clears the movie, the localizations or any output, and never ticks
+Apply. Models are kept for the session only (a page reload drops them), at most
+four: loading a fifth unloads the least recently selected one (logged). A model
+runs on the same source image as watershed (**Load source image**, else the
+Data projection), and its result is an ordinary labelled mask: the preview, the
+cell-area histogram, **Show image**, **Segmentation opacity**, the
+reconstruction overlay, **Min./Max. cell area** and per-cell **Track** all work
+as for watershed, and **Load segm. image** still overrides either. While a model
+is selected the watershed rows give way to two model rows. **Foreground
+threshold** (`segModelFgThreshold`) is the probability above which a pixel
+belongs to a cell, **Seed dynamics (distance)** (`segModelHMin`) the seed
+dynamics on the model's distance map (larger merges touching cells, smaller
+splits them); 0 or blank means the model's own value, shown as the placeholder
+(`model: 0.50`). The cell-size floor `min_area_um2` is part of the model file and
+has no control. Changing either row, or **Pixel size (nm)** within the model's
+range, re-runs only this post-processing from the cached network output; the
+cache is dropped by new data, a new source image, a different size factor (see
+below) and the model's unloading. Choosing a model with Apply ticked runs it at
+once.
+
+A model is trained across a **pixel-size range**, shown in the status line and
+the option's tooltip. Inside it the image is used at its native resolution and
+nothing is logged. Outside it the image is resampled to the nearer bound
+(an info line gives the factor and the size used), the mask is mapped back to
+the source's own pixels, and a Pixel size more than 4× outside the range is
+refused with a `!!!` line (check **Pixel size (nm)**). Pixel size must be a
+positive number. Changing Pixel size re-runs a model mask when Apply is ticked,
+unless the mask is an imported one. Every network run also scores how far the
+image's features lie from the model's training images (a nearest-neighbour
+distance over pooled bottleneck features of the model's `window_px` windows;
+the median over windows). Above the model's threshold a `!!!` line says the image looks unlike
+the training images and the masks may be wrong, and the status line adds
+`out of range — see log`. This warning never blocks, changes or hides the
+result; a gross Pixel size error outside the range is what it is there to catch,
+and a threshold calibrated on synthetic images may also fire on real in-domain
+images. A re-run from the cache keeps the flag in the status line only.
+
+The **status line** under the buttons shows the selected model (`Model: <name>
+<version> · <min>–<max> nm/px · <n> M parameters · <key>`) and, after a run,
+`Last run: <n> cells · GPU | CPU workers | main thread <ms> ms · watershed <ms>
+ms`, with `· resampled ×<f>` when the image was resampled; after a re-run from
+the cache the network time is that of the run which made the maps. The network
+runs in tiles on the GPU when **Use GPU acceleration** is ticked and the model
+passed its load-time GPU self-test, else on a pool of segmentation workers (up
+to four, one on a memory-constrained device), else on the main thread with a
+`!!!` note that the page may pause. A model whose OOD feature is also a
+sigmoid-masked output, or whose output channel is read both with and without a
+sigmoid, runs on the CPU (one info line). A settings file or an autorun
+`segMethod` that names a model which is not loaded keeps the current method and
+logs `!!! Segmentation method: "<value>" is not available here — kept
+"<current>". For a segmentation model, click Load model first.`
+
+Limits. An image of more than 4096² = 16,777,216 px (also after resampling) is
+refused. The load
+self-test of a model file (R14) runs a forward pass of the file's own test input;
+a hostile file can make it cost seconds to minutes of CPU, which on the
+main-thread fallback freezes the page, and no CPU-time bound exists yet.
+Idle segmentation workers keep the model and tile arena (up to 192 MiB each)
+they last used until they are used again, which the memory figures do not count;
+the cached maps (about 8 bytes per source pixel) and the Data projection they
+keep alive are not in the Mem readout either. The GPU cache (weights, staging
+and a tile arena of up to 256 MiB, 128 MiB on a memory-constrained device) is
+dropped when its model is unloaded or the GPU fails, not when **Use GPU
+acceleration** is unticked, and a headless `analyze()` GPU run with a model
+outside the registry takes the same single cache slot. A GPU network run shows
+no progress-bar updates.
+
 Once a segmentation image is loaded, **SMLM reconstruction**'s own panel
 title gains a **Show segm.** button — blends the cells over the ordinary
 reconstruction at the same opacity as the raw panel, with localization signal
@@ -2223,6 +2298,130 @@ tracked), and, only once segmentation is applied, `cell_area [px]` sits
 alongside it as an optional CSV/table column, the same pattern
 `track_id`/`D_coeff` already use. Each cell's own local track numbering is
 offset so `track_id` stays globally unique across the whole result.
+
+### Segmentation model file (contract 1) {#segmodel}
+
+*Module:* **segmodel** — loaded and run from the SPT section ([§2](#spt)); the
+design is `docs/design/live-segmentation.md`. webSMLM ships no model. A model
+file is one self-contained, checksummed `.safetensors` file written by
+`tools/segmodel`; the app validates it completely at load, runs it with its own
+interpreter (CPU) or WebGPU kernels, and never executes code from it. A file
+that fails any check is refused with a `!!! Load model: …` line and nothing is
+loaded.
+
+**Byte layout.** A little-endian `u64` header length N (the high 32 bits 0,
+2 ≤ N ≤ 100,000,000); N bytes of UTF-8 JSON that start with `{` and are padded
+with spaces so that 8 + N is a multiple of 8; then the tensors, little-endian, C
+order, contiguous, with no gap or overlap, up to the end of the file. The header
+is one JSON object: `__metadata__` (string → string) and one
+`{dtype, shape, data_offsets}` entry per tensor (offsets relative to byte
+8 + N). Tensor dtypes are F32, F16 and I8; others (BF16 included) are refused.
+The file is at most 256 MiB, checked on `file.size` before reading. The name is
+`<model id>-<model version>.safetensors`. A file is recognised by its header
+alone (`stSniff()`, `isSegModelFile()`), which cannot be mistaken for TIFF,
+BigTIFF, ND2, FITS, JSON or CSV, so **Load data** routes it before any movie
+loader and a model is never decoded as a movie.
+
+**`__metadata__` keys.** `format` (`webSMLM-segmodel`), `contract` (`1`),
+`model` (the JSON text of the description), `model_sha256` (SHA-256 of that
+text's UTF-8 bytes), `data_sha256` (SHA-256 of the data bytes) and an optional
+`producer` (logged only). Unknown keys are ignored. The model **key** is the
+first six hex digits of `model_sha256` followed by the first six of
+`data_sha256`: the identity in the interface, the logs, the caches and the
+`segMethod` value `model:<key>`. The description's `tensors` object must equal
+the header's tensor entries. Without `crypto.subtle` (a page opened over plain
+`http://`) the hashes are not verified and a `!!!` line says so.
+
+**Description (`model`).** `schema`, `id`, `name`, `version` (semver),
+`created`, `task` (`instance-segmentation`), `description` (optional),
+`licence` (`spdx`, `url`), `citation` (optional list of `{text, doi}`, logged
+at load), `training_data` (provenance), `input` (`channels` 1; `modality`;
+`pixel_size_nm` with `min`, `max` and an optional `nominal`; `normalisation`:
+percentile `lo`/`hi`, `clip`, `invert`; `pad`: `multiple` = 2^D and mode
+`reflect`), `graph` (`ops`, `outputs`), `postprocess` (`distance-watershed` with
+`fg_threshold`, `h_min`, `min_area_um2`, all three required), `ood` (the
+feature op, `window_px`, `k`, `metric`, `threshold`, `margin`, `n_reference`,
+`n_calibration`), `metrics` (informational), `parity` (`atol` > 0, `rtol` ≥ 0;
+used capped at 1e-3 and 1e-2) and `tensors`. Unknown keys are refused inside `input`, `graph`, the ops,
+the outputs, `postprocess`, `ood` and `parity` and ignored elsewhere. Header
+strings contain no control characters, and `id`, `name`, `description`,
+`licence.spdx` and the citation texts no `!!!`; they are shown with
+`textContent` only and cut to 120 characters inside refusal lines.
+
+**Tensors.** `<op>.weight` (`[cout, cin, k, k]`, F32/F16/I8), `<op>.weight_scale`
+(`[cout]`, present exactly for an I8 weight; the weight is the integer times its
+channel's scale), `<op>.bias` (`[cout]`), `selftest.input` (`[1, cin, h, w]`,
+`h` and `w` multiples of 2^D from 32 to 256, already normalised and padded),
+`selftest.output` (`[1, n_outputs, h, w]`, the reference's result after the
+output activations), `ood.mean` and `ood.std` (`[C]`, C ≤ 512, every `std` > 0)
+and `ood.reference` (`[n_reference, C]`, F16 or F32). Any other name is refused.
+Everything is decoded once to float32 and must be finite.
+
+**Refusals, in the order they are raised** (the post-processing, tensor-name and
+parameter-count checks run before the graph is compiled, so a file with several
+faults can show a different first message than the numbering suggests):
+
+| # | Refused when |
+|---|---|
+| R0 | the file is over 256 MiB (the size reads in whole MB) |
+| R1 | the bytes are not a valid safetensors file (the reason is in the line) |
+| R2 | it is safetensors but its `format` is not `webSMLM-segmodel` |
+| R3 | its `contract` is not 1 |
+| R4 | the `model` text is not valid JSON |
+| R5 | `model_sha256`, `data_sha256` or the tensor table does not match |
+| R6 | a field is missing, of the wrong type or out of range (the JSON path and the problem are in the line) |
+| R7 | an op is not `conv2d`, `maxpool2d`, `upsample2d` or `concat` |
+| R8 | an op parameter is unsupported (`k` not 1 or 3, `align_corners` true, …; the fix is in the line) |
+| R9 | the graph breaks a rule (below) |
+| R10 | the post-processing id is not `distance-watershed`, or one of its parameters is unknown |
+| R11 | a tensor name, dtype or shape is wrong |
+| R12 | a weight is not finite |
+| R13 | more than 33,554,432 parameters (33.5 M); or the working memory of its smallest tile (the self-test tile when that is larger) is over the per-worker arena budget; or the weights (once on the main thread and once per segmentation worker) do not fit the memory budget |
+| R14 | the CPU self-test of the file's own input differs from `selftest.output` beyond `parity` (the tolerances are capped at 1e-3 and 1e-2) |
+
+**Operations and graph rules.** The ops are in topological order (1–256 nodes).
+`conv2d`: `k` 1 or 3, stride 1, zero padding (k − 1)/2, activation `none`, `relu`
+or `sigmoid`. `maxpool2d`: kernel 2, stride 2, one level down. `upsample2d`: ×2,
+`nearest` or `bilinear` with `align_corners` false, one level up. `concat`:
+channel concatenation of two or more inputs at the same level. The graph has one
+input, depth D ≤ 6 and `input.pad.multiple` = 2^D. Every tensor feeds at most one
+concat; a concat's inputs come from a conv, pool or upsample; no op reads and
+writes the same concat. Every op contributes to an output or the OOD feature.
+Every output comes from a conv at level 0 that no other op reads, an output with
+a `sigmoid` needs its conv's activation `none`, its channel is below
+min(`cout`, 32), and the OOD feature op has at most 512 channels. The
+post-processing needs the outputs `foreground` and `distance`.
+
+**Running it.** The image is normalised by its `lo`/`hi` percentiles on the
+native grid (a flat image is refused), inverted and clipped as the file says,
+resampled into the trained pixel-size range when Pixel size lies outside it,
+padded on the right and bottom by reflection to a multiple of 2^D (an image
+smaller than 2^D px is refused), run through the network, cropped, resampled
+back, and scored for the out-of-range warning. The network runs in tiles whose
+halo is the exact dependency range of every output and of the OOD feature,
+rounded up to a multiple of 2^D (112 px for the v1 topology: depth 4, 16 base
+channels), so a tiled result is bit-identical to an untiled one on the same
+path; the tile size is the largest multiple of 2^D whose working memory fits
+(GPU arena 256 MiB, 128 MiB on a memory-constrained device; CPU 192 MiB per
+worker, 64 MiB there, less what the memory budget leaves). **Post-processing
+`distance-watershed`**: the pixels with `foreground` ≥ the threshold take the
+`distance` map (× 1000) as height, the same H-watershed as **Watershed** floods
+it (seed dynamics `h_min` × 1000, threshold 0, peak flooding 100), cells with an
+area below `min_area_um2` (µm², at the current Pixel size) are removed, and the
+labels are renumbered 1…N in raster order of their first pixel. Results agree between paths to float32 rounding:
+GPU against CPU within 1e-4 on the sigmoid maps and 1e-4 + 1e-3·|value| on the
+others, and end-to-end labels equal up to max(1, ⌊1 %⌋) cells (IoU ≥ 0.95
+per matched cell), because a label can flip at a tie.
+
+**Versioning.** A new op, op parameter, dtype or required field needs a new
+contract number (an older reader refuses the file with R3); a changed
+post-processing algorithm needs a new post-processing id (R10); retraining,
+new weights, defaults or metrics change only the model `version`.
+
+`tools/segmodel` writes these files and runs the reference forward pass; see its
+`README.md`. The two fixture files under `tests/fixtures/segmodel/` are valid
+examples of the format (a depth-2 F16 file and a depth-3 I8 file with a third
+output), and `tests/io/test-segmodel-format.mjs` triggers every refusal above.
 
 ### Pipeline (`pipeline`) {#pipeline}
 
@@ -3664,12 +3863,21 @@ and the temporary `sptFrameTime` back-compat alias.
 | `sptTracksColorByD` | Colour tracks by mean D | bool | — | — | — | true |
 | `segAreaMin` | Min. cell area (px) | number (int) | 0 | — | 1 | 50 |
 | `segAreaMax` | Max. cell area (px) | number (int) | 0 | — | 1 | ∞ (blank field) |
-| `segMethod` | Segmentation method | enum | — | — | — | Watershed |
+| `segMethod` | Segmentation method | enum (`watershed`, `model:<key>`) | — | — | — | Watershed |
 | `segHMin` | Seed dynamics (H) | number | 0 | — | any | 5% of source range on load |
 | `segThreshold` | Intensity threshold | number | — | — | any | Source minimum on load |
 | `segPeakFlooding` | Peak flooding (%) | number | 0 | 100 | 1 | 100 |
 | `segInvert` | Invert intensity | bool | — | — | — | false |
 | `segOpacity` | Segmentation opacity (%) | number (int) | 0 | 100 | 1 | 50 |
+| `segModelFgThreshold` | Model foreground threshold | number | 0 | 1 | 0.05 | 0 (blank = the model's own value) |
+| `segModelHMin` | Model seed dynamics (distance) | number | 0 | 1 | 0.01 | 0 (blank = the model's own value) |
+
+`segMethod` is `watershed`, or `model:<key>` for a model loaded in this session
+(the 12-hex-digit key of [§2](#segmodel)); a model is never itself a parameter.
+A settings file or autorun value naming a model that is not loaded keeps the
+current method and logs a `!!!` line. The two model rows are the sidebar's
+**Foreground threshold** and **Seed dynamics (distance)** (the table gives their
+PARAMS labels), shown only while a model is selected.
 
 **In-app "more info…" popup** (`hint-spt` in `webSMLM.html`; synced by
 `tools/sync_hints.mjs` — edit here, then run the script, never edit the
@@ -3677,6 +3885,7 @@ and the temporary `sptFrameTime` back-compat alias.
 
 <!-- HINT:spt -->
 <p>Load a movie or CSV for localizations. In <b>Single-particle tracking</b>, check <b>Apply segmentation</b> to make a labelled mask with <b>Watershed</b> and enable the two image-loading buttons. By default a single loaded image or the movie's average Data projection supplies the pixels. <b>Load source image</b> uses a separate single image instead, even while localizations come from the movie or CSV; its width and height must match a loaded movie. A separate image always takes priority until loading another dataset, rotating or cropping clears the source and mask.</p>
+<p><b>Segmentation method</b> chooses what makes the mask: <b>Watershed</b> or a learned model. <b>Load model</b> (also <b>Load data</b>) adds a <code>.safetensors</code> model file written by <code>tools/segmodel</code> to the list and selects it, without touching the loaded movie or any result. Models stay for the session only, at most 4 (the least recently selected is unloaded). A model segments the same source image as watershed and gives an ordinary mask that the preview, <b>Show image</b>, the area limits and per-cell <b>Track</b> use as before; its two rows replace the watershed rows. <b>Foreground threshold</b> is the probability from which a pixel belongs to a cell and <b>Seed dynamics (distance)</b> merges (larger) or splits (smaller) touching cells; 0 or blank uses the model's own value, shown as the placeholder, and changing them re-runs only the post-processing. A model is trained across a range of pixel sizes: inside it the image is used as it is, outside it is resampled to the nearer bound of the range (logged), and a <b>Pixel size (nm)</b> more than 4× outside is refused. When the image's features lie far from the model's training images a <code>!!!</code> line warns that the masks may be wrong; the result is never blocked or changed. The line under the buttons shows the model and its last run (cells, GPU / CPU workers / main thread, times).</p>
 <p><b>Seed dynamics (H)</b> suppresses shallow peaks; larger values tend to merge cells. <b>Intensity threshold</b> excludes dim pixels in the source's own units. <b>Peak flooding</b> sets how far peaks grow toward that threshold (100% reaches it). <b>Invert intensity</b> makes dark cells bright peaks. Each source starts with H at 5% of its intensity range, threshold at its minimum, flooding at 100%, and inversion off. At that minimum, watershed may assign visible background to cells; raise the threshold or load a mask with 0-valued background if it should be excluded from Track. Changing a control regenerates the mask without rereading the source.</p>
 <p><b>Load segm. image</b>, beside <b>Load source image</b>, overrides watershed with an integer-labelled mask (0 = background, positive integers = cells). Changing a watershed control generates from the selected source again without changing opacity. Replacing the mask clears earlier Track results; click <b>Track</b> again. <b>Segmentation opacity</b> blends cell colours over the grayscale source and the reconstruction: 0% shows the source or ordinary reconstruction alone; 100% gives opaque cell colours while localization signal remains visible. Hold <b>Show image</b> to see the original source in both panels, with reconstruction localizations over it; release to restore the segmentation at the same opacity and zoom. This display scaling does not change watershed pixel values. An imported mask with no matching source remains an opaque mask; the hold preview needs a matching source. The raw-panel toggle on the segmentation view shows the cell-area histogram. <b>Min./Max. cell area (px)</b> select cells for the next <b>Track</b> run; the preview and histogram show every cell in the full mask. Blank Max. means no upper limit. <b>Track</b> reports an invalid area range or a missing mask.</p>
 <p>Once a segmentation image is loaded, <b>SMLM reconstruction</b>'s panel title gains a <b>Show segm.</b> button — the full mask is blended over the ordinary reconstruction at the same opacity as the raw panel, with sparse localization signal kept visible (click again, now <b>Show recon.</b>, to go back). Both panels use the same image-pixel coordinates, and per-cell tracking reads those mask pixels. For CSV data, <b>Pixel size (nm)</b> converts positions in nm to image pixels; use the acquisition's camera calibration. Changing it moves localizations relative to the fixed image, but does not trim the mask, change cell areas or delete CSV rows. The reconstruction keeps all CSV points visible, including those outside the mask. Their count is reported, and <b>Track</b> stops until the coordinates are calibrated. After changing Pixel size, click <b>Track</b> again to recompute previous per-cell results. Watershed itself needs only image pixels; sparse localization bounds cannot establish the camera pixel size exactly.</p>
@@ -4322,6 +4531,33 @@ const result = await window.webSMLM.analyze({
   fields, default 50/no limit) gate which cells' localizations actually get
   tracked; `result.locs`/`result.csvText` gain `cell_id`/`cell_area`
   columns once this is set. Ignored if `sptTrack` itself wasn't requested.
+- `config.segmentationModel` and `config.segmentationSource` — a `File` or
+  `Blob` each (or a filename registered in the log terminal), not `PARAMS`
+  entries: the segmentation model file ([§2](#segmodel)) and the single 2D image
+  it segments (frame 0 of a TIFF/ND2/FITS file; more than one frame throws).
+  Headless runs never compute a Data projection, so **both are required
+  together** (`segmentationSource` alone is ignored), and `segmentationModel`
+  cannot be combined with `segmentationFile`; `config.file` is still required.
+  The headless equivalent of **Load model** + **Load source image** +
+  **Apply segmentation**: it runs whenever `segmentationModel` is given, with or
+  without `sptTrack`, and with `sptTrack` the labels feed per-cell tracking
+  exactly as `segmentationFile`'s do (`cell_id`/`cell_area` columns).
+  `config.segModelFgThreshold`, `config.segModelHMin`, `config.pxnm` and
+  `config.useGpu` are the ordinary `PARAMS` controls. `result.segmentation` is
+  `{method: 'model', model: {name, version, key, file}, w, h, nCells, labels,
+  ood: {score, threshold, flagged}, resample, path, msNetwork, msPost}`: `labels`
+  is an `Int32Array` of `w`×`h`, `resample` is `null` or `{fromNm, toNm, f}`, and
+  `path` is `'gpu'`, `'cpu-workers'` or `'cpu-main'`. The out-of-range warning and
+  the resampling line go to `onLog`. `analyze()` throws `analyze(): give
+  segmentationFile or segmentationModel, not both`, `analyze(): segmentationModel
+  needs segmentationSource (the 2D brightfield image to segment)`, and
+  `analyze(): segmentationModel <file>: <reason>` for a model refusal or a failed
+  run (the `!!!` marker is dropped); a source of another size than the movie logs
+  the usual size warning. The model is local to the call: the interactive model
+  list, mask, method selection and log are never touched (only the segmentation
+  workers and the single GPU cache slot are shared). The source is the image as
+  given (never cropped or rotated by `analyze()`), and with `config.onRecord` the
+  labels also stream as the binary record kind `segtif` (see the CLI below).
 - `config.estimateGainOffset` — boolean, not a `PARAMS` entry. Runs
   `pcfoCore()` (PCFO gain/offset estimation, [§3/Gain-offset estimation
   (PCFO)](#pcfo-params)) on the SAME stack `config.file`/
@@ -4563,6 +4799,26 @@ armed:
   `{chunkFrames, chunkLocs, totalFrames, totalLocs}`.
 - `window.webSMLM.liveStream.end()` — same as clicking the top-level **Stop**
   button: logs a summary and leaves the current reconstruction on screen.
+- `window.webSMLM.liveStream.pushSourceImage(file?)` — the brightfield image to
+  segment during a session, with the model selected in **Segmentation method**
+  ([§2](#segmodel)). It takes a `File`/`Blob` (a `Blob` without a name is called
+  `live-source.tif`) or else reads the hidden `#liveStreamSourceInput`, loads the
+  image like **Load source image** (one frame; the newest source wins, a push
+  replaces a loaded source image and the other way round) and, when **Apply
+  segmentation** is ticked, segments it once: segmentation never runs per chunk,
+  and a mask that changes mid-session invalidates `cell_id` as any new mask does,
+  per-cell tracking using it at the next **Track**. While a session is armed the
+  image must have the streamed frames' width and height; those are known only
+  once the first chunk is localized, so a source pushed earlier is checked at
+  that chunk and dropped with a `!!!` line on a mismatch. The call returns
+  `{name, w, h, cells, accepted}` and never rejects for a refused, failed or
+  superseded source (the log says why): `accepted` is false when the source in
+  use did not change (among overlapping calls only the newest call's value
+  means anything), and a source dropped at the first chunk can only be logged.
+  The bridge script takes it as `{"cmd":"source","nBytes":N}` followed by the N
+  bytes of one single-frame TIFF, and replies `{"ok":true, name, w, h, cells,
+  accepted:true}`, or `{"ok":false, "error":"source image not accepted — see the
+  webSMLM log"}` for a refused source.
 
 Each chunk is localized independently — there is no cross-chunk context, so
 temporal median filtering (FTM) is not available in streaming mode. Drift
@@ -4790,6 +5046,18 @@ a warning but still proceeds. `--segAreaMin`/`--segAreaMax` (ordinary
 actually get tracked; `result.csv` gains `cell_id`/`cell_area` columns.
 Ignored without `--sptTrack` — see
 [§8](#8-headless-api-window-websmlm)'s `config.segmentationFile`.
+`--segmentationModel <model.safetensors>` with `--segmentationSource <image.tif>`
+segments that single 2D image with a learned model ([§2](#segmodel)) instead of
+reading a ready-made mask: the two go together, and giving `--segmentation` as
+well exits with an error before anything is launched. The model runs whenever it
+is given, with or without `--sptTrack` (which then tracks per cell, as
+`--segmentation` does); `--segModelFgThreshold`/`--segModelHMin` (and `--pxnm`)
+are ordinary `PARAMS` overrides. With `--out` the CLI also writes
+`segmentation.tif` (uint16 labels, at most 65,535 cells; above that a `!!!` line
+says it was not written) and `summary.json` gains a `segmentation` entry (the
+`result.segmentation` fields without `labels`). A model's refusal ends the
+run with the `analyze(): segmentationModel <file>: …` error — see
+[§8](#8-headless-api-window-websmlm)'s `config.segmentationModel`.
 `--exportTrackData`/`--exportSSmlmCandidates`/`--exportCalibrationPoints`/
 `--exportPcfoTiles` each write a companion `.ndjson` file
 (`spt_tracks.ndjson`/`sSmlm_candidates.ndjson`/`calibration_beads.ndjson`/
@@ -4943,6 +5211,15 @@ What this tool borrows from, and where to read more.
 
 **Cell segmentation (H_Watershed)**
 - The browser watershed is a 2D port of the [Interactive-H-Watershed source at commit 03dd865](https://github.com/mpicbg-scicomp/Interactive-H-Watershed/tree/03dd86585ecb1bd44a8bd3c96be3f924c15c4e76/src/main/java/de/mpicbg/scf/InteractiveWatershed) (BSD-3-Clause; full copyright notice in `webSMLM.html`'s head comment). The [sptPALM ImageJ macro](https://github.com/HohlbeinLab/sptPALM-Python/blob/452da48a9e4400b75abd11178d74e45bad80ecfc/ImageJ_Fiji_Macros/Macro_CellSegmentation.ijm) is the workflow reference. Pixel comparisons require the same 2D image and settings: the published brightfield/mask pairs match this port at H=45/threshold=0 and H=25/threshold=0, respectively; the macro's current 47/1 defaults do not reproduce those archived masks.
+
+**Cell segmentation by learned models (Segmentation method → Load model)**
+- "U-Net: Convolutional networks for biomedical image segmentation," O. Ronneberger, P. Fischer, T. Brox, in *Medical Image Computing and Computer-Assisted Intervention — MICCAI 2015*, Lecture Notes in Computer Science, 234–241 (2015). [doi:10.1007/978-3-319-24574-4_28](https://doi.org/10.1007/978-3-319-24574-4_28) — the encoder–decoder architecture the model graphs express with `conv2d`, `maxpool2d`, `upsample2d` and `concat`.
+- "Segmentation of nuclei in histopathology images by deep regression of the distance map," P. Naylor, M. Laé, F. Reyal, T. Walter, *IEEE Trans. Med. Imaging* **38**(2), 448–459 (2019). [doi:10.1109/TMI.2018.2865709](https://doi.org/10.1109/TMI.2018.2865709) — a distance map as the regression target for separating touching objects, which the `distance-watershed` post-processing seeds from.
+- "Synthetic micrographs of bacteria (SyMBac) allows accurate segmentation of bacterial cells using deep neural networks," G. Hardo, M. Noka, S. Bakshi, *BMC Biol.* **20**, 263 (2022). [doi:10.1186/s12915-022-01453-6](https://doi.org/10.1186/s12915-022-01453-6) — training on synthetic micrographs only; the approach the training data of `tools/segmodel` follows (its code is not used).
+- "BCM3D 2.0: accurate segmentation of single bacterial cells in dense biofilms using computationally generated intermediate image representations," J. Zhang, Y. Wang, E. D. Donarski, T. T. Toma, M. T. Miles, S. T. Acton, A. Gahlmann, *npj Biofilms Microbiomes* **8**, 99 (2022). [doi:10.1038/s41522-022-00362-4](https://doi.org/10.1038/s41522-022-00362-4) — simulation-trained segmentation with a per-cell normalised distance target and a seeded watershed.
+- **inSiliScope** ([github.com/kjamartens/insiliscope](https://github.com/kjamartens/insiliscope)) — the simulation engine whose brightfield optics render the training images.
+- "Omnipose: a high-precision morphology-independent solution for bacterial cell segmentation," K. J. Cutler, C. Stringer, T. W. Lo, L. Rappez, N. Stroustrup, S. B. Peterson, P. A. Wiggins, J. D. Mougous, *Nat. Methods* **19**, 1438–1448 (2022). [doi:10.1038/s41592-022-01639-4](https://doi.org/10.1038/s41592-022-01639-4) — the comparator the models are measured against; not used by webSMLM.
+- "SC-MAPS: image-based deep learning for bacterial identification and antibiotic-susceptibility testing," A. Tiwari, P. Turner, C. Feehily, S. Chatzimichail, N. Stoesser, C. Nellåker, A. N. Kapanidis, medRxiv preprint (2026). [doi:10.64898/2026.10.23.26366325](https://doi.org/10.64898/2026.10.23.26366325) — the idea of flagging images by a nearest-neighbour distance between pooled network features and a reference set, which the out-of-range warning follows.
 
 **Picasso** (reference implementation for the ported MLE and AIM drift code above, [github.com/jungmannlab/picasso](https://github.com/jungmannlab/picasso))
 - "Super-resolution microscopy with DNA-PAINT," J. Schnitzbauer, M. T. Strauss, T. Schlichthaerle, F. Schueder, R. Jungmann, *Nat. Protoc.* **12**, 1198–1228 (2017). [doi:10.1038/nprot.2017.024](https://doi.org/10.1038/nprot.2017.024)

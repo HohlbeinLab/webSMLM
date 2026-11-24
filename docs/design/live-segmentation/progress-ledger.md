@@ -49,3 +49,121 @@ Finding: the Cas12a Fiji masks partition the WHOLE field (188/338 regions incl. 
 Baseline (pooled over both fields, mAP): watershed-default 0.381; watershed-tuned-on-test 0.782 (Scrambled 1.000: the reference IS this watershed at H=25); omnipose-default 0.000 (bact_phase_omni expects dark cells and segments the gaps); omnipose-tuned-on-test 0.403 (invert=True, mask_threshold -1). Full table and reading: baseline-phase0.md. Omnipose weights bact_phase_omnitorch_0 sha256 a34cf4b379f207b5f450377833ed8d95927a45ddcd436aabcb7189f2ef25d07c (26,556,243 B), median 0.14 s per field on the GPU.
 Finding: Windows pipes encode stdout as cp1252; every kit entry point reconfigures stdout to UTF-8.
 Task 0.3: spec revision 1 committed (2,077 lines; tune step inserted as §13.11, export §13.12, metrics §13.13). Writer's own choices listed in §16.2; open owner questions in §16.3 (none blocks Phases 1-2).
+
+## Phase 1 checkpoint (2026-11-24)
+
+Phase 1 (the runtime, spec §3-§12, the browser tests of §14, the minimum kit that makes the fixtures, the documentation of §15) is complete on `feat/live-segmentation`; build 2026-11-24a. No gate blocks anything by itself: the numbers are below and the owner decides. Machine: Windows 11, Intel Core Ultra 9 285 (24 logical cores, 63.5 GiB), NVIDIA RTX 4500 Ada (adapter `nvidia / lovelace`) and the integrated Intel Xe-LPG (`intel / xe-lpg`, Chrome's default adapter here), Chrome 158.0.8127.37, Node 24.21.0.
+
+### Tests run (this checkpoint, on the committed code plus this task's documentation edits)
+
+| Test | Result |
+|---|---|
+| `tests/io/test-segmodel-format.mjs` | 73 checks ok, 0 failed (sniff, F16 and I8 decoding, every refusal R0-R14 with its exact text) |
+| `tests/cpu/test-segmodel-cpu.mjs` | 113 checks ok, 0 failed (interpreter, halo, tiling, the core on both fixtures, worker pool) |
+| `tests/cpu/test-segmodel-ui.mjs` | 73 checks ok, 0 failed |
+| `tests/cpu/test-segmodel-headless.mjs` | 31 checks ok, 0 failed (`analyze()` and the CLI) |
+| `tests/cpu/test-segmodel-parity.mjs --adapter both` | 24 of 24 rows ok (table below) |
+| `tests/gpu/test-segmodel-gpu.mjs` | 33 checks ok, 0 failed, 0 SKIP (default adapter `intel / xe-lpg`) |
+| `tests/livestream/test-segmodel-livestream.mjs` | 15 checks ok, 0 failed |
+| `tests/gpu/bench-segmodel.mjs` | not re-run here (about 20 min with `--full`); numbers below are from the four result files of the 2026-11-24 runs |
+| kit: `tools/segmodel/tests` (`unittest discover`) and `tests.test_bridge` | 39 tests OK; the bridge test alone 4 tests OK |
+| regression: `tests/cpu/test-watershed.mjs`, `tests/io/test-load-clears-state.mjs`, `tests/gpu/test-foundation.mjs`, `tests/gpu/test-gpu-correctness.mjs` | all four pass |
+| `tests/cpu/test-watershed-ui.mjs` | **known failing, not run here**: Cas12a Scrambled `cellAgreement` 0.944 and `nmPreserved` false. It fails the same way at `origin/webSMLM_local`'s merge-base, so this work did not cause it; it is neither hidden nor fixed here |
+| syntax check, `node tools/sync_hints.mjs --check` | SYNTAX OK; 16 hint divs in sync |
+| Read the Docs build (`python -m sphinx -W`) | not run: Sphinx is not installed on this machine (`docs/readthedocs/build_docs.py` ran and splits the manual with the new anchors) |
+
+### Gate 2 (parity with the kit's PyTorch float32 reference) and gate 3 (a second contract-1 file, no code change)
+
+Fixture A is `tiny-d2-bilinear-f16-1.0.0` (depth 2, bilinear, F16); fixture B is `tiny-d3-nearest-i8-1.0.0` (depth 3, nearest, I8 weights, a third output); both are seeded initialisations. Gate 3 is fixture B going through the same code and the same test as A: its 12 rows pass. Per row: gate 2a is the largest map difference to the reference on the sigmoid maps (limit 1e-4), the window features (limit 1e-4 + 1e-3·|ref|) and the OOD score (relative, limit 1e-3), with the flag compared with each case's stored flag; gate 2b (labels from the case's own maps) must be identical; gate 2c counts matched cells at IoU ≥ 0.95. Every GPU row ran on the GPU (a row fails if the run fell back to the CPU). Worst over all 24 rows: foreground 3.90e-6, distance 2.98e-6, window features 1.49e-8, OOD score 2.02e-7 relative; the flag equals the stored flag in every row; 2b ok in every row. Source: `tests/results/test-segmodel-parity-2026-11-24T10-09-19-022Z.json` (identical values to the earlier run of 09-17-36).
+
+| adapter | fixture | case | path (ran on) | fg max | dist max | window max | OOD rel | flag (stored) | 2b | 2c matched | result |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| default | fixture A | native | cpu (cpu-workers) | 1.61e-6 | 2.95e-6 | 1.60e-9 | 1.09e-8 | false (false) | ok | 19/19 | ok |
+| default | fixture A | native | gpu (gpu) | 1.43e-6 | 2.80e-6 | 1.60e-9 | 1.31e-7 | false (false) | ok | 19/19 | ok |
+| default | fixture A | up | cpu (cpu-workers) | 5.96e-7 | 9.24e-7 | 1.20e-9 | 4.97e-8 | true (true) | ok | 3/3 | ok |
+| default | fixture A | up | gpu (gpu) | 7.15e-7 | 1.31e-6 | 1.13e-9 | 4.39e-8 | true (true) | ok | 3/3 | ok |
+| default | fixture A | down | cpu (cpu-workers) | 8.94e-7 | 1.79e-6 | 2.23e-9 | 5.67e-8 | true (true) | ok | 2/2 | ok |
+| default | fixture A | down | gpu (gpu) | 1.07e-6 | 2.09e-6 | 7.45e-9 | 2.02e-7 | true (true) | ok | 2/2 | ok |
+| default | fixture A | ood | cpu (cpu-workers) | 1.25e-6 | 1.85e-6 | 2.73e-9 | 6.21e-8 | true (true) | ok | 4/4 | ok |
+| default | fixture A | ood | gpu (gpu) | 1.19e-6 | 2.00e-6 | 2.48e-9 | 1.14e-7 | true (true) | ok | 4/4 | ok |
+| default | fixture B | native | cpu (cpu-workers) | 3.52e-6 | 2.98e-6 | 5.59e-9 | 3.92e-8 | false (false) | ok | 53/53 | ok |
+| default | fixture B | native | gpu (gpu) | 3.90e-6 | 2.68e-6 | 1.05e-8 | 7.02e-8 | false (false) | ok | 53/53 | ok |
+| default | fixture B | up | cpu (cpu-workers) | 7.15e-7 | 7.15e-7 | 3.31e-9 | 5.56e-8 | false (false) | ok | 11/11 | ok |
+| default | fixture B | up | gpu (gpu) | 1.01e-6 | 8.34e-7 | 4.97e-9 | 4.75e-9 | false (false) | ok | 11/11 | ok |
+| default | fixture B | down | cpu (cpu-workers) | 1.16e-6 | 8.34e-7 | 1.49e-8 | 1.12e-8 | true (true) | ok | 7/7 | ok |
+| default | fixture B | down | gpu (gpu) | 1.19e-6 | 1.01e-6 | 1.49e-8 | 1.34e-8 | true (true) | ok | 7/7 | ok |
+| default | fixture B | ood | cpu (cpu-workers) | 1.36e-6 | 1.31e-6 | 9.93e-9 | 9.02e-8 | true (true) | ok | 55/55 | ok |
+| default | fixture B | ood | gpu (gpu) | 2.09e-6 | 1.43e-6 | 1.24e-8 | 1.82e-8 | true (true) | ok | 55/55 | ok |
+| high | fixture A | native | gpu (gpu) | 1.43e-6 | 2.80e-6 | 1.60e-9 | 1.31e-7 | false (false) | ok | 19/19 | ok |
+| high | fixture A | up | gpu (gpu) | 6.56e-7 | 1.31e-6 | 1.13e-9 | 4.39e-8 | true (true) | ok | 3/3 | ok |
+| high | fixture A | down | gpu (gpu) | 1.07e-6 | 2.09e-6 | 7.45e-9 | 2.02e-7 | true (true) | ok | 2/2 | ok |
+| high | fixture A | ood | gpu (gpu) | 1.19e-6 | 1.97e-6 | 2.48e-9 | 1.14e-7 | true (true) | ok | 4/4 | ok |
+| high | fixture B | native | gpu (gpu) | 3.87e-6 | 2.68e-6 | 1.05e-8 | 7.02e-8 | false (false) | ok | 53/53 | ok |
+| high | fixture B | up | gpu (gpu) | 1.04e-6 | 8.34e-7 | 4.97e-9 | 4.75e-9 | false (false) | ok | 11/11 | ok |
+| high | fixture B | down | gpu (gpu) | 1.19e-6 | 1.01e-6 | 1.49e-8 | 1.34e-8 | true (true) | ok | 7/7 | ok |
+| high | fixture B | ood | gpu (gpu) | 2.09e-6 | 1.49e-6 | 1.24e-8 | 1.82e-8 | true (true) | ok | 55/55 | ok |
+
+`default` is `intel / xe-lpg` (CPU rows and GPU rows), `high` is `nvidia / lovelace` (GPU rows; `--force_high_performance_gpu`). The fixtures' flags are not all "in-range = unflagged": the stored flag is what the test compares with.
+
+### Gate 7 (interactive latency, a 244x242 field)
+
+Model: `Seeded v1 topology (latency bench) 0.0.0` (key `e3cacd713ecf`), 1,962,354 parameters, F16, trained range 65-160 nm/px, run at 119 nm/px (native, one tile). **The weights are an untrained seeded initialisation**: the network time does not depend on them, but the post-processing time here (0.1 ms at 244x242, 4-8 ms at 4 MP) is that of near-uniform maps and is not representative of a trained model; the 4 MP post-processing check (target 2 s) is only meaningful in Phase 3. Timing is a source file's change event to the first `requestAnimationFrame` after the mask is drawn, measured by an in-page rAF loop, warm, median of 5 alternating sources, the map cache bypassed so every run is a network run. Sources: `bench-segmodel-2026-11-24T09-20-12-289Z.json` (244x242 rows) and `bench-segmodel-2026-11-24T09-42-55-474Z.json` (`--full`, 2048x2048 rows; that run took 1232 s in all, from the Task 12 report); two more runs (`09-44-00`, `09-44-50`) show the run-to-run spread. The "discrete" target is applied to the high-performance adapter (selected with `--force_high_performance_gpu`); the default adapter on this machine is the integrated GPU, whose numbers are scored against the integrated targets (150 ms, 8 s).
+
+| adapter | size | mode | ran on | total | network | post | target | result |
+|---|---|---|---|---|---|---|---|---|
+| high (nvidia / lovelace) | 244x242 | gpu | gpu | 21.4 ms | 5.8 ms | 0.1 ms | 60 ms | ok |
+| high (nvidia / lovelace) | 244x242 | cpu-4 | cpu-workers | 3.32 s | 3.30 s | 0.1 ms | 4 s | ok |
+| high (nvidia / lovelace) | 244x242 | cpu-1 | cpu-workers | 3.29 s | 3.28 s | 0.1 ms | 4 s | ok |
+| high (nvidia / lovelace) | 244x242 | main | cpu-main | 2.05 s | 2.04 s | 0.0 ms | - | info |
+| default (intel / xe-lpg) | 244x242 | gpu | gpu | 37.5 ms | 27.6 ms | 0.1 ms | 150 ms | ok |
+| high (nvidia / lovelace) | 2048x2048 | gpu | gpu | 392 ms | 178 ms | 5.7 ms | 2 s | ok |
+| high (nvidia / lovelace) | 2048x2048 | cpu-4 | cpu-workers | 219.0 s | 218.8 s | 4.0 ms | 180 s | **MISSED** |
+| high (nvidia / lovelace) | 2048x2048 | cpu-1 | cpu-workers | 489.5 s | 489.3 s | 4.0 ms | - | info |
+| high (nvidia / lovelace) | 2048x2048 | main | cpu-main | 480.7 s | 480.5 s | 4.0 ms | - | info |
+| default (intel / xe-lpg) | 2048x2048 | gpu | gpu | 3.03 s | 2.81 s | 7.5 ms | 8 s | ok |
+
+The only missed target is the CPU 4-worker 2048x2048 run (219.0 s against 180 s). Over the four bench runs the 244x242 totals vary: high gpu 21.4-22.3 ms, default gpu 35.4-41.8 ms, high cpu-4 2.12-3.32 s, cpu-1 1.52-3.29 s, main 1.55-2.62 s (a hybrid-core CPU: the worst CPU run leaves about 17 % under the 4 s target). A single 244x242 tile is not faster on 4 workers than on 1.
+
+### Deviations from the spec and rulings of the plan's self-review (one line each)
+
+From the plan's self-review (the spec text stays as written unless a line says it was fixed):
+1. Validation order differs from §3.9's numbering: R10, the R11 name and dtype checks and the R13 parameter count run before the graph is compiled (R7-R9); only a file with several faults sees another first message. *(deviation)*
+2. Unknown op keys are R8; unknown keys in `input`, `graph`, `outputs`, `ood`, `parity`, `postprocess` are R6; unknown post-processing parameters R10; missing or out-of-range ones R6.
+3. `parity.atol`/`rtol` above 1e-3/1e-2 are capped when used, not refused; `atol` <= 0 or `rtol` < 0 is R6.
+4. `<op>.weight_scale` in the R11 text is literal; R8 ends with its fix text, with no added full stop.
+5. "Outputs named `foreground` and `distance`" is checked at load (R6), not at run time.
+6. There is no `segSelfTest` worker message: R14 runs the self-test input as an ordinary `segTile` on worker 0. *(deviation from §7.5)*
+7. `segTile` returns the whole tile's feature map and the main thread cuts the cores; there is no `coreRect`. *(deviation from §7.4, §7.5)*
+8. `segWorkerSource()` also includes `segAct` and `segAllocArena`, which the listed functions call.
+9. The GPU read-back copies whole OUT/FEAT slices and the cores are pasted on the CPU. *(deviation from §7.6)*
+10. Two pure, bridged helpers were added: `segSizePlan` (§5.4 sizes) and `segMinAreaPx` (§6.2 step 4).
+11. The core also returns `ood.features` (the window vectors), which gate 2a compares.
+12. Refusals are thrown with their `!!!` text and the wrappers log them verbatim; other errors log as `!!! Segmentation model failed:`; `analyze()` strips `!!! `.
+13. Number formats in messages follow the plan's constraints list.
+14. Phase 1's `segmodel.py` has `fixtures` and `test` only; `setup` stays in Phase 2 (the venv exists); `--bench` alone writes only the v1 file. *(deviation from §13.1 for the phase)*
+15. Fixture names, sizes, cases and the cases-file format are defined by the plan (§14 leaves them open).
+16. GPU activation code 2 is a sigmoid on all channels; `sigMask` covers act-none output convs with channels below 32.
+17. The `runAutorun()` guard drops `segMethod` from the `analyze()` config and logs the §6.4 text.
+18. `loadSegmentationSource()` logs a recallable `loadSegmentationSource("<name>")` command.
+19. The LRU uses a selection counter, so the option order stays the load order.
+20. The OOD warning is logged when the network ran; a map-cache hit keeps the flag in the status line only.
+21. Load-time info lines log only validated text and numbers (citations with DOI-shaped DOIs, the first metrics set).
+22. The main-thread warning is logged once per network run.
+23. The live bridge command is `{"cmd":"source","nBytes":N}`.
+24. The build string is the commit date plus a letter; the CHANGELOG row is `0.13.5 (unreleased)`.
+
+Found while building and ruled by the controller:
+25. GPU staging buffers live in the GPU cache and are destroyed with it, not per call as §7.6 says. *(deviation)*
+26. The independent halo check is a backward oracle (kept: stronger than the forward one §4.4 names). *(deviation)*
+27. **Open deviation**: idle segmentation workers keep the previous model and arena (up to 192 MiB each) until they are used again, and a run with fewer tiles than workers re-initialises only the first n; §7.5 says each holds only the selected model, and the memory figure R does not count them. Remedy queued: a `segDrop` message on eviction or selection change, and freeing the arena after a run.
+28. **Open question for the owner**: a hostile model's R14 self-test can cost seconds to minutes of CPU on the main-thread fallback (no CPU-time bound exists; it needs a new limit and a refusal text the spec does not have). Documented under "Limits" in the manual.
+29. `fmtBytes` rounds to whole MB, so tiny sizes read `0 MB` in the R0/R13w texts and a file just over 256 MiB can read `256 MB, over the 256 MB limit` (cosmetic).
+30. A Pixel size change on an imported mask does not re-run the model; spec §8.2 was corrected by one clause. The model object's `selftest` also keeps `W`, `H`, `maxDiff` and R14's feature map `feat` (used by the GPU self-test); spec §7.2 was corrected.
+31. GPU eligibility: a model whose OOD feature op is an output op with a sigmoid-masked channel, or in which one (op, channel) is an output both with and without a sigmoid, runs on the CPU (reason `unsupported`, one info line), because the GPU applies an output sigmoid in place; the GPU self-test compares every output and the feature map with the CPU.
+32. The persistent GPU cache is dropped on model eviction and on any GPU failure, not when Use GPU is unticked; a headless `analyze()` GPU run for a model outside the registry takes the single cache slot and displaces the interactive model's cache until the next GPU run. A GPU network run reports no progress-bar updates.
+33. Headless: `analyze()` with `segmentationModel` never touches the interactive page state (the model object is local to the call; only the worker pool and the single GPU cache slot are shared). Headless runs from the Data projection are unsupported (`segmentationSource` is required) and the source is not cropped or rotated by `analyze()`. `resolveTerminalConfig()` now registers a File passed as `segmentationFile` with `asDefault=false` (before it silently became the terminal's fallback movie): a CHANGELOG line.
+34. Live streaming: `pushSourceImage(file?)` returns `{name, w, h, cells, accepted}`; a refused source gives `accepted: false` with the reason in the log, among overlapping in-page calls only the newest call's value is meaningful, and a source pushed before the first chunk and dropped at it can only be logged; the bridge replies `{ok:false, error:'source image not accepted — see the webSMLM log'}`. Segmentation runs once per pushed source, never per chunk.
+35. A settings file or an autorun `segMethod` that names an unavailable model keeps the current method and logs the §6.4 text; changing the model rows or an in-range Pixel size re-runs only the post-processing from the cached maps. The cached maps (about 8 bytes per source pixel) and the Data projection they keep alive are not counted in the Mem readout.
+36. The bench ends its timer in a page-side `requestAnimationFrame` loop rather than polling then one more frame (numbers are biased low by about a poll plus up to a frame; the GPU verdict is unchanged). The CPU 244x242 timings vary 1.5-3.3 s between runs on this CPU.
+37. The default Chrome adapter on this machine is the integrated GPU; `launchPage({highPerfGpu:true})` / `WEBSMLM_HIGH_PERF_GPU=1` selects the discrete one and the parity test's `--adapter` and the bench use it.
+38. Known failing regression test `tests/cpu/test-watershed-ui.mjs` (see the table above): pre-existing, not caused by this work.

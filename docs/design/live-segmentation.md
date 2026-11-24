@@ -757,7 +757,7 @@ reload (no IndexedDB). A model object holds:
 | `compiled` | ops with resolved cin, cout, level, wOff, bOff and buffer slots; D, halo, outputs, feature op. |
 | `wts` | One `Float32Array` with all weights and biases. |
 | `ood` | `{mean, std, ref (Float32Array n×C), k, threshold, windowPx}` |
-| `selftest` | `{input, output}` |
+| `selftest` | `{input, output, W, H, maxDiff, feat}`: the file's test input and expected output with their size, R14's largest difference, and R14's feature map (what the GPU self-test compares with, so no second CPU forward is needed). |
 | `paramCount`, `bytes` | |
 | `gpuOk` | `null` (untested), `true` or `false`. |
 | `gpuSelfTest` | The pending GPU self-test promise (§7.6). |
@@ -1022,8 +1022,8 @@ Other markup changes:
   - `segModelFgThreshold`/`segModelHMin` change → `runAutoSegmentation()`.
   - The ALEX listeners (`webSMLM.html:21438–21441`) re-run when the mask is null or its source is
     `'watershed'` or `'model'`.
-  - `pxnm` change re-runs if Apply is ticked and a model is selected (post-processing only,
-    unless f changes).
+  - `pxnm` change re-runs if Apply is ticked and a model is selected and the mask is not an
+    imported one (post-processing only, unless f changes).
 - **Caches.** `segModelMapCache` is dropped by `clearSegmentationForNewData()`,
   `loadSegmentationSource()` and model eviction.
 - **Imported masks.** Load segm. image overrides any method (source `'imported'`). Changing the

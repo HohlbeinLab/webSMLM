@@ -85,26 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2769  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3784  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4012  synthetic stack generator ("Simulate movie")
-    validation       7077  ground-truth scoring for simulated data ("Compare to GT")
-    detect           8060  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8316  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           8973  super-resolution accumulation, view, colour maps, plots
-    workers         11042  frame-parallel detect/fit worker pool
-    gpu             11686  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          14033  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  14653  astigmatic width-vs-z bead calibration
-    drift           15065  AIM and cross-correlation drift correction
-    locprecision    16096  NeNA and FRC
-    sSMLM           17263  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          17869  sites of interest, time traces, pairing, E(S) (experimental)
-    spt             19977  single-particle tracking and diffusion coefficients
-    pipeline        21475  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   22559  Micro-Manager/pycromanager bridge (experimental)
-    table           25739  localizations table, filters, histograms, clustering
-    headless API    26430  window.webSMLM.analyze()/analyzeBatch()
+    params           2782  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3801  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4029  synthetic stack generator ("Simulate movie")
+    validation       7174  ground-truth scoring for simulated data ("Compare to GT")
+    detect           8157  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8413  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           9070  super-resolution accumulation, view, colour maps, plots
+    workers         11139  frame-parallel detect/fit worker pool
+    gpu             11876  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          14528  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15148  astigmatic width-vs-z bead calibration
+    drift           15560  AIM and cross-correlation drift correction
+    locprecision    16591  NeNA and FRC
+    sSMLM           17758  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          18364  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        20472  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             21406  single-particle tracking and diffusion coefficients
+    pipeline        23091  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   24175  Micro-Manager/pycromanager bridge (experimental)
+    table           27397  localizations table, filters, histograms, clustering
+    headless API    28088  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1761,7 +1762,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-11-01a</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-11-24a</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2618,6 +2619,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         <button type="button" class="infobtn">more info…</button>
         <div class="hint" hidden id="hint-spt"><span class="pill">module: spt</span>
           <p>Load a movie or CSV for localizations. In <b>Single-particle tracking</b>, check <b>Apply segmentation</b> to make a labelled mask with <b>Watershed</b> and enable the two image-loading buttons. By default a single loaded image or the movie's average Data projection supplies the pixels. <b>Load source image</b> uses a separate single image instead, even while localizations come from the movie or CSV; its width and height must match a loaded movie. A separate image always takes priority until loading another dataset, rotating or cropping clears the source and mask.</p>
+          <p><b>Segmentation method</b> chooses what makes the mask: <b>Watershed</b> or a learned model. <b>Load model</b> (also <b>Load data</b>) adds a <code>.safetensors</code> model file written by <code>tools/segmodel</code> to the list and selects it, without touching the loaded movie or any result. Models stay for the session only, at most 4 (the least recently selected is unloaded). A model segments the same source image as watershed and gives an ordinary mask that the preview, <b>Show image</b>, the area limits and per-cell <b>Track</b> use as before; its two rows replace the watershed rows. <b>Foreground threshold</b> is the probability from which a pixel belongs to a cell and <b>Seed dynamics (distance)</b> merges (larger) or splits (smaller) touching cells; 0 or blank uses the model's own value, shown as the placeholder, and changing them re-runs only the post-processing. A model is trained across a range of pixel sizes: inside it the image is used as it is, outside it is resampled to the nearer bound of the range (logged), and a <b>Pixel size (nm)</b> more than 4× outside is refused. When the image's features lie far from the model's training images a <code>!!!</code> line warns that the masks may be wrong; the result is never blocked or changed. The line under the buttons shows the model and its last run (cells, GPU / CPU workers / main thread, times).</p>
           <p><b>Seed dynamics (H)</b> suppresses shallow peaks; larger values tend to merge cells. <b>Intensity threshold</b> excludes dim pixels in the source's own units. <b>Peak flooding</b> sets how far peaks grow toward that threshold (100% reaches it). <b>Invert intensity</b> makes dark cells bright peaks. Each source starts with H at 5% of its intensity range, threshold at its minimum, flooding at 100%, and inversion off. At that minimum, watershed may assign visible background to cells; raise the threshold or load a mask with 0-valued background if it should be excluded from Track. Changing a control regenerates the mask without rereading the source.</p>
           <p><b>Load segm. image</b>, beside <b>Load source image</b>, overrides watershed with an integer-labelled mask (0 = background, positive integers = cells). Changing a watershed control generates from the selected source again without changing opacity. Replacing the mask clears earlier Track results; click <b>Track</b> again. <b>Segmentation opacity</b> blends cell colours over the grayscale source and the reconstruction: 0% shows the source or ordinary reconstruction alone; 100% gives opaque cell colours while localization signal remains visible. Hold <b>Show image</b> to see the original source in both panels, with reconstruction localizations over it; release to restore the segmentation at the same opacity and zoom. This display scaling does not change watershed pixel values. An imported mask with no matching source remains an opaque mask; the hold preview needs a matching source. The raw-panel toggle on the segmentation view shows the cell-area histogram. <b>Min./Max. cell area (px)</b> select cells for the next <b>Track</b> run; the preview and histogram show every cell in the full mask. Blank Max. means no upper limit. <b>Track</b> reports an invalid area range or a missing mask.</p>
           <p>Once a segmentation image is loaded, <b>SMLM reconstruction</b>'s panel title gains a <b>Show segm.</b> button — the full mask is blended over the ordinary reconstruction at the same opacity as the raw panel, with sparse localization signal kept visible (click again, now <b>Show recon.</b>, to go back). Both panels use the same image-pixel coordinates, and per-cell tracking reads those mask pixels. For CSV data, <b>Pixel size (nm)</b> converts positions in nm to image pixels; use the acquisition's camera calibration. Changing it moves localizations relative to the fixed image, but does not trim the mask, change cell areas or delete CSV rows. The reconstruction keeps all CSV points visible, including those outside the mask. Their count is reported, and <b>Track</b> stops until the coordinates are calibrated. After changing Pixel size, click <b>Track</b> again to recompute previous per-cell results. Watershed itself needs only image pixels; sparse localization bounds cannot establish the camera pixel size exactly.</p>
@@ -27299,7 +27301,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.5-dev · build 2026-11-01a — acknowledgement of the people who provided test data.`);
+log(`webSMLM v0.13.5-dev · build 2026-11-24a — learned cell-segmentation models in the SPT section (Load model).`);
 
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
 $('themeDarkBtn').addEventListener('click', ()=>applyTheme('dark'));
