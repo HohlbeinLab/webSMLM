@@ -107,7 +107,7 @@ Fixture A is `tiny-d2-bilinear-f16-1.0.0` (depth 2, bilinear, F16); fixture B is
 
 ### Gate 7 (interactive latency, a 244x242 field)
 
-Model: `Seeded v1 topology (latency bench) 0.0.0` (key `e3cacd713ecf`), 1,962,354 parameters, F16, trained range 65-160 nm/px, run at 119 nm/px (native, one tile). **The weights are an untrained seeded initialisation**: the network time does not depend on them, but the post-processing time here (0.1 ms at 244x242, 4-8 ms at 4 MP) is that of near-uniform maps and is not representative of a trained model; the 4 MP post-processing check (target 2 s) is only meaningful in Phase 3. Timing is a source file's change event to the first `requestAnimationFrame` after the mask is drawn, measured by an in-page rAF loop, warm, median of 5 alternating sources, the map cache bypassed so every run is a network run. Sources: `bench-segmodel-2026-11-24T09-20-12-289Z.json` (244x242 rows) and `bench-segmodel-2026-11-24T09-42-55-474Z.json` (`--full`, 2048x2048 rows; that run took 1232 s in all, from the Task 12 report); two more runs (`09-44-00`, `09-44-50`) show the run-to-run spread. The "discrete" target is applied to the high-performance adapter (selected with `--force_high_performance_gpu`); the default adapter on this machine is the integrated GPU, whose numbers are scored against the integrated targets (150 ms, 8 s).
+Model: `Seeded v1 topology (latency bench) 0.0.0` (key `e3cacd713ecf`), 1,962,354 parameters, F16, trained range 65-160 nm/px, run at 119 nm/px (native, one tile). **The weights are an untrained seeded initialisation**: the network time does not depend on them, but the post-processing time here (0.1 ms at 244x242, 4-8 ms at 4 MP) is that of near-uniform maps and is not representative of a trained model; the 4 MP post-processing check (target 2 s) is only meaningful in Phase 3. Timing is a source file's change event to the first `requestAnimationFrame` after the mask is drawn, measured by an in-page rAF loop, the map cache bypassed so every run is a network run. The 244x242 rows are warm medians of 5 alternating sources (one warm-up run first). **Each 2048x2048 row is a single cold run** (no warm-up; `timed: 1, warm: 0` in `tests/gpu/bench-segmodel.mjs`, one entry in the JSON `runs`), so the CPU 4-worker miss below is one measurement, not a median. Sources: `bench-segmodel-2026-11-24T09-20-12-289Z.json` (244x242 rows) and `bench-segmodel-2026-11-24T09-42-55-474Z.json` (`--full`, 2048x2048 rows; that run took 1232 s in all, from the Task 12 report); two more runs (`09-44-00`, `09-44-50`) show the run-to-run spread. The "discrete" target is applied to the high-performance adapter (selected with `--force_high_performance_gpu`); the default adapter on this machine is the integrated GPU, whose numbers are scored against the integrated targets (150 ms, 8 s).
 
 | adapter | size | mode | ran on | total | network | post | target | result |
 |---|---|---|---|---|---|---|---|---|
@@ -116,13 +116,13 @@ Model: `Seeded v1 topology (latency bench) 0.0.0` (key `e3cacd713ecf`), 1,962,35
 | high (nvidia / lovelace) | 244x242 | cpu-1 | cpu-workers | 3.29 s | 3.28 s | 0.1 ms | 4 s | ok |
 | high (nvidia / lovelace) | 244x242 | main | cpu-main | 2.05 s | 2.04 s | 0.0 ms | - | info |
 | default (intel / xe-lpg) | 244x242 | gpu | gpu | 37.5 ms | 27.6 ms | 0.1 ms | 150 ms | ok |
-| high (nvidia / lovelace) | 2048x2048 | gpu | gpu | 392 ms | 178 ms | 5.7 ms | 2 s | ok |
-| high (nvidia / lovelace) | 2048x2048 | cpu-4 | cpu-workers | 219.0 s | 218.8 s | 4.0 ms | 180 s | **MISSED** |
-| high (nvidia / lovelace) | 2048x2048 | cpu-1 | cpu-workers | 489.5 s | 489.3 s | 4.0 ms | - | info |
-| high (nvidia / lovelace) | 2048x2048 | main | cpu-main | 480.7 s | 480.5 s | 4.0 ms | - | info |
-| default (intel / xe-lpg) | 2048x2048 | gpu | gpu | 3.03 s | 2.81 s | 7.5 ms | 8 s | ok |
+| high (nvidia / lovelace) | 2048x2048 (1 cold run) | gpu | gpu | 392 ms | 178 ms | 5.7 ms | 2 s | ok |
+| high (nvidia / lovelace) | 2048x2048 (1 cold run) | cpu-4 | cpu-workers | 219.0 s | 218.8 s | 4.0 ms | 180 s | **MISSED** |
+| high (nvidia / lovelace) | 2048x2048 (1 cold run) | cpu-1 | cpu-workers | 489.5 s | 489.3 s | 4.0 ms | - | info |
+| high (nvidia / lovelace) | 2048x2048 (1 cold run) | main | cpu-main | 480.7 s | 480.5 s | 4.0 ms | - | info |
+| default (intel / xe-lpg) | 2048x2048 (1 cold run) | gpu | gpu | 3.03 s | 2.81 s | 7.5 ms | 8 s | ok |
 
-The only missed target is the CPU 4-worker 2048x2048 run (219.0 s against 180 s). Over the four bench runs the 244x242 totals vary: high gpu 21.4-22.3 ms, default gpu 35.4-41.8 ms, high cpu-4 2.12-3.32 s, cpu-1 1.52-3.29 s, main 1.55-2.62 s (a hybrid-core CPU: the worst CPU run leaves about 17 % under the 4 s target). A single 244x242 tile is not faster on 4 workers than on 1.
+The only missed target is the CPU 4-worker 2048x2048 run (219.0 s against 180 s; a single cold run). Over the four bench runs the 244x242 totals vary: high gpu 21.4-22.3 ms, default gpu 35.4-41.8 ms, high cpu-4 2.12-3.32 s, cpu-1 1.52-3.29 s, main 1.55-2.62 s (a hybrid-core CPU: the worst CPU run leaves about 17 % under the 4 s target). A single 244x242 tile is not faster on 4 workers than on 1.
 
 ### Deviations from the spec and rulings of the plan's self-review (one line each)
 
