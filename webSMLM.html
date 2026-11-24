@@ -1822,6 +1822,8 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
       <!-- Same conduit for window.webSMLM.liveStream.pushChunk(): the streaming
            bridge sets each chunk here (no temp file); separate from #file. -->
       <input type="file" id="liveStreamChunkInput" hidden>
+      <!-- Same conduit for window.webSMLM.liveStream.pushSourceImage(): the brightfield source image to segment. -->
+      <input type="file" id="liveStreamSourceInput" hidden>
       <!-- Pixel size is pinned outside the collapsible sections: it feeds the
            scale bar, z and CSV coordinates, and must be checked before the first
            Localize. -->
@@ -22927,8 +22929,10 @@ async function loadSegmentationSource(file){
     if(image.n!==1) throw new Error('select a single image, not a stack.');
     const img=(await image.getFrames(0,1))[0];
     if(job!==segJob || stack!==sourceStack) return;
-    if(sourceStack && (image.w!==sourceStack.w || image.h!==sourceStack.h))
-      throw new Error(`image is ${image.w}×${image.h}, but the loaded movie is ${sourceStack.w}×${sourceStack.h}. Use an image of the same pixel dimensions.`);
+    const live=!!(liveStreamState && liveStreamState.active);
+    const refW=live ? liveStreamState.w : sourceStack&&sourceStack.w, refH=live ? liveStreamState.h : sourceStack&&sourceStack.h;
+    if(refW && (image.w!==refW || image.h!==refH))
+      throw new Error(`image is ${image.w}×${image.h}, but the ${live?'live stream':'loaded movie'} is ${refW}×${refH}. Use an image of the same pixel dimensions.`);
     for(const v of img) if(!Number.isFinite(v)) throw new Error('image contains a non-finite pixel.');
     segSourceImage={name:file.name,img,w:image.w,h:image.h};
     setSegmentationDefaults(img,segSourceImage);
@@ -24333,6 +24337,7 @@ async function liveStreamPushChunkFile(file){
   const chunkFrames=await chunkStack.getFrames(0,chunkStack.n);
   if(liveStreamState.rawFrameCap===null){
     liveStreamState.w=r.w; liveStreamState.h=r.h;
+    liveStreamCheckSegSource();
     liveStreamState.rawFrameCap=Math.max(1, Math.floor(readBudget()/(r.w*r.h*2)));
   }
   for(const img of chunkFrames){
@@ -24356,6 +24361,27 @@ async function liveStreamPushChunk(){
   const fileEl=$('liveStreamChunkInput');
   if(!fileEl.files.length) throw new Error('webSMLM.liveStream.pushChunk(): #liveStreamChunkInput has no file — the driving bridge must call setInputFiles() before this.');
   return liveStreamPushChunkFile(fileEl.files[0]);
+}
+
+// window.webSMLM.liveStream.pushSourceImage(file?): the brightfield frame to segment during a session
+// (segmentation runs once per source, never per chunk; the newest source wins). Without an argument it
+// reads #liveStreamSourceInput, filled by a bridge with setInputFiles(); a Blob without a name is named
+// live-source.tif.
+async function liveStreamPushSourceImage(file){
+  let f=file || $('liveStreamSourceInput').files[0];
+  if(!f) throw new Error('webSMLM.liveStream.pushSourceImage(): no file — pass a File or Blob, or call setInputFiles() on #liveStreamSourceInput first.');
+  if(!f.name) f=new File([f], 'live-source.tif');
+  await loadSegmentationSource(f);
+  return {name:f.name, w:segSourceImage?segSourceImage.w:null, h:segSourceImage?segSourceImage.h:null, cells:segmentedImageData?segmentedImageData.length:null};
+}
+// A source pushed before the first chunk is checked against the streamed frame size once it is known.
+function liveStreamCheckSegSource(){
+  const s=segSourceImage, W=liveStreamState.w, H=liveStreamState.h;
+  if(!s || (s.w===W && s.h===H)) return;
+  segJob++; segPending=false; segSourceImage=null; segModelMapCache=null;
+  $('segSourceInfo').textContent='Source: loaded image/movie (when available)';
+  clearSegmentationResult(false);
+  log(`!!! Load source image failed: image is ${s.w}×${s.h}, but the live stream is ${W}×${H}. Use an image of the same pixel dimensions.`);
 }
 
 // WebSocket bridge (opt-in): the page only connects out, on Connect, and
@@ -28605,9 +28631,9 @@ async function analyzeBatch(files, config){
   return out;
 }
 window.webSMLM = { analyze, analyzeBatch, defaultConfig };
-// Live streaming API: pushChunk/end/isActive; a session arms on the first
+// Live streaming API: pushChunk/pushSourceImage/end/isActive; a session arms on the first
 // pushed chunk with the sidebar's settings (no init(config)).
-window.webSMLM.liveStream = { pushChunk: liveStreamPushChunk, end: endLiveStreamingSession, isActive: () => !!(liveStreamState && liveStreamState.active) };
+window.webSMLM.liveStream = { pushChunk: liveStreamPushChunk, pushSourceImage: liveStreamPushSourceImage, end: endLiveStreamingSession, isActive: () => !!(liveStreamState && liveStreamState.active) };
 
 // autorun doesn't draw: fill both panels with a grey placeholder note.
 function showAutorunPlaceholder(){
