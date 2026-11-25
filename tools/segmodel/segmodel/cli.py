@@ -408,10 +408,8 @@ def _test():
 
 
 def _fixtures(a):
-    if a.trained:
-        raise SegmodelError("fixtures", "--trained needs the training pipeline (Phase 2)", "run without it.")
     if not a.out and not a.bench:
         raise SegmodelError("fixtures", "give --out DIR and/or --bench", "see spec §14.")
     from .export import cases
-    cases.make_fixtures(a.out, a.bench, REPO)
+    cases.make_fixtures(a.out, a.bench, REPO, trained=a.trained)
     return 0

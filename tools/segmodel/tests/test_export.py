@@ -1,10 +1,20 @@
 """Two-pass writer, pure-Python reader, quantisation (spec §3.1-§3.7, §13.11 step 3)."""
 import hashlib
+import argparse
+import json
+from unittest.mock import patch
 import tempfile
 import unittest
 from pathlib import Path
 
 import numpy as np
+import torch
+from segmodel import cli, config, paths
+from segmodel.export import cases
+from segmodel.export.fold import fold_bn
+from segmodel.train.model import SegUNet
+from tests.test_results import result as result_fixture
+from tests.test_train import scenes
 
 from segmodel.export.fold import quantise
 from segmodel.export.reader import read_segmodel
@@ -55,3 +65,86 @@ class TestWriterReader(unittest.TestCase):
         self.assertEqual(q.dtype, np.int8)
         np.testing.assert_array_equal(deployed["c"][0], q.astype(np.float32) * s[:, None, None, None])
         self.assertTrue(np.all(np.abs(deployed["c"][0] - w) <= s[:, None, None, None] / 2 + 1e-7))
+
+
+class TestProductionExport(unittest.TestCase):
+    def setUp(self):
+        torch.set_num_threads(1)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cfg = config.load([], ["run.device=cpu", "model.id=tiny", "model.levels=1", "model.base_channels=4",
+            "model.convs_per_level=1", "ood.feature=bott.conv0", "ood.window_px=64", "ood.n_reference=8",
+            "ood.k=1", 'data.test_sets=["synth-test"]', "export.selftest_px=32"])
+        self.model = SegUNet(levels=1, base=4, convs=1).eval()
+        self.tuned = {"post": {"fg_threshold": .5, "h_min": .2, "grid": [[.5, .2, .8]]},
+                      "ood": {**self.cfg["ood"], "threshold": 1.2, "n_calibration": 2, "calibration_scores": [.8, 1.]},
+                      "quantisation": {"dtype": "F16", "proxy_p99_abs": 1e-7, "proxy_max_abs": 2e-7, "kept_f32": []},
+                      "fold_max_rel": 1e-7}
+        self.manifest = {"synth_hash": "c" * 64, "scenes": [
+            {"split": "val", "index": 2, "sha256": {"image": "3" * 64, "labels": "4" * 64}},
+            {"split": "train", "index": 1, "sha256": {"image": "1" * 64, "labels": "2" * 64}},
+            {"split": "test", "index": 0, "sha256": {"image": "5" * 64, "labels": "6" * 64}}]}
+        self.evaluation = result_fixture()
+        self.evaluation["method"] = "model:tiny-1.0.0"
+        self.evaluation["quantisation"] = {"delta_mAP_synth_test": .001}
+
+    def test_manifest_training_hash_and_full_description(self):
+        text = f'train 1 {"1" * 64} {"2" * 64}\nval 2 {"3" * 64} {"4" * 64}\nsynth {"c" * 64}\n'
+        desc = cases.describe_model(self.cfg, self.model.to_graph(), self.tuned, self.manifest, [self.evaluation])
+        self.assertEqual(desc["training_data"]["sha256"], hashlib.sha256(text.encode()).hexdigest())
+        self.assertEqual(desc["training_data"]["sources"][0]["n_images"], 1)
+        self.assertEqual(desc["metrics"]["sets"][0]["kind"], "accuracy")
+        self.assertEqual(desc["metrics"]["quantisation"]["delta_mAP_synth_test"], .001)
+        self.assertEqual(desc["ood"]["metric"], "rms-standardised")
+        self.assertNotIn("calibration_scores", desc["ood"])
+        self.assertTrue(desc["citation"])
+
+    def test_trained_fixtures_refuse_missing_vendor_naming_download(self):
+        repo = Path(self.tmp.name)
+        with self.assertRaisesRegex(Exception, "download"):
+            cases.make_fixtures(repo / "out", False, repo, trained=True)
+
+    def test_fixture_training_uses_300_cpu_steps_and_changes_weights(self):
+        from segmodel.train import loop
+        model = SegUNet(levels=1, base=4, convs=1)
+        before = model.head.weight.detach().clone()
+        with patch.object(loop, "train_step", wraps=loop.train_step) as step:
+            cases._train_fixture_model(model, cases.FIXTURES[0], scenes(), 13)
+        self.assertEqual(step.call_count, 300)
+        self.assertFalse(torch.equal(model.head.weight, before))
+        self.assertEqual(next(model.parameters()).device.type, "cpu")
+
+    def test_description_requires_eval_and_refuses_unsafe_strings_and_mac(self):
+        with self.assertRaisesRegex(Exception, "eval"):
+            cases.describe_model(self.cfg, self.model.to_graph(), self.tuned, self.manifest, [])
+        self.cfg["model"]["name"] = "bad!!!name"
+        with self.assertRaisesRegex(Exception, "name"):
+            cases.describe_model(self.cfg, self.model.to_graph(), self.tuned, self.manifest, [self.evaluation])
+        self.cfg["model"]["name"] = "Tiny"
+        graph = [{"id": "head", "op": "conv2d", "in": ["input"], "cin": 1024, "cout": 1024, "k": 3, "act": "none"}]
+        with self.assertRaisesRegex(Exception, "MAC"):
+            cases.describe_model(self.cfg, graph, self.tuned, self.manifest, [self.evaluation])
+
+    def test_model_and_parity_files_round_trip_through_both_readers(self):
+        work = paths.Work(Path(self.tmp.name))
+        run = work.run("tiny")
+        run.mkdir(parents=True)
+        stored, deployed = quantise(fold_bn(self.model), "F16")
+        torch.save({"weights": deployed, "stored": stored, "config": self.cfg, "graph": self.model.to_graph()}, run / "deployed.pt")
+        paths.atomic_write(run / "tune.json", json.dumps(self.tuned))
+        np.savez(run / "ood.npz", mean=np.zeros(8, np.float32), std=np.ones(8, np.float32), ref=np.zeros((8, 8), np.float16))
+        ctx = cli.Ctx(self.cfg, argparse.Namespace(), work, "tiny", run, cli.REPO, cli.KIT)
+        inputs = [("synth-0", scenes()[0]["image"], 100.), ("declared-up", scenes()[1]["image"], 250.)]
+        self.assertIsNone(cases.export_model(ctx, self.manifest, [self.evaluation], inputs))
+        path = run / "export" / "tiny-1.0.0.safetensors"
+        meta, desc, tensors = read_segmodel(path)
+        from safetensors.numpy import load_file
+        lib = load_file(str(path))
+        self.assertEqual(set(tensors), set(lib))
+        for name, arr in tensors.items():
+            np.testing.assert_array_equal(arr, lib[name])
+        from segmodel.export.reader import read_safetensors
+        cases_meta, _, case_tensors, _ = read_safetensors(run / "export" / "parity-cases.safetensors")
+        self.assertEqual(cases_meta["model_sha256"], meta["model_sha256"])
+        self.assertEqual(len(json.loads(cases_meta["cases"])), 2)
+        self.assertEqual(case_tensors["synth-0.labels"].dtype, np.int32)

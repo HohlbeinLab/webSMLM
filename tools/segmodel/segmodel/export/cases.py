@@ -1,7 +1,10 @@
 """`segmodel.py fixtures` (spec §14): the seeded-init browser test fixtures A and B with their cases files,
 and with --bench a seeded-init file of the v1 topology for the latency bench."""
 import hashlib
+import datetime
+import json
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -9,6 +12,11 @@ import numpy as np
 import torch
 
 from ..bridge import Bridge
+from .. import config, paths as path_rules
+from ..eval import results
+from ..eval.pipeline import desc_for
+from ..log import SegmodelError, skip
+from ..train.data import arrays, split_records, synth_directory
 from ..eval.pipeline import finish, forward_maps
 from ..train.model import SegUNet, randomise_bn
 from ..train.norm import percentile_linear
@@ -90,17 +98,29 @@ def _rejection(fin, thr):
     return None
 
 
-def make_fixture(spec, out_dir, producer, b):
+def make_fixture(spec, out_dir, producer, b, trained=False, training_records=None):
     imgs = {c[0]: rod_scene(c[1], c[2], c[4]) if c[4] is not None else checker_scene(c[1], c[2]) for c in spec["cases"]}
     native = spec["cases"][0]
     for attempt in range(10):
         seed = spec["first_seed"] + attempt
         torch.manual_seed(seed)
         model = SegUNet(spec["levels"], spec["base"], spec["convs"], spec["upsample"], True, 1, len(spec["outputs"]))
-        randomise_bn(model, torch.Generator().manual_seed(seed))
+        if trained:
+            _train_fixture_model(model, spec, training_records, seed)
+        else:
+            randomise_bn(model, torch.Generator().manual_seed(seed))
         model.eval()
         folded = fold_bn(model)
         desc = describe(spec, model.to_graph(), fg_threshold=0.5, ood_threshold=1.0, n_ref=8)
+        if trained:
+            desc["description"] = "trained 300 steps on synthetic scenes; test fixture, no accuracy"
+            digest = hashlib.sha256()
+            for scene in training_records:
+                digest.update(np.ascontiguousarray(scene["image"]).tobytes())
+                digest.update(np.ascontiguousarray(scene["labels"]).tobytes())
+            desc["training_data"] = {"sha256": digest.hexdigest(), "sources": [{"name": "synth-fixture",
+                "kind": "synthetic", "licence": "MIT", "n_images": len(training_records)}],
+                "split_rule": "fixed generator seeds; synthetic training scenes only", "test_only": []}
         # Head scaling (§14): every output's logits on the native case get mean 0 and standard deviation 3, so
         # few pixels sit near any threshold. Centring matters: an untrained net's logits vary by ~1e-2 around
         # a level ~1e-1, and scaling that level by 3/std saturates every sigmoid (0 cells).
@@ -174,13 +194,14 @@ def make_bench(out_dir, producer, b):
     return write_segmodel(out_dir, desc, tensors, producer)
 
 
-def make_fixtures(out_dir, bench, repo):
+def make_fixtures(out_dir, bench, repo, trained=False):
     producer = f"tools/segmodel 0.1.0; torch {torch.__version__}"
+    training_records = _fixture_scenes(repo) if trained else None
     with Bridge() as b:
         if out_dir:
             out_dir = Path(out_dir)
             out_dir.mkdir(parents=True, exist_ok=True)
-            paths = [p for spec in FIXTURES for p in make_fixture(spec, out_dir, producer, b)]
+            paths = [p for spec in FIXTURES for p in make_fixture(spec, out_dir, producer, b, trained, training_records)]
             total = 0
             for p in paths:
                 total += p.stat().st_size
@@ -192,3 +213,257 @@ def make_fixtures(out_dir, bench, repo):
         if bench:
             p = make_bench(Path(repo) / "temp" / "segmodel" / "bench", producer, b)
             print(f"{p}  {p.stat().st_size:,} bytes")
+
+
+def _fixture_scenes(repo):
+    """Local pinned renderer only; fixture generation never fetches data or accepts licences."""
+    from ..cli import sha256_file
+    from ..train.data import pixel_size_nm
+    module = Path(repo) / "temp" / "segmodel" / "vendor" / "insiliscope_module.js"
+    if not module.is_file():
+        raise SegmodelError("fixtures", f"trained fixtures need the pinned renderer at {module}", "run the authorised download step first")
+    try:
+        from ..synth.generate import generate_scene
+        from ..bridge import IscBridge
+    except (ModuleNotFoundError, ImportError):
+        raise SegmodelError("fixtures", "synthetic generator is not available yet", "wait for the synth interface") from None
+    cfg = config.load([], ["synth.size_px=64", "synth.margin_px=16", "run.device=cpu"])
+    records = []
+    with Bridge() as wb, IscBridge(module, sha256_file(module)) as ib:
+        for i in range(8):
+            scene = generate_scene(cfg["synth"]["seed"], i, "train", cfg, wb, ib)
+            scene["meta"]["pixel_size_nm"] = pixel_size_nm(scene["meta"])
+            records.append(scene)
+    return records
+
+
+def _train_fixture_model(model, spec, records, seed):
+    """The same crop/loss/optimiser path as train, exactly 300 CPU updates."""
+    from ..train import loop
+    from ..train.data import SynthCrops, make_loader
+    torch.set_num_threads(1)
+    torch.manual_seed(seed)
+    cfg = config.load([], ["run.device=cpu", f"run.seed={seed}", "train.steps=300", "train.batch=4",
+                          "train.crop_px=64", "train.num_workers=2", "train.warmup=30"])
+    norm = spec["normalisation"]
+    cfg["input"].update(norm_lo_pct=norm["lo"], norm_hi_pct=norm["hi"], clip=norm["clip"], invert=norm["invert"])
+    dataset = SynthCrops(records, cfg)
+    loader = make_loader(dataset, 4, 0, 1200, 2, 0, "cpu")
+    model.cpu().train()
+    optimiser = torch.optim.AdamW(model.parameters(), lr=cfg["train"]["lr"], weight_decay=cfg["train"]["weight_decay"])
+    scaler = torch.amp.GradScaler("cuda", enabled=False)
+    schedule = loop.Schedule(cfg)
+    try:
+        for step, batch in enumerate(loader, 1):
+            for group in optimiser.param_groups:
+                group["lr"] = schedule.lr(step)
+            loop.train_step(model, optimiser, scaler, batch, torch.device("cpu"), None, cfg)
+    finally:
+        loop.close_loader(loader)
+    model.eval()
+
+
+def training_data_sha256(manifest):
+    """Sorted train/val lines, followed by the synth line, each terminated by LF (spec 13.12)."""
+    lines = []
+    try:
+        for scene in manifest["scenes"]:
+            if scene["split"] not in ("train", "val"):
+                continue
+            hashes = scene["sha256"]
+            for name in ("image", "labels"):
+                if not re.fullmatch(r"[0-9a-f]{64}", hashes[name]):
+                    raise ValueError(f"invalid {name} sha256")
+            lines.append(f"{scene['split']} {scene['index']} {hashes['image']} {hashes['labels']}")
+        digest = manifest["synth_hash"]
+        if not re.fullmatch(r"[0-9a-f]{64}", digest) or not lines:
+            raise ValueError("missing synth hash or train/val scenes")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SegmodelError("export", f"cannot hash the training manifest: {exc}", "run synth to create its complete manifest") from None
+    return hashlib.sha256(("\n".join(sorted(lines) + [f"synth {digest}"]) + "\n").encode("utf-8")).hexdigest()
+
+
+def mac_per_px(graph):
+    levels, total = {"input": 0}, 0.
+    for op in graph:
+        level = levels[op["in"][0]]
+        if op["op"] == "conv2d":
+            total += op["cin"] * op["cout"] * op["k"] ** 2 / 4 ** level
+        elif op["op"] == "maxpool2d":
+            level += 1
+        elif op["op"] == "upsample2d":
+            level -= 1
+        levels[op["id"]] = level
+    if total > 1e6:
+        raise SegmodelError("export", f"graph MAC per pixel {total:g} exceeds 1000000", "use a smaller topology")
+    return total
+
+
+def _metric_summary(obj):
+    pooled, thresholds = obj["pooled"], obj["thresholds"]
+    summary = {"name": obj["set"], "kind": obj["kind"], "labels": obj["labels"],
+               "n_images": len(obj["images"]), "n_cells": sum(row["n_gt"] for row in obj["images"]),
+               **{key: pooled[key] for key in ("mAP", "F1_50", "precision_50", "recall_50")},
+               "ood_flag_rate": obj["ood"]["flag_rate"]}
+    for threshold, name in ((.5, "AP50"), (.75, "AP75")):
+        index = next((i for i, value in enumerate(thresholds) if abs(value - threshold) < 1e-8), None)
+        if index is not None:
+            summary[name] = pooled["ap"][index]
+    summary.update({key: obj["split_merge"].get(key) for key in ("merges_per_100", "splits_per_100")})
+    summary.update(hd95_px_median=obj["boundary"].get("hd95_px_median"),
+                   width_err_px_median=obj["width"].get("err_px_median"),
+                   width_abs_err_px_median=obj["width"].get("abs_err_px_median"))
+    return summary
+
+
+def _header_strings(value, location="model"):
+    if isinstance(value, str):
+        if any(ord(c) < 32 or ord(c) == 127 for c in value):
+            raise SegmodelError("export", f"control character in {location}", "use plain header strings")
+    elif isinstance(value, dict):
+        for name, child in value.items():
+            _header_strings(child, location + "." + name)
+    elif isinstance(value, list):
+        for child in value:
+            _header_strings(child, location)
+
+
+def describe_model(cfg, graph, tuned, manifest, evaluation, created=None):
+    """Full contract-1 header; accuracy/agreement values come exclusively from saved eval results."""
+    by_set = {obj["set"]: obj for obj in evaluation}
+    missing = [name for name in cfg["data"]["test_sets"] if name not in by_set]
+    if missing:
+        raise SegmodelError("export", "eval results missing: " + ", ".join(missing), "run eval before export")
+    for obj in evaluation:
+        results._check(obj)
+    m = cfg["model"]
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", m["id"]):
+        raise SegmodelError("export", "model.id must use 1–40 lowercase letters, digits and hyphens", "choose a contract-1 id")
+    if not 1 <= len(m["name"]) <= 60 or "!!!" in m["name"]:
+        raise SegmodelError("export", "model.name must be 1–60 plain characters without !!!", "choose a display name")
+    if not re.fullmatch(r"\d+\.\d+\.\d+", m["version"]):
+        raise SegmodelError("export", "model.version must be major.minor.patch", "use a numeric semantic version")
+    mac_per_px(graph)
+    base = desc_for(cfg, graph)
+    feature = next((op for op in graph if op["id"] == tuned["ood"]["feature"]), None)
+    if feature is None or feature.get("cout", 0) > 512:
+        raise SegmodelError("export", "ood.feature must name a feature with at most 512 channels", "choose a supported feature op")
+    if tuned["ood"]["threshold"] <= 0 or cfg["ood"]["window_px"] % (2 ** m["levels"]):
+        raise SegmodelError("export", "OOD needs a positive threshold and a window divisible by the graph stride", "rerun tune with valid OOD settings")
+    moment = created or datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    quantisation = dict(tuned["quantisation"])
+    for obj in evaluation:
+        quantisation.update(obj.get("quantisation", {}))
+    desc = {
+        "schema": "webSMLM-segmodel/1", "id": m["id"], "name": m["name"], "version": m["version"],
+        "created": moment, "task": "instance-segmentation",
+        "description": f"Rod-shaped bacteria in brightfield; trained on synthetic scenes at {m['pixel_size_min_nm']:g}–{m['pixel_size_max_nm']:g} nm/px.",
+        "licence": {"spdx": "MIT", "url": "https://github.com/HohlbeinLab/webSMLM/blob/main/LICENSE"},
+        "citation": [
+            {"text": "webSMLM: a browser-based single-molecule localization microscopy tool", "doi": "10.5281/zenodo.21445041"},
+            {"text": "Ronneberger, Fischer, Brox. U-Net. MICCAI 2015", "doi": "10.1007/978-3-319-24574-4_28"},
+            {"text": "Naylor et al. Segmentation of nuclei using deep regression of the distance map", "doi": "10.1109/TMI.2018.2865709"},
+            {"text": "Hardo, Noka, Bakshi. Synthetic micrographs of bacteria (SyMBac)", "doi": "10.1186/s12915-022-01453-6"},
+            {"text": "inSiliScope brightfield optics; BCM3D 2.0 distance targets; SC-MAPS kNN OOD reference", "doi": None}],
+        "training_data": {"sha256": training_data_sha256(manifest), "sources": [{"name": "synth", "kind": "synthetic",
+            "licence": "MIT", "n_images": sum(s["split"] == "train" for s in manifest["scenes"]),
+            "config_sha256": config.sections_sha256(cfg, ["synth"])}],
+            "split_rule": "synthetic: dataset seed and scene-index range; real sets: test only",
+            "test_only": [name for name in cfg["data"]["test_sets"] if name != "synth-test"]},
+        **base,
+        "postprocess": {"id": "distance-watershed", "params": {"fg_threshold": tuned["post"]["fg_threshold"],
+                        "h_min": tuned["post"]["h_min"], "min_area_um2": cfg["tune"]["min_area_um2"]}},
+        "ood": {**{key: tuned["ood"][key] for key in ("feature", "window_px", "k", "threshold", "margin", "n_reference", "n_calibration")},
+                "metric": "rms-standardised"},
+        "metrics": {"evaluated": moment[:10], "post_params": {"fg_threshold": tuned["post"]["fg_threshold"],
+                    "h_min": tuned["post"]["h_min"]}, "sets": [_metric_summary(by_set[name]) for name in cfg["data"]["test_sets"]],
+                    "quantisation": quantisation},
+        "parity": {"atol": cfg["export"]["parity_atol"], "rtol": cfg["export"]["parity_rtol"]},
+    }
+    _header_strings(desc)
+    return desc
+
+
+def make_parity_cases(out, desc, weights, ood, inputs, bridge, model_sha256=""):
+    """Write CPU-f32 expectations for raw (name,image,declared_pxnm) inputs."""
+    metadata, tensors = [], {}
+    for name, image, pxnm in inputs:
+        path_rules.safe_component(name)
+        image = np.asarray(image, np.float32)
+        h, w = image.shape
+        fm = forward_maps(desc, weights, image, w, h, pxnm, bridge)
+        result = finish(desc, fm, ood, pxnm, bridge)
+        metadata.append({"name": name, "w": w, "h": h, "pxnm": float(pxnm), "pT": float(fm["pT"]),
+            "f": float(fm["f"]), "W2": fm["W2"], "H2": fm["H2"], "resampled": fm["f"] != 1,
+            "n_cells": result["n_cells"], "ood_score": result["score"], "ood_flagged": result["score"] > desc["ood"]["threshold"],
+            "fg_threshold": desc["postprocess"]["params"]["fg_threshold"], "h_min": desc["postprocess"]["params"]["h_min"],
+            "min_area_px": result["min_area_px"], "n_windows": len(fm["windows"]), "C": fm["C"]})
+        tensors.update({f"{name}.input": image, f"{name}.fg": result["fg"], f"{name}.dist": result["dist"],
+                        f"{name}.labels": result["labels"], f"{name}.windows": np.stack(fm["windows"])})
+        norm = desc["input"]["normalisation"]
+        tensors[f"{name}.pct"] = percentile_linear(image, [norm["lo"], norm["hi"]])
+        if fm["norm_resampled"] is not None:
+            tensors[f"{name}.norm_resampled"] = fm["norm_resampled"]
+    return write_safetensors(path_rules.check_len(Path(out)), {"format": "webSMLM-segmodel-cases", "contract": "1",
+        "model_sha256": model_sha256, "cases": dumps(metadata)}, tensors)
+
+
+def export_model(ctx, manifest, evaluation, inputs):
+    """Write a deployed model plus parity expectations; evaluation is already complete."""
+    path_rules.refuse_baseline(ctx.run_dir, root=ctx.work.root)
+    try:
+        deployed = torch.load(ctx.run_dir / "deployed.pt", weights_only=False, map_location="cpu")
+        tuned = json.loads((ctx.run_dir / "tune.json").read_text(encoding="utf-8"))
+        with np.load(ctx.run_dir / "ood.npz") as archive:
+            ood = {name: archive[name].copy() for name in ("mean", "std", "ref")}
+    except (OSError, KeyError, ValueError) as exc:
+        raise SegmodelError("export", f"cannot read deployed tune outputs: {exc}", "run tune first") from None
+    desc = describe_model(ctx.cfg, deployed["graph"], tuned, manifest, evaluation)
+    out = path_rules.check_len(ctx.run_dir / "export")
+    out.mkdir(parents=True, exist_ok=True)
+    weights = to_torch(deployed["weights"])
+    with Bridge() as bridge:
+        sin, sout = make_selftest(desc, weights, ctx.cfg["export"]["selftest_px"], ctx.cfg["run"]["seed"], bridge)
+        tensors = {**deployed["stored"], "ood.mean": ood["mean"], "ood.std": ood["std"], "ood.reference": ood["ref"],
+                   "selftest.input": sin, "selftest.output": sout}
+        if any(not np.isfinite(value).all() for value in tensors.values()) or np.any(ood["std"] <= 0):
+            raise SegmodelError("export", "deployed tensors contain nonfinite values or nonpositive OOD std", "rerun tune")
+        path_rules.check_len(out / f"{desc['id']}-{desc['version']}.safetensors")
+        path = write_segmodel(out, desc, tensors, "tools/segmodel 0.1.0")
+        model_sha = read_segmodel(path)[0]["model_sha256"]
+        make_parity_cases(out / "parity-cases.safetensors", desc, weights, ood, inputs, bridge, model_sha)
+
+
+def _parity_inputs(ctx, directory):
+    records = split_records(directory, "test")
+    if len(records) < 2:
+        raise SegmodelError("export", "parity needs two synth-test scenes", "generate at least two test scenes")
+    inputs = [(f"synth-{i}", arrays(record)["image"], record["meta"]["pixel_size_nm"]) for i, record in enumerate(records[:2])]
+    if "cas12a-targeting" in ctx.cfg["data"]["test_sets"]:
+        from ..prepare import load_set
+        scene = load_set(ctx.work, "cas12a-targeting")[0]
+        inputs.append(("cas12a", scene[0], 119.))
+    else:
+        skip("export", "Cas12a parity case: cas12a-targeting is not in [data] test_sets")
+    from ..bridge import IscBridge
+    from ..cli import sha256_file
+    from ..synth.generate import generate_scene
+    module = ctx.work.vendor / "insiliscope_module.js"
+    with Bridge() as wb, IscBridge(module, sha256_file(module)) as ib:
+        for i, (name, pxnm) in enumerate((("declared-up", 250.), ("declared-down", 40.)), 2):
+            scene = generate_scene(ctx.cfg["synth"]["test_seed"], i, "test", ctx.cfg, wb, ib, override={"pixel_nm": pxnm})
+            inputs.append((name, scene["image"], pxnm))
+        size = ctx.cfg["synth"]["size_px"]
+        scene = generate_scene(ctx.cfg["synth"]["test_seed"], 4, "test", ctx.cfg, wb, ib,
+                               override={"size_px": 3 * size, "size_py": 2 * size})
+        inputs.append(("large", scene["image"], scene["meta"].get("pixel_size_nm", scene["meta"].get("pixel_nm"))))
+    return inputs
+
+
+def cmd_export(ctx):
+    method = f"model:{ctx.cfg['model']['id']}-{ctx.cfg['model']['version']}"
+    evaluation = [results.read(ctx.run_dir / "eval" / path_rules.slug(method) / name / "metrics.json")
+                  for name in ctx.cfg["data"]["test_sets"]]
+    directory = synth_directory(ctx, "export")
+    manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+    return export_model(ctx, manifest, evaluation, _parity_inputs(ctx, directory))
