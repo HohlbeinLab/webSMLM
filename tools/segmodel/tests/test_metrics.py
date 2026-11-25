@@ -1,9 +1,47 @@
 """Known-answer tests for segmodel.eval.metrics (spec §13.12)."""
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
 from segmodel.eval import metrics as M
+
+
+class TestAgreementMetrics(unittest.TestCase):
+    def test_prior_convention_known_answers_uses_only_reference(self):
+        ref = np.zeros((20, 20), np.int32)
+        ref[3:13, 3:13] = 1
+        with patch.object(M, "width", return_value=8.6):
+            self.assertEqual(M.convention_k(ref, 119., .85), 1)
+        with patch.object(M, "width", return_value=6.):
+            self.assertEqual(M.convention_k(ref, 119., .85), 0)
+        self.assertEqual(M.convention_k(np.zeros_like(ref), 119., .85), 0)
+
+    def test_expand_never_overlaps_or_erases_instance_ids(self):
+        lab = np.zeros((7, 9), np.int32)
+        lab[3, 2], lab[3, 6] = 2, 7
+        result = M.expand(lab, 3)
+        self.assertEqual(result[3, 2], 2)
+        self.assertEqual(result[3, 6], 7)
+        self.assertEqual(set(np.unique(result)), {0, 2, 7})
+        self.assertTrue(np.all(result[lab > 0] == lab[lab > 0]))
+        np.testing.assert_array_equal(M.expand(lab, 0), lab)
+
+    def test_area_gate_ignores_large_labelled_background(self):
+        lab = np.ones((40, 40), np.int32)
+        lab[3:11, 3:13] = 2
+        lab[23:31, 23:33] = 3
+        got = M.area_gate(lab, 50, 500)
+        self.assertEqual(M.relabel(got)[1], 2)
+        self.assertEqual(int(np.count_nonzero(got)), 160)
+
+    def test_diagnostics_are_explicit_and_unlit_share_is_per_reference_cell(self):
+        ref = np.zeros((32, 32), np.int32)
+        ref[2:10, 2:12], ref[20:28, 20:30] = 1, 2
+        pred = np.where(ref == 1, 1, 0)
+        result = M.cas12a_diagnostics(ref, pred, ref)
+        self.assertAlmostEqual(result["unlit_ref_share"], .5)
+        self.assertAlmostEqual(result["c5_tight_mAP"], .5)
 
 
 def rod(shape, y0, x0, h, w, lab=1, out=None):

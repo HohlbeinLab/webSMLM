@@ -22,6 +22,7 @@ import numpy as np
 from segmodel.bridge import KIT, Bridge
 from segmodel.download import fetch
 from segmodel.eval import metrics as M
+from segmodel.eval.metrics import area_gate
 from segmodel.train.norm import percentile_linear
 
 REPO = KIT.parents[1]
@@ -34,12 +35,6 @@ OMNI_URL = "https://raw.githubusercontent.com/kevinjohncutler/omnipose-models/ma
 OMNI_SIZE = 26_556_243
 
 
-def area_gate(lab, lo=AREA_GATE[0], hi=AREA_GATE[1]):
-    g, n = M.relabel(lab)
-    areas = np.bincount(g.ravel(), minlength=n + 1)
-    keep = (areas >= lo) & (areas <= hi)
-    keep[0] = False
-    return M.relabel(np.where(keep[g], g, 0))[0]
 
 
 def load_sets(data_dir=DATA):

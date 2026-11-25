@@ -41,7 +41,7 @@ COMMANDS = {
     "baseline": ("segmodel.eval.baselines:cmd_baseline", ["data", "tune", "eval"], ["prepare", "synth"]),
     "train": ("segmodel.train.loop:cmd_train", ["run", "model", "input", "train", "augment", "tune.min_area_um2"], ["synth"]),
     "tune": ("segmodel.eval.tune:cmd_tune", ["tune", "ood", "eval"], ["train"]),
-    "eval": ("segmodel.eval.evaluate:cmd_eval", ["data", "eval"], ["tune", "prepare"]),
+    "eval": ("segmodel.eval.evaluate:cmd_eval", ["data", "eval", "synth.width_um"], ["tune", "prepare"]),
     "downstream": ("segmodel.eval.downstream:cmd_downstream", ["data"], ["eval", "baseline", "prepare"]),
     "export": ("segmodel.export.cases:cmd_export", ["model", "input", "export", "ood"], ["tune", "eval"]),
     "check": ("segmodel.check:cmd_check", ["check"], ["export"]),

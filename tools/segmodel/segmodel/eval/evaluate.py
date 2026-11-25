@@ -1,0 +1,272 @@
+"""Deployed evaluation, prior-only agreement and gate-6 OOD classes (spec 13.13, 11.2.6)."""
+import io
+import json
+
+import numpy as np
+import torch
+from skimage.filters import threshold_otsu
+
+from .. import log, paths, seeds
+from ..bridge import Bridge, IscBridge, CONTRACT_SPEC
+from ..export.graph import to_torch
+from ..train.data import pixel_size_nm, synth_directory, split_records, arrays
+from ..train.loop import load_checkpoint
+from ..registry import load as load_registry
+from . import metrics, pipeline, results
+
+
+def thresholds_for(cfg):
+    start, step, stop = (float(value) for value in cfg["eval"]["thresholds"].split(":"))
+    values = tuple(round(start + i * step, 10) for i in range(int((stop - start) / step + 1e-8) + 1))
+    if not values or min(values) < .5 or .5 not in values:
+        raise log.SegmodelError("eval", "[eval] thresholds must start at 0.50 and stay at or above it", "use 0.50:0.05:0.95")
+    return values
+
+
+def tight_reference(image, reference):
+    """C5: Otsu-bright parts of the gated Fiji reference, with the area gate reapplied."""
+    return metrics.area_gate(np.where(image > threshold_otsu(image), reference, 0))
+
+
+def _image_summary(row, image_id, thresholds):
+    summary = metrics.summarise([row], thresholds=thresholds)
+    return {"id": image_id, "n_gt": row["n_gt"], "n_pred": row["n_pred"], **summary["pooled"],
+            "merges": row["merges"], "splits": row["splits"], "foreground_iou": row["foreground_iou"],
+            "count_error": row["count_error"]}
+
+
+def score_set(records, predictor, cfg, method, set_name, out_dir=None):
+    """Return/write one method × set result; records are (image, labels, meta)."""
+    if not records or any(labels is None for _, labels, _ in records):
+        raise log.SegmodelError("eval", f"{set_name} has no annotated images", "run prepare for this set")
+    thresholds = thresholds_for(cfg)
+    labels_kind = {"agreement" if meta["labels_kind"].startswith("algorithm:") else "accuracy" for _, _, meta in records}
+    if len(labels_kind) != 1:
+        raise log.SegmodelError("eval", f"{set_name} mixes accuracy and agreement labels", "prepare distinct sets")
+    kind = labels_kind.pop()
+    cas12a = set_name.startswith("cas12a-")
+    references = [metrics.area_gate(lab) if cas12a else lab for _, lab, _ in records]
+    pitches = [pixel_size_nm(meta) for _, _, meta in records]
+    if kind == "agreement" and any(p != pitches[0] for p in pitches):
+        raise log.SegmodelError("eval", f"{set_name} has multiple pixel sizes for one prior convention", "group agreement sets by pixel size")
+    k = metrics.convention_k(references, pitches[0], cfg["synth"]["width_um"][0]) if kind == "agreement" else None
+    if k is not None:
+        log.info("eval", f"{set_name}: a-priori convention k={k} px (reference and width prior only)")
+    rows, matched, images, scores, flags, diagnostics, tight_rows = [], [], [], [], [], [], []
+    for (image, _, meta), reference in zip(records, references):
+        image_id = paths.safe_component(str(meta["image_id"]))
+        result = predictor(image, meta)
+        raw = np.asarray(result["labels"], np.int32)
+        pred = metrics.area_gate(raw) if cas12a else raw
+        row = metrics.image_metrics(reference, pred, thresholds)
+        rows.append(row)
+        item = _image_summary(row, image_id, thresholds)
+        scores.append(float(result["score"]))
+        flags.append(bool(result["score"] > result["threshold"]))
+        item["ood"] = {"score": scores[-1], "threshold": float(result["threshold"]), "flagged": flags[-1]}
+        if kind == "agreement":
+            expanded = metrics.expand(raw, k)
+            expanded = metrics.area_gate(expanded) if cas12a else expanded
+            match = metrics.image_metrics(reference, expanded, thresholds)
+            matched.append(match)
+            item["agreement_matched"] = {"k": k, **_image_summary(match, image_id, thresholds)}
+        if cas12a:
+            tight = tight_reference(image, reference)
+            diagnostic = metrics.cas12a_diagnostics(reference, pred, tight, thresholds)
+            diagnostics.append(diagnostic)
+            tight_rows.append(metrics.image_metrics(tight, pred, thresholds))
+            item["diagnostic"] = diagnostic
+        images.append(item)
+        if out_dir is not None:
+            buffer = io.BytesIO()
+            np.save(buffer, pred.astype(np.int32), allow_pickle=False)
+            paths.atomic_write(paths.check_len(out_dir / "masks" / f"{image_id}.npy"), buffer.getvalue())
+    pitch = pitches[0] if all(p == pitches[0] for p in pitches) else None
+    summary = metrics.summarise(rows, pitch, thresholds)
+    obj = {"method": method, "set": set_name, "kind": kind,
+           "labels": ";".join(sorted({meta["labels_kind"] for _, _, meta in records})),
+           **summary, "ood": {"flag_rate": sum(flags) / len(flags), "scores": scores}, "images": images}
+    if kind == "agreement":
+        obj["agreement_matched"] = {"k": k, **metrics.summarise(matched, pitch, thresholds)}
+    if diagnostics:
+        n = sum(d["n_ref"] for d in diagnostics)
+        obj["diagnostic"] = {"c5_tight_mAP": metrics.summarise(tight_rows, pitch, thresholds)["pooled"]["mAP"],
+                             "unlit_ref_share": sum(d["n_unlit"] for d in diagnostics) / n if n else None}
+    if out_dir is not None:
+        results.write(out_dir / "metrics.json", obj)
+    return obj
+
+
+def _feature_module(model, graph, feature):
+    conv = model.conv[feature]
+    op = next(op for op in graph if op["id"] == feature)
+    if op["act"] != "relu":
+        return conv
+    for module in model.modules():
+        if isinstance(module, torch.nn.Sequential):
+            children = list(module.children())
+            if conv in children:
+                index = children.index(conv)
+                return next(child for child in children[index + 1:] if isinstance(child, torch.nn.ReLU))
+    raise log.SegmodelError("eval", f"cannot capture unfolded feature {feature}", "choose a supported convolution feature")
+
+
+class Predictor:
+    """The same runtime pre/post path for deployed graph or the true unfolded f32 model."""
+    def __init__(self, ctx, bridge, model=None):
+        cfg = ctx.cfg
+        requested = cfg["run"]["device"]
+        self.device = torch.device("cuda" if requested == "auto" and torch.cuda.is_available() else
+                                   "cpu" if requested == "auto" else requested)
+        if self.device.type == "cuda" and not torch.cuda.is_available():
+            raise log.SegmodelError("eval", "CUDA is unavailable", "set [run] device=cpu")
+        if cfg["eval"]["disable_tf32"]:
+            torch.backends.cuda.matmul.allow_tf32 = torch.backends.cudnn.allow_tf32 = False
+        try:
+            deployed = torch.load(ctx.run_dir / "deployed.pt", map_location="cpu", weights_only=False)
+            tuned = json.loads((ctx.run_dir / "tune.json").read_text(encoding="utf-8"))
+            with np.load(ctx.run_dir / "ood.npz") as archive:
+                self.ood = {key: archive[key].copy() for key in ("mean", "std", "ref")}
+        except (OSError, KeyError, ValueError) as exc:
+            raise log.SegmodelError("eval", f"cannot read tune outputs: {exc}", "run tune first") from None
+        self.desc = pipeline.desc_for(cfg, deployed["graph"])
+        self.desc["postprocess"]["params"].update({key: tuned["post"][key] for key in ("fg_threshold", "h_min")})
+        self.desc["ood"].update(tuned["ood"])
+        self.threshold = tuned["ood"]["threshold"]
+        self.weights = {key: tuple(value.to(self.device) for value in pair) for key, pair in to_torch(deployed["weights"]).items()}
+        self.bridge, self.model = bridge, model.to(self.device).eval() if model is not None else None
+        self.feature_module = _feature_module(self.model, deployed["graph"], self.desc["ood"]["feature"]) if self.model else None
+
+    def _unfolded(self, ops, outputs, weights, x, feature):
+        captured = []
+        handle = self.feature_module.register_forward_hook(lambda module, inputs, output: captured.append(output))
+        try:
+            with torch.no_grad():
+                logits = self.model(x)
+        finally:
+            handle.remove()
+        maps = [torch.sigmoid(logits[0, q["channel"]]) if q["act"] == "sigmoid" else logits[0, q["channel"]] for q in outputs]
+        return maps, captured[0][0]
+
+    def __call__(self, image, meta):
+        pxnm = pixel_size_nm(meta)
+        fm = pipeline.forward_maps(self.desc, self.weights, image, image.shape[1], image.shape[0], pxnm,
+                                   self.bridge, executor=self._unfolded if self.model is not None else None)
+        result = pipeline.finish(self.desc, fm, self.ood, pxnm, self.bridge)
+        return {**result, "threshold": self.threshold}
+
+
+def score_ood(records, predictor):
+    images = []
+    for image, _, meta in records:
+        result = predictor(image, meta)
+        images.append({"id": str(meta["image_id"]), "score": float(result["score"]),
+                       "threshold": float(result["threshold"]), "flagged": bool(result["score"] > result["threshold"])})
+    return {"n": len(images), "flag_rate": sum(row["flagged"] for row in images) / len(images) if images else None,
+            "images": images, "status": "scored" if images else "skipped"}
+
+
+def render_n2(ctx, ib, wb):
+    records = []
+    for i in range(8):
+        pitch = (65., 100., 130., 160.)[i % 4]
+        seed = seeds.stage_seed(ctx.cfg["synth"]["test_seed"], i, "geometry")
+        spec = {**CONTRACT_SPEC, "size": ctx.cfg["synth"]["size_px"], "pixel-nm": pitch, "seed": seed,
+                "bf-quality": ctx.cfg["synth"]["bf_quality"], "bf-upscale": ctx.cfg["synth"]["bf_upscale"]}
+        transmission = ib.bf_world(spec)
+        lam = np.maximum(transmission, 0.).astype(np.float32).ravel() * np.float32(4000)
+        offset = np.full(lam.size, 100., np.float32)
+        camera_seed = seeds.stage_seed(ctx.cfg["synth"]["test_seed"], i, "camera")
+        _, adu = wb.call("applySimCameraNoise", lam, offset, 1., 1.5, camera_seed, 0,
+                         {"type": "scmos", "bitDepth": 16}, out=(0,))
+        records.append((adu.astype(np.float32).reshape(transmission.shape), None,
+                        {"image_id": f"N2-{i}", "pixel_size_nm": pitch, "labels_kind": "none", "seed": seed}))
+    return records
+
+
+def _ood_from_results(objects):
+    images = [{"id": image["id"], "set": obj["set"], **image["ood"]} for obj in objects for image in obj["images"]]
+    return {"n": len(images), "flag_rate": sum(row["flagged"] for row in images) / len(images) if images else None,
+            "images": images, "status": "scored" if images else "skipped"}
+
+
+def render_n3(ctx, wb, ib, generate_scene=None):
+    if generate_scene is None:
+        from ..synth.generate import generate_scene
+    records = []
+    for i in range(8):
+        actual, declared = (65., 520.) if i < 4 else (160., 20.)
+        scene = generate_scene(ctx.cfg["synth"]["test_seed"], i, "test", ctx.cfg, wb, ib, override={"pixel_nm": actual})
+        records.append((scene["image"], None, {**scene["meta"], "image_id": f"N3-{i}",
+                        "pixel_size_nm": declared, "rendered_pixel_size_nm": actual, "labels_kind": "none"}))
+    return records
+
+
+def run_eval(ctx, datasets, negative_sets):
+    method = f"model:{ctx.cfg['model']['id']}-{ctx.cfg['model']['version']}"
+    root = paths.check_len(ctx.run_dir / "eval")
+    if "synth-test" in ctx.cfg["data"]["test_sets"] and not (ctx.run_dir / "checkpoints" / "best.pt").is_file():
+        raise log.SegmodelError("eval", "best.pt is missing for the unfolded f32 reference", "run train first")
+    root.mkdir(parents=True, exist_ok=True)
+    with Bridge() as bridge:
+        predictor = Predictor(ctx, bridge)
+        scored = {}
+        for name in ctx.cfg["data"]["test_sets"]:
+            if name not in datasets or not datasets[name]:
+                raise log.SegmodelError("eval", f"prepared set {name} is missing", "run prepare or adjust [data] test_sets")
+            output = paths.check_len(root / paths.slug(method) / paths.safe_component(name))
+            scored[name] = score_set(datasets[name], predictor, ctx.cfg, method, name, output)
+        if "synth-test" in scored:
+            model = load_checkpoint(ctx.run_dir / "checkpoints" / "best.pt", "cpu")
+            reference = Predictor(ctx, bridge, model)
+            full = score_set(datasets["synth-test"], reference, ctx.cfg, method + "-unfolded", "synth-test")
+            deployed_map, unfolded_map = scored["synth-test"]["pooled"]["mAP"], full["pooled"]["mAP"]
+            scored["synth-test"]["quantisation"] = {"delta_mAP_synth_test": deployed_map - unfolded_map,
+                "deployed_mAP_synth_test": deployed_map, "unfolded_mAP_synth_test": unfolded_map}
+            results.write(root / paths.slug(method) / "synth-test" / "metrics.json", scored["synth-test"])
+        classes = {"in-domain-real": _ood_from_results([obj for name, obj in scored.items() if name.startswith("cas12a-")]),
+                   "synth-test": _ood_from_results([scored["synth-test"]] if "synth-test" in scored else [])}
+        for name in ("N1", "N2", "N3"):
+            records = negative_sets.get(name)
+            if records is None:
+                log.skip("eval", f"{name}: deferred until its synthetic/prepared source is available")
+                classes[name] = {"n": 0, "flag_rate": None, "images": [], "status": "deferred",
+                                 "reason": "source interface is not available yet"}
+            else:
+                classes[name] = score_ood(records, predictor)
+                if not records:
+                    log.skip("eval", f"{name}: no configured prepared images")
+        paths.atomic_write(root / "ood.json", json.dumps({"threshold": predictor.threshold, "classes": classes}, indent=2, allow_nan=False) + "\n")
+
+
+def synthetic_records(ctx, split="test"):
+    """Select the run's content-addressed synthetic set; prepare.load_set serves real sets only."""
+    directory = synth_directory(ctx, "eval")
+    records = []
+    for i, record in enumerate(split_records(directory, split)):
+        scene = arrays(record)
+        image_id = record["dir"].name if "dir" in record else str(i)
+        records.append((scene["image"], scene["labels"], {**scene["meta"], "image_id": image_id,
+                        "labels_kind": "synthetic:true-footprint", "split": split}))
+    return records
+
+
+def cmd_eval(ctx):
+    load_set = None
+    if any(name != "synth-test" for name in ctx.cfg["data"]["test_sets"]) or ctx.cfg["data"]["ood_negatives"]:
+        try:
+            from ..prepare import load_set
+        except ModuleNotFoundError:
+            raise log.SegmodelError("eval", "prepare interface is not available yet", "run prepare once it is available") from None
+    datasets = {name: synthetic_records(ctx, "test") if name == "synth-test" else load_set(ctx.work, name)
+                for name in ctx.cfg["data"]["test_sets"]}
+    negatives = {"N1": [record for name in ctx.cfg["data"]["ood_negatives"] for record in load_set(ctx.work, name)]}
+    source = load_registry(ctx.kit / "datasets.toml")["insiliscope-viewer-module"]
+    module = ctx.work.root / source.dest
+    with Bridge() as wb, IscBridge(module, source.sha256) as ib:
+        negatives["N2"] = render_n2(ctx, ib, wb)
+        try:
+            negatives["N3"] = render_n3(ctx, wb, ib)
+        except ModuleNotFoundError:
+            negatives["N3"] = None
+    return run_eval(ctx, datasets, negatives)

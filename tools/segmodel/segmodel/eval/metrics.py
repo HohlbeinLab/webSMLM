@@ -1,4 +1,4 @@
-"""Instance-segmentation metrics (spec docs/design/live-segmentation.md §13.12).
+"""Instance-segmentation metrics (spec docs/design/live-segmentation.md §13.13).
 
 Pure numpy/scipy: no torch import, so the training and the baseline environments can both use it.
 Inputs are integer label images on the same grid (0 = background); ids need not be consecutive.
@@ -9,6 +9,47 @@ from scipy import ndimage
 from segmodel.train.norm import percentile_linear
 
 THRESHOLDS = tuple(round(0.50 + 0.05 * i, 2) for i in range(10))   # 0.50:0.05:0.95
+
+
+def area_gate(lab, lo=50, hi=500):
+    """Inclusive instance area gate; background never counts as an instance."""
+    g, n = relabel(lab)
+    areas = np.bincount(g.ravel(), minlength=n + 1)
+    keep = (areas >= lo) & (areas <= hi)
+    keep[0] = False
+    return relabel(np.where(keep[g], g, 0))[0]
+
+
+def convention_k(ref, px_nm, width_um):
+    """Prior-only expansion radius from gated references, before any prediction exists."""
+    refs = ref if isinstance(ref, (list, tuple)) and len(ref) and isinstance(ref[0], np.ndarray) else [np.asarray(ref)]
+    widths = [width(lab == label) for lab in refs for label in np.unique(lab) if label > 0]
+    if not widths:
+        return 0
+    prior = width_um * 1000 / px_nm
+    return max(0, round((float(np.median(widths)) - prior) / 2))
+
+
+def expand(lab, k):
+    """Euclidean nearest-label expansion, including scipy's deterministic tie convention."""
+    lab = np.asarray(lab)
+    result = lab.copy()
+    if k <= 0 or not np.any(lab):
+        return result
+    distance, nearest = ndimage.distance_transform_edt(lab == 0, return_indices=True)
+    fill = (lab == 0) & (distance <= k)
+    result[fill] = lab[tuple(nearest[:, fill])]
+    return result
+
+
+def cas12a_diagnostics(ref, pred, tight, thresholds=THRESHOLDS):
+    """Report-only C5 tight-reference score and cells with <10% predicted foreground."""
+    ids = np.unique(ref)
+    ids = ids[ids > 0]
+    unlit = sum(np.count_nonzero((ref == label) & (pred > 0)) < .1 * np.count_nonzero(ref == label) for label in ids)
+    return {"c5_tight_mAP": summarise([image_metrics(tight, pred, thresholds)], thresholds=thresholds)["pooled"]["mAP"],
+            "unlit_ref_share": int(unlit) / len(ids) if len(ids) else None,
+            "n_ref": len(ids), "n_unlit": int(unlit)}
 
 
 def relabel(lab):

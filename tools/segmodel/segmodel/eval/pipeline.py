@@ -42,14 +42,16 @@ def network_input(desc, img, w, h, pxnm, bridge):
     return xp, plan, xn, Wp, Hp
 
 
-def forward_maps(desc, weights, img, w, h, pxnm, bridge):
+def forward_maps(desc, weights, img, w, h, pxnm, bridge, executor=None):
     xp, plan, xn, Wp, Hp = network_input(desc, img, w, h, pxnm, bridge)
     W2, H2, f = plan["W2"], plan["H2"], plan["f"]
     g, feature = desc["graph"], desc["ood"]["feature"]
-    outs, feat = run_graph(g["ops"], g["outputs"], weights, torch.from_numpy(xp), feature)
+    device = next(iter(weights.values()))[0].device
+    outs, feat = (executor or run_graph)(g["ops"], g["outputs"], weights, torch.from_numpy(xp).to(device), feature)
+    feat = feat.detach().cpu()
     maps = []
     for m in outs:
-        m = np.ascontiguousarray(m[:H2, :W2].numpy(), np.float32)
+        m = np.ascontiguousarray(m[:H2, :W2].detach().cpu().numpy(), np.float32)
         if f != 1:
             m = bridge.call("segResample", m.ravel(), W2, H2, w, h).reshape(h, w)
         maps.append(m)
