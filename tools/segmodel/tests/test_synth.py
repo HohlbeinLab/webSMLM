@@ -1,15 +1,31 @@
-"""Synthetic geometry and rasterisation (spec 13.9.3 steps 0-2): packing, septa, debris, the 50 % label rule,
-per-instance distance targets and volume fractions. Pure numpy; no Node."""
+"""The synthetic generator (spec 13.9, the test_synth.py row of spec 14).
+
+Geometry and rasterisation (steps 0-2: packing, septa, debris, the 50 % label rule, distance targets, volume
+fractions) are pure numpy. Optics, camera, the manifest and the synth command (steps 3-7, 13.9.2) need Node and the
+pinned inSiliScope module in temp/segmodel/vendor, and skip with the reason without them."""
+import json
+import shutil
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import numpy as np
+from scipy import ndimage
 
-from segmodel import config, seeds
+from segmodel import cli, config, imageio, paths, registry, seeds
+from segmodel.log import SegmodelError
 from segmodel.synth import geometry as G
 from segmodel.synth import raster as R
 
 CFG = config.load([])
+KIT = Path(__file__).resolve().parents[1]
+SRC = registry.load()["insiliscope-viewer-module"]
+MODULE = KIT.parents[1] / "temp" / "segmodel" / SRC.dest
+HAVE_NODE = bool(shutil.which("node"))
+NEEDS = ("needs Node.js 20+ and the pinned inSiliScope module in temp/segmodel/vendor "
+         "(python tools/segmodel/segmodel.py download)")
+TINY = ["synth.n_train=6", "synth.n_val=2", "synth.n_test=2", "synth.size_px=64", "synth.margin_px=16"]
 
 
 def one(ax, ay, bx, by, r, sd=0.0):
@@ -343,6 +359,310 @@ class TestGeometry(unittest.TestCase):
             axis = np.array([np.cos(th), np.sin(th)])
             for c, sgn in ((c1, -1), (c2, 1)):
                 np.testing.assert_allclose(c - ctr, sgn * Ld / 4 * axis, atol=1e-9)
+
+
+# --- steps 3-7 and 13.9.2: optics, camera, scenes, manifest and the synth command --------------------------------
+
+def _gen():
+    from segmodel.synth import generate
+    return generate
+
+
+def _bridges(cls):
+    from segmodel.bridge import Bridge, IscBridge
+    cls.wb = Bridge()
+    cls.addClassCleanup(cls.wb.close)
+    cls.ib = IscBridge(MODULE, SRC.sha256)
+    cls.addClassCleanup(cls.ib.close)
+
+
+def one_cell(meta, cx, cy, angle, dn, mu, dz, condenser_na=0.3, L=2.5, W=0.85):
+    """meta with one hand-placed capsule (um, canvas coordinates, 100 nm pixels) in place of its drawn scene: no
+    debris, no Zernike terms, fixed optics, focus at the cell's mid-height + dz."""
+    r, h, c, s = W / 2, (L - W) / 2, np.cos(angle), np.sin(angle)
+    meta = json.loads(json.dumps(meta))
+    meta["pixel_size_nm"] = 100.0
+    meta["geometry"].update(capsules=[[cx - h * c, cy - h * s, cx + h * c, cy + h * s, r, 0.0]], debris=[])
+    meta["optics"].update(cell_dn=[dn], cell_mu=[mu], zernike_noll_waves={str(j): 0.0 for j in range(5, 12)},
+                          wavelength_nm=550.0, na=1.4, condenser_na=condenser_na, n_medium=1.337,
+                          cell_mid_height_um=r, focus_um=r + dz)
+    return meta
+
+
+@unittest.skipUnless(HAVE_NODE and MODULE.is_file(), NEEDS)
+class TestOpticsAndCamera(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.gen = _gen()
+        cls.cfg = config.load([], TINY)
+        _bridges(cls)
+        cls.template = cls.gen.draw_scene(cls.cfg["synth"]["seed"], 0, "train", cls.cfg)
+
+    def test_contrast_centroid_of_an_isolated_cell_in_focus_is_its_mask_centroid(self):
+        # The mask is the generator's footprint (the sub-sample lattice the labels come from): the 50 % pixel
+        # mask's own centroid sits up to 0.2 px off it. The cell absorbs and has no index step: the engine's
+        # condenser sources (a Fibonacci spiral, not centrosymmetric) shift phase contrast along +y by up to
+        # 0.15 px at NA_c 0.55, which this registration check is not about.
+        rng, yy, xx = np.random.default_rng(7), *np.mgrid[:64, :64]
+        for _ in range(6):
+            cx, cy, ang = 1.6 + 3.2 + rng.uniform(0, 0.1), 1.6 + 3.2 + rng.uniform(0, 0.1), rng.uniform(0, np.pi)
+            meta = one_cell(self.template, cx, cy, ang, dn=0.0, mu=0.1, dz=0.0)
+            t, lab, _, _ = self.gen.render_optics(meta, self.ib)
+            lat = R.rasterise_lattice(G.capsules(meta["geometry"]["capsules"]), (96, 96), 0.1, 4)[0]
+            ys, xs = np.nonzero(lat == 1)
+            mask_c = np.array([ys.mean(), xs.mean()]) / 4 + 0.125 - 0.5 - 16     # sub-sample centres -> field pixels
+            c = np.abs(t.astype(np.float64) - 1) * ndimage.binary_dilation(lab == 1, iterations=4)
+            con = np.array([(yy * c).sum(), (xx * c).sum()]) / c.sum()
+            self.assertLess(float(np.hypot(*(con - mask_c))), 0.1, f"angle {ang:.2f}")
+
+    def test_a_pure_phase_cell_shows_contrast_out_of_focus_with_opposite_signs(self):
+        mean = {}
+        for dz in (-1.0, 0.0, 1.0):
+            t, lab, _, _ = self.gen.render_optics(one_cell(self.template, 4.8, 4.8, 0.5, 0.04, 0.0, dz), self.ib)
+            mean[dz] = float((t[lab == 1] - 1).mean())
+        self.assertLess(mean[-1.0] * mean[1.0], 0, mean)
+        self.assertLess(abs(mean[0.0]), 0.1 * min(abs(mean[-1.0]), abs(mean[1.0])), mean)
+
+    def _frames(self, lam, gain, read_e, cam, n=40, offset_std=0.0, prnu=0.0):
+        return np.stack([self.wb.camera(lam, 100.0, offset_std, prnu, gain, read_e, 1000 + s, cam) for s in range(n)])
+
+    def test_scmos_temporal_variance(self):
+        lam, g, rn = np.full((32, 32), 1000.0), 1.5, 2.0
+        var = self._frames(lam, g, rn, {"type": "scmos", "bitDepth": 16}).var(0, ddof=1).mean()
+        self.assertLess(abs(var / ((1000 + rn ** 2) / g ** 2 + 1 / 12) - 1), 0.03)
+
+    def test_emccd_variance_is_twice_the_shot_noise(self):
+        cam = {"type": "emccd", "bitDepth": 16, "qe": 0.9, "emGain": 100.0, "cic": 0.002}
+        g = 2.0
+        var = self._frames(np.full((32, 32), 500.0), g, 2.0, cam).var(0, ddof=1).mean()
+        self.assertLess(abs(var / (2 * (0.9 * 500 + 0.002) / g ** 2) - 1), 0.05)
+
+    def test_offset_and_prnu_maps_are_fixed_per_seed(self):
+        cam = {"type": "scmos", "bitDepth": 16}
+        dark = self._frames(np.zeros((64, 64)), 1.0, 0.0, cam, n=2, offset_std=3.0)
+        self.assertLess(abs(dark[0].std() / 3.0 - 1), 0.1)                     # offset + 3 x N(0, 1), whole ADU
+        a = self.wb.camera(np.zeros((64, 64)), 100.0, 3.0, 0.0, 1.0, 0.0, 5, cam)
+        np.testing.assert_array_equal(a, self.wb.camera(np.zeros((64, 64)), 100.0, 3.0, 0.0, 1.0, 0.0, 5, cam))
+        bright = self._frames(np.full((64, 64), 1e5), 4.0, 0.0, cam, n=1, prnu=0.01)[0]   # 25,000 ADU: no clipping
+        self.assertLess(abs(bright.std() / (np.sqrt(1e5 + (0.01 * 1e5) ** 2) / 4) - 1), 0.1)   # PRNU 1 % dominates
+
+
+@unittest.skipUnless(HAVE_NODE and MODULE.is_file(), NEEDS)
+class TestScenes(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.gen = _gen()
+        cls.cfg = config.load([], TINY)
+        cls.D = cls.cfg["synth"]["seed"]
+        _bridges(cls)
+
+    def scene(self, i, **kw):
+        return self.gen.generate_scene(self.D, i, "train", self.cfg, self.wb, self.ib, **kw)
+
+    def test_at_most_max_clip_frac_clipped_after_the_fill_rule_over_20_scenes(self):
+        for i in range(20):
+            s = self.scene(i)
+            m, top = s["meta"], 2 ** s["meta"]["camera"]["bits"] - 1
+            self.assertLessEqual(m["result"]["clipped_frac"], self.cfg["synth"]["max_clip_frac"])
+            self.assertEqual(m["rejections"], m["attempts"]["geometry"] + m["attempts"]["camera"])
+            self.assertEqual(m["seeds"]["camera"], seeds.stage_seed(self.D, i, "camera", m["attempts"]["camera"]))
+            if not m["camera"]["export8"]:
+                self.assertLessEqual(np.mean((s["image"] <= 0) | (s["image"] >= top)), 0.001)
+
+    def test_camera_redraws_are_counted_and_reseeded(self):
+        real, calls = self.gen.render_camera, []
+
+        def clip_twice(t, meta, wb):
+            calls.append(meta["camera"]["noise_seed"])
+            image, clipped = real(t, meta, wb)
+            return image, (1.0 if len(calls) <= 2 else clipped)
+
+        with mock.patch.object(self.gen, "render_camera", clip_twice):
+            m = self.scene(3)["meta"]
+        self.assertEqual((m["attempts"]["camera"], m["rejections"]), (2, m["attempts"]["geometry"] + 2))
+        self.assertEqual(calls, [seeds.stage_seed(self.D, 3, "camera", a) for a in range(3)])
+        self.assertEqual(m["seeds"]["camera"], calls[-1])
+        with mock.patch.object(self.gen, "render_camera", lambda t, meta, wb: (t, 1.0)):
+            with self.assertRaisesRegex(self.gen.SceneError, r"scene train/3 .*20 camera redraws"):
+                self.scene(3)
+
+    def test_an_unsettled_colony_is_redrawn_three_times_then_refused(self):
+        real = G.draw_geometry
+
+        def unsettled_until(k):
+            def draw(D, i, cfg, p_nm=None, a=0):
+                p, caps, debris, meta = real(D, i, cfg, p_nm=p_nm, a=a)
+                return p, caps, debris, {**meta, "settled": a >= k}
+            return draw
+
+        with mock.patch.object(G, "draw_geometry", unsettled_until(2)):
+            m = self.scene(1)["meta"]
+        self.assertEqual(m["attempts"]["geometry"], 2)
+        self.assertEqual(m["seeds"]["geometry"], seeds.stage_seed(self.D, 1, "geometry", 2))
+        self.assertEqual(m["rejections"], 2 + m["attempts"]["camera"])
+        with mock.patch.object(G, "draw_geometry", unsettled_until(4)):
+            with self.assertRaisesRegex(self.gen.SceneError, r"scene train/1 .*unsettled after 3 redraws"):
+                self.scene(1)
+
+    def test_processed_8_bit_export_holds_integers_0_to_255(self):
+        img = self.scene(0, override={"export8": True})["image"]
+        self.assertEqual(img.dtype, np.float32)
+        np.testing.assert_array_equal(img, np.round(img))
+        self.assertEqual((float(img.min()), float(img.max())), (0.0, 255.0))
+
+    def test_render_from_meta_alone_reproduces_the_scene_bit_for_bit(self):
+        for i in (0, 1):
+            s = self.scene(i)
+            r = self.gen.render_from_meta(json.loads(json.dumps(s["meta"])), self.wb, self.ib)
+            for k in ("image", "labels", "dist"):
+                self.assertEqual(r[k].dtype, s[k].dtype)
+                np.testing.assert_array_equal(r[k], s[k])
+            self.assertEqual(r["meta"], s["meta"])
+        self.assertEqual((s["image"].dtype, s["labels"].dtype, s["dist"].dtype), (np.float32, np.uint16, np.float32))
+
+    def test_overrides_force_drawn_values_and_non_square_canvases(self):
+        s = self.scene(2, override={"pixel_nm": 65.0, "size_px": 64, "size_py": 48})
+        m = s["meta"]
+        self.assertEqual((s["image"].shape, s["labels"].shape, s["dist"].shape), ((48, 64),) * 3)
+        self.assertEqual((m["pixel_size_nm"], m["scene"]["size_py"], m["grid"]["spec"]["height"]), (65.0, 48, 48))
+        up = m["grid"]["upscale"]
+        self.assertEqual((m["grid"]["x0"], m["grid"]["y0"]), (16 * up, 16 * up))
+        self.assertEqual(m["grid"]["canvas_cells"], [(48 + 32) * up, (64 + 32) * up])
+        self.assertGreaterEqual(m["grid"]["ny"], m["grid"]["canvas_cells"][0])
+        self.assertGreaterEqual(m["grid"]["nx"], m["grid"]["canvas_cells"][1])
+        plain = self.scene(2)["meta"]
+        per_cell = ("cell_dn", "cell_mu", "cell_mid_height_um", "focus_um")
+        self.assertEqual({k: v for k, v in m["optics"].items() if k not in per_cell},
+                         {k: v for k, v in plain["optics"].items() if k not in per_cell})
+        self.assertEqual((m["illumination"], m["seeds"]), (plain["illumination"], plain["seeds"]))
+        with self.assertRaisesRegex(ValueError, "not drawn values"):
+            self.scene(2, override={"pixle_nm": 65.0})
+
+
+class TestSynthHash(unittest.TestCase):
+    ALT = {"seed": 1, "test_seed": 2, "n_train": 7, "n_val": 3, "n_test": 4, "size_px": 65, "margin_px": 17,
+           "bf_quality": 2, "bf_upscale": 3, "slice_um": 0.3, "width_um": [0.9, 0.08], "length_um": [2.4, 0.3],
+           "fill": [0.1, 0.6], "max_clip_frac": 0.002, "prnu_pct": [0.0, 2.0], "zernike_sigma_waves": 0.04,
+           "focus_offset_um": [-0.5, 0.5]}
+
+    def test_the_synth_hash_follows_every_synth_value_and_its_inputs(self):
+        from segmodel.synth import manifest as mf
+        self.assertEqual(set(self.ALT), set(config.SCHEMA["synth"]) - {"node_workers"})   # a new key needs a row
+        base = mf.synth_hash(CFG, "m", "s")
+        for k, v in self.ALT.items():
+            cfg = json.loads(json.dumps(CFG))
+            cfg["synth"][k] = v
+            self.assertNotEqual(mf.synth_hash(cfg, "m", "s"), base, k)
+        self.assertEqual(mf.synth_hash(config.load([], ["synth.node_workers=3"]), "m", "s"), base)
+        self.assertNotEqual(mf.synth_hash(CFG, "m2", "s"), base)
+        self.assertNotEqual(mf.synth_hash(CFG, "m", "s2"), base)
+        with mock.patch.object(mf, "GENERATOR_VERSION", "9.9.9"):
+            self.assertNotEqual(mf.synth_hash(CFG, "m", "s"), base)
+
+    @unittest.skipUnless(HAVE_NODE, "needs Node.js 20+ on the PATH (nodejs.org)")
+    def test_an_unrelated_edit_of_webSMLM_html_keeps_the_slice_hash(self):
+        from segmodel.bridge import Bridge
+        html = (KIT.parents[1] / "webSMLM.html").read_text(encoding="utf-8")
+        self.assertIn("function segPercentile(", html)
+        self.assertIn("6.283185307179586*u()", html)
+        with tempfile.TemporaryDirectory() as d:
+            shas = []
+            for text in (html, html.replace("function segPercentile(", "function segPercentile(/* edited */", 1),
+                         html.replace("6.283185307179586*u()", "6.2831853071795860*u()", 1)):
+                Path(d, "webSMLM.html").write_text(text, encoding="utf-8")
+                with Bridge(html=Path(d, "webSMLM.html")) as b:
+                    shas.append((b.info["html_sha256"], b.info["sliced_sha256"]))
+        self.assertNotEqual(shas[0][0], shas[1][0])
+        self.assertEqual(shas[0][1], shas[1][1])          # an unrelated function: same data
+        self.assertNotEqual(shas[0][1], shas[2][1])       # a camera function: new data
+
+
+@unittest.skipUnless(HAVE_NODE and MODULE.is_file(), NEEDS)
+class TestSynthCommand(unittest.TestCase):
+    """Two tiny datasets (spec 14's --verify config), made with 2 and 3 pool workers."""
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.mkdtemp(prefix="segmodel-synth-")
+        cls.addClassCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        cls.ctx, cls.out = {}, {}
+        for n in (2, 3):
+            root = Path(tmp) / f"w{n}"
+            (root / "vendor").mkdir(parents=True)
+            shutil.copy(MODULE, root / SRC.dest)
+            cls.ctx[n] = cls.context(root, f"synth.node_workers={n}")
+            cli.run_step(cls.ctx[n], "synth")
+            cls.out[n] = cls.ctx[n].work.synth(cli.synth_inputs(cls.ctx[n]))
+
+    @staticmethod
+    def context(root, *sets, verify=None):
+        argv = ["synth", "--work-dir", str(root)] + [a for s in (*TINY, *sets) for a in ("--set", s)]
+        return cli.context(cli._parser().parse_args(argv + (["--verify", str(verify)] if verify else [])))
+
+    def manifest(self, n):
+        return json.loads((self.out[n] / "manifest.json").read_text(encoding="utf-8"))
+
+    def test_per_scene_arrays_do_not_depend_on_the_worker_count(self):
+        a, b = ({(e["split"], e["index"]): e for e in self.manifest(n)["scenes"]} for n in (2, 3))
+        self.assertEqual(len(a), 10)
+        self.assertEqual(sorted(a), sorted(b))
+        for k in a:
+            self.assertEqual({f: a[k]["sha256"][f] for f in ("image", "labels", "dist")},
+                             {f: b[k]["sha256"][f] for f in ("image", "labels", "dist")}, k)
+            self.assertEqual((a[k]["seeds"], a[k]["rejections"]), (b[k]["seeds"], b[k]["rejections"]))
+
+    def test_manifest_schema_layout_and_marker(self):
+        from segmodel.synth import manifest as mf
+        m = self.manifest(2)
+        self.assertEqual(list(m), list(mf.KEYS))
+        self.assertEqual(m["synth_hash"], self.out[2].name)
+        self.assertEqual((m["seed"], m["test_seed"], m["generator_version"]), (20261110, 20261111, "2.0.0"))
+        self.assertEqual(set(m["insiliscope"]), {"commit", "version", "abi", "world_version", "module_sha256"})
+        self.assertEqual((m["insiliscope"]["abi"], m["insiliscope"]["module_sha256"]), (20, SRC.sha256))
+        self.assertEqual(set(m["websmlm"]), {"html_sha256", "build", "sliced_sha256"})
+        self.assertEqual(m["config_text"], mf.config_text(self.ctx[2].cfg))
+        self.assertEqual(set(m["generation"]), {"scenes_per_s", "workers", "size_px"})
+        self.assertEqual((m["generation"]["workers"], m["generation"]["size_px"]), (2, 64))
+        self.assertGreater(m["generation"]["scenes_per_s"], 0)
+        self.assertEqual([(e["split"], e["index"]) for e in m["scenes"]],
+                         [("train", i) for i in range(6)] + [("val", 6), ("val", 7), ("test", 0), ("test", 1)])
+        for e in m["scenes"]:
+            self.assertEqual(set(e), {"index", "split", "seeds", "rejections", "sha256"})
+            self.assertEqual(set(e["seeds"]), {"geometry", "optics", "illumination", "camera", "scale"})
+            d = self.out[2] / e["split"] / str(e["index"])
+            self.assertEqual(e, mf.entry(d, e["split"], e["index"]))
+            img, lab, dist = (imageio.read(d / f"{k}.tif") for k in ("image", "labels", "dist"))
+            self.assertEqual((img.dtype, lab.dtype, dist.dtype, img.shape), (np.float32, np.uint16, np.float32, (64, 64)))
+            meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+            self.assertEqual((meta["split"], meta["index"], meta["pixel_size_nm"]),
+                             (e["split"], e["index"], meta["geometry"]["pixel_nm"]))
+        self.assertEqual(list(mf.scenes(self.out[2])), m["scenes"])
+        self.assertTrue(cli.up_to_date(self.ctx[2], "synth"))
+
+    def test_verify_passes_and_catches_a_changed_scene(self):
+        ctx = self.context(self.ctx[2].work.root, "synth.node_workers=2", verify=4)
+        marker = cli.marker_path(ctx, "synth").read_bytes()
+        cli.run_step(ctx, "synth")                                # passes, keeps the marker
+        self.assertEqual(cli.marker_path(ctx, "synth").read_bytes(), marker)
+        img = self.out[2] / "train" / "0" / "image.tif"
+        saved = img.read_bytes()
+        try:
+            imageio.write(img, imageio.read(img) + np.float32(1))
+            with self.assertRaisesRegex(SegmodelError, r"--verify: scene train/0 renders differently"):
+                cli.run_step(ctx, "synth")
+        finally:
+            img.write_bytes(saved)
+
+    def test_a_stopped_run_resumes_without_half_scenes(self):
+        before = self.manifest(3)["scenes"]
+        split = self.out[3] / "train"
+        shutil.rmtree(split / "2")
+        (split / ".tmp-4-99999").mkdir()                          # a scene a stopped worker left half written
+        (split / ".tmp-4-99999" / "image.tif").write_bytes(b"half")
+        (self.out[3] / "manifest.json").unlink()                  # stopped before its first manifest write
+        cli.run_step(self.ctx[3], "synth")
+        self.assertEqual(self.manifest(3)["scenes"], before)
+        self.assertEqual(sorted(p.name for p in split.iterdir()), [str(i) for i in range(6)])
 
 
 if __name__ == "__main__":

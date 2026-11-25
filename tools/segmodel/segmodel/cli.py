@@ -7,6 +7,7 @@ import datetime
 import hashlib
 import importlib
 import json
+import shutil
 import sys
 import uuid
 from pathlib import Path
@@ -50,10 +51,34 @@ COMMANDS = {
 }
 
 
+_SYNTH_MEMO = {}
+
+
+def _stat(p):
+    try:
+        s = Path(p).stat()
+        return s.st_mtime_ns, s.st_size
+    except FileNotFoundError:
+        return None
+
+
 def synth_inputs(ctx):
-    """What the synth hash covers besides [synth] (spec §13.9.2): GENERATOR_VERSION, the inSiliScope module's
-    sha256 and the websmlm bridge's sliced_sha256. Task 7 returns them; until then the marker follows [synth]."""
-    return ""
+    """synth's marker key (ruling F-12): the synth hash, which covers the [synth] text, GENERATOR_VERSION, the
+    inSiliScope module's sha256 and the websmlm bridge's sliced_sha256 (spec §13.9.2), so a generator or camera
+    change makes synth out of date. Without the module or Node it names what is missing (synth cannot run then).
+    Memoised per [synth] text, module and webSMLM.html (it runs several times per step; the slice hash needs Node)."""
+    module = ctx.work.vendor / "insiliscope_module.js"
+    if not module.is_file():
+        return "insiliscope module absent"
+    if not shutil.which("node"):
+        return "node absent"
+    key = (str(module), _stat(module), _stat(REPO / "webSMLM.html"), config.section_text(ctx.cfg, "synth"))
+    if key not in _SYNTH_MEMO:
+        from .bridge import Bridge
+        from .synth.manifest import file_sha256, synth_hash
+        with Bridge() as wb:
+            _SYNTH_MEMO[key] = synth_hash(ctx.cfg, file_sha256(module), wb.info["sliced_sha256"])
+    return _SYNTH_MEMO[key]
 
 
 READ_HOOKS = {"synth": synth_inputs, "venv": env.venv_state}
@@ -116,6 +141,7 @@ def _parser():
     f.add_argument("--out", type=Path)
     f.add_argument("--bench", action="store_true")
     f.add_argument("--trained", action="store_true")
+    f.add_argument("--work-dir", metavar="DIR", help="default: [run] work_dir, else <repo>/temp/segmodel")
     sub.add_parser("test", help="the kit's unit tests")
     return p
 
