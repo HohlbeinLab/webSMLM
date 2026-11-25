@@ -13,6 +13,11 @@ def info(step, msg):
     print(f"{step}: {msg}", flush=True)
 
 
+def warn(step, msg):
+    """A caveat that does not stop the step."""
+    print(f"{step}: warning — {msg}", flush=True)
+
+
 def skip(step, reason):
     """Every skip is logged with its reason; nothing is skipped silently."""
     print(f"{step}: skipped — {reason}", flush=True)

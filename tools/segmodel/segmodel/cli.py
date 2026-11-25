@@ -11,7 +11,7 @@ import sys
 import uuid
 from pathlib import Path
 
-from . import config, log, paths
+from . import config, env, log, paths
 from .log import SegmodelError
 
 KIT = Path(__file__).resolve().parents[1]
@@ -23,12 +23,14 @@ RUN_STEPS = STEPS[STEPS.index("baseline"):]  # these live in runs/<id>/ and need
 
 # step: ("module:function", what it reads, the steps whose markers it consumes). A read is a config section
 # ("train"), one key ("synth.seed"), a kit file ("file:datasets.toml": its sha256, CRLF read as LF) or a hook
-# ("hook:synth": READ_HOOKS). A later task replaces only its own row's target. Consumes are direct data
+# ("hook:synth": READ_HOOKS; setup's "hook:venv" is the venv's place and whether its interpreter exists, so a
+# deleted venv makes setup out of date). A later task replaces only its own row's target. Consumes are direct data
 # dependencies; markers chain them, so a re-run step makes every step downstream of it out of date.
 # A target is cmd_<step>(ctx): it returns None, or False for a check-only call that must keep the step's marker
 # (synth --verify N); it raises log.SegmodelError on failure (see run_step).
 COMMANDS = {
-    "setup": ("segmodel.env:cmd_setup", ["file:requirements/train.txt", "file:requirements/torch.toml"], []),
+    "setup": ("segmodel.env:cmd_setup",
+              ["file:requirements/train.txt", "file:requirements/torch.toml", "hook:venv"], []),
     "download": ("segmodel.download:cmd_download", ["data", "file:datasets.toml"], []),
     # prepare reads only the split-defining synth keys (ruling F-12), so a generator-only arm reuses its data.
     "prepare": ("segmodel.prepare:cmd_prepare",
@@ -54,7 +56,7 @@ def synth_inputs(ctx):
     return ""
 
 
-READ_HOOKS = {"synth": synth_inputs}
+READ_HOOKS = {"synth": synth_inputs, "venv": env.venv_state}
 _GLOBAL = ("config", "set", "run", "work_dir", "force")
 _now = datetime.datetime.now
 

@@ -11,14 +11,6 @@ HERE = Path(__file__).resolve().parent
 TOO_OLD = "segmodel: needs Python 3.11 or newer to start — run it with python 3.12 or 3.13."
 
 
-def venv_dir():
-    if os.environ.get("WEBSMLM_SEGMODEL_VENV"):
-        return Path(os.environ["WEBSMLM_SEGMODEL_VENV"])
-    if os.name == "nt":
-        return Path(os.environ["LOCALAPPDATA"]) / "webSMLM" / "segmodel" / "venv-train"
-    return Path.home() / ".local" / "share" / "webSMLM" / "segmodel" / "venv-train"
-
-
 def _take_venv(argv):
     """--venv DIR (anywhere on the line) becomes WEBSMLM_SEGMODEL_VENV, which the re-executed command inherits."""
     out, i = [], 0
@@ -41,14 +33,15 @@ def main(argv, call=subprocess.call):
             s.reconfigure(encoding="utf-8")
     argv = _take_venv(argv)
     cmd = argv[0] if argv else ""
-    v = venv_dir()
+    if str(HERE) not in sys.path:
+        sys.path.insert(0, str(HERE))
+    from segmodel import env  # stdlib only, and written to import on any Python 3.8 or newer
+    v = env.venv_dir()
     inside = Path(sys.prefix).resolve() == v.resolve()
     if inside or cmd in ("setup", "all", "", "-h", "--help"):
         if sys.version_info < (3, 11):  # tomllib
             print(TOO_OLD, file=sys.stderr)
             return 1
-        if str(HERE) not in sys.path:
-            sys.path.insert(0, str(HERE))
         from segmodel import cli
         if inside and cmd == "setup" and "--recreate" in argv:
             print(f"segmodel setup: --recreate cannot rebuild the venv it runs in ({v}) — run it with another "

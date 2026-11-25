@@ -36,7 +36,9 @@ exits with a message, and no model ships with webSMLM.
   safetensors. `segmodel.py` itself needs only the standard library: it re-runs itself inside that
   environment. The default place is `%LOCALAPPDATA%\webSMLM\segmodel\venv-train` on Windows and
   `~/.local/share/webSMLM/segmodel/venv-train` elsewhere; set `WEBSMLM_SEGMODEL_VENV` to use another.
-  A `setup` command that creates it arrives with Phase 2; for now create the environment yourself.
+  `python tools/segmodel/segmodel.py setup` creates or repairs it from `requirements/` (Python 3.12 is found with
+  `py -3.12`, `python3.12` or `uv python find 3.12`; the PyTorch build follows `nvidia-smi`, `--torch cpu` forces the
+  CPU build, `--recreate` rebuilds the environment) and writes `temp/segmodel/env.json`.
 - Node.js 20 or newer on the `PATH` (the bridge).
 - The test tools, once: `npm --prefix tools install` (Playwright and Chromium, for the browser
   tests that consume the fixtures; the kit's own bridge needs only Node).
@@ -78,9 +80,9 @@ node tests/gpu/bench-segmodel.mjs [--full]    # needs fixtures --bench first
 
 ## Troubleshooting
 
-- **`no training environment at …`**: `segmodel.py` could not find the virtual environment. Create
-  a Python 3.12 environment with torch 2.15.0, numpy, scipy and safetensors and point
-  `WEBSMLM_SEGMODEL_VENV` at it, or put it at the default place above.
+- **`no training environment at …`**: `segmodel.py` could not find the virtual environment. Run
+  `python tools/segmodel/segmodel.py setup`, or point `WEBSMLM_SEGMODEL_VENV` at a Python 3.12
+  environment with torch 2.15.0, numpy, scipy and safetensors.
 - **`needs Node.js 20+ and the test tools`**: install Node.js, then run `npm --prefix tools install`.
 - **The bench prints SKIP**: its model file is missing; run `python tools/segmodel/segmodel.py fixtures --bench`.
 - **A GPU test prints SKIP**: the browser has no WebGPU adapter; the CPU tests still run.
