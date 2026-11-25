@@ -96,6 +96,15 @@ class TestNames(unittest.TestCase):
             with self.subTest(p=p):
                 self.assertEqual(paths.refuse_baseline(Path(p)), Path(p))
 
+    def test_refuse_baseline_looks_only_below_the_work_dir(self):
+        root = Path("D:/baseline/webSMLM/temp/segmodel")
+        ok = root / "data" / "prepared" / "x.tif"
+        self.assertEqual(paths.refuse_baseline(ok, root), ok)
+        with self.assertRaises(PathRuleError):
+            paths.refuse_baseline(root / "runs" / "r" / "baseline" / "y.npy", root)
+        with self.assertRaises(PathRuleError):  # outside the work dir every component counts
+            paths.refuse_baseline(Path("D:/baseline/data/x.tif"), root)
+
 
 class TestFiles(unittest.TestCase):
     def test_atomic_write_replaces_and_leaves_no_temp_file(self):

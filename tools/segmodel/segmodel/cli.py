@@ -22,9 +22,11 @@ STEPS = ["setup", "download", "prepare", "synth", "baseline", "train", "tune", "
 RUN_STEPS = STEPS[STEPS.index("baseline"):]  # these live in runs/<id>/ and need a run
 
 # step: ("module:function", what it reads, the steps whose markers it consumes). A read is a config section
-# ("train"), one key ("synth.seed"), a kit file ("file:datasets.toml": its sha256) or a hook ("hook:synth":
-# READ_HOOKS). A later task replaces only its own row's target. Consumes are direct data dependencies; markers
-# chain them, so a re-run step makes every step downstream of it out of date.
+# ("train"), one key ("synth.seed"), a kit file ("file:datasets.toml": its sha256, CRLF read as LF) or a hook
+# ("hook:synth": READ_HOOKS). A later task replaces only its own row's target. Consumes are direct data
+# dependencies; markers chain them, so a re-run step makes every step downstream of it out of date.
+# A target is cmd_<step>(ctx): it returns None, or False for a check-only call that must keep the step's marker
+# (synth --verify N); it raises log.SegmodelError on failure (see run_step).
 COMMANDS = {
     "setup": ("segmodel.env:cmd_setup", ["file:requirements/train.txt", "file:requirements/torch.toml"], []),
     "download": ("segmodel.download:cmd_download", ["data", "file:datasets.toml"], []),
@@ -169,7 +171,7 @@ def context(a):
     work = paths.Work(Path(a.work_dir) if a.work_dir else REPO / wd if wd else REPO / "temp" / "segmodel")
     run_dir = None
     if a.run:
-        run_dir = work.run(a.run)
+        run_dir = work.run(paths.safe_component(a.run))  # one name: --run ../x is refused
         cfg = _run_config(a, run_dir, files)
     elif a.cmd in RUN_STEPS:
         raise SegmodelError(a.cmd, "no run given", "pass --run <id> (see temp/segmodel/runs/).")
@@ -231,6 +233,14 @@ def sha256_file(p):
         return None
 
 
+def _text_sha256(p):
+    """sha256 of a kit text file with CRLF read as LF, so a CRLF and an LF checkout hash alike; None if absent."""
+    try:
+        return hashlib.sha256(Path(p).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    except FileNotFoundError:
+        return None
+
+
 def _read_json(p):
     try:
         return json.loads(Path(p).read_text(encoding="utf-8")) if p else None
@@ -245,7 +255,7 @@ def reads_sha256(ctx, step):
     for r in reads:
         kind, _, name = r.partition(":")
         if kind == "file":
-            parts.append(f"{r} {sha256_file(ctx.kit / name)}")
+            parts.append(f"{r} {_text_sha256(ctx.kit / name)}")
         elif kind == "hook":
             parts.append(f"{r} {READ_HOOKS[name](ctx)}")
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
@@ -302,7 +312,20 @@ def _target(step):
 
 
 def run_step(ctx, step):
-    _target(step)(ctx)
+    """Run a step and write its marker. The old marker is removed first, so a re-run that fails or is interrupted
+    leaves the step (and everything consuming it) out of date. A target that returns False is a check-only call
+    (synth --verify N): its old marker is put back and nothing downstream goes out of date. Targets return None."""
+    fn = _target(step)
+    p = marker_path(ctx, step)
+    old = p.read_bytes() if p and p.is_file() else None
+    if p:
+        p.unlink(missing_ok=True)
+    # ponytail: an interrupted check-only call also loses the marker (the step then re-runs); a per-step
+    # "check only" flag known before the call would avoid it, if that ever costs a real re-run.
+    if fn(ctx) is False:
+        if old is not None:
+            paths.atomic_write(p, old)
+        return
     write_marker(ctx, step)
 
 
@@ -347,9 +370,14 @@ def run_all(ctx):
     a = ctx.args
     lo, hi = _range(a)
     for s in STEPS[:lo]:
-        if not (s == "baseline" and a.no_baseline) and _read_json(marker_path(ctx, s)) is None:
-            raise SegmodelError("all", f"--from {a.from_step} needs {s} to have run for this configuration, and it "
-                                "has not", f'run "segmodel.py all --to {s}" first, or start with --from {s}')
+        if (s == "baseline" and a.no_baseline) or _read_json(marker_path(ctx, s)) is not None:
+            continue
+        if s in RUN_STEPS and ctx.run_dir is None:
+            raise SegmodelError("all", f"--from {a.from_step} continues an existing run ({s} comes before it), and "
+                                "no run was given",
+                                f"pass --run <id> (see temp/segmodel/runs/), or start with --from {s}")
+        raise SegmodelError("all", f"--from {a.from_step} needs {s} to have run for this configuration, and it "
+                            "has not", f'run "segmodel.py all --to {s}" first, or start with --from {s}')
     if ctx.run_dir is None and any(s in RUN_STEPS for s in STEPS[lo:hi + 1]):
         ctx = _new_run(ctx)
     for s in STEPS[lo:hi + 1]:
@@ -359,7 +387,10 @@ def run_all(ctx):
         elif s not in a.force and up_to_date(sctx, s):
             log.info(s, "up to date")
         else:
-            run_step(sctx, s)
+            try:
+                run_step(sctx, s)
+            except (config.ConfigError, paths.PathRuleError) as e:  # §13.1: the message names the step
+                raise SegmodelError(s, e.what, e.todo) from e
 
 
 # --- fixtures and test (Phase 1 commands, unchanged) -----------------------------------------------------------

@@ -128,6 +128,11 @@ class TestConfig(unittest.TestCase):
         run = config.sections_sha256(cfg, ["run"])
         self.assertEqual(config.sections_sha256(config.load([], ["run.name=other"]), ["run"]), run)
         self.assertNotEqual(config.sections_sha256(config.load([], ["run.seed=1235"]), ["run"]), run)
+        # Where and how fast a step runs is not an input of it.
+        self.assertEqual(config.sections_sha256(config.load([], ["run.device=cpu"]), ["run"]), run)
+        ts = config.sections_sha256(cfg, ["train", "synth"])
+        workers = config.load([], ["train.num_workers=2", "synth.node_workers=4"])
+        self.assertEqual(config.sections_sha256(workers, ["train", "synth"]), ts)
 
     def test_section_text_of_one_key(self):
         cfg = config.load([], [])

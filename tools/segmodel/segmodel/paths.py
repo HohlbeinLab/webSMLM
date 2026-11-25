@@ -66,12 +66,15 @@ def run_id(name, now):
     return safe_component(f"{now:%Y%m%d-%H%M}-{name}")
 
 
-def refuse_baseline(p):
-    """p, unless it lies under a `baseline` folder: Omnipose outputs (NonCommercial) never feed prepare or train."""
-    if any(part.lower() == "baseline" for part in Path(p).parts):
+def refuse_baseline(p, root=None):
+    """p, unless it lies under a `baseline` folder: Omnipose outputs (NonCommercial) never feed prepare or train.
+    With `root` (the work dir) only the components below it count, so a checkout under D:/baseline/ still works."""
+    p = Path(p)
+    parts = p.relative_to(root).parts if root is not None and p.is_relative_to(root) else p.parts
+    if any(part.lower() == "baseline" for part in parts):
         raise PathRuleError(f"{p} lies under a baseline/ folder, which holds Omnipose outputs (NonCommercial licence)",
                             "use inputs outside runs/<id>/baseline/")
-    return Path(p)
+    return p
 
 
 def atomic_write(p, data):

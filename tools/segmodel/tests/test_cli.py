@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from segmodel import cli, config
+from segmodel import cli, config, paths
 from segmodel.log import SegmodelError
 
 KIT = Path(__file__).resolve().parents[1]
@@ -147,6 +147,56 @@ class TestAll(CliCase):
         self.assertIn("baseline", self.fails("all", "--from", "train"))
         self.assertFalse((self.work / "runs").exists())
 
+    def test_an_interrupted_rerun_leaves_the_step_out_of_date(self):
+        self.ok("all")
+        good = cli.COMMANDS["train"]
+
+        def stopped(ctx):
+            raise SegmodelError("train", "stopped at step 5", "rerun with --resume to continue")
+        cli.COMMANDS["train"] = (stopped, *good[1:])
+        self.fails("train", "--run", RUN)
+        cli.COMMANDS["train"] = good
+        self.calls.clear()
+        self.ok("all", "--run", RUN)
+        self.assertEqual(self.calls, ["train", "tune", "eval", "downstream", "export", "check", "report"])
+
+    def test_an_error_inside_a_step_under_all_names_the_step(self):
+        def bad_name(ctx):
+            paths.slug("model:a/b")
+
+        def bad_config(ctx):
+            raise config.ConfigError("[synth] fill makes no scene", "widen it")
+        cli.COMMANDS["prepare"] = (bad_name, *cli.COMMANDS["prepare"][1:])
+        err = self.fails("all", "--to", "prepare")
+        self.assertTrue(err.startswith("segmodel prepare: "), err)
+        self.assertIn("reserved character", err)
+        cli.COMMANDS["prepare"] = (self.fake("prepare"), *cli.COMMANDS["prepare"][1:])
+        cli.COMMANDS["synth"] = (bad_config, *cli.COMMANDS["synth"][1:])
+        self.assertEqual(self.fails("all", "--to", "synth"), "segmodel synth: [synth] fill makes no scene — widen it")
+
+    def test_a_check_only_call_leaves_the_marker_alone(self):
+        def synth(ctx):
+            self.calls.append("synth")
+            return False if ctx.args.verify else None
+        cli.COMMANDS["synth"] = (synth, *cli.COMMANDS["synth"][1:])
+        self.ok("synth", "--verify", "4")
+        self.assertEqual(list((self.work / "steps").glob("synth-*.json")), [])
+        self.ok("all", "--to", "train", "--no-baseline")
+        before = next((self.work / "steps").glob("synth-*.json")).read_bytes()
+        self.calls.clear()
+        self.ok("synth", "--verify", "4")
+        self.assertEqual(self.calls, ["synth"])
+        self.assertEqual(next((self.work / "steps").glob("synth-*.json")).read_bytes(), before)
+        self.calls.clear()
+        self.ok("all", "--run", RUN, "--to", "train", "--no-baseline")
+        self.assertEqual(self.calls, [])
+
+    def test_from_a_run_step_without_a_run_asks_for_one(self):
+        self.ok("all", "--to", "synth")
+        err = self.fails("all", "--from", "tune", "--no-baseline")
+        self.assertIn("--run <id>", err)
+        self.assertFalse((self.work / "runs").exists())
+
     def test_a_failing_step_exits_1_with_its_message(self):
         def broken(ctx):
             raise SegmodelError("prepare", "the Cas12a mask is missing", "run download first")
@@ -216,6 +266,18 @@ class TestSingleCommands(CliCase):
         self.assertEqual(self.calls, ["prepare", "prepare"])
         self.marker("prepare")
 
+    def test_file_reads_ignore_line_endings(self):
+        kit = self.tmp / "kit"
+        kit.mkdir()
+        cli.COMMANDS["setup"] = (cli.COMMANDS["setup"][0], ["file:reqs.txt"], [])
+        ctx = cli.Ctx(config.load([], []), None, paths.Work(self.work), None, None, cli.REPO, kit)
+        (kit / "reqs.txt").write_bytes(b"numpy==2.5.4\nscipy==1.18.1\n")
+        lf = cli.reads_sha256(ctx, "setup")
+        (kit / "reqs.txt").write_bytes(b"numpy==2.5.4\r\nscipy==1.18.1\r\n")
+        self.assertEqual(cli.reads_sha256(ctx, "setup"), lf)
+        (kit / "reqs.txt").write_bytes(b"numpy==2.5.5\n")
+        self.assertNotEqual(cli.reads_sha256(ctx, "setup"), lf)
+
     def test_config_file_resolves_against_the_cwd_then_the_kit(self):
         (self.tmp / "o.toml").write_text("[train]\nbatch = 8\n", encoding="utf-8")
         with contextlib.chdir(self.tmp):
@@ -260,6 +322,22 @@ class TestRunConfiguration(CliCase):
         self.assertEqual(self.seen["train"].cfg["train"]["steps"], 60000)
         self.assertEqual(self.stored_cfg()["train"]["steps"], 60000)
         self.assertIn("[train] batch", self.fails("train", "--run", RUN, "--resume", "--set", "train.batch=4"))
+
+    def test_device_and_worker_counts_are_not_inputs(self):
+        self.ok("eval", "--run", RUN, "--set", "run.device=cpu", "--set", "train.num_workers=2",
+                "--set", "synth.node_workers=4")
+        stored = self.stored_cfg()
+        self.assertEqual((stored["run"]["device"], stored["train"]["num_workers"], stored["synth"]["node_workers"]),
+                         ("cpu", 2, 4))
+        self.calls.clear()
+        self.ok("all", "--run", RUN, "--to", "train", "--no-baseline")
+        self.assertEqual(self.calls, [])
+
+    def test_the_run_id_is_one_name(self):
+        err = self.fails("tune", "--run", f"../runs/{RUN}")
+        self.assertTrue(err.startswith("segmodel tune: "), err)
+        self.assertIn("reserved character", err)
+        self.assertEqual(self.calls, [])
 
     def test_a_change_no_finished_step_read_is_kept(self):
         self.ok("check", "--run", RUN, "--set", "check.headless=true", "--set", "run.name=other")
