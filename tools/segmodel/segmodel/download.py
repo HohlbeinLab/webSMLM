@@ -184,7 +184,8 @@ def _one(src, work, repo, a, log):
     """Fetch or verify one source: (status, detail). status is "downloaded" or "verified"; DownloadError otherwise."""
     had = _present(src, work, repo)
     if a.offline and not had:
-        where = src.dest if src.kind == "file" else f"{len(src.expect)} file(s) under temp/"
+        where = src.dest if src.kind == "file" else "under temp/ " + ", ".join(
+            e.path for e, p in zip(src.expect, src.expect_paths(repo)) if not p.exists())
         raise DownloadError(f"missing: {where} (--offline fetches nothing; rerun without it)")
     if src.kind == "file":
         dest = paths.check_len(work.root / src.dest)
@@ -220,8 +221,9 @@ def cmd_download(ctx):
     """Fetch and verify the sources the configuration needs (F-3): --only NAME picks others, --offline verifies what
     is present and fetches nothing (and needs no licence acceptance, which only governs fetching), --allow-missing
     NAME lets a failure of that source end the step with exit 0 (never for the generator module). Always ends in a
-    summary table; any other failure exits non-zero after every source was tried. Returns False for an --only run:
-    it does not make the step's marker."""
+    summary table; any other failure exits non-zero after every source was tried. Returns False (no marker, an old
+    one is kept) for a partial call: an --only run, or one where a source failed under --allow-missing, so that a
+    later run without the flag is not "up to date"."""
     a, work = ctx.args, ctx.work
     if a.ca_bundle and not Path(a.ca_bundle).is_file():
         raise SegmodelError("download", f"the CA bundle {a.ca_bundle} was not found", "give the path of a PEM file")
@@ -231,8 +233,10 @@ def cmd_download(ctx):
     reg = registry.load(ctx.kit / "datasets.toml")
     sources = _select(reg, a, ctx.cfg)
     if not a.offline:
-        registry.accept([s for s in sources if not _present(s, work, ctx.repo)], work.licences, a.accept_licences,
-                        input, sys.stdin.isatty())
+        # Acceptance is required only for what is about to be fetched; an explicit --accept-licences also records
+        # (and shows) the sources already on disk.
+        asked = sources if a.accept_licences else [s for s in sources if not _present(s, work, ctx.repo)]
+        registry.accept(asked, work.licences, a.accept_licences, input, sys.stdin.isatty())
     rows = []
     for s in sources:
         verifying = a.offline or _present(s, work, ctx.repo)
@@ -256,4 +260,4 @@ def cmd_download(ctx):
         raise SegmodelError("download", f"{len(fatal)} source(s) failed: {', '.join(fatal)}",
                             "see the table above; fix the cause and rerun (a partial download resumes), or name "
                             "a source you can do without with --allow-missing")
-    return False if a.only else None
+    return False if a.only or any(r[0] in a.allow_missing for r in failed) else None

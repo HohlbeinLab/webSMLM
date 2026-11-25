@@ -20,8 +20,8 @@ ALLOWED_USES = ("train", "test", "baseline", "generator", "ood-negative")
 # A "train" source needs licence_verified = true and a licence from this list (spec §13.6 "Enforcement").
 TRAIN_LICENCES = frozenset({"MIT", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "CC0-1.0", "CC-BY-4.0"})
 
-_NAME = re.compile(r"^[a-z0-9-]{1,32}$")
-_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_NAME = re.compile(r"[a-z0-9-]{1,32}")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 _COMMON = ("name", "kind", "licence", "licence_url", "allowed_use", "citation", "doi", "licence_verified")
 _FILE = ("url", "sha256", "size_bytes", "dest")
 _DATASET = ("js_name", "expect", "labels", "pixel_size_nm")
@@ -64,7 +64,9 @@ class Source:
     def record_sha256(self):
         """The sha256 of the acceptance record. A file source: its registered sha256. A websmlm-dataset source:
         the sha256 of its registered per-file lines "<sha256>  <path>", sorted, each ended by LF; "" when no file
-        of the source has a registered sha256."""
+        of the source has a registered sha256. Each line is the 64-digit sha256, two spaces, then the path exactly as
+        datasets.toml gives it (relative to temp/, forward slashes); lines are sorted as strings and every line,
+        also the last, ends in LF; the text is UTF-8."""
         if self.kind == "file":
             return self.sha256
         lines = sorted(f"{e.sha256}  {e.path}" for e in self.expect if e.sha256)
@@ -118,7 +120,7 @@ def _int(raw, key, where, positive=True):
 
 
 def _sha(v, field, where):
-    if not isinstance(v, str) or not _SHA256.match(v):
+    if not isinstance(v, str) or not _SHA256.fullmatch(v):
         _bad(where, field, f"is {v!r}: it must be 64 lower-case hex digits")
     return v
 
@@ -148,7 +150,7 @@ def _expect(raw, where):
 def _source(raw, i):
     name = raw.get("name")
     where = f"[[source]] #{i}" + (f" {name!r}" if isinstance(name, str) else "")
-    if not isinstance(name, str) or not _NAME.match(name):
+    if not isinstance(name, str) or not _NAME.fullmatch(name):
         _bad(where, "name", f"is {name!r}: it must match ^[a-z0-9-]{{1,32}}$")
     kind = raw.get("kind")
     if kind not in KINDS:

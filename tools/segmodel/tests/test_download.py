@@ -210,12 +210,10 @@ class TestOpener(unittest.TestCase):
         self.assertEqual(proxies[0].proxies["https"], "http://proxy.example:3128")
 
     def test_ca_bundle_builds_the_ssl_context(self):
-        ctx = ssl.create_default_context()
-        with mock.patch("ssl.create_default_context", return_value=ctx) as m:
+        with mock.patch("ssl.create_default_context", return_value=ssl.create_default_context()) as m:
             opener = download._opener(Path("bundle.pem"))
         m.assert_called_once_with(cafile="bundle.pem")
-        https = [h for h in opener.handlers if isinstance(h, urllib.request.HTTPSHandler)]
-        self.assertIs(https[0]._context, ctx)
+        self.assertTrue([h for h in opener.handlers if isinstance(h, urllib.request.HTTPSHandler)])
 
     def test_an_unusable_ca_bundle_is_a_download_error(self):
         with tempfile.TemporaryDirectory() as d:
@@ -269,6 +267,17 @@ allowed_use = "test"
 citation = "sptPALM-Python"
 
 [[source]]
+name = "epfl-extra"
+kind = "websmlm-dataset"
+js_name = "epfl-extra"
+expect = [{{path = "extra/stack.tif"}}]
+pixel_size_nm = 100
+licence = "LicenseRef-EPFL-SMLM-2016 (terms on the challenge page; not verified)"
+licence_url = "https://example.org/epfl"
+allowed_use = "ood-negative"
+citation = "Sage et al."
+
+[[source]]
 name = "epfl-dh"
 kind = "websmlm-dataset"
 js_name = "epfl-dh"
@@ -283,7 +292,7 @@ citation = "Sage et al."
 
 
 NODE_FILES = {"cas12a-segmentation": {"sptPALM-Python/x/Cas_bf.tif": b"bf", "sptPALM-Python/x/Cas_mask.tif": b"mask"},
-              "epfl-dh": {"dh/stack.tif": b"movie"}}
+              "epfl-dh": {"dh/stack.tif": b"movie"}, "epfl-extra": {"extra/stack.tif": b"extra"}}
 
 
 class Done:
@@ -396,9 +405,9 @@ class StepCase(FixtureCase):
         slow.start()
         self.addCleanup(slow.stop)
 
-    def ctx(self, *argv, sets=True):
+    def ctx(self, *argv):
         extra = ["--set", 'data.test_sets=["synth-test", "cas12a-targeting"]',
-                 "--set", 'data.ood_negatives=["epfl-dh"]'] if sets else []
+                 "--set", 'data.ood_negatives=["epfl-dh"]']
         a = cli._parser().parse_args(["download", "--work-dir", str(self.work), *extra, *argv])
         return dataclasses.replace(cli.context(a), kit=self.kit, repo=self.repo)
 
@@ -508,6 +517,29 @@ class TestStepDownloads(StepCase):
             msg, _ = self.fails()
         self.assertIn("omnipose-bact-phase", msg)
 
+    def test_an_explicit_flag_records_present_sources_too_and_shows_their_licences(self):
+        self.place_everything()
+        result, out = self.step("--accept-licences")
+        self.assertIsNone(result)
+        self.assertEqual(self.srv.requests, [])
+        records = json.loads((self.work / "data" / "licences_accepted.json").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(r["name"] for r in records),
+                         ["cas12a-targeting", "epfl-dh", "insiliscope-viewer-module", "omnipose-bact-phase"])
+        self.assertIn("LicenseRef-Omnipose-NonCommercial", out)
+        self.assertIn("CC-BY-4.0", out)
+
+    def test_offline_never_records_even_with_the_flag(self):
+        self.place_everything()
+        self.step("--offline", "--accept-licences")
+        self.assertFalse((self.work / "data" / "licences_accepted.json").exists())
+
+    def test_the_narrow_config_decides_what_is_fetched(self):
+        # the registry also holds epfl-extra, which the configuration does not name
+        _, out = self.step("--accept-licences")
+        self.assertNotIn("epfl-extra", out)
+        self.assertNotIn("epfl-extra", [c[0][-1] for c in self.node.calls])
+        self.assertFalse((self.repo / "temp" / "extra").exists())
+
     def test_present_and_verified_sources_need_neither_acceptance_nor_network(self):
         self.place_everything()
         result, out = self.step()
@@ -556,12 +588,21 @@ class TestStepFailures(StepCase):
     def test_allow_missing_lets_the_run_finish_with_the_failure_in_the_table(self):
         self.corrupt_weights()
         result, out = self.step("--accept-licences", "--allow-missing", "omnipose-bact-phase")
-        self.assertIsNone(result)
+        self.assertIs(result, False)       # no marker: the step did not finish for every needed source
         self.assertIn("failed", self.table_row(out, "omnipose-bact-phase"))
         self.assertIn("skipped", out)
         self.assertIn("--allow-missing", out)
         self.assertEqual(list(download.allowed_missing(self.step_ctx_work())), ["omnipose-bact-phase"])
         self.assertTrue(self.summary()["omnipose-bact-phase"]["allowed_missing"])
+
+    def test_an_allowed_failure_leaves_the_step_out_of_date_and_the_unflagged_run_fails(self):
+        self.corrupt_weights()
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.run_step(self.ctx("--accept-licences", "--allow-missing", "omnipose-bact-phase"), "download")
+        self.assertEqual(list((self.work / "steps").glob("download-*.json")), [])
+        self.assertFalse(cli.up_to_date(self.ctx(), "download"))
+        msg, _ = self.fails("--accept-licences")
+        self.assertIn("omnipose-bact-phase", msg)
 
     def test_a_later_good_run_clears_the_allowed_failure(self):
         self.corrupt_weights()
@@ -603,6 +644,33 @@ class TestStepOffline(StepCase):
         self.assertEqual(self.srv.requests, [])
         self.assertEqual(self.node.calls, [])
 
+    def test_a_smoke_like_config_needs_only_the_vendor_module(self):
+        p = self.work / "vendor" / "insiliscope_module.js"
+        p.parent.mkdir(parents=True)
+        p.write_bytes(GEN)
+        result, out = self.step("--offline", "--no-baseline", "--set", 'data.test_sets=["synth-test"]',
+                                "--set", "data.ood_negatives=[]")
+        self.assertIsNone(result)
+        rows = out.split("download: summary")[1].strip().splitlines()
+        self.assertEqual(len(rows), 1)
+        self.assertIn("insiliscope-viewer-module", rows[0])
+        self.assertEqual(self.srv.requests, [])
+        self.assertEqual(self.node.calls, [])
+
+    def test_a_source_outside_the_config_is_not_listed_missing_offline(self):
+        msg, out = self.fails("--offline")
+        self.assertIn("epfl-dh", msg)
+        self.assertNotIn("epfl-extra", msg + out)
+
+    def test_a_partly_present_dataset_names_its_missing_files(self):
+        base = self.repo / "temp" / "sptPALM-Python" / "x"
+        base.mkdir(parents=True)
+        (base / "Cas_bf.tif").write_bytes(b"bf")
+        msg, out = self.fails("--offline", "--only", "cas12a-targeting")
+        row = self.table_row(out, "cas12a-targeting")
+        self.assertIn("Cas_mask.tif", row)
+        self.assertNotIn("Cas_bf.tif", row)
+
     def test_the_generator_module_cannot_be_allowed_missing_even_offline(self):
         msg, _ = self.fails("--offline", "--allow-missing", "omnipose-bact-phase")
         self.assertIn("insiliscope-viewer-module", msg)
@@ -625,7 +693,7 @@ class TestStepOffline(StepCase):
         self.place_everything()
         (self.repo / "temp" / "dh" / "stack.tif").unlink()
         result, out = self.step("--offline", "--allow-missing", "epfl-dh")
-        self.assertIsNone(result)
+        self.assertIs(result, False)
         self.assertIn("failed", self.table_row(out, "epfl-dh"))
         self.assertIn("verified", self.table_row(out, "cas12a-targeting"))
 

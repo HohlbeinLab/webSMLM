@@ -98,7 +98,7 @@ class TestSchema(RegistryCase):
         self.assertEqual(d.expect_paths(self.tmp), [base / "a.tif", base / "b.csv", base / "c.csv"])
 
     def test_bad_name_pattern(self):
-        for bad in ("Bad_Name", "", "x" * 33, "has space"):
+        for bad in ("Bad_Name", "", "x" * 33, "has space", "abc\\n"):
             self.refused(FILE_SOURCE.replace('name = "a-file"', f'name = "{bad}"'), "name")
 
     def test_unknown_kind(self):
