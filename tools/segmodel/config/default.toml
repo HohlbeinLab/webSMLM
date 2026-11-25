@@ -65,12 +65,14 @@ eval_subset = 64
 keep_last = 3
 num_workers = -1            # -1 = min(8, cpu_count - 1)
 w_gap = 10.0
+dist_loss = "bce"
 dist_weight = 1.0
 dist_bg_weight = 0.1
 fg_crop_share = 0.9
 oom_fallback = true
 
 [augment]
+preset = "full"
 scale = [0.85, 1.18]
 scale_p = 0.5
 rot90_flip = true

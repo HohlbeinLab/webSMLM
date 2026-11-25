@@ -1,0 +1,369 @@
+"""Seeded synthetic-only training, resumable checkpoints and memory fallback (spec 13.10)."""
+import copy
+import io
+import json
+import math
+import random
+import signal
+import statistics
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from .. import config, log, paths
+from ..bridge import Bridge
+from ..eval import metrics, pipeline
+from ..export.fold import fold_bn
+from ..export.graph import to_torch
+from .data import SynthCrops, arrays, make_loader, scene_record
+from .losses import seg_loss
+from .model import SegUNet
+from .targets import gap_mask
+
+
+def configuration_hash(cfg):
+    return config.sections_sha256(cfg, cfg.keys())
+
+
+def model_for(cfg):
+    m = cfg["model"]
+    return SegUNet(levels=m["levels"], base=m["base_channels"], convs=m["convs_per_level"],
+                   upsample=m["upsample"], batchnorm=m["batchnorm"])
+
+
+def load_checkpoint(path, device):
+    """Load a training checkpoint as a SegUNet in eval mode on the requested device."""
+    ck = torch.load(Path(path), map_location="cpu", weights_only=False)
+    model = model_for(ck["config"])
+    model.load_state_dict(ck["model"])
+    return model.to(device).eval()
+
+
+def lower_memory(effective):
+    e = dict(effective)
+    if e["batch"] > 4:
+        old = e["batch"]
+        e["batch"] = max(4, old // 2)
+        e["lr"] *= e["batch"] / old
+    elif e["crop_px"] > 128:
+        e["crop_px"] = 192 if e["crop_px"] > 192 else 128
+    else:
+        raise log.SegmodelError("train", "memory fallback exhausted at batch <=4, crop <=128",
+                                "free device memory or use [run] device=cpu")
+    return e
+
+
+def spill_message(step, step_s, free_fraction, history):
+    if step <= 50 or free_fraction >= .05 or len(history) < 9:
+        return None
+    median = statistics.median(history[i] for i in range(2, 11))
+    ratio = step_s / max(median, 1e-12)
+    if ratio <= 3:
+        return None
+    return (f'GPU memory is spilling to system memory (step time ×{ratio:.1f}) — lower [train] batch, '
+            'or set "CUDA - Sysmem Fallback Policy" to "Prefer No Sysmem Fallback" in the NVIDIA Control Panel.')
+
+
+class Schedule:
+    """LR for a committed step; extension continues a cosine from the restored LR."""
+    def __init__(self, cfg, state=None):
+        t = cfg["train"]
+        self.total, self.warmup = t["steps"], t["warmup"]
+        self.peak, self.minimum = t["lr"], t["lr_min"]
+        self.start_step, self.start_lr, self.batch_scale = 0, t["lr"], 1.
+        if state:
+            self.__dict__.update(state)
+
+    def lr(self, step):
+        if self.start_step:
+            fraction = (step - self.start_step) / max(1, self.total - self.start_step)
+            low = self.minimum * self.batch_scale
+            return low + (self.start_lr - low) * .5 * (1 + math.cos(math.pi * min(1., fraction)))
+        if step <= self.warmup:
+            return self.peak * self.batch_scale * step / max(1, self.warmup)
+        fraction = (step - self.warmup) / max(1, self.total - self.warmup)
+        return self.batch_scale * (self.minimum + (self.peak - self.minimum) * .5 *
+                                  (1 + math.cos(math.pi * min(1., fraction))))
+
+
+def rng_state(cuda):
+    return {"python": random.getstate(), "numpy": np.random.get_state(), "torch": torch.get_rng_state(),
+            "cuda": torch.cuda.get_rng_state_all() if cuda else []}
+
+
+def restore_rng(state, cuda):
+    random.setstate(state["python"])
+    np.random.set_state(state["numpy"])
+    torch.set_rng_state(state["torch"])
+    if cuda and state["cuda"]:
+        torch.cuda.set_rng_state_all(state["cuda"])
+
+
+def close_loader(loader):
+    # Persistent spawn workers must close before Windows releases temporary scene files.
+    iterator = getattr(loader, "_iterator", None)
+    if iterator is not None:
+        iterator._shutdown_workers()
+        loader._iterator = None
+
+
+def validate(model, records, cfg):
+    """The deployed fold/graph/bridge path, pooled over a fixed synthetic-val subset."""
+    if not records:
+        raise log.SegmodelError("train", "no synthetic validation scenes", "run synth first")
+    n = min(cfg["train"]["eval_subset"], len(records))
+    if n < cfg["train"]["eval_subset"]:
+        log.info("train", f"eval_subset clamped to {n} available validation scenes")
+    indices = np.random.default_rng(cfg["run"]["seed"]).permutation(len(records))[:n]
+    # The graph executor and bridge use CPU tensors; keep the live optimiser on its device.
+    reference = copy.deepcopy(model).cpu().eval()
+    desc = pipeline.desc_for(cfg, reference.to_graph())
+    weights = to_torch(fold_bn(reference))
+    by = {op["id"]: op for op in desc["graph"]["ops"]}
+    if desc["ood"]["feature"] not in by:
+        desc["ood"]["feature"] = f'bott.conv{cfg["model"]["convs_per_level"] - 1}'
+    channels = by[desc["ood"]["feature"]]["cout"]
+    ood = {"mean": np.zeros(channels, np.float32), "std": np.ones(channels, np.float32),
+           "ref": np.zeros((max(1, cfg["ood"]["k"]), channels), np.float32)}
+    rows = []
+    with Bridge() as bridge:
+        for i in indices:
+            scene = arrays(records[i])
+            image, lab = scene["image"], scene["labels"]
+            pxnm = float(scene["meta"]["pixel_size_nm"])
+            fm = pipeline.forward_maps(desc, weights, image, image.shape[1], image.shape[0], pxnm, bridge)
+            result = pipeline.finish(desc, fm, ood, pxnm, bridge)
+            rows.append(metrics.image_metrics(lab, result["labels"]))
+    return metrics.summarise(rows)["pooled"]["mAP"]
+
+
+def train_step(model, optimiser, scaler, batch, device, amp_dtype, cfg):
+    x, labels, dist = (v.to(device, non_blocking=True) for v in batch)
+    optimiser.zero_grad(set_to_none=True)
+    with torch.autocast(device.type, dtype=amp_dtype, enabled=amp_dtype is not None):
+        z = model(x)
+    loss, fg, distance = seg_loss(z, labels > 0, dist, gap_mask(labels), cfg)
+    scaler.scale(loss).backward()
+    scaler.unscale_(optimiser)
+    torch.nn.utils.clip_grad_norm_(model.parameters(), cfg["train"]["grad_clip"])
+    scaler.step(optimiser)
+    scaler.update()
+    return float(loss.detach()), float(fg.detach()), float(distance.detach())
+
+
+def _resume_config(ck, cfg):
+    old = ck["config"]
+    if ck["config_sha256"] != configuration_hash(old):
+        raise log.SegmodelError("train", "checkpoint configuration hash does not match its snapshot",
+                                "restore an intact checkpoint")
+    for section in old:
+        for key, value in old[section].items():
+            if ((section, key) in config.HASH_EXCLUDED or (section, key) == ("train", "steps")):
+                continue
+            if cfg[section].get(key) != value:
+                raise log.SegmodelError("train", f"[{section}] {key} differs from the checkpoint configuration",
+                                        "resume with its settings; only [train] steps may change")
+    if cfg["train"]["steps"] < ck["step"]:
+        raise log.SegmodelError("train", "[train] steps precedes the checkpoint step", "increase steps")
+
+
+def run_training(ctx, train_records, val_records):
+    """Train on loaded synthetic scene records; fixtures can supply hand-made arrays."""
+    paths.refuse_baseline(ctx.run_dir, root=ctx.work.root)
+    cfg, t = ctx.cfg, ctx.cfg["train"]
+    checkpoint_dir = paths.check_len(ctx.run_dir / "checkpoints")
+    resume = getattr(ctx.args, "resume", False)
+    if not resume and checkpoint_dir.exists() and any(checkpoint_dir.glob("*.pt")):
+        raise log.SegmodelError("train", f"checkpoints already exist in {checkpoint_dir}",
+                                "use --resume or pick a new run")
+    ck = None
+    if resume:
+        last = checkpoint_dir / "last.pt"
+        if not last.is_file():
+            raise log.SegmodelError("train", f"no checkpoint at {last}", "start a fresh run without --resume")
+        ck = torch.load(last, map_location="cpu", weights_only=False)
+        _resume_config(ck, cfg)
+        paths.atomic_write(ctx.run_dir / "config.toml", config.dumps(cfg))
+    requested = cfg["run"]["device"]
+    device = torch.device("cuda" if requested == "auto" and torch.cuda.is_available() else
+                          "cpu" if requested == "auto" else requested)
+    cuda = device.type == "cuda"
+    if cuda and not torch.cuda.is_available():
+        raise log.SegmodelError("train", "CUDA is unavailable", "set [run] device=cpu or repair the CUDA environment")
+    random.seed(cfg["run"]["seed"])
+    np.random.seed(cfg["run"]["seed"])
+    torch.manual_seed(cfg["run"]["seed"])
+    torch.backends.cudnn.allow_tf32 = torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cudnn.benchmark = False
+    model = model_for(cfg).to(device).train()
+    optimiser = torch.optim.AdamW(model.parameters(), lr=t["lr"], weight_decay=t["weight_decay"])
+    amp_dtype = None
+    if cuda and t["amp"] != "off":
+        amp_dtype = (torch.bfloat16 if t["amp"] == "bf16" or
+                     (t["amp"] == "auto" and torch.cuda.is_bf16_supported()) else torch.float16)
+    scaler = torch.amp.GradScaler("cuda", enabled=cuda and amp_dtype == torch.float16)
+    schedule = Schedule(cfg, ck["scheduler"] if ck else None)
+    effective = dict(ck["effective"]) if ck else {"batch": t["batch"], "crop_px": t["crop_px"], "lr": t["lr"]}
+    step, next_index, resume_count = (ck["step"], ck["sampler"]["next_index"], ck["resume_count"] + 1) if ck else (0, 0, 0)
+    best = ck.get("best_val_mAP", -1.) if ck else -1.
+    history = dict(ck.get("timing_history", {})) if ck else {}
+    if ck:
+        model.load_state_dict(ck["model"])
+        optimiser.load_state_dict(ck["optimiser"])
+        scaler.load_state_dict(ck["scaler"])
+        restore_rng(ck["rng"], cuda)
+        if schedule.total != t["steps"]:
+            schedule.start_step, schedule.start_lr, schedule.total = step, effective["lr"], t["steps"]
+            log.info("train", f"resume schedule: cosine from lr {effective['lr']:g} at step {step} to lr_min "
+                     f"over {t['steps'] - step} remaining steps")
+    checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    logfile = paths.check_len(ctx.run_dir / "train_log.jsonl")
+    if ck and logfile.exists():
+        committed = []
+        for row in logfile.read_text(encoding="utf-8").splitlines():
+            try:
+                if json.loads(row)["step"] <= step:
+                    committed.append(row)
+            except (json.JSONDecodeError, KeyError):
+                continue
+        paths.atomic_write(logfile, "".join(row + "\n" for row in committed))
+    if step == t["steps"]:
+        return None
+    loader = None
+    interrupted = False
+
+    def stop_at_boundary(signum, frame):
+        nonlocal interrupted
+        interrupted = True
+
+    previous_handler = None
+    if threading.current_thread() is threading.main_thread():
+        previous_handler = signal.signal(signal.SIGINT, stop_at_boundary)
+
+    def emit(row):
+        with logfile.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(row, allow_nan=False) + "\n")
+
+    def save(is_best=False):
+        state = {"model": model.state_dict(), "optimiser": optimiser.state_dict(),
+                 "scheduler": dict(schedule.__dict__), "scaler": scaler.state_dict(), "rng": rng_state(cuda),
+                 "step": step, "sampler": {"next_index": next_index}, "effective": dict(effective),
+                 "config_sha256": configuration_hash(cfg), "config": copy.deepcopy(cfg),
+                 "resume_count": resume_count, "best_val_mAP": best, "timing_history": history}
+        buffer = io.BytesIO()
+        torch.save(state, buffer)
+        payload = buffer.getvalue()
+        paths.atomic_write(paths.check_len(checkpoint_dir / f"step-{step:06d}.pt"), payload)
+        paths.atomic_write(checkpoint_dir / "last.pt", payload)
+        if is_best:
+            paths.atomic_write(checkpoint_dir / "best.pt", payload)
+        for old in sorted(checkpoint_dir.glob("step-*.pt"))[:-t["keep_last"]]:
+            old.unlink()
+
+    def rebuild():
+        nonlocal loader
+        if loader is not None:
+            close_loader(loader)
+        dataset = SynthCrops(train_records, cfg, crop_px=effective["crop_px"])
+        loader = make_loader(dataset, effective["batch"], next_index,
+                             (t["steps"] - step) * effective["batch"], t["num_workers"], resume_count, device)
+        return iter(loader)
+
+    def fallback(reason):
+        nonlocal effective
+        if not t["oom_fallback"]:
+            raise log.SegmodelError("train", reason, "enable [train] oom_fallback or lower batch/crop")
+        old_batch = effective["batch"]
+        effective = lower_memory(effective)
+        factor = effective["batch"] / old_batch
+        schedule.batch_scale *= factor
+        schedule.start_lr *= factor
+        log.info("train", f"{reason}; effective batch={effective['batch']}, crop_px={effective['crop_px']}, "
+                 f"lr={effective['lr']:g}")
+        optimiser.zero_grad(set_to_none=True)
+        if cuda:
+            torch.cuda.empty_cache()
+
+    try:
+        if not ck:
+            save()
+        batches = rebuild()
+        while step < t["steps"]:
+            if interrupted:
+                raise KeyboardInterrupt
+            batch = next(batches)
+            lr = schedule.lr(step + 1)
+            for group in optimiser.param_groups:
+                group["lr"] = lr
+            started = time.perf_counter()
+            buffers = {name: value.clone() for name, value in model.named_buffers()}
+            random_state = rng_state(cuda)
+            try:
+                loss, fg, distance = train_step(model, optimiser, scaler, batch, device, amp_dtype, cfg)
+                if cuda:
+                    torch.cuda.synchronize()
+            except torch.cuda.OutOfMemoryError:
+                with torch.no_grad():
+                    for name, value in model.named_buffers():
+                        value.copy_(buffers[name])
+                restore_rng(random_state, cuda)
+                fallback("CUDA out of memory")
+                batches = rebuild()
+                continue
+            step += 1
+            effective["lr"] = lr
+            next_index += effective["batch"]
+            elapsed = time.perf_counter() - started
+            free = (lambda a: a[0] / a[1])(torch.cuda.mem_get_info()) if cuda else None
+            if 2 <= step <= 10:
+                history[step] = elapsed
+            emit({"step": step, "loss": loss, "fg": fg, "dist": distance, "lr": effective["lr"],
+                  "batch": effective["batch"], "crop_px": effective["crop_px"], "step_s": elapsed,
+                  "mem_free_frac": free})
+            if step % t["eval_every"] == 0 or step == t["steps"]:
+                value = validate(model, val_records, cfg)
+                emit({"step": step, "val_mAP": value})
+                improved = value > best
+                best = max(best, value)
+                save(improved)
+            if interrupted:
+                raise KeyboardInterrupt
+            message = spill_message(step, elapsed, free, history) if cuda else None
+            if message:
+                print(f"segmodel train: {message}", flush=True)
+                fallback("GPU memory spill")
+                batches = rebuild()
+    except KeyboardInterrupt:
+        save()
+        print(f"segmodel train: stopped at step {step} — rerun with --resume to continue.", flush=True)
+        raise SystemExit(130) from None
+    finally:
+        if previous_handler is not None:
+            signal.signal(signal.SIGINT, previous_handler)
+        if loader is not None:
+            close_loader(loader)
+
+
+def cmd_train(ctx):
+    from ..cli import sha256_file
+    try:
+        from ..synth.manifest import synth_hash
+    except ModuleNotFoundError:
+        raise log.SegmodelError("train", "synthetic generator is not available yet", "run synth once it is available") from None
+    module = ctx.work.vendor / "insiliscope_module.js"
+    if not module.is_file():
+        raise log.SegmodelError("train", f"no pinned renderer at {module}", "run the authorised download step first")
+    with Bridge() as bridge:
+        digest = synth_hash(ctx.cfg, sha256_file(module), bridge.info["sliced_sha256"])
+    directory = ctx.work.synth(digest)
+    paths.refuse_baseline(directory, root=ctx.work.root)
+    if not (directory / "manifest.json").is_file():
+        raise log.SegmodelError("train", f"no synthetic dataset manifest in {directory}", "run synth for this configuration")
+    records = []
+    for split in ("train", "val"):
+        dirs = sorted((directory / split).iterdir(), key=lambda p: int(p.name))
+        records.append([scene_record(p) for p in dirs if p.is_dir()])
+    return run_training(ctx, *records)

@@ -9,6 +9,25 @@ import torch.nn.functional as F
 from ..export.graph import run_graph
 
 
+def desc_for(cfg, graph):
+    """Minimal inference description for training validation; export adds provenance."""
+    m, inp, ood = cfg["model"], cfg["input"], cfg["ood"]
+    return {
+        "input": {"channels": 1, "modality": m["modalities"],
+                  "pixel_size_nm": {"min": m["pixel_size_min_nm"], "max": m["pixel_size_max_nm"]},
+                  "normalisation": {"kind": "percentile", "lo": inp["norm_lo_pct"], "hi": inp["norm_hi_pct"],
+                                    "clip": inp["clip"], "invert": inp["invert"]},
+                  "pad": {"multiple": 2 ** m["levels"], "mode": "reflect"}},
+        "graph": {"ops": graph, "outputs": [
+            {"name": name, "from": "head", "channel": i, "act": "sigmoid"}
+            for i, name in enumerate(("foreground", "distance"))]},
+        "postprocess": {"id": "distance-watershed", "params": {
+            "fg_threshold": .5, "h_min": .2, "min_area_um2": cfg["tune"]["min_area_um2"]}},
+        "ood": dict(ood),
+    }
+
+
+
 def forward_maps(desc, weights, img, w, h, pxnm, bridge):
     norm, P = desc["input"]["normalisation"], desc["input"]["pad"]["multiple"]
     raw = np.asarray(img, np.float32).ravel()

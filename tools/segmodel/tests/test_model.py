@@ -1,7 +1,6 @@
 """SegUNet topology, parameter count and BN folding (spec §3.4, §13.10, §13.11)."""
 import unittest
 
-import numpy as np
 import torch
 from torch import nn
 

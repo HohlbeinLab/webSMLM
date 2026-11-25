@@ -1,0 +1,120 @@
+"""Synthetic scene sampling with restart-independent crop indices and spawn workers."""
+import functools
+import json
+import os
+import random
+import signal
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch.utils.data import DataLoader, Dataset
+
+from ..log import SegmodelError
+from .augment import geometry, intensity
+from .norm import normalise_image
+
+
+def pixel_size_nm(meta):
+    """The generator's drawn pixel size, kept at this adapter boundary."""
+    return float(meta["pixel_size_nm"] if "pixel_size_nm" in meta else meta["pixel_nm"])
+
+
+def load_scene(scene_dir):
+    """Read one fixed-layout synthetic scene; generator arrays remain lazily loaded."""
+    import tifffile
+    scene_dir = Path(scene_dir)
+    record = {key: tifffile.imread(scene_dir / f"{key}.tif") for key in ("image", "labels", "dist")}
+    meta = json.loads((scene_dir / "meta.json").read_text(encoding="utf-8"))
+    record["meta"] = {**meta, "pixel_size_nm": pixel_size_nm(meta)}
+    return record
+
+
+def scene_record(scene_dir):
+    """A small, picklable record; images are opened only when a worker draws a crop."""
+    scene_dir = Path(scene_dir)
+    meta = json.loads((scene_dir / "meta.json").read_text(encoding="utf-8"))
+    return {"dir": scene_dir, "meta": {**meta, "pixel_size_nm": pixel_size_nm(meta)}}
+
+
+def arrays(record):
+    return record if "image" in record else load_scene(record["dir"])
+
+
+def cell_count(record):
+    if "labels" in record:
+        labels = record["labels"]
+    else:
+        import tifffile
+        labels = tifffile.imread(record["dir"] / "labels.tif")
+    return int(np.count_nonzero(np.unique(labels) > 0))
+
+
+def worker_seed(seed, worker_id, resume_count):
+    return int(np.random.SeedSequence([seed, worker_id, resume_count]).generate_state(1)[0])
+
+
+def seed_worker(seed, resume_count, worker_id):
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    value = worker_seed(seed, worker_id, resume_count)
+    random.seed(value)
+    np.random.seed(value)
+    torch.manual_seed(value)
+    torch.set_num_threads(1)
+
+
+def make_loader(dataset, batch, start, count, num_workers, resume_count, device):
+    workers = max(0, min(8, (os.cpu_count() or 1) - 1)) if num_workers == -1 else min(8, num_workers)
+    generator = torch.Generator().manual_seed(dataset.seed)
+    return DataLoader(dataset, batch_size=batch, sampler=range(start, start + count),
+                      num_workers=workers, persistent_workers=workers > 0, pin_memory=str(device).startswith("cuda"),
+                      multiprocessing_context="spawn" if workers else None, generator=generator,
+                      worker_init_fn=functools.partial(seed_worker, dataset.seed, resume_count))
+
+
+class SynthCrops(Dataset):
+    """One indexed (image [1,H,W], labels [H,W], dist [H,W]) crop.
+
+    Records contain image/labels/dist arrays and meta. The random stream belongs to
+    the committed crop index; loader prefetch and worker assignment cannot advance it.
+    """
+    def __init__(self, records, cfg, crop_px=None):
+        if not records:
+            raise SegmodelError("train", "no synthetic training scenes", "run synth first")
+        self.records, self.cfg = records, cfg
+        self.seed, self.crop = cfg["run"]["seed"], crop_px or cfg["train"]["crop_px"]
+        counts = np.array([cell_count(s) for s in records], np.float64)
+        if counts.sum() == 0:
+            raise SegmodelError("train", "synthetic training scenes have no cells", "regenerate the synthetic set")
+        self.weights = counts / counts.sum()
+
+    def __len__(self):
+        return 2 ** 31 - 1
+
+    def __getitem__(self, index):
+        rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence([self.seed, index])))
+        force_fg = rng.random() < self.cfg["train"]["fg_crop_share"]
+        for _ in range(10000):
+            scene = arrays(self.records[int(rng.choice(len(self.records), p=self.weights))])
+            image, lab, dist = scene["image"], scene["labels"], scene["dist"]
+            height, width = lab.shape
+            if min(height, width) < self.crop:
+                raise SegmodelError("train", f"crop {self.crop} exceeds scene size {width}×{height}",
+                                    "lower [train] crop_px or generate larger scenes")
+            y, x = int(rng.integers(height - self.crop + 1)), int(rng.integers(width - self.crop + 1))
+            crop = (slice(y, y + self.crop), slice(x, x + self.crop))
+            labels = lab[crop]
+            if force_fg and not labels.any():
+                continue
+            try:
+                img = intensity(rng, image[crop], self.cfg)
+                inp = self.cfg["input"]
+                img = normalise_image(img, {"lo": inp["norm_lo_pct"], "hi": inp["norm_hi_pct"],
+                                           "clip": inp["clip"], "invert": inp["invert"]})
+            except ValueError:
+                continue
+            img, labels, target = geometry(rng, img, labels, dist[crop], self.cfg)
+            return (torch.from_numpy(img[None].copy()).float(), torch.from_numpy(labels.copy()).long(),
+                    torch.from_numpy(target.copy()).float())
+        raise SegmodelError("train", "cannot draw a nonflat foreground crop after 10000 attempts",
+                            "inspect synthetic scenes and crop size")
