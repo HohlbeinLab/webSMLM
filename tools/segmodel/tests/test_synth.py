@@ -1,10 +1,11 @@
 """Synthetic geometry and rasterisation (spec 13.9.3 steps 0-2): packing, septa, debris, the 50 % label rule,
 per-instance distance targets and volume fractions. Pure numpy; no Node."""
 import unittest
+from unittest import mock
 
 import numpy as np
 
-from segmodel import config
+from segmodel import config, seeds
 from segmodel.synth import geometry as G
 from segmodel.synth import raster as R
 
@@ -13,6 +14,17 @@ CFG = config.load([])
 
 def one(ax, ay, bx, by, r, sd=0.0):
     return G.capsules([(ax, ay, bx, by, r, sd)])
+
+
+def nn_gaps(caps):
+    """Per cell: the gap (segment distance - r - r) to its nearest other cell, in um (negative = overlap)."""
+    A, B, r = np.c_[caps["ax"], caps["ay"]], np.c_[caps["bx"], caps["by"]], caps["r"]
+    out = np.full(len(caps), np.inf)
+    for i in range(len(caps)):
+        gap = G.seg_dist(A[i], B[i], A, B) - r[i] - r
+        gap[i] = np.inf
+        out[i] = gap.min()
+    return out
 
 
 def cap_at(cx, cy, tip_to_tip, width, angle):
@@ -80,12 +92,13 @@ class TestRasterise(unittest.TestCase):
 
         base = centroid(6.0, 6.0)
         rng = np.random.default_rng(1)
-        err = []
-        for dx, dy in rng.uniform(-0.05, 0.05, (30, 2)):
-            err.append(centroid(6.0 + dx, 6.0 + dy) - base - [dx / p, dy / p])
-        err = np.array(err)
+        shift = rng.uniform(-0.1, 0.1, (40, 2))
+        err = np.array([centroid(6.0 + dx, 6.0 + dy) - base - [dx / p, dy / p] for dx, dy in shift])
         self.assertLessEqual(float(np.abs(err.mean(0)).max()), 0.05)
         self.assertLessEqual(float(np.abs(err).max()), 0.15)
+        for ax in (0, 1):                                   # error vs shift (px): a scale error shows as a slope
+            slope = np.polyfit(shift[:, ax] / p, err[:, ax], 1)[0]
+            self.assertLessEqual(abs(slope), 0.05, msg=f"axis {ax}")
 
     def test_labels_are_disjoint_consecutive_and_septum_keeps_one_label(self):
         caps = G.capsules([(1.0, 1.0, 3.0, 1.2, 0.4, 0.7), (1.0, 2.2, 3.5, 3.0, 0.45, 0.0), (4.6, 0.5, 4.6, 3.5, 0.3, 0.5)])
@@ -111,8 +124,17 @@ class TestRasterise(unittest.TestCase):
         ys, xs = np.nonzero(lab)
         self.assertAlmostEqual((xs + 0.5).mean() * 0.1, 3.0, delta=0.05)
         self.assertAlmostEqual((ys + 0.5).mean() * 0.1, 2.0, delta=0.05)
-        ff, fd = R.volume_fractions(caps, np.zeros((0, 3)), (30, 50), 0.05, 0.25, 0.85)
+
+    def test_non_square_volume_fractions_keep_the_axes(self):
+        caps = cap_at(1.8, 0.7, 1.2, 0.5, 0.0)                         # inside the 1.5 (y) x 2.5 (x) um optics canvas
+        ff, fd = R.volume_fractions(caps, np.array([[0.5, 1.1, 0.2]]), (30, 50), 0.05, 0.25, 0.5)
         self.assertEqual(ff.shape[1:], (30, 50))
+        for f, (x, y) in ((ff, (1.8, 0.7)), (fd, (0.5, 1.1))):
+            w = f.sum(0)
+            ys, xs = np.mgrid[0:30, 0:50]
+            self.assertAlmostEqual(float((w * (xs + 0.5)).sum() / w.sum()) * 0.05, x, delta=0.03)
+            self.assertAlmostEqual(float((w * (ys + 0.5)).sum() / w.sum()) * 0.05, y, delta=0.03)
+        self.assertGreater(float(ff.sum()) * 0.25 * 0.05 ** 2, 0.5 * 0.5 * 1.2 * 0.5)    # the cell is inside, not clipped
 
     def test_a_cell_cut_by_the_canvas_edge_keeps_its_whole_cell_distance(self):
         caps = cap_at(-1.9, 2.0, 4.0, 0.9, 0.0)                        # only the left cap reaches into the canvas
@@ -217,10 +239,28 @@ class TestGeometry(unittest.TestCase):
         cfg = {**CFG, "synth": {**CFG["synth"], "size_px": 256, "size_py": 128, "margin_px": 16}}
         p, caps, deb, m = G.draw_geometry(5, 1, cfg)
         self.assertEqual(m["canvas_px"], [160, 288])
-        self.assertLessEqual(float(np.maximum(caps["ay"], caps["by"]).min()), 160 * p / 1000 * 1.3)
+        ex, ey = 288 * p / 1000, 160 * p / 1000
+        self.assertEqual(m["extent_um"], [ey, ex])
+        scattered = []
+        for i in range(40):
+            if len(scattered) == 3:
+                break
+            mi = G.draw_geometry(5, i, cfg)[3]
+            if mi["packing"] == "scattered" and mi["n_cells"] > 30:
+                scattered.append(i)
+        self.assertTrue(scattered)
+        for i in scattered:                                            # centres and debris fill x over ex and y over ey
+            p, caps, deb, _ = G.draw_geometry(5, i, cfg)
+            ex, ey = 288 * p / 1000, 160 * p / 1000
+            cy, cx = (caps["ay"] + caps["by"]) / 2, (caps["ax"] + caps["bx"]) / 2
+            self.assertLessEqual(float(cy.max()), ey)
+            self.assertGreater(float(cx.max()), ey)
+            self.assertLessEqual(float(cx.max()), ex)
+            if len(deb):
+                self.assertLessEqual(float(deb[:, 1].max()), ey)
 
     def test_scattered_respects_gap_and_attempt_cap(self):
-        rng = G.rng_for(11)
+        rng = seeds.rng(11)
         caps, m = G.place_scattered(rng, 60.0, 60.0, CFG)
         self.assertGreater(len(caps), 5)
         self.assertLessEqual(m["attempts"], m["attempt_limit"])
@@ -230,27 +270,71 @@ class TestGeometry(unittest.TestCase):
                               np.c_[caps["ax"][i + 1:], caps["ay"][i + 1:]], np.c_[caps["bx"][i + 1:], caps["by"][i + 1:]])
                    - caps["r"][i] - caps["r"][i + 1:])
             self.assertGreaterEqual(float(gap.min(initial=1.0)), m["gap_um"] - 1e-9)
-        crowded, mc = G.place_scattered(G.rng_for(12), 30.0, 30.0, CFG, frac=0.95)
+        crowded, mc = G.place_scattered(seeds.rng(12), 30.0, 30.0, CFG, frac=0.95)
         self.assertEqual(mc["attempts"], mc["attempt_limit"])          # saturates and stops at 20 n attempts
         self.assertLess(mc["area_fraction"], 0.95)
 
     def test_colony_count_overlap_and_division(self):
         for seed in range(8):
-            caps, m = G.place_colony(G.rng_for(seed), 90.0, 90.0, CFG)
+            caps, m = G.place_colony(seeds.rng(seed), 90.0, 90.0, CFG)
             self.assertTrue(20 <= m["n_target"] <= 200)
             self.assertEqual(len(caps), m["n_target"])
             self.assertTrue(1 <= m["founders"] <= 4)
-            worst = 0.0
-            for i in range(len(caps) - 1):
-                gap = (G.seg_dist(np.array([caps["ax"][i], caps["ay"][i]]), np.array([caps["bx"][i], caps["by"][i]]),
-                                  np.c_[caps["ax"][i + 1:], caps["ay"][i + 1:]], np.c_[caps["bx"][i + 1:], caps["by"][i + 1:]])
-                       - caps["r"][i] - caps["r"][i + 1:])
-                worst = min(worst, float(gap.min()))
-            self.assertGreaterEqual(worst, -0.02, msg=f"seed {seed}")
-            self.assertEqual(m["max_overlap_um"] <= 0.02, True)
+            self.assertGreaterEqual(float(nn_gaps(caps).min()), -0.02, msg=f"seed {seed}")
+            self.assertLessEqual(m["max_overlap_um"], 0.02)
+            self.assertTrue(m["settled"])
+            nn = nn_gaps(caps)
+            self.assertGreaterEqual(float((nn <= 0.02).mean()), 0.9, msg=f"seed {seed}: cells touch their neighbours")
+
+    def test_colony_that_does_not_settle_is_flagged(self):
+        with mock.patch.object(G, "SETTLE_ITERS", 0), mock.patch.object(G, "GROW_STEPS", 1), \
+                mock.patch.object(G, "RELAX_ITERS", 1):
+            flags = [G.place_colony(seeds.rng(s), 90.0, 90.0, CFG)[1] for s in range(6)]
+        bad = [m for m in flags if m["max_overlap_um"] > 0.02]
+        self.assertTrue(bad)
+        self.assertTrue(all(m["settled"] is False for m in bad))
+        self.assertEqual(G.place_scattered(seeds.rng(1), 40.0, 40.0, CFG)[1]["settled"], True)
+
+    def test_division_length_stays_in_the_length_prior(self):
+        cfg = {**CFG, "synth": {**CFG["synth"], "length_um": [4.0, 0.3]}}    # 2 * median = 8 um: the clip is reached
+        for s in range(4):
+            caps, _ = G.place_colony(seeds.rng(s), 90.0, 90.0, cfg)
+            L = np.hypot(caps["bx"] - caps["ax"], caps["by"] - caps["ay"]) + 2 * caps["r"]
+            self.assertLessEqual(float(L.max()), 8.0 + 1e-9)
+
+    def test_scattered_target_count_uses_the_expected_cell_area(self):
+        wm, ws, lm, ls = 0.85, 0.08, 2.5, 0.30
+        mean_area = wm * lm * np.exp(ls ** 2 / 2) - (wm ** 2 + ws ** 2) * (1 - np.pi / 4)     # E[W L - (1 - pi/4) W^2]
+        _, m = G.place_scattered(seeds.rng(3), 50.0, 50.0, CFG, frac=0.2)
+        self.assertEqual(m["n_target"], round(0.2 * 2500 / mean_area))
+
+    def test_forced_pixel_size(self):
+        a = G.draw_geometry(7, 3, CFG)
+        for x in (G.draw_geometry(7, 3, CFG, p_nm=None), G.draw_geometry(7, 3, CFG, p_nm=a[0])):
+            self.assertEqual(x[0], a[0])
+            np.testing.assert_array_equal(x[1], a[1])
+            np.testing.assert_array_equal(x[2], a[2])
+            self.assertEqual(x[3], a[3])
+        f = G.draw_geometry(7, 3, CFG, p_nm=65.0)
+        self.assertEqual(f[0], 65.0)
+        self.assertEqual(f[3]["pixel_nm"], 65.0)
+        self.assertAlmostEqual(f[3]["extent_um"][0], 640 * 0.065)
+        self.assertEqual(f[3]["packing"], a[3]["packing"])          # the other streams do not depend on p
+
+    def test_labels_follow_the_half_coverage_rule_on_a_colony(self):
+        caps, _ = G.place_colony(seeds.rng(1), 20.0, 20.0, CFG)
+        lab_f, dist_f = R.rasterise_lattice(caps, (200, 200), 0.1, 4)
+        lab, _ = R.to_camera(lab_f, dist_f, 4)
+        blk = R._blocks(lab_f, 4)
+        same = (blk[..., :, None] == blk[..., None, :]) & (blk[..., :, None] > 0)
+        top = same.sum(-1).max(-1)                                      # the biggest label count per pixel
+        own = (blk == lab[..., None]).sum(-1)
+        self.assertTrue((own[lab > 0] >= 8).all())
+        self.assertTrue((top[lab == 0] < 8).all())
+        self.assertGreater((lab > 0).mean(), 0.2)
 
     def test_daughters_end_to_end_within_five_degrees(self):
-        rng = G.rng_for(3)
+        rng = seeds.rng(3)
         for th in (0.0, 0.7, 2.5):
             ctr, W, Ld = np.array([10.0, 20.0]), 0.85, 5.0
             (c1, t1), (c2, t2) = G.divide(rng, ctr, th, Ld)

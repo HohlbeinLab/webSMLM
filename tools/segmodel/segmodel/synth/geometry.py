@@ -26,7 +26,8 @@ COLONY_FOUNDERS = (1, 4)
 DIVISION_CV = 0.1        # division length 2 * L_median * N(1, 0.1)
 DAUGHTER_JITTER_DEG = 5.0
 RELAX_ITERS = 50         # push-apart iterations per generation
-SETTLE_ITERS = 1000      # extra push-apart rounds after the last generation (stops as soon as nothing overlaps)
+SETTLED_OVERLAP_UM = 0.02   # a colony counts as settled when no pair overlaps more than this; else meta settled = False
+SETTLE_ITERS = 5000      # extra push-apart rounds after the last generation (stops as soon as nothing overlaps)
 GROW_STEPS = 5           # a generation's growth is split in this many steps, each followed by RELAX_ITERS/GROW_STEPS rounds
 
 
@@ -39,10 +40,6 @@ def capsules(rows):
 def z_top_um(caps):
     """zTop = the largest cell diameter in the scene (um); 0 for no cells."""
     return float(2 * caps["r"].max()) if len(caps) else 0.0
-
-
-def rng_for(seed):
-    return seeds.rng(seed)
 
 
 def _pt_seg(px, py, ax, ay, bx, by):
@@ -102,8 +99,8 @@ def place_scattered(rng, ex, ey, cfg, frac=None, gap=None):
     f, g = rng.uniform(*AREA_FRACTION), rng.uniform(0.0, GAP_MAX)
     f, g = (f if frac is None else frac), (g if gap is None else gap)
     lm = cfg["synth"]["length_um"][0]
-    wm = cfg["synth"]["width_um"][0]
-    mean_area = np.pi * (wm / 2) ** 2 + wm * (lm - wm)
+    (wm, ws), ls = cfg["synth"]["width_um"], cfg["synth"]["length_um"][1]
+    mean_area = wm * lm * np.exp(ls ** 2 / 2) - (wm ** 2 + ws ** 2) * (1 - np.pi / 4)    # E[pi r^2 + W (L - W)], unclipped
     n = max(1, round(f * ex * ey / mean_area))
     rows, area, attempts = np.zeros((n * 2, 5)), 0.0, 0
     k = 0
@@ -118,7 +115,8 @@ def place_scattered(rng, ex, ey, cfg, frac=None, gap=None):
         area += np.pi * (W / 2) ** 2 + W * (L - W)
         k += 1
     return capsules(rows[:k]), {"packing": "scattered", "area_fraction_target": f, "area_fraction": area / (ex * ey),
-                                "gap_um": g, "n_target": n, "attempts": attempts, "attempt_limit": 20 * n}
+                                "gap_um": g, "n_target": n, "attempts": attempts, "attempt_limit": 20 * n,
+                                "settled": True}
 
 
 def divide(rng, ctr, th, Ld):
@@ -129,9 +127,11 @@ def divide(rng, ctr, th, Ld):
     return (ctr - Ld / 4 * axis, th + jit[0]), (ctr + Ld / 4 * axis, th + jit[1])
 
 
-def relax(ctr, th, W, L, iters=RELAX_ITERS, tol=1e-3, omega=1.0):
+def relax(ctr, th, W, L, iters=RELAX_ITERS, tol=1e-3, omega=0.5):
     """Push-apart relaxation: centres move along the closest-point normal until no pair overlaps by more than
-    `tol` um or `iters` rounds passed (cells stay rigid capsules, no rotation). Returns the largest overlap left."""
+    `tol` um or `iters` rounds passed (cells stay rigid capsules, no rotation). Each cell of an overlapping pair moves
+    by omega * the penetration (0.5: together they separate by exactly it, so cells end up touching, not apart).
+    Returns the largest overlap left."""
     n = len(ctr)
     d = np.c_[np.cos(th), np.sin(th)]
     R, hl = W / 2, (L - W) / 2
@@ -175,7 +175,7 @@ def place_colony(rng, ex, ey, cfg):
     ctr = rng.uniform(0.25, 0.75, (nf, 2)) * (ex, ey)
     th = rng.uniform(0, np.pi, nf)
     W, _ = _draw_wl(rng, cfg, nf)
-    draw_ld = lambda m: np.clip(2 * lm * (1 + DIVISION_CV * rng.normal(size=m)), 2 * L_CLIP[0], 2 * L_CLIP[1])
+    draw_ld = lambda m: np.clip(2 * lm * (1 + DIVISION_CV * rng.normal(size=m)), 2 * L_CLIP[0], L_CLIP[1])
     Ld = draw_ld(nf)
     L = np.maximum(Ld / 2, W)
     gens, over = 0, 0.0
@@ -199,7 +199,8 @@ def place_colony(rng, ex, ey, cfg):
         gens += 1
     over = relax(ctr, th, W, L, SETTLE_ITERS)                    # the colony settles: no overlap beyond tolerance
     return capsules(_rows(ctr[:, 0], ctr[:, 1], th, W, L)), {
-        "packing": "colony", "n_target": n_t, "founders": nf, "generations": gens, "max_overlap_um": over}
+        "packing": "colony", "n_target": n_t, "founders": nf, "generations": gens, "max_overlap_um": over,
+        "settled": bool(over <= SETTLED_OVERLAP_UM)}
 
 
 def draw_pixel_size(D, i, cfg):
@@ -208,15 +209,17 @@ def draw_pixel_size(D, i, cfg):
     return float(np.exp(seeds.rng(seeds.stage_seed(D, i, "scale")).uniform(np.log(lo), np.log(hi))))
 
 
-def draw_geometry(D, i, cfg):
+def draw_geometry(D, i, cfg, p_nm=None):
     """Scene i of dataset D: (p_nm, caps, debris, meta).
 
     p_nm ~ LogUniform(pixel_size_min_nm, pixel_size_max_nm) from the scale stream. caps is a CAPSULE array
     (septum_d = 0 for an undivided cell); debris is [n, 3] rows (x, y, radius) in um. The canvas is
-    (size_py or size_px) x size_px camera pixels plus margin_px on every side; meta is JSON-ready.
+    (size_py or size_px) x size_px camera pixels plus margin_px on every side; meta is JSON-ready and holds
+    `settled` (False: a colony kept an overlap above SETTLED_OVERLAP_UM; the caller redraws or rejects the scene).
+    `p_nm` forces the pixel size (a test or override); every other draw is the same as without it.
     """
     sy, sx, mg = cfg["synth"].get("size_py", cfg["synth"]["size_px"]), cfg["synth"]["size_px"], cfg["synth"]["margin_px"]
-    p_nm = draw_pixel_size(D, i, cfg)
+    p_nm = draw_pixel_size(D, i, cfg) if p_nm is None else float(p_nm)
     ny, nx = sy + 2 * mg, sx + 2 * mg
     ex, ey = nx * p_nm / 1000, ny * p_nm / 1000
     rg = seeds.rng(seeds.stage_seed(D, i, "geometry"))

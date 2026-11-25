@@ -8,8 +8,9 @@ eroded by 4 px so no cell halo enters, used only when it has >= 2,000 px (Scramb
 none). Levels are given in the units the network sees: n = (x - P1)/(P99 - P1) of the whole field.
 The cross-section is sampled perpendicular to each cell's major axis (region moments) at three points
 along the axis and averaged over cells. "Edge" cells have free background at 9 px on one side (almost no
-Targeting cell has it on both); their profiles are flipped so that side is at +offsets. The Task S toy model
-(capsule.py, `git show 612496b:tools/segmodel/segmodel/synth/capsule.py`) rendered is fitted to the median edge profile on offsets >= -2 px (the other side holds the
+Targeting cell has it on both); their profiles are flipped so that side is at +offsets.
+The Task S toy model (capsule.py: `git show 612496b:tools/segmodel/segmodel/synth/capsule.py`)
+was fitted to the median edge profile on offsets >= -2 px (the other side holds the
 neighbours), relative to background B: I/B - 1 = c*G(s1)*t - h*G(s2)*t, t = the normalised thickness of
 a rod of width w_px.
 """
