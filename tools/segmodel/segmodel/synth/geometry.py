@@ -209,20 +209,21 @@ def draw_pixel_size(D, i, cfg):
     return float(np.exp(seeds.rng(seeds.stage_seed(D, i, "scale")).uniform(np.log(lo), np.log(hi))))
 
 
-def draw_geometry(D, i, cfg, p_nm=None):
+def draw_geometry(D, i, cfg, p_nm=None, a=0):
     """Scene i of dataset D: (p_nm, caps, debris, meta).
 
     p_nm ~ LogUniform(pixel_size_min_nm, pixel_size_max_nm) from the scale stream. caps is a CAPSULE array
     (septum_d = 0 for an undivided cell); debris is [n, 3] rows (x, y, radius) in um. The canvas is
     (size_py or size_px) x size_px camera pixels plus margin_px on every side; meta is JSON-ready and holds
     `settled` (False: a colony kept an overlap above SETTLED_OVERLAP_UM; the caller redraws or rejects the scene).
-    `p_nm` forces the pixel size (a test or override); every other draw is the same as without it.
+    `p_nm` forces the pixel size (a test or override); every other draw is the same as without it. `a` is the
+    geometry stream's attempt index (stage_seed's a): a redraw of an unsettled scene keeps its pixel size.
     """
     sy, sx, mg = cfg["synth"].get("size_py", cfg["synth"]["size_px"]), cfg["synth"]["size_px"], cfg["synth"]["margin_px"]
     p_nm = draw_pixel_size(D, i, cfg) if p_nm is None else float(p_nm)
     ny, nx = sy + 2 * mg, sx + 2 * mg
     ex, ey = nx * p_nm / 1000, ny * p_nm / 1000
-    rg = seeds.rng(seeds.stage_seed(D, i, "geometry"))
+    rg = seeds.rng(seeds.stage_seed(D, i, "geometry", a))
     if rg.random() < P_SCATTERED:
         caps, meta = place_scattered(rg, ex, ey, cfg)
     else:

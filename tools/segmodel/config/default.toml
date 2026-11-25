@@ -49,6 +49,7 @@ fill = [0.15, 0.6]
 max_clip_frac = 0.001
 prnu_pct = [0.0, 1.0]
 zernike_sigma_waves = 0.03
+focus_offset_um = [-1.0, 1.0]   # focus = the median cell's mid-height + U(low, high)
 
 [train]
 steps = 30000
