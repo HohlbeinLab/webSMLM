@@ -1,0 +1,116 @@
+# Every configuration key of the segmentation kit with its default (spec §13.5). An overlay
+# (--config FILE, repeatable) changes single keys, --set SECTION.KEY=VALUE changes one key last.
+# segmodel/config.py SCHEMA holds each key's type and range; a test keeps the two in step.
+
+[run]
+name = "default"            # run id = <yyyymmdd-hhmm>-<name>, name at most 16 characters
+seed = 1234                 # training seed only
+work_dir = ""               # "" = <repo>/temp/segmodel; --work-dir overrides it
+device = "auto"             # torch device of train and eval: "auto" (CUDA when available), "cpu" or "cuda"
+
+[model]
+id = "rod-bf-unet16"
+name = "Rod bacteria BF U-Net"
+version = "1.0.0"
+levels = 4
+base_channels = 16
+convs_per_level = 2
+upsample = "bilinear"
+batchnorm = true
+pixel_size_min_nm = 65.0
+pixel_size_max_nm = 160.0
+modalities = ["brightfield"]
+
+[input]
+norm_lo_pct = 1.0
+norm_hi_pct = 99.0
+clip = [-1.0, 2.0]
+invert = false
+
+[data]
+test_sets = ["synth-test", "cas12a-targeting", "cas12a-scrambled"]
+ood_negatives = ["epfl-as-ld", "epfl-as-hd", "epfl-dh"]
+
+[synth]
+seed = 20261110
+test_seed = 20261111
+n_train = 6000
+n_val = 300
+n_test = 300
+size_px = 512
+margin_px = 64
+bf_quality = 3
+bf_upscale = 2
+slice_um = 0.25
+node_workers = -1           # -1 = cpu_count - 1
+width_um = [0.85, 0.08]     # normal (mean, sd)
+length_um = [2.5, 0.30]     # log-normal (median, sigma_log)
+fill = [0.15, 0.6]
+max_clip_frac = 0.001
+prnu_pct = [0.0, 1.0]
+zernike_sigma_waves = 0.03
+
+[train]
+steps = 30000
+batch = 32
+crop_px = 256
+lr = 1.0e-3
+lr_min = 1.0e-5
+warmup = 1000
+weight_decay = 1.0e-4
+grad_clip = 1.0
+amp = "auto"                # bf16 if supported, else fp16 + GradScaler; CPU: off
+eval_every = 1000
+eval_subset = 64
+keep_last = 3
+num_workers = -1            # -1 = min(8, cpu_count - 1)
+w_gap = 10.0
+dist_weight = 1.0
+dist_bg_weight = 0.1
+fg_crop_share = 0.9
+oom_fallback = true
+
+[augment]
+scale = [0.85, 1.18]
+scale_p = 0.5
+rot90_flip = true
+gamma_p = 0.5
+gamma = [0.67, 1.5]
+brightness_p = 0.3
+contrast_p = 0.3
+pct_jitter_p = 0.5
+illum_p = 0.5
+illum_amp = [0.0, 0.3]
+hist_warp_p = 0.3
+blur_p = 0.3
+blur_sigma_px = [0.0, 1.0]
+noise_p = 0.5
+noise_sigma = [0.0, 0.02]
+requant_p = 0.3
+requant_bits = [8, 10, 12]
+
+[tune]
+post_grid_fg = [0.3, 0.4, 0.5, 0.6, 0.7]
+post_grid_h = [0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5]
+min_area_um2 = 0.1
+
+[export]
+dtype = "F16"
+selftest_px = 64
+parity_atol = 1e-4
+parity_rtol = 1e-3
+
+[ood]
+feature = "bott.conv1"
+window_px = 256
+k = 5
+n_reference = 400
+margin = 1.1
+
+[eval]
+thresholds = "0.50:0.05:0.95"
+disable_tf32 = true
+
+[check]
+headless = false
+gpu = "auto"                # "auto" = test the GPU if WebGPU is available, "on", "off"
