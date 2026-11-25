@@ -17,8 +17,16 @@ V1_IDS = ["enc0.conv0", "enc0.conv1", "enc0.pool", "enc1.conv0", "enc1.conv1", "
 
 
 class TestSegUNet(unittest.TestCase):
-    def test_folded_graph_multiple_topologies(self):
+    @classmethod
+    def setUpClass(cls):
+        cls.previous_threads = torch.get_num_threads()
         torch.set_num_threads(1)
+
+    @classmethod
+    def tearDownClass(cls):
+        torch.set_num_threads(cls.previous_threads)
+
+    def test_folded_graph_multiple_topologies(self):
         for levels, base, convs, mode in itertools.product((2, 3, 4), (4, 6), (1, 2), ("nearest", "bilinear")):
             with self.subTest(levels=levels, base=base, convs=convs, upsample=mode):
                 torch.manual_seed(15)

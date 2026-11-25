@@ -24,7 +24,12 @@ from tests.test_train import scenes
 class TestTune(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls.previous_threads = torch.get_num_threads()
         torch.set_num_threads(1)
+
+    @classmethod
+    def tearDownClass(cls):
+        torch.set_num_threads(cls.previous_threads)
 
     def test_refused_modules_name_the_offender_and_dropout_is_removed(self):
         offenders = [nn.ConvTranspose2d(1, 1, 3), nn.Conv2d(1, 1, 3, dilation=2),

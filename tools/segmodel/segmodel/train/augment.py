@@ -72,5 +72,6 @@ def geometry(rng, x, lab, dist, cfg):
             sy, sx = (tensor.shape[-2] - h) // 2, (tensor.shape[-1] - w) // 2
             return tensor[0, 0, sy:sy + h, sx:sx + w].numpy()
 
-        x, lab, dist = resize(x, "bilinear", True), resize(lab, "nearest").astype(lab.dtype), resize(dist, "bilinear")
+        # Nearest-exact uses the same pixel-centre coordinates as the bilinear maps.
+        x, lab, dist = resize(x, "bilinear", True), resize(lab, "nearest-exact").astype(lab.dtype), resize(dist, "bilinear")
     return np.ascontiguousarray(x, np.float32), np.ascontiguousarray(lab), np.ascontiguousarray(dist, np.float32)

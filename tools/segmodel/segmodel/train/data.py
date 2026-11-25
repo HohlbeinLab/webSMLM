@@ -50,6 +50,32 @@ def cell_count(record):
     return int(np.count_nonzero(np.unique(labels) > 0))
 
 
+def validate_scene(record, crop_px=1):
+    """Validate one scene at a time before any checkpoint; retain no disk arrays."""
+    try:
+        scene = arrays(record)
+        image, labels, dist = (np.asarray(scene[key]) for key in ("image", "labels", "dist"))
+        if image.ndim != 2 or labels.shape != image.shape or dist.shape != image.shape:
+            raise ValueError("image, labels and dist must share one 2D grid")
+        if min(image.shape) < crop_px:
+            raise ValueError(f"crop {crop_px} exceeds scene size {image.shape[1]}×{image.shape[0]}")
+        if labels.dtype.kind not in "ui" or np.any(labels < 0):
+            raise ValueError("labels must be nonnegative instance integers")
+        if not np.isfinite(image).all() or not np.isfinite(dist).all():
+            raise ValueError("image and dist must be finite")
+        if float(image.max()) == float(image.min()):
+            raise ValueError("image is flat")
+        if np.any(dist < 0) or np.any(dist > 1):
+            raise ValueError("distance targets must be in [0,1]")
+        pitch = pixel_size_nm(scene["meta"])
+        if not np.isfinite(pitch) or pitch <= 0:
+            raise ValueError("pixel size must be finite and positive")
+        return int(np.count_nonzero(np.unique(labels) > 0))
+    except (KeyError, OSError, TypeError, ValueError) as exc:
+        raise SegmodelError("train", f"invalid synthetic scene {record.get('dir', 'array')}: {exc}",
+                            "inspect the scene files and [train] crop_px, or rerun synth") from None
+
+
 def synth_directory(ctx, step="train", bridge_factory=None):
     """Locate the current content-addressed synthetic dataset, without reading real data."""
     from .. import paths
@@ -72,7 +98,11 @@ def synth_directory(ctx, step="train", bridge_factory=None):
 
 
 def split_records(directory, split):
-    return [scene_record(p) for p in sorted((directory / split).iterdir(), key=lambda p: int(p.name)) if p.is_dir()]
+    folder = Path(directory) / split
+    if not folder.is_dir():
+        raise SegmodelError("train", f"synthetic split {split} is missing at {folder}", "run synth for this configuration")
+    directories = [p for p in folder.iterdir() if p.is_dir() and p.name.isascii() and p.name.isdigit()]
+    return [scene_record(p) for p in sorted(directories, key=lambda p: int(p.name))]
 
 
 def worker_seed(seed, worker_id, resume_count):
@@ -108,7 +138,9 @@ class SynthCrops(Dataset):
             raise SegmodelError("train", "no synthetic training scenes", "run synth first")
         self.records, self.cfg = records, cfg
         self.seed, self.crop = cfg["run"]["seed"], crop_px or cfg["train"]["crop_px"]
-        counts = np.array([cell_count(s) for s in records], np.float64)
+        if self.crop % (2 ** cfg["model"]["levels"]):
+            raise SegmodelError("train", "crop_px is not divisible by the model stride", "choose a multiple of 2**model.levels")
+        counts = np.array([validate_scene(s, self.crop) for s in records], np.float64)
         if counts.sum() == 0:
             raise SegmodelError("train", "synthetic training scenes have no cells", "regenerate the synthetic set")
         self.weights = counts / counts.sum()

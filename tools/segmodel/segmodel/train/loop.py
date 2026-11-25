@@ -18,7 +18,7 @@ from ..bridge import Bridge
 from ..eval import metrics, pipeline
 from ..export.fold import fold_bn
 from ..export.graph import to_torch
-from .data import SynthCrops, arrays, make_loader, split_records, synth_directory
+from .data import SynthCrops, arrays, make_loader, split_records, synth_directory, validate_scene
 from .losses import seg_loss
 from .model import SegUNet
 from .targets import gap_mask
@@ -154,6 +154,21 @@ def train_step(model, optimiser, scaler, batch, device, amp_dtype, cfg):
     return float(loss.detach()), float(fg.detach()), float(distance.detach())
 
 
+def _snapshot(model, optimiser, scaler, cuda):
+    """Preserve the complete update so OOM can roll back even a partially applied AdamW step."""
+    return {"model": copy.deepcopy(model.state_dict()), "optimiser": copy.deepcopy(optimiser.state_dict()),
+            "scaler": scaler.state_dict(), "rng": rng_state(cuda)}
+
+
+def _rollback(model, optimiser, scaler, snapshot, device):
+    model.load_state_dict(snapshot["model"])
+    optimiser.load_state_dict(snapshot["optimiser"])
+    restored = torch.amp.GradScaler(device.type, enabled=scaler.is_enabled())
+    restored.load_state_dict(snapshot["scaler"])
+    restore_rng(snapshot["rng"], device.type == "cuda")
+    return restored
+
+
 def _resume_config(ck, cfg):
     old = ck["config"]
     if ck["config_sha256"] != configuration_hash(old):
@@ -165,7 +180,7 @@ def _resume_config(ck, cfg):
                 continue
             if cfg[section].get(key) != value:
                 raise log.SegmodelError("train", f"[{section}] {key} differs from the checkpoint configuration",
-                                        "resume with its settings; only [train] steps may change")
+                                        f"resume with --set {section}.{key}={config._toml_value(value)}; only [train] steps may change")
     if cfg["train"]["steps"] < ck["step"]:
         raise log.SegmodelError("train", "[train] steps precedes the checkpoint step", "increase steps")
 
@@ -185,7 +200,12 @@ def run_training(ctx, train_records, val_records):
         if not last.is_file():
             raise log.SegmodelError("train", f"no checkpoint at {last}", "start a fresh run without --resume")
         ck = torch.load(last, map_location="cpu", weights_only=False)
-        _resume_config(ck, cfg)
+        try:
+            _resume_config(ck, cfg)
+        except log.SegmodelError:
+            if ck["config_sha256"] == configuration_hash(ck["config"]):
+                paths.atomic_write(ctx.run_dir / "config.toml", config.dumps(ck["config"]))
+            raise
         paths.atomic_write(ctx.run_dir / "config.toml", config.dumps(cfg))
     requested = cfg["run"]["device"]
     device = torch.device("cuda" if requested == "auto" and torch.cuda.is_available() else
@@ -219,21 +239,30 @@ def run_training(ctx, train_records, val_records):
             schedule.start_step, schedule.start_lr, schedule.total = step, effective["lr"], t["steps"]
             log.info("train", f"resume schedule: cosine from lr {effective['lr']:g} at step {step} to lr_min "
                      f"over {t['steps'] - step} remaining steps")
+    dataset = SynthCrops(train_records, cfg, crop_px=effective["crop_px"])
+    if not val_records:
+        raise log.SegmodelError("train", "no synthetic validation scenes", "run synth first")
+    for record in val_records:
+        validate_scene(record)
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     logfile = paths.check_len(ctx.run_dir / "train_log.jsonl")
+    validation_logged = False
     if ck and logfile.exists():
         committed = []
         for row in logfile.read_text(encoding="utf-8").splitlines():
             try:
-                if json.loads(row)["step"] <= step:
+                parsed = json.loads(row)
+                if parsed["step"] <= step:
                     committed.append(row)
+                    validation_logged |= parsed["step"] == step and "val_mAP" in parsed
             except (json.JSONDecodeError, KeyError):
                 continue
         paths.atomic_write(logfile, "".join(row + "\n" for row in committed))
-    if step == t["steps"]:
-        return None
+    validation_pending = bool(ck and step and not validation_logged and
+                              (step % t["eval_every"] == 0 or step == ck["config"]["train"]["steps"]))
     loader = None
     interrupted = False
+    in_update = False
 
     def stop_at_boundary(signum, frame):
         nonlocal interrupted
@@ -267,8 +296,9 @@ def run_training(ctx, train_records, val_records):
         nonlocal loader
         if loader is not None:
             close_loader(loader)
-        dataset = SynthCrops(train_records, cfg, crop_px=effective["crop_px"])
-        loader = make_loader(dataset, effective["batch"], next_index,
+        crops = copy.copy(dataset)
+        crops.crop = effective["crop_px"]
+        loader = make_loader(crops, effective["batch"], next_index,
                              (t["steps"] - step) * effective["batch"], t["num_workers"], resume_count, device)
         return iter(loader)
 
@@ -287,7 +317,24 @@ def run_training(ctx, train_records, val_records):
         if cuda:
             torch.cuda.empty_cache()
 
+    def evaluate():
+        nonlocal best
+        value = validate(model, val_records, cfg)
+        emit({"step": step, "val_mAP": value})
+        improved = value > best
+        best = max(best, value)
+        save(improved)
+
+    def stopped():
+        save()
+        print(f"segmodel train: stopped at step {step} — rerun with --resume to continue.", flush=True)
+        raise SystemExit(130) from None
+
     try:
+        if validation_pending:
+            evaluate()
+        if step == t["steps"]:
+            return None
         if not ck:
             save()
         batches = rebuild()
@@ -299,20 +346,31 @@ def run_training(ctx, train_records, val_records):
             for group in optimiser.param_groups:
                 group["lr"] = lr
             started = time.perf_counter()
-            buffers = {name: value.clone() for name, value in model.named_buffers()}
-            random_state = rng_state(cuda)
+            optimiser.zero_grad(set_to_none=True)
+            before = None
             try:
+                before = _snapshot(model, optimiser, scaler, cuda)
+                in_update = True
                 loss, fg, distance = train_step(model, optimiser, scaler, batch, device, amp_dtype, cfg)
                 if cuda:
                     torch.cuda.synchronize()
+                if not all(math.isfinite(value) for value in (loss, fg, distance)):
+                    scaler = _rollback(model, optimiser, scaler, before, device)
+                    before = None
+                    raise log.SegmodelError("train", f"loss is not finite at step {step + 1}",
+                                            "inspect synthetic inputs and lower [train] lr")
             except torch.cuda.OutOfMemoryError:
-                with torch.no_grad():
-                    for name, value in model.named_buffers():
-                        value.copy_(buffers[name])
-                restore_rng(random_state, cuda)
+                in_update = False
+                if before is not None:
+                    scaler = _rollback(model, optimiser, scaler, before, device)
+                before = None
+                if interrupted:
+                    raise KeyboardInterrupt
                 fallback("CUDA out of memory")
                 batches = rebuild()
                 continue
+            in_update = False
+            before = None
             step += 1
             effective["lr"] = lr
             next_index += effective["batch"]
@@ -324,11 +382,7 @@ def run_training(ctx, train_records, val_records):
                   "batch": effective["batch"], "crop_px": effective["crop_px"], "step_s": elapsed,
                   "mem_free_frac": free})
             if step % t["eval_every"] == 0 or step == t["steps"]:
-                value = validate(model, val_records, cfg)
-                emit({"step": step, "val_mAP": value})
-                improved = value > best
-                best = max(best, value)
-                save(improved)
+                evaluate()
             if interrupted:
                 raise KeyboardInterrupt
             message = spill_message(step, elapsed, free, history) if cuda else None
@@ -337,9 +391,13 @@ def run_training(ctx, train_records, val_records):
                 fallback("GPU memory spill")
                 batches = rebuild()
     except KeyboardInterrupt:
-        save()
-        print(f"segmodel train: stopped at step {step} — rerun with --resume to continue.", flush=True)
-        raise SystemExit(130) from None
+        if in_update and before is not None:
+            scaler = _rollback(model, optimiser, scaler, before, device)
+        stopped()
+    except Exception:
+        if interrupted and not in_update:
+            stopped()
+        raise
     finally:
         if previous_handler is not None:
             signal.signal(signal.SIGINT, previous_handler)

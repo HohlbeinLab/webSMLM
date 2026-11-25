@@ -1,7 +1,9 @@
 """CPU training, restart, loader and GPU fallback contracts using tiny local arrays."""
 import argparse
+import contextlib
 import copy
 import json
+import io
 import shutil
 import signal
 import tempfile
@@ -16,7 +18,7 @@ import tifffile
 
 from segmodel import cli, config, paths
 from segmodel.train import loop
-from segmodel.train.data import SynthCrops, worker_seed, make_loader, load_scene, scene_record
+from segmodel.train.data import SynthCrops, worker_seed, make_loader, load_scene, scene_record, split_records
 from segmodel.train.augment import geometry, intensity
 from segmodel.train.model import SegUNet
 
@@ -37,7 +39,12 @@ def scenes():
 class TestTrain(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls.previous_threads = torch.get_num_threads()
         torch.set_num_threads(1)
+
+    @classmethod
+    def tearDownClass(cls):
+        torch.set_num_threads(cls.previous_threads)
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -141,8 +148,10 @@ class TestTrain(unittest.TestCase):
         self.assertEqual(config.load([ctx.run_dir / "config.toml"])["train"]["steps"], 6)
         ctx.cfg["train"]["batch"] = 3
         paths.atomic_write(ctx.run_dir / "config.toml", config.dumps(ctx.cfg))
-        with self.assertRaisesRegex(Exception, r"\[train\] batch"):
+        with self.assertRaisesRegex(Exception, r"\[train\] batch") as refused:
             self.train(ctx)
+        self.assertIn("--set train.batch=2", str(refused.exception))
+        self.assertEqual(config.load([ctx.run_dir / "config.toml"])["train"]["batch"], 2)
 
     def test_resume_discards_log_rows_beyond_checkpoint(self):
         ctx = self.ctx()
@@ -247,15 +256,197 @@ class TestTrain(unittest.TestCase):
         np.testing.assert_array_equal(a, dist)
         np.testing.assert_array_equal(intensity(np.random.default_rng(1), x, cfg), x)
 
-    def test_scale_uses_nearest_labels_and_bilinear_distance(self):
+    def test_scale_bilinear_distance_has_no_antialias(self):
         ctx = self.ctx()
         cfg = copy.deepcopy(ctx.cfg)
         cfg["augment"].update(rot90_flip=False, scale_p=1., scale=[.5, .5])
         impulse = np.zeros((4, 4), np.float32)
         impulse[1, 1] = 1.
         _, lab, dist = geometry(np.random.default_rng(1), impulse, impulse.astype(np.int32), impulse, cfg)
-        self.assertFalse(lab.any())
         self.assertAlmostEqual(float(dist[1, 1]), .25)
+
+    def test_scaled_labels_match_image_outside_half_intensity_ties(self):
+        cfg = self.ctx().cfg
+        label = np.zeros((64, 64), np.int32)
+        label[20:40, 20:30] = 1
+        for scale in (.85, 1.18):
+            with self.subTest(scale=scale):
+                cfg["augment"].update(rot90_flip=False, scale_p=1., scale=[scale, scale])
+                image, lab, _ = geometry(np.random.default_rng(5), label.astype(np.float32), label,
+                                         label.astype(np.float32), cfg)
+                decisive = ~np.isclose(image, .5, atol=1e-6, rtol=0.)
+                np.testing.assert_array_equal((lab > 0)[decisive], (image >= .5)[decisive])
+
+    def test_keyboard_interrupt_during_update_restores_uncommitted_weights(self):
+        ctx = self.ctx()
+
+        def interrupted_update(model, *args, **kwargs):
+            with torch.no_grad():
+                model.head.weight.add_(123.)
+            raise KeyboardInterrupt
+
+        with patch.object(loop, "train_step", side_effect=interrupted_update):
+            with self.assertRaises(SystemExit) as stopped:
+                self.train(ctx)
+        checkpoint = self.weights(ctx)
+        self.assertEqual(stopped.exception.code, 130)
+        self.assertEqual(checkpoint["step"], 0)
+        self.assertEqual(checkpoint["sampler"]["next_index"], 0)
+        self.assertLess(float(checkpoint["model"]["head.weight"].abs().max()), 1.)
+
+    def test_ctrl_c_bridge_failure_saves_committed_step_and_retries_final_validation(self):
+        ctx = self.ctx(**{"train.steps": 3})
+
+        def interrupted_validation(*args):
+            signal.raise_signal(signal.SIGINT)
+            raise RuntimeError("websmlm-bridge stopped unexpectedly")
+
+        with patch.object(loop, "validate", side_effect=interrupted_validation):
+            with self.assertRaises(SystemExit) as stopped:
+                loop.run_training(ctx, scenes(), scenes())
+        self.assertEqual(stopped.exception.code, 130)
+        self.assertEqual(self.weights(ctx)["step"], 3)
+        ctx.args.resume = True
+        with patch.object(loop, "validate", return_value=.75) as validation:
+            loop.run_training(ctx, scenes(), scenes())
+        validation.assert_called_once()
+        best = torch.load(ctx.run_dir / "checkpoints" / "best.pt", weights_only=False)
+        self.assertEqual(best["step"], 3)
+        self.assertEqual(self.semantic_log(ctx)[-1], {"step": 3, "val_mAP": .75})
+
+    def test_ctrl_c_worker_startup_failure_saves_step_zero(self):
+        ctx = self.ctx()
+
+        class StartupFailure:
+            def __iter__(self):
+                signal.raise_signal(signal.SIGINT)
+                raise RuntimeError("DataLoader worker exited unexpectedly")
+
+        with patch.object(loop, "make_loader", return_value=StartupFailure()):
+            with self.assertRaises(SystemExit) as stopped:
+                loop.run_training(ctx, scenes(), scenes())
+        self.assertEqual(stopped.exception.code, 130)
+        self.assertEqual(self.weights(ctx)["step"], 0)
+
+    def test_train_marker_reads_validation_area(self):
+        ctx = self.ctx()
+        before = cli.reads_sha256(ctx, "train")
+        ctx.cfg["tune"]["min_area_um2"] += .1
+        self.assertNotEqual(before, cli.reads_sha256(ctx, "train"))
+
+    def test_split_records_ignore_non_numeric_entries_and_name_missing_split(self):
+        (self.root / "train" / "0").mkdir(parents=True)
+        paths.atomic_write(self.root / "train" / "0" / "meta.json", '{"pixel_nm":100}')
+        paths.atomic_write(self.root / "train" / "Thumbs.db", "ignored")
+        paths.atomic_write(self.root / "train" / "1", "numeric file")
+        (self.root / "train" / "notes").mkdir()
+        self.assertEqual(len(split_records(self.root, "train")), 1)
+        with self.assertRaisesRegex(Exception, "segmodel.*val"):
+            split_records(self.root, "val")
+
+    def test_invalid_data_is_refused_before_step_zero_checkpoint(self):
+        for name, size in (("nocells", 16), ("toobig", 128)):
+            with self.subTest(name=name):
+                ctx = self.ctx(name, **{"train.crop_px": size})
+                records = scenes()
+                if name == "nocells":
+                    for record in records:
+                        record["labels"][:] = 0
+                with self.assertRaisesRegex(Exception, "segmodel train"):
+                    self.train_records(ctx, records)
+                self.assertFalse((ctx.run_dir / "checkpoints" / "last.pt").exists())
+
+    def train_records(self, ctx, records):
+        with patch.object(loop, "validate", return_value=.25):
+            return loop.run_training(ctx, records, records)
+
+    def test_nonfinite_loss_is_a_named_error(self):
+        ctx = self.ctx()
+        with patch.object(loop, "train_step", return_value=(float("nan"), 0., 0.)):
+            with self.assertRaisesRegex(Exception, "segmodel train:.*not finite.*step 1"):
+                self.train(ctx)
+
+    def test_resume_snapshot_hash_and_steps_before_checkpoint_are_refused(self):
+        ctx = self.ctx(**{"train.steps": 3})
+        self.train(ctx)
+        checkpoint = self.weights(ctx)
+        damaged = copy.deepcopy(checkpoint)
+        damaged["config_sha256"] = "0" * 64
+        torch.save(damaged, ctx.run_dir / "checkpoints" / "last.pt")
+        ctx.args.resume = True
+        with self.assertRaisesRegex(Exception, "configuration hash"):
+            self.train(ctx)
+        torch.save(checkpoint, ctx.run_dir / "checkpoints" / "last.pt")
+        ctx.cfg["train"]["steps"] = 2
+        with self.assertRaisesRegex(Exception, "steps.*precedes"):
+            self.train(ctx)
+
+    def test_best_checkpoint_follows_maximum_validation_score(self):
+        ctx = self.ctx(**{"train.eval_every": 2})
+        with patch.object(loop, "validate", side_effect=[.9, .2, .5]):
+            loop.run_training(ctx, scenes(), scenes())
+        best = torch.load(ctx.run_dir / "checkpoints" / "best.pt", weights_only=False)
+        self.assertEqual(best["step"], 2)
+        self.assertEqual(self.weights(ctx)["step"], 6)
+
+    def test_explicit_cuda_without_cuda_is_refused(self):
+        ctx = self.ctx(**{"run.device": "cuda"})
+        with patch.object(torch.cuda, "is_available", return_value=False):
+            with self.assertRaisesRegex(Exception, "CUDA is unavailable"):
+                self.train(ctx)
+
+    def test_oom_at_batch_four_lowers_crop_and_logs_effective_values(self):
+        ctx = self.ctx(**{"train.batch": 4, "train.crop_px": 256, "train.steps": 3})
+        records = [{**s, **{key: np.tile(s[key], (4, 4)) for key in ("image", "labels", "dist")}} for s in scenes()]
+        original, calls = loop.train_step, 0
+
+        def fail_once(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise torch.cuda.OutOfMemoryError("injected crop fallback")
+            return original(*args, **kwargs)
+
+        output = io.StringIO()
+        with patch.object(loop, "train_step", side_effect=fail_once), contextlib.redirect_stdout(output):
+            self.train_records(ctx, records)
+        self.assertEqual(self.weights(ctx)["effective"]["crop_px"], 192)
+        self.assertIn("CUDA out of memory", output.getvalue())
+        self.assertIn("effective batch=4, crop_px=192", output.getvalue())
+
+    def test_oom_inside_scaler_step_rolls_back_partial_adamw_and_scaler_stage(self):
+        original_step = loop.train_step
+        original_scaler = torch.amp.GradScaler
+        contexts = []
+        for name, partial in (("control", False), ("partial", True)):
+            ctx = self.ctx(name, **{"train.steps": 3, "train.batch": 8})
+            contexts.append(ctx)
+            calls = 0
+
+            def injected(model, optimiser, scaler, batch, device, amp_dtype, cfg):
+                nonlocal calls
+                calls += 1
+                if calls == 2:
+                    if not partial:
+                        raise torch.cuda.OutOfMemoryError("before update")
+
+                    def partial_update(*args, **kwargs):
+                        parameter = optimiser.param_groups[0]["params"][0]
+                        with torch.no_grad():
+                            parameter.add_(123.)
+                            optimiser.state[parameter]["exp_avg"].add_(55.)
+                        raise torch.cuda.OutOfMemoryError("partially applied AdamW")
+
+                    with patch.object(optimiser, "step", side_effect=partial_update):
+                        return original_step(model, optimiser, scaler, batch, device, amp_dtype, cfg)
+                return original_step(model, optimiser, scaler, batch, device, amp_dtype, cfg)
+
+            with patch.object(torch.amp, "GradScaler", side_effect=lambda *a, **k: original_scaler("cpu", enabled=True)), \
+                    patch.object(loop, "train_step", side_effect=injected):
+                self.train(ctx)
+        first, second = (self.weights(c) for c in contexts)
+        for name, tensor in first["model"].items():
+            self.assertTrue(torch.equal(tensor, second["model"][name]), name)
 
     def test_command_selects_current_synth_hash_and_local_disk_scenes(self):
         ctx = self.ctx(**{"train.steps": 1})
@@ -303,10 +494,14 @@ class TestTrain(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node required by the validation bridge")
     def test_validation_uses_fold_graph_and_bridge_pooled_map(self):
         ctx = self.ctx()
-        model = SegUNet(levels=1, base=4, convs=1).eval()
+        model = SegUNet(levels=1, base=4, convs=1).train()
+        before = copy.deepcopy(model.state_dict())
         score = loop.validate(model, scenes(), ctx.cfg)
         self.assertGreaterEqual(score, 0.)
         self.assertLessEqual(score, 1.)
+        self.assertTrue(model.training)
+        for name, value in before.items():
+            self.assertTrue(torch.equal(value, model.state_dict()[name]), name)
 
 
 if __name__ == "__main__":

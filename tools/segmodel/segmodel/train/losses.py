@@ -11,7 +11,7 @@ def seg_loss(z, fg, dist, gap, cfg):
     lf = (w * F.binary_cross_entropy_with_logits(z[:, 0], fg, reduction="none")).sum() / w.sum()
     v = torch.where((fg > 0) | gap.bool(), 1., cfg["dist_bg_weight"])
     if cfg.get("dist_loss", "bce") == "smoothl1":
-        loss = F.smooth_l1_loss(z[:, 1].sigmoid(), dist, reduction="none")
+        loss = F.smooth_l1_loss(z[:, 1].sigmoid(), dist, beta=.1, reduction="none")
     else:
         loss = F.binary_cross_entropy_with_logits(z[:, 1], dist, reduction="none")
     ld = (v * loss).sum() / v.sum().clamp_min(torch.finfo(z.dtype).tiny)

@@ -4,7 +4,6 @@ import unittest
 
 import numpy as np
 import torch
-import torch.nn.functional as F
 
 from segmodel.train.targets import gap_mask
 from segmodel.train.losses import seg_loss
@@ -44,13 +43,14 @@ class TestTargets(unittest.TestCase):
         self.assertAlmostEqual(total.item(), expected_fg + 2 * expected_d, places=6)
 
     def test_smoothl1_applies_to_sigmoid_and_backpropagates(self):
-        z = torch.tensor([[[[0., 1.]], [[-1., 2.]]]], requires_grad=True)
-        fg, target = torch.tensor([[[1., 0.]]]), torch.tensor([[[.8, 0.]]])
+        z = torch.tensor([[[[0., 1., 0.]], [[-1., 2., 0.]]]], requires_grad=True)
+        fg, target = torch.tensor([[[1., 0., 1.]]]), torch.tensor([[[.8, 0., .45]]])
         gap = torch.zeros_like(fg, dtype=torch.bool)
         cfg = {"dist_loss": "smoothl1", "dist_bg_weight": .1, "dist_weight": 1., "w_gap": 10.}
         total, _, ld = seg_loss(z, fg, target, gap, cfg)
-        expected = F.smooth_l1_loss(z[:, 1].sigmoid(), target, reduction="none")
-        self.assertAlmostEqual(ld.item(), ((expected[0, 0, 0] + .1 * expected[0, 0, 1]) / 1.1).item())
+        difference = [abs(1 / (1 + math.exp(1)) - .8), 1 / (1 + math.exp(-2)), .05]
+        hand = [d * d / .2 if d < .1 else d - .05 for d in difference]
+        self.assertAlmostEqual(ld.item(), (hand[0] + .1 * hand[1] + hand[2]) / 2.1, places=6)
         total.backward()
         self.assertTrue(torch.isfinite(z.grad).all())
 
