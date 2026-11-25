@@ -48,6 +48,9 @@ class World:
         self.gpu_error = None
         self.pip_fail = None
         self.replace_torch = False  # a requirement file that pulls the CPU build of torch
+        self.drift = {}  # name -> version that `pip install --force-reinstall torch` leaves behind (dependencies)
+        self.drop_pin = None  # a package that `pip install -r` fails to install
+        self.garbage = None  # what the venv's inspection probe prints instead of JSON
         self.commands = []
         self.venvs = {}  # interpreter path -> {"python", "torch", "cuda", "tv", "freeze"}
 
@@ -101,6 +104,8 @@ class World:
                 if self.gpu_error:
                     return done(a, out=json.dumps({"available": False, "error": self.gpu_error}))
                 return done(a, out=json.dumps({"available": True, "device": "NVIDIA RTX 4500 Ada Generation"}))
+            if self.garbage is not None:
+                return done(a, out=self.garbage)
             return done(a, out=json.dumps({"python": st["python"], "torch": st["torch"], "cuda": st["cuda"],
                                            "torchvision": st["tv"]}))
         if a[1:3] != ["-m", "pip"]:
@@ -110,10 +115,11 @@ class World:
         if self.pip_fail:
             return done(a, rc=1, err=self.pip_fail)
         if "-r" in a:
-            lines = Path(a[a.index("-r") + 1]).read_text(encoding="utf-8").splitlines()
-            keep = [x for x in st["freeze"] if re.split("[=@ ]", x)[0].lower() in ("torch", "torchvision", "triton")
-                    or x.lower().startswith("nvidia-")]
-            st["freeze"] = keep + [ln for ln in lines if ln.strip()]
+            lines = [ln for ln in Path(a[a.index("-r") + 1]).read_text(encoding="utf-8").splitlines() if ln.strip()]
+            lines = [ln for ln in lines if ln.split("==")[0] != self.drop_pin]
+            names = {env.norm_name(ln.split("==")[0]) for ln in lines}
+            # pip replaces what the file names and leaves everything else (torch, nvidia-*, extra packages) alone
+            st["freeze"] = [x for x in st["freeze"] if env.norm_name(x.split("==")[0]) not in names] + lines
             if self.replace_torch:
                 st["torch"], st["cuda"] = "2.15.0+cpu", None
         else:
@@ -122,6 +128,9 @@ class World:
             st["freeze"] = [x for x in st["freeze"] if not x.startswith("torch==")] + [f"torch==2.15.0+{tag}"]
             if any(x.startswith("torchvision==") for x in a):
                 st["tv"] = f"0.29.2+{tag}"
+            if "--force-reinstall" in a:  # pip takes the whole dependency tree from the PyTorch index
+                st["freeze"] = [f"{x.split('==')[0]}=={self.drift[x.split('==')[0]]}" if x.split("==")[0] in self.drift
+                                else x for x in st["freeze"]]
         return done(a)
 
     def installs(self):
@@ -196,6 +205,18 @@ class TestNvidiaSmi(unittest.TestCase):
         self.assertEqual(env.pick_torch((14, 0), tags)[0], "cu134")
         self.assertEqual(env.pick_torch((13, 10), {"cpu": "u", "cu132": "u"})[0], "cu132")
 
+    def test_a_table_without_a_cuda_build_is_an_error_not_an_index_error(self):
+        with self.assertRaises(SegmodelError) as cm:
+            env.pick_torch((13, 2), {"cpu": "u"})
+        self.assertTrue(str(cm.exception).startswith("segmodel setup: no CUDA build is listed in "), cm.exception)
+        self.assertIn("torch.toml", str(cm.exception))
+        self.assertEqual(env.pick_torch(None, {"cpu": "u"})[0], "cpu")  # no driver needs no CUDA build
+
+    def test_the_whole_table_is_accepted_as_well_as_its_tags(self):
+        table = env.load_torch_table(KIT)
+        self.assertEqual(env.pick_torch((13, 2), table), env.pick_torch((13, 2), table["tags"]))
+        self.assertEqual(env.pick_torch((13, 2), table)[0], "cu132")
+
     def test_the_query_gives_name_driver_and_memory(self):
         q = (SMI / "query.csv").read_text(encoding="utf-8")
         smi = env.parse_nvidia_smi(plain("cuda132"), q)
@@ -240,7 +261,7 @@ class TestPythonDiscovery(unittest.TestCase):
             {"py": "/bin/py", "uv": "/bin/uv"})
         self.assertEqual(env.find_python312(run, which, ((3, 13), "/x")), Path("/uv/cpython-3.12/python"))
         self.assertEqual(calls[0][:2], ["/bin/py", "-3.12"])
-        self.assertEqual(calls[1][:3], ["/bin/uv", "python", "find"])
+        self.assertEqual(calls[1][:4], ["/bin/uv", "python", "find", "--system"])  # never an active virtual env
 
     def test_py_launcher_wins_over_python312(self):
         run, which, _ = self.finder({"/bin/py": (0, "3 12 /from/py\n", "")},
@@ -296,17 +317,37 @@ class TestRequirementFiles(unittest.TestCase):
 
 
 class TestGuards(unittest.TestCase):
-    @unittest.skipIf(sys.version_info < (3, 10), "sys.stdlib_module_names")
-    def test_env_py_imports_only_the_standard_library(self):
-        tree = ast.parse((KIT / "segmodel" / "env.py").read_text(encoding="utf-8"))
+    # The launcher imports segmodel/__init__.py and env.py before its Python-version gate, and env.py imports log.py
+    # and paths.py: all of them stay standard library only and parse as Python 3.8.
+    PRE_GATE = ("__init__.py", "env.py", "log.py", "paths.py")
+
+    def imports(self, name, seen=None):
+        """(top-level modules imported, files visited) of segmodel/<name>, following `from . import x`."""
+        seen = set() if seen is None else seen
+        seen.add(name)
+        tree = ast.parse((KIT / "segmodel" / name).read_text(encoding="utf-8"))
         names = set()
         for n in ast.walk(tree):
             if isinstance(n, ast.Import):
                 names |= {a.name.split(".")[0] for a in n.names}
             elif isinstance(n, ast.ImportFrom) and n.level == 0:
                 names.add(n.module.split(".")[0])
+            elif isinstance(n, ast.ImportFrom) and n.level == 1:
+                for local in [n.module] if n.module else [a.name for a in n.names]:
+                    if f"{local}.py" not in seen:
+                        names |= self.imports(f"{local}.py", seen)[0]
+        return names, seen
+
+    @unittest.skipIf(sys.version_info < (3, 10), "sys.stdlib_module_names")
+    def test_what_the_launcher_imports_first_is_standard_library_only(self):
+        names, seen = self.imports("env.py")
+        self.assertLessEqual({"env.py", "log.py", "paths.py"}, seen)  # the relative imports were followed
         self.assertTrue(names)
         self.assertEqual(sorted(names - set(sys.stdlib_module_names)), [])
+
+    def test_what_the_launcher_imports_first_parses_as_python_3_8(self):
+        for name in self.PRE_GATE:
+            ast.parse((KIT / "segmodel" / name).read_text(encoding="utf-8"), feature_version=(3, 8))
 
     def test_omnipose_is_not_in_the_training_env(self):
         self.assertIsNone(importlib.util.find_spec("cellpose_omni"))
@@ -376,6 +417,58 @@ class TestSetup(EnvCase):
         out = self.setup()
         self.assertEqual(self.world.installs(), [["-r", str(KIT / "requirements" / "train.txt")]])
         self.assertIn("numpy==2.5.4", out)
+        # pip cannot remove a package: the leftover is named once, with the way out, instead of silently each time
+        self.assertIn("warning", out)
+        self.assertIn("leftover==9.9", out)
+        self.assertIn("--recreate", out)
+
+    def test_a_torch_switch_that_changes_other_pins_is_followed_by_the_requirement_file(self):
+        self.world.make_venv(self.train)
+        self.world.make_venv(self.base, req="baseline.txt", tag="cpu", torchvision=True)
+        self.world.drift = {"filelock": "4.3.0"}  # --force-reinstall takes the dependencies from the PyTorch index
+        out = self.setup(torch="cpu")
+        self.assertEqual(self.world.installs(), [["--force-reinstall", "torch==2.15.0", "--index-url", URL["cpu"]],
+                                                 ["-r", str(KIT / "requirements" / "train.txt")]])
+        freeze = self.world.venvs[str(env.venv_python(self.train))]["freeze"]
+        self.assertEqual(sorted(env.filter_freeze(freeze)), sorted(requirement_lines("train.txt")))
+        self.assertIn("filelock==4.2.4", out)  # the log says what the torch install changed
+
+    def test_a_pin_that_pip_leaves_out_is_an_error_naming_it(self):
+        self.world.make_venv(self.train)
+        self.world.venvs[str(env.venv_python(self.train))]["freeze"].remove("numpy==2.5.4")
+        self.world.make_venv(self.base, req="baseline.txt", torchvision=True)
+        self.world.drop_pin = "numpy"
+        with self.assertRaises(SegmodelError) as cm:
+            self.setup()
+        self.assertTrue(str(cm.exception).startswith("segmodel setup: "), cm.exception)
+        self.assertIn("numpy==2.5.4", str(cm.exception))
+        self.assertIn("train.txt", str(cm.exception))
+
+    def test_unusable_output_of_a_venv_is_a_message_not_a_traceback(self):
+        self.ready()
+        for junk in ("", "no json here\n", "[1, 2]\n", '{"python": [3, 12, 15]}\n'):
+            self.world.garbage = junk
+            with self.assertRaises(SegmodelError) as cm:
+                self.setup()
+            self.assertTrue(str(cm.exception).startswith("segmodel setup: "), (junk, cm.exception))
+            self.assertIn("--recreate", str(cm.exception))
+
+    def test_a_venv_path_that_is_a_file_is_a_message_not_a_traceback(self):
+        afile = self.tmp / "afile"
+        afile.write_bytes(b"x")
+        with mock.patch.dict(os.environ, {"WEBSMLM_SEGMODEL_VENV": str(afile)}):
+            with self.assertRaises(SegmodelError) as cm:
+                self.setup()
+        self.assertTrue(str(cm.exception).startswith("segmodel setup: "), cm.exception)
+        self.assertEqual(self.world.creations(), [])
+
+    def test_a_python_that_lives_in_the_venv_is_not_used_to_rebuild_it(self):
+        self.ready()
+        self.world.py312 = str(self.train / "sub" / "python")  # e.g. an active virtual environment
+        with self.assertRaises(SegmodelError) as cm:
+            self.setup(recreate=True)
+        self.assertIn("inside", str(cm.exception))
+        self.assertEqual(self.world.creations(), [])
 
     def test_a_venv_of_another_python_asks_for_recreate(self):
         self.world.make_venv(self.train, python=(3, 11, 9))
@@ -417,6 +510,8 @@ class TestSetup(EnvCase):
             self.setup()
         self.assertEqual(str(cm.exception), "segmodel setup: the CUDA build of torch cannot use the GPU (CUDA error: "
                                             "no kernel image) — update the NVIDIA driver, or rerun with --torch cpu.")
+        gpu = self.env_json()["gpu"]  # written before the error, so the free-VRAM figure survives
+        self.assertEqual((gpu["cuda_ok"], gpu["vram_free_mib"]), (False, 1378))
 
     def test_without_nvidia_smi_the_cpu_build_is_installed_and_no_gpu_is_checked(self):
         self.world.smi = None
@@ -430,8 +525,9 @@ class TestSetup(EnvCase):
 
     def test_torch_option_overrides_and_an_unknown_build_is_refused(self):
         self.world.make_venv(self.base, req="baseline.txt", tag="cpu", torchvision=True)
-        self.setup(torch="cpu")
+        out = self.setup(torch="cpu")
         self.assertEqual(self.world.installs()[0], ["torch==2.15.0", "--index-url", URL["cpu"]])
+        self.assertIn("setup: venv-baseline up to date", out)  # the baseline report follows this run's build
         with self.assertRaises(SegmodelError) as cm:
             self.setup(torch="cu999")
         self.assertIn("cu999", str(cm.exception))
@@ -487,6 +583,81 @@ class TestMarker(EnvCase):
 
 
 class TestEnsureBaseline(EnvCase):
+    def baseline(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            py = env.ensure_baseline(self.ctx())
+        return py, out.getvalue()
+
+    def record_tag(self, text):
+        (self.tmp / "work").mkdir(exist_ok=True)
+        (self.tmp / "work" / "env.json").write_text(text, encoding="utf-8")
+
+    def test_a_torch_switch_that_changes_a_dependency_is_followed_by_the_requirement_file(self):
+        self.world.make_venv(self.base, req="baseline.txt", tag="cpu", torchvision=True)
+        self.world.drift = {"numpy": "2.3.0"}  # omnipose 1.1.4 needs numpy 1.26.4
+        self.baseline()
+        self.assertEqual(self.world.installs(),
+                         [["--force-reinstall", "torch==2.15.0", "torchvision==0.29.2", "--index-url", URL["cu132"]],
+                          ["-r", str(KIT / "requirements" / "baseline.txt")]])
+        freeze = self.world.venvs[str(env.venv_python(self.base))]["freeze"]
+        self.assertIn("numpy==1.26.4", freeze)
+        self.assertEqual(sorted(env.filter_freeze(freeze)), sorted(requirement_lines("baseline.txt")))
+
+    def test_the_build_setup_recorded_in_env_json_wins_over_nvidia_smi(self):
+        self.record_tag('{"torch_tag": "cpu"}')
+        _, out = self.baseline()
+        self.assertEqual(self.world.installs()[0], ["torch==2.15.0", "torchvision==0.29.2", "--index-url", URL["cpu"]])
+        self.assertIn("baseline: PyTorch build cpu", out)
+
+    def test_an_unreadable_or_unknown_recorded_build_is_ignored(self):
+        for text in ("{not json", '{"torch_tag": "cu999"}', "[]", "{}"):
+            self.record_tag(text)
+            self.world.commands.clear()
+            self.baseline()
+            self.assertEqual(self.world.installs()[0][-1], URL["cu132"], text)  # nvidia-smi's choice
+            self.world.venvs.clear()
+            env.venv_python(self.base).unlink()
+
+    def test_the_baseline_step_logs_under_its_own_name(self):
+        _, out = self.baseline()
+        self.assertTrue(out.strip())
+        self.assertNotIn("setup:", out)
+        self.assertIn("baseline: PyTorch build cu132", out)
+        self.ready()
+        _, out = self.baseline()
+        self.assertIn("baseline: venv-baseline up to date", out)
+        self.assertNotIn("setup:", out)
+
+    def test_remedies_for_the_baseline_env_can_be_followed(self):
+        # only `setup` has --recreate and it rebuilds the training venv: the baseline env is deleted by hand
+        self.world.make_venv(self.base, req="baseline.txt", python=(3, 11, 9), torchvision=True)
+        with self.assertRaises(SegmodelError) as cm:
+            self.baseline()
+        todo = cm.exception.todo
+        self.assertNotIn("--recreate", todo)
+        self.assertIn(str(self.base), todo)
+        self.assertIn("baseline --setup", todo)
+        self.world.make_venv(self.train)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            env.cmd_setup(self.ctx())
+        line = next(ln for ln in out.getvalue().splitlines() if "venv-baseline" in ln)
+        self.assertIn(str(self.base), line)
+        self.assertIn("baseline --setup", line)
+        self.assertNotIn("--recreate", line)
+        self.world.garbage = "oops"
+        with self.assertRaises(SegmodelError) as cm:
+            self.baseline()
+        self.assertTrue(cm.exception.what.startswith("Omnipose skipped — "), cm.exception.what)
+        self.assertNotIn("--recreate", cm.exception.todo)
+
+    def test_leftover_packages_in_the_baseline_env_are_warned_about(self):
+        self.world.make_venv(self.base, req="baseline.txt", torchvision=True, extra=["stray==1.0"])
+        _, out = self.baseline()
+        self.assertIn("baseline: warning", out)
+        self.assertIn("stray==1.0", out)
+        self.assertIn(str(self.base), out)
+
     def test_a_missing_env_is_built_with_torchvision_and_returns_its_interpreter(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -504,7 +675,7 @@ class TestEnsureBaseline(EnvCase):
             py = env.ensure_baseline(self.ctx())
         self.assertEqual(py, env.venv_python(self.base))
         self.assertEqual((self.world.installs(), self.world.creations()), ([], []))
-        self.assertIn("setup: venv-baseline up to date", out.getvalue())
+        self.assertIn("baseline: venv-baseline up to date", out.getvalue())
 
     def test_every_failure_becomes_omnipose_skipped(self):
         self.world.py312 = None

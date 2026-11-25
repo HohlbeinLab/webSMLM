@@ -142,12 +142,17 @@ def _cuda_text(tag):
     return f"{v[0]}.{v[1]}" if v else None
 
 
-def pick_torch(cuda, tags):
+def pick_torch(cuda, table):
     """(tag, reason): the highest CUDA build whose CUDA version is at most the driver's (cuda: (major, minor) or
-    None), else cpu. `tags` are the keys of torch.toml's [index]."""
+    None), else cpu. `table` is what load_torch_table returns, or just its `tags` mapping (the keys of torch.toml's
+    [index]). A driver without any CUDA build in the table is an error: the table is incomplete."""
+    tags = table["tags"] if isinstance(table.get("tags"), dict) else table
     builds = sorted((_tag_cuda(t), t) for t in tags if _tag_cuda(t))
     if cuda is None:
         return "cpu", "no NVIDIA driver found (nvidia-smi is missing or reports no CUDA version)"
+    if not builds:
+        raise SegmodelError(STEP, "no CUDA build is listed in requirements/torch.toml",
+                            "list one there (a cuNNN tag with its index URL), or rerun with --torch cpu")
     have = f"{cuda[0]}.{cuda[1]}"
     fits = [t for v, t in builds if v <= tuple(cuda)]
     if not fits:
@@ -155,20 +160,29 @@ def pick_torch(cuda, tags):
     return fits[-1], f"nvidia-smi reports CUDA {have}; {fits[-1]} is the highest build not above it"
 
 
-def select_torch(ctx, table):
-    """(tag, gpu): --torch TAG, else pick_torch of what nvidia-smi says; logged."""
+def select_torch(ctx, table, step=STEP):
+    """(tag, gpu): --torch TAG, else pick_torch of what nvidia-smi says; logged under `step`."""
     gpu = query_gpu()
     want = getattr(ctx.args, "torch", None)
     tags = table["tags"]
     if want:
         if want not in tags:
-            raise SegmodelError(STEP, f"--torch {want} is not a known build",
+            raise SegmodelError(step, f"--torch {want} is not a known build",
                                 f"use one of {', '.join(tags)} (the table is requirements/torch.toml)")
         tag, why = want, "chosen with --torch"
     else:
-        tag, why = pick_torch(gpu["cuda"], tags)
-    log.info(STEP, f"PyTorch build {tag} — {why}")
+        tag, why = pick_torch(gpu["cuda"], table)
+    log.info(step, f"PyTorch build {tag} — {why}")
     return tag, gpu
+
+
+def recorded_tag(work_root, tags):
+    """The `torch_tag` the last setup wrote to <work>/env.json, if it is still a build of the table; else None."""
+    try:
+        tag = json.loads((Path(work_root) / "env.json").read_text(encoding="utf-8")).get("torch_tag")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return tag if isinstance(tag, str) and tag in tags else None
 
 
 # --- Python 3.12 ------------------------------------------------------------------------------------------------
@@ -201,7 +215,8 @@ def find_python312(run=None, which=None, current=None):
             return found
     if uv:
         try:
-            r = run([uv, "python", "find", "3.12"], capture_output=True, text=True, timeout=60)
+            # --system: never the interpreter of an active virtual environment (it could be the venv being rebuilt)
+            r = run([uv, "python", "find", "--system", "3.12"], capture_output=True, text=True, timeout=60)
             line = r.stdout.strip().splitlines()[0].strip() if r.returncode == 0 and r.stdout.strip() else ""
         except (OSError, subprocess.SubprocessError):
             line = ""
@@ -276,16 +291,33 @@ print(json.dumps(r))
 """
 
 
-def _probe(py, script):
-    """Run `script` in the venv's interpreter (isolated mode); its last output line is JSON."""
+def _redo(venv):
+    """What to do about a venv that cannot be repaired in place: only `setup` has --recreate, and it rebuilds the
+    training venv, so the baseline env is deleted by hand and `baseline --setup` makes it again."""
+    if Path(venv) == venv_dir(baseline=True):
+        return f'delete {venv} and rerun "python tools/segmodel/segmodel.py baseline --setup"'
+    return "rerun setup with --recreate"
+
+
+def _probe(py, script, keys=()):
+    """Run `script` in the venv's interpreter (isolated mode); its last output line is a JSON object with `keys`.
+    Anything else (an interpreter that fails, empty or stray output) is a SegmodelError, never a traceback."""
+    redo = _redo(Path(py).parent.parent)
     try:
         r = _capture([str(py), "-I", "-c", script], timeout=900)
     except (OSError, subprocess.SubprocessError) as e:
-        raise SegmodelError(STEP, f"cannot run {py} ({e})", "rerun with --recreate to rebuild the venv") from None
+        raise SegmodelError(STEP, f"cannot run {py} ({e})", redo) from None
     if r.returncode:
         tail = (r.stderr.strip().splitlines() or ["no message"])[-1]
-        raise SegmodelError(STEP, f"cannot run {py} ({tail})", "rerun with --recreate to rebuild the venv")
-    return json.loads(r.stdout.strip().splitlines()[-1])
+        raise SegmodelError(STEP, f"cannot run {py} ({tail})", redo)
+    try:
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        if not isinstance(out, dict) or not set(keys) <= set(out):
+            raise ValueError(out)
+    except (ValueError, IndexError):
+        raise SegmodelError(STEP, f"{py} gave no usable answer ({r.stdout.strip()[-80:] or 'it printed nothing'})",
+                            redo) from None
+    return out
 
 
 def inspect_venv(venv):
@@ -293,13 +325,13 @@ def inspect_venv(venv):
     py = venv_python(venv)
     if not py.is_file():
         return None
-    info = _probe(py, _INSPECT)
+    info = _probe(py, _INSPECT, ("python", "torch", "cuda", "torchvision"))
     try:
         r = _capture([str(py), "-m", "pip", "freeze"])
     except (OSError, subprocess.SubprocessError) as e:
-        raise SegmodelError(STEP, f"pip freeze failed in {venv} ({e})", "rerun with --recreate") from None
+        raise SegmodelError(STEP, f"pip freeze failed in {venv} ({e})", _redo(venv)) from None
     if r.returncode:
-        raise SegmodelError(STEP, f"pip freeze failed in {venv}", "rerun with --recreate to rebuild the venv")
+        raise SegmodelError(STEP, f"pip freeze failed in {venv}", _redo(venv))
     info["freeze"] = filter_freeze(r.stdout.splitlines())
     return info
 
@@ -324,75 +356,112 @@ def _problems(info, tag, table, req, vision):
         out["torch"] = f"torch {info['torch']} (CUDA {info['cuda'] or 'none'}) is not the {tag} build"
     elif vision and _release(info["torchvision"]) != table["torchvision"]:
         out["torch"] = f"torchvision {info['torchvision']} is not {table['torchvision']}"
-    have, want = {_canon(x) for x in info["freeze"]}, {_canon(x) for x in req}
-    if have != want:
+    missing, extra = _req_diff(info, req)
+    if missing or extra:
         out["reqs"] = "packages differ from the requirement file (" + "; ".join(
-            f"{k}: {_few(v)}" for k, v in (("missing", want - have), ("extra", have - want)) if v) + ")"
+            f"{k}: {_few(v)}" for k, v in (("missing", missing), ("extra", extra)) if v) + ")"
     return out
 
 
-def _pip_install(py, what, args):
+def _req_diff(info, req):
+    """(pins the venv lacks or has at another version, packages it has beyond the requirement file), canonical."""
+    have, want = {_canon(x) for x in info["freeze"]}, {_canon(x) for x in req}
+    return want - have, have - want
+
+
+def _pip_install(step, py, what, args):
     """pip install in the venv, showing pip's own output; a failure names `what`."""
     try:
         r = _run([str(py), "-m", "pip", "install", "--disable-pip-version-check", *args])
     except OSError as e:
-        raise SegmodelError(STEP, f"cannot start pip ({e})", "rerun with --recreate to rebuild the venv") from None
+        raise SegmodelError(step, f"cannot start pip ({e})", _redo(Path(py).parent.parent)) from None
     if r.returncode:
-        raise SegmodelError(STEP, f"pip failed (exit {r.returncode}) while installing {what}",
-                            "check the network connection, then rerun setup (it continues where it stopped)")
+        raise SegmodelError(step, f"pip failed (exit {r.returncode}) while installing {what}",
+                            "check the network connection, then rerun (it continues where it stopped)")
 
 
-def _create(venv):
+def _inside(path, folder):
+    """Whether `path` lies under `folder`, by name: a venv's own python is often a symlink out of it."""
+    try:
+        Path(os.path.abspath(path)).relative_to(Path(os.path.abspath(folder)))
+        return True
+    except ValueError:
+        return False
+
+
+def _create(step, venv):
     py312 = find_python312()
+    if _inside(py312, venv):
+        raise SegmodelError(step, f"the Python 3.12 found ({py312}) lies inside {venv}, which would be emptied",
+                            "run it with a Python 3.12 outside every virtual environment (py -3.12, or "
+                            "uv python install 3.12)")
     cmd = [str(py312), "-m", "venv"]
-    if venv.exists() and any(venv.iterdir()):
+    try:
+        occupied = venv.exists() and any(venv.iterdir())
+    except OSError as e:  # a file, or a folder that cannot be read
+        raise SegmodelError(step, f"{venv} cannot be used as a virtual environment folder ({e})",
+                            "choose another folder with --venv") from None
+    if occupied:
         if not (venv / "pyvenv.cfg").is_file():  # `--clear` empties the folder: only ever a venv
-            raise SegmodelError(STEP, f"{venv} exists and is not a virtual environment",
+            raise SegmodelError(step, f"{venv} exists and is not a virtual environment",
                                 "choose another folder with --venv, or move it away")
         cmd.append("--clear")
-    log.info(STEP, f"creating {venv} with {py312}")
+    log.info(step, f"creating {venv} with {py312}")
     try:
         r = _run([*cmd, str(venv)])
     except OSError as e:
-        raise SegmodelError(STEP, f"cannot start {py312} ({e})", "check the Python 3.12 installation") from None
+        raise SegmodelError(step, f"cannot start {py312} ({e})", "check the Python 3.12 installation") from None
     if r.returncode or not venv_python(venv).is_file():
-        raise SegmodelError(STEP, f"could not create the virtual environment at {venv}",
-                            "see the message above; with --recreate, close whatever uses the folder")
+        raise SegmodelError(step, f"could not create the virtual environment at {venv}",
+                            "see the message above; close whatever uses the folder")
 
 
-def _build(label, venv, req_name, tag, table, vision, kit, recreate):
+def _build(step, label, venv, req_name, tag, table, vision, kit, recreate):
     """Create, verify or repair one venv; returns what inspect_venv finds at the end. Never touches a venv that is
     up to date (ruling 10): Python 3.12, torch (and torchvision) of the selected build, and `pip freeze` equal to the
-    requirement file, torch, torchvision, nvidia-* and triton lines left out of both."""
+    requirement file, torch, torchvision, nvidia-* and triton lines left out of both. The torch step comes first and
+    re-inspects the venv: `--force-reinstall` takes the whole dependency tree from the PyTorch index, so the
+    requirement file is applied against what is there afterwards, and the end state must hold every pin."""
     req = read_requirements(kit, req_name)
+    redo = _redo(venv)
     if recreate or not venv_python(venv).is_file():
-        _create(venv)
+        _create(step, venv)
     info = inspect_venv(venv)
     bad = _problems(info, tag, table, req, vision)
     if bad["python"]:
-        raise SegmodelError(STEP, f"{venv} holds {bad['python']}, not Python 3.12",
-                            "rerun with --recreate (a Python 3.11 or newer outside this venv) to rebuild it")
+        raise SegmodelError(step, f"{venv} holds {bad['python']}, not Python 3.12",
+                            f"{redo}, with a Python 3.12 outside this venv, to rebuild it")
     if not (bad["torch"] or bad["reqs"]):
-        log.info(STEP, f"{label} up to date")
+        log.info(step, f"{label} up to date")
         return info
     for why in (bad["torch"], bad["reqs"]):
         if why:
-            log.info(STEP, f"{label}: {why}")
+            log.info(step, f"{label}: {why}")
     py, url = venv_python(venv), table["tags"][tag]
     if bad["torch"]:
         pins = [f"torch=={table['torch']}"] + ([f"torchvision=={table['torchvision']}"] if vision else [])
-        _pip_install(py, f"{' '.join(pins)} from {url}",
+        _pip_install(step, py, f"{' '.join(pins)} from {url}",
                      (["--force-reinstall"] if info["torch"] else []) + [*pins, "--index-url", url])
-        got = _problems(inspect_venv(venv), tag, table, req, vision)["torch"]
-        if got:
-            raise SegmodelError(STEP, f"pip installed a torch that is not the {tag} build ({got})",
+        before, info = bad["reqs"], inspect_venv(venv)
+        bad = _problems(info, tag, table, req, vision)
+        if bad["torch"]:
+            raise SegmodelError(step, f"pip installed a torch that is not the {tag} build ({bad['torch']})",
                                 f"check that {url} offers torch {table['torch']} for this Python and platform")
-    if bad["reqs"]:
-        _pip_install(py, req_name, ["-r", str(Path(kit) / "requirements" / req_name)])
-    info = inspect_venv(venv)
-    if _problems(info, tag, table, req, vision)["torch"]:
-        raise SegmodelError(STEP, f"installing {req_name} replaced the {tag} build of torch",
-                            "report the requirement that pulls torch.")
+        if bad["reqs"] and bad["reqs"] != before:
+            log.info(step, f"{label}: installing torch changed other packages — {bad['reqs']}")
+    missing, extra = _req_diff(info, req)
+    if missing:
+        _pip_install(step, py, req_name, ["-r", str(Path(kit) / "requirements" / req_name)])
+        info = inspect_venv(venv)
+        if _problems(info, tag, table, req, vision)["torch"]:
+            raise SegmodelError(step, f"installing {req_name} replaced the {tag} build of torch",
+                                "report the requirement that pulls torch.")
+        missing, extra = _req_diff(info, req)
+        if missing:
+            raise SegmodelError(step, f"after installing {req_name}, {label} still lacks {_few(missing)}",
+                                f"{redo}, or check that pip can install them")
+    if extra:  # pip cannot remove a package
+        log.warn(step, f"{label} holds packages that {req_name} does not list ({_few(extra)}); to remove them: {redo}")
     return info
 
 
@@ -402,25 +471,35 @@ def _report_baseline(kit, tag, table):
     if not venv_python(venv).is_file():
         log.info(STEP, f"venv-baseline missing at {venv} — {BASELINE_HINT} creates it")
         return
+    req = read_requirements(kit, "baseline.txt")
     try:
         info = inspect_venv(venv)
     except SegmodelError as e:
-        log.info(STEP, f"venv-baseline cannot be inspected ({e.what}) — {BASELINE_HINT} rebuilds it")
+        log.info(STEP, f"venv-baseline cannot be inspected ({e.what}) — {_redo(venv)}")
         return
-    bad = [m for m in _problems(info, tag, table, read_requirements(kit, "baseline.txt"), True).values() if m]
-    if bad:
-        log.info(STEP, f"venv-baseline differs: {'; '.join(bad)} — {BASELINE_HINT} repairs it")
-    else:
+    bad = _problems(info, tag, table, req, True)
+    if not any(bad.values()):
         log.info(STEP, "venv-baseline up to date")
+    elif bad["python"]:
+        log.info(STEP, f"venv-baseline holds {bad['python']}, not Python 3.12 — {_redo(venv)}")
+    else:  # pip repairs a missing or changed pin; a package beyond the file stays until the env is made again
+        repairable = bad["torch"] or _req_diff(info, req)[0]
+        fix = f"{BASELINE_HINT} repairs it" if repairable else f"to remove it: {_redo(venv)}"
+        log.info(STEP, f"venv-baseline differs: {'; '.join(m for m in bad.values() if m)} — {fix}")
 
 
 def ensure_baseline(ctx):
-    """The baseline env's interpreter: the env is created or checked first. A failure is SegmodelError("baseline",
-    "Omnipose skipped — <reason>", <todo>); the caller logs it and goes on without Omnipose."""
+    """The baseline env's interpreter: the env is created or checked first, in the PyTorch build that setup
+    recorded in <work>/env.json (else nvidia-smi's choice). A failure is SegmodelError("baseline", "Omnipose
+    skipped — <reason>", <todo>); the caller logs it and goes on without Omnipose."""
     try:
         table = load_torch_table(ctx.kit)
-        tag, _ = select_torch(ctx, table)
-        _build("venv-baseline", venv_dir(baseline=True), "baseline.txt", tag, table, True, ctx.kit, False)
+        tag = recorded_tag(ctx.work.root, table["tags"])
+        if tag:
+            log.info("baseline", f"PyTorch build {tag} — the build setup recorded in env.json")
+        else:
+            tag, _ = select_torch(ctx, table, "baseline")
+        _build("baseline", "venv-baseline", venv_dir(baseline=True), "baseline.txt", tag, table, True, ctx.kit, False)
     except SegmodelError as e:
         raise SegmodelError("baseline", f"Omnipose skipped — {e.what}", e.todo) from e
     return venv_python(venv_dir(baseline=True))
@@ -523,15 +602,18 @@ def cmd_setup(ctx):
     if gpu["name"]:
         log.info(STEP, f"GPU {gpu['name']}, driver {gpu['driver']}, {gpu['total_mib']} MiB, {gpu['free_mib']} MiB free")
     venv = venv_dir()
-    info = _build("venv-train", venv, "train.txt", tag, table, False, ctx.kit, getattr(a, "recreate", False))
+    info = _build(STEP, "venv-train", venv, "train.txt", tag, table, False, ctx.kit, getattr(a, "recreate", False))
     _report_baseline(ctx.kit, tag, table)
-    cuda_ok = None
+    cuda_ok, gpu_error = None, None
     if tag == "cpu":
         log.skip(STEP, "GPU check (the cpu build of torch was selected)")
     else:
-        device = check_gpu(venv_python(venv))
-        cuda_ok = True
-        log.info(STEP, f"GPU check passed ({device}: a 64x64 convolution ran on it)")
+        try:
+            device = check_gpu(venv_python(venv))
+            cuda_ok = True
+            log.info(STEP, f"GPU check passed ({device}: a 64x64 convolution ran on it)")
+        except SegmodelError as e:  # raised after env.json is written: the free-VRAM figure is wanted most now
+            cuda_ok, gpu_error = False, e
     node = node_status(ctx.repo)
     _report_node(node)
     data = {"python": ".".join(str(x) for x in info["python"]), "venv": str(venv), "torch": info["torch"],
@@ -542,3 +624,5 @@ def cmd_setup(ctx):
             "os": platform.platform(), "cpu_count": os.cpu_count() or 1}
     text = json.dumps(data, indent=1) + "\n"
     log.info(STEP, f"wrote {paths.atomic_write(ctx.work.root / 'env.json', text)}")
+    if gpu_error:
+        raise gpu_error
