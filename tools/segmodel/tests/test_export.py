@@ -2,6 +2,7 @@
 import hashlib
 import argparse
 import json
+import types
 from unittest.mock import patch
 import tempfile
 import unittest
@@ -13,6 +14,8 @@ from segmodel import cli, config, paths
 from segmodel.export import cases
 from segmodel.export.fold import fold_bn
 from segmodel.train.model import SegUNet
+from segmodel.log import SegmodelError
+from segmodel.registry import load as load_registry
 from tests.test_results import result as result_fixture
 from tests.test_train import scenes
 
@@ -116,8 +119,14 @@ class TestProductionExport(unittest.TestCase):
         from segmodel.train import loop
         model = SegUNet(levels=1, base=4, convs=1)
         before = model.head.weight.detach().clone()
-        with patch.object(loop, "train_step", wraps=loop.train_step) as step:
-            cases._train_fixture_model(model, cases.FIXTURES[0], scenes(), 13)
+        previous = torch.get_num_threads()
+        torch.set_num_threads(2)
+        try:
+            with patch.object(loop, "train_step", wraps=loop.train_step) as step:
+                cases._train_fixture_model(model, cases.FIXTURES[0], scenes(), 13)
+            self.assertEqual(torch.get_num_threads(), 2)
+        finally:
+            torch.set_num_threads(previous)
         self.assertEqual(step.call_count, 300)
         self.assertFalse(torch.equal(model.head.weight, before))
         self.assertEqual(next(model.parameters()).device.type, "cpu")
@@ -156,3 +165,50 @@ class TestProductionExport(unittest.TestCase):
         self.assertEqual(cases_meta["model_sha256"], meta["model_sha256"])
         self.assertEqual(len(json.loads(cases_meta["cases"])), 2)
         self.assertEqual(case_tensors["synth-0.labels"].dtype, np.int32)
+        self.cfg["export"]["dtype"] = "I8"
+        with self.assertRaisesRegex(SegmodelError, "tune"):
+            cases.export_model(ctx, self.manifest, [self.evaluation], inputs)
+
+    def test_known_answer_mac_per_pixel_includes_the_bottleneck_level(self):
+        self.assertEqual(cases.mac_per_px(self.model.to_graph()), 548.)
+
+    def test_cmd_export_missing_eval_is_a_named_refusal(self):
+        work = paths.Work(Path(self.tmp.name))
+        ctx = cli.Ctx(self.cfg, argparse.Namespace(), work, "tiny", work.run("tiny"), cli.REPO, cli.KIT)
+        with self.assertRaisesRegex(SegmodelError, "eval"):
+            cases.cmd_export(ctx)
+        self.assertFalse((ctx.run_dir / "export").exists())
+
+    def test_trained_fixture_description_and_citation_agree(self):
+        desc = cases.describe(cases.FIXTURES[0], self.model.to_graph(), .5, 1., 8, trained=True)
+        self.assertIn("trained 300 steps", desc["description"])
+        self.assertNotIn("seeded initialisation", str(desc["citation"]))
+
+    def test_fixture_source_respects_configured_and_explicit_work_dir(self):
+        repo = Path(self.tmp.name)
+        self.cfg["run"]["work_dir"] = "configured"
+        source = load_registry()["insiliscope-viewer-module"]
+        configured, explicit = repo / "configured", repo / "explicit"
+        for root in (configured, explicit):
+            paths.atomic_write(root / source.dest, "local unit module")
+        generator = types.ModuleType("segmodel.synth.generate")
+        generator.generate_scene = lambda *args, **kwargs: scenes()[0]
+        with patch.dict("sys.modules", {"segmodel.synth.generate": generator}), \
+                patch.object(cases.config, "load", return_value=self.cfg), patch.object(cases, "Bridge"), \
+                patch("segmodel.bridge.IscBridge") as isc:
+            self.assertEqual(len(cases._fixture_scenes(repo)), 8)
+            self.assertEqual(isc.call_args.args, (configured / source.dest, source.sha256))
+            self.assertEqual(len(cases._fixture_scenes(repo, work_dir=explicit)), 8)
+            self.assertEqual(isc.call_args.args, (explicit / source.dest, source.sha256))
+
+    def test_missing_node_names_download_and_import_bugs_are_not_hidden(self):
+        repo = Path(self.tmp.name)
+        source = load_registry()["insiliscope-viewer-module"]
+        paths.atomic_write(repo / "temp" / "segmodel" / source.dest, "local unit module")
+        with patch("shutil.which", return_value=None):
+            with self.assertRaisesRegex(SegmodelError, "Node.*download"):
+                cases._fixture_scenes(repo)
+        broken_generator = types.ModuleType("segmodel.synth.generate")
+        with patch.dict("sys.modules", {"segmodel.synth.generate": broken_generator}):
+            with self.assertRaises(ImportError):
+                cases._fixture_scenes(repo)

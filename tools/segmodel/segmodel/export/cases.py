@@ -5,6 +5,7 @@ import datetime
 import json
 import math
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from .. import config, paths as path_rules
 from ..eval import results
 from ..eval.pipeline import desc_for
 from ..log import SegmodelError, skip
+from ..registry import load as load_registry
 from ..train.data import arrays, split_records, synth_directory
 from ..eval.pipeline import finish, forward_maps
 from ..train.model import SegUNet, randomise_bn
@@ -60,16 +62,18 @@ BENCH = {"id": "rod-bf-unet16-seeded", "name": "Seeded v1 topology (latency benc
          "h_min": 0.2, "min_area_um2": 0.1, "ood_feature": "bott.conv1", "window_px": 256, "k": 5}
 
 
-def describe(spec, ops, fg_threshold, ood_threshold, n_ref):
+def describe(spec, ops, fg_threshold, ood_threshold, n_ref, trained=False):
     """The model description (§3.4 key order; the writer appends `tensors`)."""
     return {
         "schema": "webSMLM-segmodel/1",
         "id": spec["id"], "name": spec["name"], "version": spec["version"],
         "created": "2026-11-12T00:00:00Z",
         "task": "instance-segmentation",
-        "description": f"Seeded-init test fixture ({spec['id']}); not trained, no accuracy.",
+        "description": ("trained 300 steps on synthetic scenes; test fixture, no accuracy" if trained else
+                        f"Seeded-init test fixture ({spec['id']}); not trained, no accuracy."),
         "licence": {"spdx": "MIT", "url": "https://github.com/HohlbeinLab/webSMLM/blob/main/LICENSE"},
-        "citation": [{"text": "webSMLM test fixture (seeded initialisation)", "doi": None}],
+        "citation": [{"text": "webSMLM test fixture (trained on synthetic scenes)" if trained else
+                      "webSMLM test fixture (seeded initialisation)", "doi": None}],
         "training_data": {"sha256": hashlib.sha256(b"seeded-init fixture").hexdigest(),
                           "sources": [{"name": "none", "kind": "synthetic", "licence": "MIT", "n_images": 0}],
                           "split_rule": "none: seeded-init test fixture", "test_only": []},
@@ -111,9 +115,8 @@ def make_fixture(spec, out_dir, producer, b, trained=False, training_records=Non
             randomise_bn(model, torch.Generator().manual_seed(seed))
         model.eval()
         folded = fold_bn(model)
-        desc = describe(spec, model.to_graph(), fg_threshold=0.5, ood_threshold=1.0, n_ref=8)
+        desc = describe(spec, model.to_graph(), fg_threshold=0.5, ood_threshold=1.0, n_ref=8, trained=trained)
         if trained:
-            desc["description"] = "trained 300 steps on synthetic scenes; test fixture, no accuracy"
             digest = hashlib.sha256()
             for scene in training_records:
                 digest.update(np.ascontiguousarray(scene["image"]).tobytes())
@@ -194,9 +197,10 @@ def make_bench(out_dir, producer, b):
     return write_segmodel(out_dir, desc, tensors, producer)
 
 
-def make_fixtures(out_dir, bench, repo, trained=False):
+def make_fixtures(out_dir, bench, repo, trained=False, work_dir=None):
     producer = f"tools/segmodel 0.1.0; torch {torch.__version__}"
-    training_records = _fixture_scenes(repo) if trained else None
+    work = _fixture_work(repo, config.load([]), work_dir)
+    training_records = _fixture_scenes(repo, work_dir=work.root) if trained else None
     with Bridge() as b:
         if out_dir:
             out_dir = Path(out_dir)
@@ -211,25 +215,36 @@ def make_fixtures(out_dir, bench, repo, trained=False):
                 sys.exit(f"segmodel fixtures: the fixtures are {total} bytes, over the 200 KB budget — "
                          "shrink the cases, do not raise the budget.")
         if bench:
-            p = make_bench(Path(repo) / "temp" / "segmodel" / "bench", producer, b)
+            p = make_bench(work.root / "bench", producer, b)
             print(f"{p}  {p.stat().st_size:,} bytes")
 
 
-def _fixture_scenes(repo):
+def _fixture_work(repo, cfg, work_dir=None):
+    configured = cfg["run"]["work_dir"]
+    root = Path(work_dir) if work_dir is not None else Path(repo) / configured if configured else Path(repo) / "temp" / "segmodel"
+    return path_rules.Work(root)
+
+
+def _fixture_scenes(repo, work_dir=None):
     """Local pinned renderer only; fixture generation never fetches data or accepts licences."""
-    from ..cli import sha256_file
     from ..train.data import pixel_size_nm
-    module = Path(repo) / "temp" / "segmodel" / "vendor" / "insiliscope_module.js"
+    cfg = config.load([], ["synth.size_px=64", "synth.margin_px=16", "run.device=cpu"])
+    work = _fixture_work(repo, cfg, work_dir)
+    source = load_registry()["insiliscope-viewer-module"]
+    module = work.root / source.dest
     if not module.is_file():
         raise SegmodelError("fixtures", f"trained fixtures need the pinned renderer at {module}", "run the authorised download step first")
+    if not shutil.which("node"):
+        raise SegmodelError("fixtures", "trained fixtures need Node.js 20+", "install Node, then run the authorised download step")
     try:
         from ..synth.generate import generate_scene
-        from ..bridge import IscBridge
-    except (ModuleNotFoundError, ImportError):
+    except ModuleNotFoundError as exc:
+        if exc.name not in ("segmodel.synth", "segmodel.synth.generate"):
+            raise
         raise SegmodelError("fixtures", "synthetic generator is not available yet", "wait for the synth interface") from None
-    cfg = config.load([], ["synth.size_px=64", "synth.margin_px=16", "run.device=cpu"])
+    from ..bridge import IscBridge
     records = []
-    with Bridge() as wb, IscBridge(module, sha256_file(module)) as ib:
+    with Bridge() as wb, IscBridge(module, source.sha256) as ib:
         for i in range(8):
             scene = generate_scene(cfg["synth"]["seed"], i, "train", cfg, wb, ib)
             scene["meta"]["pixel_size_nm"] = pixel_size_nm(scene["meta"])
@@ -241,25 +256,32 @@ def _train_fixture_model(model, spec, records, seed):
     """The same crop/loss/optimiser path as train, exactly 300 CPU updates."""
     from ..train import loop
     from ..train.data import SynthCrops, make_loader
-    torch.set_num_threads(1)
-    torch.manual_seed(seed)
-    cfg = config.load([], ["run.device=cpu", f"run.seed={seed}", "train.steps=300", "train.batch=4",
-                          "train.crop_px=64", "train.num_workers=2", "train.warmup=30"])
-    norm = spec["normalisation"]
-    cfg["input"].update(norm_lo_pct=norm["lo"], norm_hi_pct=norm["hi"], clip=norm["clip"], invert=norm["invert"])
-    dataset = SynthCrops(records, cfg)
-    loader = make_loader(dataset, 4, 0, 1200, 2, 0, "cpu")
-    model.cpu().train()
-    optimiser = torch.optim.AdamW(model.parameters(), lr=cfg["train"]["lr"], weight_decay=cfg["train"]["weight_decay"])
-    scaler = torch.amp.GradScaler("cuda", enabled=False)
-    schedule = loop.Schedule(cfg)
+    previous = torch.get_num_threads()
+    loader = None
     try:
+        torch.set_num_threads(1)
+        torch.manual_seed(seed)
+        cfg = config.load([], ["run.device=cpu", f"run.seed={seed}", "train.steps=300", "train.batch=4",
+                              "train.crop_px=64", "train.num_workers=2", "train.warmup=30"])
+        norm = spec["normalisation"]
+        cfg["input"].update(norm_lo_pct=norm["lo"], norm_hi_pct=norm["hi"], clip=norm["clip"], invert=norm["invert"])
+        train = cfg["train"]
+        dataset = SynthCrops(records, cfg)
+        loader = make_loader(dataset, train["batch"], 0, train["steps"] * train["batch"], train["num_workers"], 0, "cpu")
+        model.cpu().train()
+        optimiser = torch.optim.AdamW(model.parameters(), lr=train["lr"], weight_decay=train["weight_decay"])
+        scaler = torch.amp.GradScaler("cuda", enabled=False)
+        schedule = loop.Schedule(cfg)
         for step, batch in enumerate(loader, 1):
             for group in optimiser.param_groups:
                 group["lr"] = schedule.lr(step)
             loop.train_step(model, optimiser, scaler, batch, torch.device("cpu"), None, cfg)
     finally:
-        loop.close_loader(loader)
+        try:
+            if loader is not None:
+                loop.close_loader(loader)
+        finally:
+            torch.set_num_threads(previous)
     model.eval()
 
 
@@ -330,12 +352,12 @@ def _header_strings(value, location="model"):
 
 def describe_model(cfg, graph, tuned, manifest, evaluation, created=None):
     """Full contract-1 header; accuracy/agreement values come exclusively from saved eval results."""
+    for obj in evaluation:
+        results.validate(obj)
     by_set = {obj["set"]: obj for obj in evaluation}
     missing = [name for name in cfg["data"]["test_sets"] if name not in by_set]
     if missing:
         raise SegmodelError("export", "eval results missing: " + ", ".join(missing), "run eval before export")
-    for obj in evaluation:
-        results._check(obj)
     m = cfg["model"]
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", m["id"]):
         raise SegmodelError("export", "model.id must use 1–40 lowercase letters, digits and hyphens", "choose a contract-1 id")
@@ -418,6 +440,9 @@ def export_model(ctx, manifest, evaluation, inputs):
             ood = {name: archive[name].copy() for name in ("mean", "std", "ref")}
     except (OSError, KeyError, ValueError) as exc:
         raise SegmodelError("export", f"cannot read deployed tune outputs: {exc}", "run tune first") from None
+    if tuned["quantisation"]["dtype"] != ctx.cfg["export"]["dtype"]:
+        raise SegmodelError("export", "configured export.dtype differs from the deployed tune outputs",
+                            "run tune with the intended dtype before export")
     desc = describe_model(ctx.cfg, deployed["graph"], tuned, manifest, evaluation)
     out = path_rules.check_len(ctx.run_dir / "export")
     out.mkdir(parents=True, exist_ok=True)

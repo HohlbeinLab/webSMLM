@@ -40,7 +40,7 @@ COMMANDS = {
     "synth": ("segmodel.synth.generate:cmd_synth", ["synth", "hook:synth"], []),
     "baseline": ("segmodel.eval.baselines:cmd_baseline", ["data", "tune", "eval"], ["prepare", "synth"]),
     "train": ("segmodel.train.loop:cmd_train", ["run", "model", "input", "train", "augment", "tune.min_area_um2"], ["synth"]),
-    "tune": ("segmodel.eval.tune:cmd_tune", ["tune", "ood", "eval"], ["train"]),
+    "tune": ("segmodel.eval.tune:cmd_tune", ["tune", "ood", "eval", "export"], ["train"]),
     "eval": ("segmodel.eval.evaluate:cmd_eval", ["data", "eval", "synth.width_um"], ["tune", "prepare"]),
     "downstream": ("segmodel.eval.downstream:cmd_downstream", ["data"], ["eval", "baseline", "prepare"]),
     "export": ("segmodel.export.cases:cmd_export", ["model", "input", "export", "ood"], ["tune", "eval"]),
@@ -411,5 +411,5 @@ def _fixtures(a):
     if not a.out and not a.bench:
         raise SegmodelError("fixtures", "give --out DIR and/or --bench", "see spec §14.")
     from .export import cases
-    cases.make_fixtures(a.out, a.bench, REPO, trained=a.trained)
+    cases.make_fixtures(a.out, a.bench, REPO, trained=a.trained, work_dir=getattr(a, "work_dir", None))
     return 0
