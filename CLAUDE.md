@@ -480,9 +480,10 @@ what makes GUI and command-line use interchangeable.
 
 - **segmodel** (learned cell-segmentation models, contract 1; design `docs/design/live-segmentation.md`,
   user view `docs/DOCUMENTATION.md` §2 "Segmentation model file (contract 1)") — a model is one
-  checksummed safetensors file (`parseSegModel()`: refusals R0–R14 with exact `!!! Load model: …` texts in
-  `segRefusal()`; the parameter-count check R13 runs before the weights are decoded and R13m before the
-  self-test allocates its arena; the memory checks R13m/R13w need `cpuArenaBudget`/`availBytes`/`copies` from
+  checksummed safetensors file (`parseSegModel()`: refusals R0–R14 and R13c with exact `!!! Load model: …` texts in
+  `segRefusal()`; the parameter-count check R13 runs before the weights are decoded, R13c (the compiled
+  `macPerPx` above `SEG_MAX_MAC_PER_PX`, 1 M multiply-accumulates per input pixel, which bounds the self-test's
+  CPU time) and R13m before the self-test allocates its arena; the memory checks R13m/R13w need `cpuArenaBudget`/`availBytes`/`copies` from
   the caller, whose defaults make them unreachable, so `loadSegModel()` and `analyze()` always pass them)
   that holds a graph of `conv2d`/`maxpool2d`/`upsample2d`/
   `concat`, its weights, a post-processing id (`distance-watershed`) and an out-of-range reference; the app
@@ -891,7 +892,7 @@ settings-JSON code).
 - Simulation: `tests/gpu/test-sim-gpu.mjs` (CPU/GPU agreement, noise statistics, PSF tail; the CPU
   half runs without WebGPU), `tests/gpu/bench-simulation.mjs`, a seeded pixel hash for the
   byte-identity rule, and `node tools/sync_cellfield.mjs --check`.
-- Segmentation models: `tests/io/test-segmodel-format.mjs` (sniff and every refusal R0–R14),
+- Segmentation models: `tests/io/test-segmodel-format.mjs` (sniff, every refusal R0–R14 and R13c, `macPerPx`),
   `tests/cpu/test-segmodel-cpu.mjs` (interpreter, halo, tiling, the core, the worker pool),
   `tests/cpu/test-segmodel-ui.mjs`, `tests/cpu/test-segmodel-headless.mjs` (`analyze()` and the CLI),
   `tests/cpu/test-segmodel-parity.mjs` (gate 2 against the kit's reference results, CPU and GPU rows;

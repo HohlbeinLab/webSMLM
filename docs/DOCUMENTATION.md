@@ -2218,9 +2218,11 @@ logs `!!! Segmentation method: "<value>" is not available here — kept
 
 **Limits.** An image of more than 4096² = 16,777,216 px (also after resampling)
 is refused. The load self-test of a model file (R14) runs a forward pass of the
-file's own test input;
-a hostile file can make it cost seconds to minutes of CPU, which on the
-main-thread fallback freezes the page, and no CPU-time bound exists yet.
+file's own test input.
+A model needing more than 1 M operations per input pixel is refused at load
+(R13c), which limits that pass to about 6.6e10 multiply-accumulates (1e6 per
+pixel at the largest 256×256 self-test): minutes, not hours, on one worker, and
+on the main-thread fallback long enough to freeze the page.
 Segmentation workers free their tile arena after every run and keep only the
 weights of the model they last ran, which the memory figures count only while
 that model is selected; the cached maps (about 8 bytes per source pixel) and the
@@ -2389,6 +2391,7 @@ the numbering suggests). Sizes in these lines are rounded to whole MB (GB above
 | R11 | a tensor name, dtype, shape or size is wrong |
 | R12 | a weight is not finite |
 | R13 | more than 33,554,432 parameters (33.5 M); or the working memory of its smallest tile (the self-test tile when that is larger) is over the per-worker arena budget; or the weights (once on the main thread and once per segmentation worker) do not fit the memory budget |
+| R13c | more than 1,000,000 multiply-accumulates per input pixel (1 M): the sum over convs of `cin·cout·k²/4^level` (the reference model needs about 0.053 M) |
 | R14 | the CPU self-test of the file's own input differs from `selftest.output` beyond `parity` (the tolerances are capped at 1e-3 and 1e-2) |
 
 **Operations and graph rules.** The ops are in topological order (1–256 nodes).

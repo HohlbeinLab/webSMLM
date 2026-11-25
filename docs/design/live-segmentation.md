@@ -431,7 +431,14 @@ the message text. `loadSegModel()` logs it.
 | R11 | tensors (names, dtypes, shapes) | `!!! Load model: <file> tensor <name>: <problem>; contract 1 accepts F32, F16, and I8 with <op>.weight_scale — re-export it.` |
 | R12 | finite weights | `!!! Load model: <file> contains non-finite values in <tensor> — re-export it.` |
 | R13 | size and memory caps | `!!! Load model: <file> has <n> M parameters, over the 33.5 M limit of this runtime — use a smaller model.` / `!!! Load model: <file> needs <size> of working memory for its smallest tile, over the <budget> per segmentation worker — use a smaller model.` / `!!! Load model: <file> needs <size> for its weights (<k> copies), over the memory budget — free memory or raise Total memory budget.` |
+| R13c | operations per pixel | `!!! Load model: <file> needs <n> M operations per pixel, over the <cap> M limit of this runtime — use a smaller model.` |
 | R14 | CPU self-test | `!!! Load model: <file> failed its self-test on the CPU (max difference <d>, allowed <tol>) — this build computes the model differently; report it with the file.` |
+
+R13c: `SEG_MAX_MAC_PER_PX` = 1,000,000 multiply-accumulates per input pixel, the sum over convs of
+cin·cout·k²·4^(−level) (v1 ≈ 0.053 M, about 19× headroom); `<n>` is that sum in millions with two
+decimals and `<cap>` is 1. `segCompileGraph` computes it (`macPerPx`) and `parseSegModel` raises R13c
+after the graph compile and the finiteness check (R12), before R13m and R14, so no arena is sized and
+no tile is allocated. It bounds the self-test at 256² to about 6.6·10¹⁰ MACs.
 
 R13: `SEG_MAX_PARAMS` = 33,554,432 (128 MiB as f32). The working-memory check is arena(2h + 2^D)
 on the CPU (§4.5); a hostile header with a huge `cout` at a low parameter count fails here. The
@@ -557,7 +564,8 @@ equality.
 The CPU arena includes the conv scratch (§7.4): an (E+2)×(E+2) f64 padded plane and four E×E
 f64 accumulator planes. For T-ref, arena(E) = 504·E² B of buffers plus 32·E² + 8·(E+2)² B of
 scratch on the CPU. When the CPU budget is short, the runtime first reduces the number of seg
-workers, then E; if one worker cannot hold a tile of 2h + 2^D, the run is refused:
+workers, then E; if one worker cannot hold the smallest tile, 2h + 2^D or the padded image when that is smaller
+(`segPickTile`), the run is refused:
 
 `!!! Segmentation model: not enough memory for one tile (<need> needed, <avail> available) — free memory or raise Total memory budget.`
 
@@ -823,6 +831,11 @@ worker gotcha in CLAUDE.md.
     `{seq, out, feat}`, both transferred, or `{seq, err}`. A key other than the held one returns
     `{seq, err:'model not loaded'}`, and the main thread re-initialises that worker.
   - `{segSelfTest:1, seq, key}` → `{seq, maxDiff}` (R14).
+  - `{segFree:1}` (no reply): the worker drops its tile arena and keeps its weights. Sent to every
+    pool worker after each CPU network run and to the worker that ran the load self-test, so an idle
+    worker holds no arena.
+  - `{segStat:1, seq}` → `{seq, key, arena: [EW, EH] | null}` (the held model's key and the arena's
+    tile size; a test hook).
   - One persistent `onmessage` per worker with a seq-keyed promise map, as `wireRenderWorker()`
     and `dispatchRenderWorker()` do (`webSMLM.html:11366`, `11381`).
 - **Pool.** `getSegWorkerPool()` probes like `getSimWorkerPool()` (`webSMLM.html:11623`): ping,
@@ -1916,7 +1929,7 @@ values: percentiles from `np.percentile` on float64 and resamples from
 
 | File | Asserts | Tolerance | run-suite |
 |---|---|---|---|
-| `tests/io/test-segmodel-format.mjs` (`io:test:segmodel-format`) | Sniff false on TIFF LE/BE, BigTIFF, ND2, FITS, JSON and CSV bytes. Fixtures A/B parse. Every R0–R14 refusal: a variant written by `tests/lib/segmodel-fixture.mjs` (Node writer with `node:crypto` SHA-256) yields the exact message prefix; R0 through a test-only size-cap override instead of a 256 MiB Blob. A BF16 tensor is refused (R11). Header strings with a control character or `!!!` are refused (R6). Manifest swap of two same-shape tensors detected. Misaligned tensor read. F16 table equals the `Float16Array` path. I8 decode. | exact | yes |
+| `tests/io/test-segmodel-format.mjs` (`io:test:segmodel-format`) | Sniff false on TIFF LE/BE, BigTIFF, ND2, FITS, JSON and CSV bytes. Fixtures A/B parse. Every R0–R14 refusal and R13c: a variant written by `tests/lib/segmodel-fixture.mjs` (Node writer with `node:crypto` SHA-256) yields the exact message prefix; R0 through a test-only size-cap override instead of a 256 MiB Blob. A BF16 tensor is refused (R11). Header strings with a control character or `!!!` are refused (R6). Manifest swap of two same-shape tensors detected. Misaligned tensor read. F16 table equals the `Float16Array` path. I8 decode. | exact | yes |
 | `tests/cpu/test-segmodel-cpu.mjs` (`cpu:test:segmodel-cpu`) | Naive = row-streaming conv. Upsample docstring known answers. Maxpool. `segTileHalo` = the formula for D = 3..5, n = 1..3, both modes, and = the forward dependency propagation for D = 2..5; the v1 topology's feature op gives 64 px. R9 rules 8–11 refuse their violations. Buffer plan for T-ref: 2 scratch slots plus FEAT; arena(E) includes the CPU scratch, and v1 gets E = 608 at 192 MiB. Tiled = untiled with forced small tiles (maps, feature map, window features). Worker = main thread. The worker pool exists (page served over http). Fixture A/B self-tests. Percentiles = the numpy float64 values exactly; resample = torch ≤ 1e-6. Gate 2b: `segPostDistanceWatershed` on the cases' maps = the case labels. Fixture B runs with no code path specific to it. | bit-exact; self-test ≤ 1e-4 | yes |
 | `tests/gpu/test-segmodel-gpu.mjs` (`gpu:test:segmodel-gpu`) | GPU vs CPU maps and window features on fixtures A/B and a 512² input. GPU tiled = untiled. Small-limit run: `limitsOverride {maxStorageBufferBindingSize: 4 MiB, maxBufferSize: 8 MiB}`, `arenaBytes 16 MiB` → ≥ 4 tiles, identical to untiled. `wg2D [8,8]` variant. `shouldStop` mid-run → `{cancelled:true}`. Last, in its own page (the engine stays disabled after it): device loss simulated between tiles (test hook sets `engine.available=false`) → CPU fallback equals CPU. | §4.6 | yes (skips without WebGPU) |
 | `tests/cpu/test-segmodel-ui.mjs` (`cpu:test:segmodel-ui`) | segMethod lists Watershed plus the disabled placeholder, then a named entry after load, with the placeholder gone. Load model is enabled only with Apply. Load data routes a model with the movie and `lastResult` intact. Row visibility per method. `clearSegmentationForNewData` keeps models. Imported mask then a control change regenerates. A threshold change and an in-range Pixel size change do not re-run the network (forward counter). The `loadSegModel("name")` terminal shadow. `logCmd` lines, including the `selectSegMethod(...)` form. A recalled `selectSegMethod('model:<unknown>')`, and a `segMethod` value of `''`, refuse instead of running watershed. After Load model, a recalled `analyze({...})` still loads the movie. A settings JSON with an unknown model key → the §6.4 message and Watershed kept. Pixel size inside the range: no line; outside: the info line and a resampled run; beyond 4×: the refusal. OOD line for the above-threshold case and none for the below one. Show image/opacity unchanged. LRU eviction at 5 models. | exact strings | yes |
