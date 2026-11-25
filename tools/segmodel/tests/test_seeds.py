@@ -57,5 +57,19 @@ class TestWebsmlmParity(unittest.TestCase):
                 self.assertEqual(tuple(int(v) for v in out), seeds.pcg4d(*t), f"tuple {t}")
 
 
+class TestIscParity(unittest.TestCase):
+    def test_pcg4d_equals_isc_pcg4d_on_1000_tuples(self):
+        from segmodel import registry
+        from segmodel.bridge import KIT, IscBridge
+        src = registry.load()["insiliscope-viewer-module"]
+        module = KIT.parents[1] / "temp" / "segmodel" / src.dest
+        if not (shutil.which("node") and module.is_file()):
+            self.skipTest("needs Node.js and the pinned inSiliScope module in temp/segmodel/vendor "
+                          "(python tools/segmodel/segmodel.py download)")
+        with IscBridge(module, src.sha256) as ib:
+            for t in tuples():
+                self.assertEqual(ib.pcg4d(*t), seeds.pcg4d(*t), f"tuple {t}")
+
+
 if __name__ == "__main__":
     unittest.main()

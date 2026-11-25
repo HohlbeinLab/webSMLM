@@ -8,7 +8,12 @@
 //   u32 LE n, n bytes of UTF-8 JSON header, then for every header.arrays[k]:
 //   u32 LE byteLength, the raw little-endian bytes.
 // A typed array inside header.args/result is written as {"$a": k}.
-// Requests: {op:"ping"} | {op:"call", fn, args, out:[argIndex...]}. Replies: {ok, result} or {ok:false, error}.
+// Requests: {op:"ping"} | {op:"call", fn, args, out:[argIndex...]} | {op:"echo", args} (returns args: the
+// framing test). Replies: {ok, result} or {ok:false, error}. serve() is the one implementation of this
+// protocol; isc-bridge.mjs imports it.
+// ping also returns sliced_sha256: the SHA-256 of the sliced camera functions (CAMERA_FUNCTIONS, joined by
+// "\n", CRLF read as LF), which keys the synthetic data (spec 13.9.2) where html_sha256 would change with any
+// unrelated app edit.
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
@@ -25,6 +30,9 @@ export const APP_FUNCTIONS = [
 ];
 // Single-line top-level constants the functions above read.
 export const APP_CONSTANTS = ['SEG_DW_SCALE'];
+// The camera chain the synthetic generator runs, in this order (sliced_sha256).
+export const CAMERA_FUNCTIONS = ['pcg4dInto', 'makeSimNoiseRng', 'simNoiseGauss', 'simNoisePoisson', 'simNoiseGamma',
+  'applySimCameraNoise'];
 
 const DTYPES = { f32: Float32Array, f64: Float64Array, i32: Int32Array, u32: Uint32Array,
                  i16: Int16Array, u16: Uint16Array, i8: Int8Array, u8: Uint8Array };
@@ -52,11 +60,13 @@ export function sliceConst(lines, name) {
 
 export function loadApp(htmlPath = DEFAULT_HTML, names = APP_FUNCTIONS, consts = APP_CONSTANTS) {
   const text = fs.readFileSync(htmlPath, 'utf8');
-  const lines = text.split('\n');
+  const lines = text.replace(/\r\n/g, '\n').split('\n');   // a CRLF and an LF checkout slice alike
   const srcs = [...consts.map(n => sliceConst(lines, n)), ...names.map(n => sliceFunction(lines, n))];
   const fns = new Function(srcs.join('\n') + `\nreturn {${names.join(',')}};`)();
   const m = text.match(/build (\d{4}-\d{2}-\d{2}[a-z]+)/);
-  return { fns, sha256: crypto.createHash('sha256').update(text).digest('hex'), build: m ? m[1] : null };
+  const sha = s => crypto.createHash('sha256').update(s).digest('hex');
+  return { fns, sha256: sha(text), build: m ? m[1] : null,
+           slicedSha256: sha(CAMERA_FUNCTIONS.map(n => sliceFunction(lines, n)).join('\n')) };
 }
 
 function pack(value, arrays) {
@@ -75,7 +85,7 @@ function pack(value, arrays) {
   return value === undefined ? null : value;
 }
 
-function unpack(value, arrays) {
+export function unpack(value, arrays) {
   if (Array.isArray(value)) return value.map(v => unpack(v, arrays));
   if (value && typeof value === 'object') {
     if (Object.keys(value).length === 1 && Number.isInteger(value.$a)) return arrays[value.$a];
@@ -87,7 +97,8 @@ function unpack(value, arrays) {
 }
 
 export function handle(app, header, arrays) {
-  if (header.op === 'ping') return { html_sha256: app.sha256, build: app.build, functions: Object.keys(app.fns) };
+  if (header.op === 'ping') return { html_sha256: app.sha256, build: app.build, functions: Object.keys(app.fns),
+                                     sliced_sha256: app.slicedSha256 };
   if (header.op === 'call') {
     const fn = app.fns[header.fn];
     if (!fn) throw new Error(`function ${header.fn} is not on the bridge allow-list`);
@@ -107,7 +118,8 @@ function encodeFrame(header, arrays) {
   return Buffer.concat(parts);
 }
 
-async function serve(app) {
+// The framing loop: handler(header, arrays) answers every op but "echo"; it may be async.
+export async function serve(handler) {
   let buf = Buffer.alloc(0);
   const take = n => { const out = buf.subarray(0, n); buf = buf.subarray(n); return out; };
   let want = null;   // {header, arrays, specs} while a frame is being assembled
@@ -132,7 +144,8 @@ async function serve(app) {
       let reply, outArrays = [];
       try {
         if (arrays.includes(null)) throw new Error('unknown dtype in request');
-        reply = { id: header.id, ok: true, result: pack(handle(app, header, arrays), outArrays) };
+        const result = header.op === 'echo' ? unpack(header.args ?? null, arrays) : await handler(header, arrays);
+        reply = { id: header.id, ok: true, result: pack(result, outArrays) };
       } catch (e) {
         reply = { id: header.id, ok: false, error: String((e && e.stack) || e) };
         outArrays = [];
@@ -145,5 +158,5 @@ async function serve(app) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const i = process.argv.indexOf('--html');
   const app = loadApp(i > 0 ? process.argv[i + 1] : DEFAULT_HTML);
-  serve(app).catch(e => { process.stderr.write(String((e && e.stack) || e) + '\n'); process.exit(1); });
+  serve((header, arrays) => handle(app, header, arrays)).catch(e => { process.stderr.write(String((e && e.stack) || e) + '\n'); process.exit(1); });
 }
