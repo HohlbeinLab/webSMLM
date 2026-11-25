@@ -197,6 +197,15 @@ class TestAll(CliCase):
         self.assertIn("--run <id>", err)
         self.assertFalse((self.work / "runs").exists())
 
+    def test_from_with_a_run_names_the_run_in_the_remedy(self):
+        self.ok("all", "--to", "synth")
+        self.ok("all", "--from", "train", "--to", "train", "--no-baseline")
+        ran = list(self.calls)
+        err = self.fails("all", "--run", RUN, "--from", "tune")
+        self.assertIn("baseline", err.split("—")[0])
+        self.assertIn(f'"segmodel.py all --run {RUN} --to baseline"', err)
+        self.assertEqual(self.calls, ran)
+
     def test_a_failing_step_exits_1_with_its_message(self):
         def broken(ctx):
             raise SegmodelError("prepare", "the Cas12a mask is missing", "run download first")

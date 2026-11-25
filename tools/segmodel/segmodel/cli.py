@@ -320,8 +320,8 @@ def run_step(ctx, step):
     old = p.read_bytes() if p and p.is_file() else None
     if p:
         p.unlink(missing_ok=True)
-    # ponytail: an interrupted check-only call also loses the marker (the step then re-runs); a per-step
-    # "check only" flag known before the call would avoid it, if that ever costs a real re-run.
+    # An interrupted check-only call also loses the marker (the step then re-runs); a per-step "check only"
+    # flag known before the call would avoid that, if it ever costs a real re-run.
     if fn(ctx) is False:
         if old is not None:
             paths.atomic_write(p, old)
@@ -376,8 +376,9 @@ def run_all(ctx):
             raise SegmodelError("all", f"--from {a.from_step} continues an existing run ({s} comes before it), and "
                                 "no run was given",
                                 f"pass --run <id> (see temp/segmodel/runs/), or start with --from {s}")
+        again = f"--run {ctx.run_id} " if ctx.run_id and s in RUN_STEPS else ""  # else a NEW run would start
         raise SegmodelError("all", f"--from {a.from_step} needs {s} to have run for this configuration, and it "
-                            "has not", f'run "segmodel.py all --to {s}" first, or start with --from {s}')
+                            "has not", f'run "segmodel.py all {again}--to {s}" first, or start with --from {s}')
     if ctx.run_dir is None and any(s in RUN_STEPS for s in STEPS[lo:hi + 1]):
         ctx = _new_run(ctx)
     for s in STEPS[lo:hi + 1]:
