@@ -50,6 +50,31 @@ def cell_count(record):
     return int(np.count_nonzero(np.unique(labels) > 0))
 
 
+def synth_directory(ctx, step="train", bridge_factory=None):
+    """Locate the current content-addressed synthetic dataset, without reading real data."""
+    from .. import paths
+    from ..cli import sha256_file
+    from ..bridge import Bridge
+    try:
+        from ..synth.manifest import synth_hash
+    except ModuleNotFoundError:
+        raise SegmodelError(step, "synthetic generator is not available yet", "run synth once it is available") from None
+    module = ctx.work.vendor / "insiliscope_module.js"
+    if not module.is_file():
+        raise SegmodelError(step, f"no pinned renderer at {module}", "run the authorised download step first")
+    with (bridge_factory or Bridge)() as bridge:
+        digest = synth_hash(ctx.cfg, sha256_file(module), bridge.info["sliced_sha256"])
+    directory = ctx.work.synth(digest)
+    paths.refuse_baseline(directory, root=ctx.work.root)
+    if not (directory / "manifest.json").is_file():
+        raise SegmodelError(step, f"no synthetic dataset manifest in {directory}", "run synth for this configuration")
+    return directory
+
+
+def split_records(directory, split):
+    return [scene_record(p) for p in sorted((directory / split).iterdir(), key=lambda p: int(p.name)) if p.is_dir()]
+
+
 def worker_seed(seed, worker_id, resume_count):
     return int(np.random.SeedSequence([seed, worker_id, resume_count]).generate_state(1)[0])
 

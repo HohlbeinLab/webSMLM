@@ -13,6 +13,7 @@ from ..eval.pipeline import finish, forward_maps
 from ..train.model import SegUNet, randomise_bn
 from ..train.norm import percentile_linear
 from .fold import fold_bn, quantise
+from .ood import ood_reference
 from .graph import to_torch
 from .reader import read_segmodel
 from .selftest import checker_scene, make_selftest, rod_scene
@@ -76,14 +77,6 @@ def describe(spec, ops, fg_threshold, ood_threshold, n_ref):
     }
 
 
-def ood_reference(desc, W, imgs, pxnm, dtype, b):
-    """Window features of the reference images, standardised (§11.2.5): std floored at 1e-3 × its median over
-    channels (1e-3 when that is 0), vectors clipped to ±1e3 before the cast. -> (mean f32, std f32, ref stored)."""
-    G = np.stack([v for img in imgs for v in forward_maps(desc, W, img, img.shape[1], img.shape[0], pxnm, b)["windows"]])
-    mean, std = G.mean(0), G.std(0)
-    med = float(np.median(std))
-    std = np.maximum(std, 1e-3 * med if med > 0 else 1e-3)
-    return mean.astype(np.float32), std.astype(np.float32), np.clip((G - mean) / std, -1e3, 1e3).astype(dtype)
 
 
 def _rejection(fin, thr):

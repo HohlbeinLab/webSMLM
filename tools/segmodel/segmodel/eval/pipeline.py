@@ -28,7 +28,8 @@ def desc_for(cfg, graph):
 
 
 
-def forward_maps(desc, weights, img, w, h, pxnm, bridge):
+def network_input(desc, img, w, h, pxnm, bridge):
+    """The runtime's normalised/resampled/padded network input, also used by the proxy gate."""
     norm, P = desc["input"]["normalisation"], desc["input"]["pad"]["multiple"]
     raw = np.asarray(img, np.float32).ravel()
     lo, hi = bridge.call("segPercentile", raw, [norm["lo"], norm["hi"]])
@@ -38,6 +39,12 @@ def forward_maps(desc, weights, img, w, h, pxnm, bridge):
     x = xn if f == 1 else bridge.call("segResample", xn, w, h, W2, H2)
     Wp, Hp = -(-W2 // P) * P, -(-H2 // P) * P
     xp = bridge.call("segPadReflect", x, W2, H2, Wp, Hp).reshape(1, 1, Hp, Wp)
+    return xp, plan, xn, Wp, Hp
+
+
+def forward_maps(desc, weights, img, w, h, pxnm, bridge):
+    xp, plan, xn, Wp, Hp = network_input(desc, img, w, h, pxnm, bridge)
+    W2, H2, f = plan["W2"], plan["H2"], plan["f"]
     g, feature = desc["graph"], desc["ood"]["feature"]
     outs, feat = run_graph(g["ops"], g["outputs"], weights, torch.from_numpy(xp), feature)
     maps = []
@@ -63,7 +70,7 @@ def finish(desc, fm, ood, pxnm, bridge, fg_threshold=None):
     pp, names = desc["postprocess"]["params"], [q["name"] for q in desc["graph"]["outputs"]]
     fg, dist = fm["maps"][names.index("foreground")], fm["maps"][names.index("distance")]
     h, w = fg.shape
-    sc = bridge.call("segOodScore", fm["windows"], ood["mean"], ood["std"], ood["ref"].ravel(),
+    sc = bridge.call("segOodScore", fm["windows"], ood["mean"], ood["std"], ood["ref"].astype(np.float32).ravel(),
                      int(ood["ref"].shape[0]), int(desc["ood"]["k"]))
     min_area = int(bridge.call("segMinAreaPx", float(pp["min_area_um2"]), float(pxnm)))
     labels = bridge.call("segPostDistanceWatershed", fg.ravel(), dist.ravel(), w, h,

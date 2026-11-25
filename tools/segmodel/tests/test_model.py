@@ -1,5 +1,6 @@
 """SegUNet topology, parameter count and BN folding (spec §3.4, §13.10, §13.11)."""
 import unittest
+import itertools
 
 import torch
 from torch import nn
@@ -16,6 +17,20 @@ V1_IDS = ["enc0.conv0", "enc0.conv1", "enc0.pool", "enc1.conv0", "enc1.conv1", "
 
 
 class TestSegUNet(unittest.TestCase):
+    def test_folded_graph_multiple_topologies(self):
+        torch.set_num_threads(1)
+        for levels, base, convs, mode in itertools.product((2, 3, 4), (4, 6), (1, 2), ("nearest", "bilinear")):
+            with self.subTest(levels=levels, base=base, convs=convs, upsample=mode):
+                torch.manual_seed(15)
+                model = SegUNet(levels=levels, base=base, convs=convs, upsample=mode).eval()
+                randomise_bn(model, torch.Generator().manual_seed(16))
+                x = torch.randn(1, 1, 32, 48)
+                with torch.no_grad():
+                    reference = model(x)[0]
+                outputs = [{"from": "head", "channel": c, "act": "none"} for c in range(2)]
+                got, _ = run_graph(model.to_graph(), outputs, to_torch(fold_bn(model)), x, f"bott.conv{convs - 1}")
+                self.assertLessEqual(float((torch.stack(got) - reference).abs().div(1 + reference.abs()).max()), 1e-5)
+
     def test_parameter_count_after_bn_folding(self):
         m = SegUNet(levels=4, base=16, convs=2, upsample="bilinear", batchnorm=True)
         convs = [x for x in m.modules() if isinstance(x, nn.Conv2d)]

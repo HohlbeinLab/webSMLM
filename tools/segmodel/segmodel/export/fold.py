@@ -1,6 +1,38 @@
 """BatchNorm folding and the weight cast of spec §13.11 steps 1 and 3."""
 import numpy as np
 import torch
+from torch import nn
+from .. import log
+
+
+def check_modules(model):
+    """Refuse modules the contract-1 graph cannot express; replace Dropout with Identity."""
+    containers = (nn.Sequential, nn.ModuleList, nn.ModuleDict)
+    for name, module in list(model.named_modules()):
+        if not name or isinstance(module, containers):
+            continue
+        allowed = isinstance(module, (nn.Identity, nn.ReLU))
+        if isinstance(module, nn.Conv2d):
+            k = module.kernel_size[0]
+            allowed = (module.kernel_size == (k, k) and k in (1, 3) and module.stride == (1, 1)
+                       and module.dilation == (1, 1) and module.groups == 1 and module.padding_mode == "zeros"
+                       and module.padding == ((k - 1) // 2,) * 2)
+        elif isinstance(module, nn.BatchNorm2d):
+            allowed = module.affine and module.track_running_stats
+        elif isinstance(module, nn.MaxPool2d):
+            allowed = (module.kernel_size in (2, (2, 2)) and module.stride in (2, (2, 2))
+                       and module.padding in (0, (0, 0)) and module.dilation in (1, (1, 1)) and not module.ceil_mode)
+        elif isinstance(module, nn.Upsample):
+            allowed = (module.size is None and module.scale_factor in (2, 2., (2., 2.))
+                       and module.mode in ("nearest", "bilinear")
+                       and (module.mode == "nearest" or module.align_corners is False))
+        elif isinstance(module, (nn.Dropout, nn.Dropout2d, nn.Dropout3d)):
+            parent, _, child = name.rpartition(".")
+            model.get_submodule(parent)._modules[child] = nn.Identity()
+            allowed = True
+        if not allowed:
+            raise log.SegmodelError("tune", f"unsupported module {name}: {module}",
+                                    "use only the contract-1 layers of spec 13.11")
 
 
 def fold_bn(model):
@@ -42,7 +74,7 @@ def quantise(folded, dtype):
             wd = (q.astype(np.float32) * s[:, None, None, None]).astype(np.float32)
         else:
             if dtype == "F16":
-                print(f"segmodel export: {op_id}.weight exceeds the F16 range — kept as F32")
+                log.info("export", f"{op_id}.weight exceeds the F16 range — kept as F32")
             stored[f"{op_id}.weight"] = w.astype(np.float32)
             wd = stored[f"{op_id}.weight"]
         deployed[op_id] = (wd, b)

@@ -18,7 +18,7 @@ from ..bridge import Bridge
 from ..eval import metrics, pipeline
 from ..export.fold import fold_bn
 from ..export.graph import to_torch
-from .data import SynthCrops, arrays, make_loader, scene_record
+from .data import SynthCrops, arrays, make_loader, split_records, synth_directory
 from .losses import seg_loss
 from .model import SegUNet
 from .targets import gap_mask
@@ -348,22 +348,5 @@ def run_training(ctx, train_records, val_records):
 
 
 def cmd_train(ctx):
-    from ..cli import sha256_file
-    try:
-        from ..synth.manifest import synth_hash
-    except ModuleNotFoundError:
-        raise log.SegmodelError("train", "synthetic generator is not available yet", "run synth once it is available") from None
-    module = ctx.work.vendor / "insiliscope_module.js"
-    if not module.is_file():
-        raise log.SegmodelError("train", f"no pinned renderer at {module}", "run the authorised download step first")
-    with Bridge() as bridge:
-        digest = synth_hash(ctx.cfg, sha256_file(module), bridge.info["sliced_sha256"])
-    directory = ctx.work.synth(digest)
-    paths.refuse_baseline(directory, root=ctx.work.root)
-    if not (directory / "manifest.json").is_file():
-        raise log.SegmodelError("train", f"no synthetic dataset manifest in {directory}", "run synth for this configuration")
-    records = []
-    for split in ("train", "val"):
-        dirs = sorted((directory / split).iterdir(), key=lambda p: int(p.name))
-        records.append([scene_record(p) for p in dirs if p.is_dir()])
-    return run_training(ctx, *records)
+    directory = synth_directory(ctx, bridge_factory=Bridge)
+    return run_training(ctx, split_records(directory, "train"), split_records(directory, "val"))
