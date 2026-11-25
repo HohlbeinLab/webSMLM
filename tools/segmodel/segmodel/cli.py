@@ -106,11 +106,12 @@ def _parser():
     a = add("all", "every step in order, skipping those up to date")
     a.add_argument("--from", dest="from_step", choices=STEPS, metavar="STEP")
     a.add_argument("--to", dest="to_step", choices=STEPS, metavar="STEP")
-    a.add_argument("--no-baseline", action="store_true")
     for q in (d, a):
         q.add_argument("--accept-licences", action="store_true")
         q.add_argument("--allow-missing", action="append", default=[], metavar="NAME")
         q.add_argument("--offline", action="store_true", help="verify only what is present")
+        q.add_argument("--ca-bundle", type=Path, metavar="FILE", help="PEM file of the certificates to trust")
+        q.add_argument("--no-baseline", action="store_true", help="skip the Omnipose weights (all --no-baseline)")
     f = sub.add_parser("fixtures", help="the browser test fixtures (spec §14)")
     f.add_argument("--out", type=Path)
     f.add_argument("--bench", action="store_true")
@@ -343,10 +344,12 @@ def _range(a):
 
 def step_args(a, step):
     """The options `step` gets inside all: its own defaults, the global options, and what spec §13.1 forwards
-    (--accept-licences, --allow-missing and --offline to download only; --setup to baseline)."""
+    (--accept-licences, --allow-missing, --offline, --no-baseline and --ca-bundle to download only; --setup to
+    baseline)."""
     fwd = []
     if step == "download":
-        fwd += ["--accept-licences"] * a.accept_licences + ["--offline"] * a.offline
+        fwd += ["--accept-licences"] * a.accept_licences + ["--offline"] * a.offline + ["--no-baseline"] * a.no_baseline
+        fwd += ["--ca-bundle", str(a.ca_bundle)] * (a.ca_bundle is not None)
         for name in a.allow_missing:
             fwd += ["--allow-missing", name]
     elif step == "baseline":
