@@ -9,8 +9,8 @@
 //   u32 LE byteLength, the raw little-endian bytes.
 // A typed array inside header.args/result is written as {"$a": k}.
 // Requests: {op:"ping"} | {op:"call", fn, args, out:[argIndex...]} | {op:"echo", args} (returns args: the
-// framing test). Replies: {ok, result} or {ok:false, error}. serve() is the one implementation of this
-// protocol; isc-bridge.mjs imports it.
+// framing test) | {op:"camera", args} (camera() below). Replies: {ok, result} or {ok:false, error}. serve() is
+// the one implementation of this protocol; isc-bridge.mjs imports it.
 // ping also returns sliced_sha256: the SHA-256 of the sliced camera functions (CAMERA_FUNCTIONS, joined by
 // "\n", CRLF read as LF), which keys the synthetic data (spec 13.9.2) where html_sha256 would change with any
 // unrelated app edit.
@@ -96,9 +96,31 @@ export function unpack(value, arrays) {
   return value;
 }
 
+// The synthetic generator's camera (spec 13.9.3 step 6), composed from the sliced functions so the kit never
+// ports them: with noise seed s, offset map = offset + offset_std * simNoiseGauss (frame 1), PRNU map =
+// 1 + prnu * simNoiseGauss (frame 2) multiplied into lam (expected electrons, or photons for an EMCCD), then
+// applySimCameraNoise at frame 0. Each map pixel draws from its own counter stream (u.pixel(i)), as the image does.
+// args {lam: f32, offset, offset_std, prnu (a fraction), gain (e-/ADU), read_noise (e-), seed, cam} -> ADU (f32).
+export function camera(fns, a) {
+  const { makeSimNoiseRng, simNoiseGauss, applySimCameraNoise } = fns;
+  const img = a.lam, n = img.length, off = new Float32Array(n);
+  const u1 = makeSimNoiseRng(a.seed, 1), u2 = makeSimNoiseRng(a.seed, 2);
+  for (let i = 0; i < n; i++) {
+    u1.pixel(i); off[i] = a.offset + a.offset_std * simNoiseGauss(u1);
+    u2.pixel(i); img[i] *= 1 + a.prnu * simNoiseGauss(u2);
+  }
+  applySimCameraNoise(img, off, a.gain, a.read_noise, a.seed, 0, a.cam);
+  return img;
+}
+
 export function handle(app, header, arrays) {
   if (header.op === 'ping') return { html_sha256: app.sha256, build: app.build, functions: Object.keys(app.fns),
                                      sliced_sha256: app.slicedSha256 };
+  if (header.op === 'camera') {
+    const a = unpack(header.args, arrays);
+    if (!(a.lam instanceof Float32Array)) throw new Error('camera: lam must be a float32 array');
+    return camera(app.fns, a);
+  }
   if (header.op === 'call') {
     const fn = app.fns[header.fn];
     if (!fn) throw new Error(`function ${header.fn} is not on the bridge allow-list`);
@@ -120,20 +142,32 @@ function encodeFrame(header, arrays) {
 
 // The framing loop: handler(header, arrays) answers every op but "echo"; it may be async.
 export async function serve(handler) {
-  let buf = Buffer.alloc(0);
+  let buf = Buffer.alloc(0), pending = [], pendingLen = 0;
   const take = n => { const out = buf.subarray(0, n); buf = buf.subarray(n); return out; };
+  const flush = () => { buf = Buffer.concat([buf, ...pending]); pending = []; pendingLen = 0; };
+  // True when a whole unit (u32 n, then n bytes) starts buf. Chunks are joined only once a unit is complete, so a
+  // large array costs one copy, not one per 64 KiB chunk.
+  const unit = () => {
+    if (buf.length < 4) flush();
+    if (buf.length < 4) return false;
+    const end = 4 + buf.readUInt32LE(0);
+    if (buf.length >= end) return true;
+    if (buf.length + pendingLen < end) return false;
+    flush();
+    return true;
+  };
   let want = null;   // {header, arrays, specs} while a frame is being assembled
   for await (const chunk of process.stdin) {
-    buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
+    pending.push(chunk); pendingLen += chunk.length;
     for (;;) {
       if (!want) {
-        if (buf.length < 4 || buf.length < 4 + buf.readUInt32LE(0)) break;
+        if (!unit()) break;
         const n = buf.readUInt32LE(0); take(4);
         const header = JSON.parse(take(n).toString('utf8'));
         want = { header, arrays: [], specs: header.arrays || [] };
       }
       if (want.arrays.length < want.specs.length) {
-        if (buf.length < 4 || buf.length < 4 + buf.readUInt32LE(0)) break;
+        if (!unit()) break;
         const n = buf.readUInt32LE(0); take(4);
         const C = DTYPES[want.specs[want.arrays.length].dtype];
         const copy = new Uint8Array(n); copy.set(take(n));   // aligned copy for the typed view
