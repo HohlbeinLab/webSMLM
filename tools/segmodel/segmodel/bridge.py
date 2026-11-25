@@ -33,7 +33,7 @@ NODE_MISSING = ("segmodel: needs Node.js 20+ and the test tools — install Node
 PINNED_ABI = 20   # isc_abi_version() of the module datasets.toml pins
 # ADU sha256 of the fixed contract scene (_contract_scene), recorded on the first green run (Windows 11,
 # Node 24.21.0, numpy 2.x); a different value means the engine, the camera chain or the framing changed.
-PINNED_SCENE_SHA256 = "33c43d6db65a74e6c68bbdf19d85b600011f7dd96096840366804aeb34a09e3d"
+PINNED_SCENE_SHA256 = "f8220f3bcf60515f66f5eddc97a3f8bd5d8eeb2f6b68b5e164fd6879b03b66d3"
 
 _DT = {"f32": np.float32, "f64": np.float64, "i32": np.int32, "u32": np.uint32,
        "i16": np.int16, "u16": np.uint16, "i8": np.int8, "u8": np.uint8}
@@ -87,6 +87,7 @@ class Bridge:
         self._drain = threading.Thread(target=lambda: self._err.extend(self._p.stderr), daemon=True)
         self._drain.start()
         self._id = 0
+        self._broken = None   # why the bridge can no longer be used, once a request did not complete
         try:
             self.info = self.request({"op": "ping"})
         except BaseException:
@@ -94,7 +95,11 @@ class Bridge:
             raise
 
     def request(self, header):
-        """Send one request; returns the unpacked result (numpy arrays where the JS returned typed arrays)."""
+        """Send one request; returns the unpacked result (numpy arrays where the JS returned typed arrays).
+        A request that does not complete (an interrupt, a dead child, a reply to another request) leaves the
+        pipes out of step, so the child is stopped and every later request raises BridgeError."""
+        if self._broken:
+            raise BridgeError(f"{self._name} is unusable: {self._broken}; start a new bridge")
         arrays = []
         header = dict(header)
         if "args" in header:
@@ -103,6 +108,21 @@ class Bridge:
         header["id"] = self._id
         header["arrays"] = [{"dtype": c, "shape": [a.size]} for c, a in arrays]
         h = json.dumps(header).encode("utf-8")
+        try:
+            reply, got = self._exchange(h, arrays)
+            if reply.get("id") != self._id:
+                raise BridgeError(f"{self._name} sent the reply {reply.get('id')} to request {self._id}")
+        except BaseException as e:
+            self._broken = f"request {self._id} ({header.get('op')}) did not complete ({type(e).__name__})"
+            if self._p.poll() is None:
+                self._p.kill()
+            self.close()
+            raise
+        if not reply.get("ok"):
+            raise BridgeError(reply.get("error", "bridge error"))
+        return _unpack(reply["result"], got)
+
+    def _exchange(self, h, arrays):
         w = self._p.stdin
         try:
             w.write(struct.pack("<I", len(h)) + h)
@@ -118,9 +138,7 @@ class Bridge:
             n = struct.unpack("<I", self._read(4))[0]
             got.append(np.frombuffer(self._read(n), dtype=np.dtype(_DT[spec["dtype"]]).newbyteorder("<"))
                        .astype(_DT[spec["dtype"]]))
-        if not reply.get("ok"):
-            raise BridgeError(reply.get("error", "bridge error"))
-        return _unpack(reply["result"], got)
+        return reply, got
 
     def call(self, fn, *args, out=()):
         """Call an allow-listed webSMLM function. With out=(i,...) also returns those (mutated) args."""
@@ -183,9 +201,12 @@ class IscBridge(Bridge):
         """isc_pcg4d(a, b, c, d) as four ints."""
         return tuple(int(v) for v in self.request({"op": "pcg4d", "args": {"a": a, "b": b, "c": c, "d": d}}))
 
-    def grid(self, spec):
-        """The engine's optics grid for spec: {nx, ny, slices, z_top_um, object_z_um, sources, upscale}."""
-        return self.request({"op": "grid", "args": {"spec": spec}})
+    def grid(self, spec, upscale=None):
+        """The engine's optics grid for spec (which must give bf-margin-um): {nx, ny, slices, z_top_um,
+        object_z_um, sources, upscale, x0, y0}. The camera field covers cells [x0, x0 + w*upscale) x
+        [y0, y0 + h*upscale); slices, z_top_um and object_z_um are the Slide query's constants (1, 1.0, 0.5), not a
+        scene's. With upscale given, the call refuses unless the engine's grid is the one that upscale makes."""
+        return self.request({"op": "grid", "args": {"spec": spec, "upscale": upscale}})
 
     def bf(self, spec, slices, z_top_um, object_z_um, phase, atten=None):
         """Brightfield transmission T [h, w] float32 of the screens phase (and atten, None = amplitude 1), each
@@ -209,15 +230,14 @@ CONTRACT_SPEC = {"modality": "BrightField", "size": 64, "frames": 1, "pixel-nm":
                  "bf-upscale": 2, "bf-margin-um": 3, "bf-aberrations": 1, "seed": 42}
 
 
-def _contract_scene(ib, wb):
-    """The fixed scene's ADU image (uint16 [64, 64]): one capsule (tip to tip 2.9 µm, radius 0.45 µm, Δn 0.04,
-    µ 0.05 /µm) lying on the coverslip at the grid centre, two slices, then webSMLM's sCMOS chain with a fixed
-    seed. Built with arithmetic and sqrt only (correctly rounded everywhere), so the hash pins the engine and the
-    camera chain, not a platform's exp; atten is exp(-µ·dz·f/2) to first order."""
-    g = ib.grid(CONTRACT_SPEC)
-    nx, ny, pitch = g["nx"], g["ny"], CONTRACT_SPEC["pixel-nm"] / 1000 / g["upscale"]
+def _contract_screens(nx, ny, pitch):
+    """The fixed scene's screens (phase, atten, slices, z_top, dz): one capsule (tip to tip 2.9 µm, radius
+    0.45 µm, Δn 0.04, µ 0.05 /µm) lying on the coverslip at the grid centre, in two slices up to 1.5 diameters,
+    so the lower slice holds most of it and a flipped slice order changes the image. Built with arithmetic and
+    sqrt only (correctly rounded everywhere), so the hash pins the engine and the camera chain, not a platform's
+    exp; atten is exp(-µ·dz·f/2) to first order."""
     r, half, dn, mu, slices = 0.45, 1.0, 0.04, 0.05, 2
-    z_top = 2 * r
+    z_top = 3 * r
     dz = z_top / slices
     x = (np.arange(nx) - nx / 2 + 0.5) * pitch
     y = (np.arange(ny) - ny / 2 + 0.5) * pitch
@@ -233,8 +253,16 @@ def _contract_scene(ib, wb):
         f = np.where(inside, np.maximum(hi - lo, 0.0), 0.0) / dz
         phase[k] = k0 * dz * f * dn
         atten[k] = 1 - mu * dz * f / 2
-    t = ib.bf(CONTRACT_SPEC, slices, z_top, dz / 2, phase.astype(np.float32), atten.astype(np.float32))
-    lam = (t * np.float32(4000)).astype(np.float32).ravel()
+    return phase.astype(np.float32), atten.astype(np.float32), slices, z_top, dz
+
+
+def _contract_scene(ib, wb):
+    """The fixed scene's ADU image (uint16 [64, 64]): _contract_screens through the engine, then webSMLM's sCMOS
+    chain with a fixed seed."""
+    g = ib.grid(CONTRACT_SPEC, upscale=CONTRACT_SPEC["bf-upscale"])
+    phase, atten, slices, z_top, dz = _contract_screens(g["nx"], g["ny"], CONTRACT_SPEC["pixel-nm"] / 1000 / g["upscale"])
+    t = ib.bf(CONTRACT_SPEC, slices, z_top, dz / 2, phase, atten)
+    lam =(t * np.float32(4000)).astype(np.float32).ravel()
     off = np.full(lam.size, 100.0, np.float32)
     _, adu = wb.call("applySimCameraNoise", lam, off, 1.0, 1.5, 7, 0, {"type": "scmos", "bitDepth": 16}, out=(0,))
     return adu.astype(np.uint16).reshape(t.shape)

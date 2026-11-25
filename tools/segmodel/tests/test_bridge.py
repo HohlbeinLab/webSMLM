@@ -2,8 +2,11 @@
 contract test (needs Node, and for the inSiliScope part the pinned module; skipped with the reason otherwise)."""
 import gc
 import hashlib
+import json
+import math
 import os
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -143,6 +146,33 @@ class TestBridgeProcess(unittest.TestCase):
             self.assertEqual(c.kwargs.get("creationflags", 0), want)
 
     @unittest.skipUnless(HAVE_NODE, NEEDS_NODE)
+    def test_a_stale_reply_is_refused_and_breaks_the_bridge(self):
+        with Bridge() as b:
+            h = json.dumps({"op": "ping", "id": 999, "arrays": []}).encode("utf-8")
+            b._p.stdin.write(struct.pack("<I", len(h)) + h)      # a request whose reply nobody reads
+            b._p.stdin.flush()
+            with self.assertRaisesRegex(BridgeError, "reply 999 to request"):
+                b.request({"op": "ping"})
+            with self.assertRaisesRegex(BridgeError, "unusable"):
+                b.request({"op": "ping"})
+
+    @unittest.skipUnless(HAVE_NODE, NEEDS_NODE)
+    def test_an_interrupted_request_breaks_the_bridge(self):
+        with Bridge() as b:
+            real, calls = b._read, []
+
+            def interrupted(n):
+                if not calls:
+                    calls.append(n)
+                    raise KeyboardInterrupt
+                return real(n)
+            with patch.object(b, "_read", side_effect=interrupted):
+                with self.assertRaises(KeyboardInterrupt):
+                    b.request({"op": "ping"})
+            with self.assertRaisesRegex(BridgeError, "unusable"):
+                b.request({"op": "ping"})
+
+    @unittest.skipUnless(HAVE_NODE, NEEDS_NODE)
     def test_close_leaves_no_resource_warning(self):
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
@@ -152,6 +182,14 @@ class TestBridgeProcess(unittest.TestCase):
             del b
             gc.collect()
         self.assertEqual([str(w.message) for w in caught if issubclass(w.category, ResourceWarning)], [])
+
+    def test_contract_scene_differs_between_its_slices(self):
+        # Two equal slices would leave a flipped slice order invisible to the pinned scene hash.
+        from segmodel.bridge import _contract_screens
+        phase, atten, slices, z_top, dz = _contract_screens(250, 250, 0.05)
+        self.assertEqual((phase.shape, atten.shape, slices), ((2, 250, 250), (2, 250, 250), 2))
+        self.assertAlmostEqual(z_top, slices * dz)
+        self.assertGreater(float(np.abs(phase[0] - phase[1]).max()), 0.1 * float(phase.max()))
 
 
 @unittest.skipUnless(HAVE_NODE and MODULE.is_file(), NEEDS_MODULE)
@@ -174,11 +212,66 @@ class TestIscBridge(unittest.TestCase):
     def test_grid(self):
         g = self.ib.grid(SPEC)
         self.assertEqual(g, {"nx": 250, "ny": 250, "slices": 1, "z_top_um": 1.0, "object_z_um": 0.5, "sources": 24,
-                             "upscale": 2})
+                             "upscale": 2, "x0": 60, "y0": 60})
 
     def test_grid_upscale_is_raised_to_keep_the_pitch_below_lambda_over_4n(self):
         self.assertEqual(self.ib.grid({**SPEC, "pixel-nm": 160, "bf-upscale": 1})["upscale"], 2)
         self.assertEqual(self.ib.grid({**SPEC, "bf-upscale": 3})["upscale"], 3)
+
+    def test_grid_equals_the_engine_rule_over_pixel_sizes_upscales_and_margins(self):
+        # grid() refuses unless nx and ny are FastSize(size*up + 2*margin cells) on both axes; the field is
+        # 25 x 26 px so the two axes differ.
+        for px in (65, 100, 103, 110, 160, 200):
+            for up in (0, 2, 3):
+                for margin in (1, 3):
+                    spec = {**SPEC, "size": 25, "height": 26, "pixel-nm": px, "bf-upscale": up, "bf-margin-um": margin}
+                    with self.subTest(px=px, up=up, margin=margin):
+                        g = self.ib.grid(spec)
+                        want = max(up or 1, math.ceil(px / (550 / (4 * 1.337))))   # the engine's defaults
+                        self.assertEqual(g["upscale"], want)
+                        m = math.ceil(margin * 1000 * want / px - 1e-9)
+                        self.assertEqual((g["x0"], g["y0"]), (m, m))
+
+    def test_grid_refuses_an_upscale_the_engine_did_not_use(self):
+        self.assertEqual(self.ib.grid(SPEC, upscale=2)["upscale"], 2)
+        for up in (1, 3):
+            with self.assertRaisesRegex(BridgeError, f"upscale {up}"):
+                self.ib.grid(SPEC, upscale=up)
+
+    def test_grid_needs_an_explicit_margin(self):
+        spec = {k: v for k, v in SPEC.items() if k != "bf-margin-um"}
+        with self.assertRaisesRegex(BridgeError, "bf-margin-um"):
+            self.ib.grid(spec)
+
+    def test_field_origin_and_x_fastest_layout(self):
+        # An opaque half-plane (atten 0) cut E px into the field along one axis: dark before E, bright after,
+        # uniform along the other axis. A centred field (or a y-fastest layout) would move or turn the edge.
+        spec = {**SPEC, "size": 26, "height": 31}
+        g = self.ib.grid(spec)
+        up, E = g["upscale"], 10
+        yy, xx = np.mgrid[0:g["ny"], 0:g["nx"]]
+        for axis, cells, origin in (("x", xx, g["x0"]), ("y", yy, g["y0"])):
+            atten = (cells >= origin + up * E).astype(np.float32)[None]
+            t = self.ib.bf(spec, 1, 1.0, 0.5, np.zeros_like(atten), atten)
+            self.assertEqual(t.shape, (31, 26))
+            t = t if axis == "x" else t.T
+            self.assertLess(float(t[:, :E - 1].max()), 0.1, axis)
+            self.assertGreater(float(t[:, E + 2:].min()), 0.9, axis)
+
+    def test_slice_0_is_the_lowest(self):
+        # A weak phase disc is in focus (least contrast) when the focal plane is at its slice's height,
+        # object_z + k*dz.
+        g = self.ib.grid(SPEC)
+        yy, xx = np.mgrid[0:g["ny"], 0:g["nx"]]
+        disc = ((xx - g["nx"] / 2) ** 2 + (yy - g["ny"] / 2) ** 2 < 16 ** 2).astype(np.float32) * 0.2
+        dz = 1.0
+        for focus in (0, 1):
+            contrast = []
+            for k in (0, 1):
+                phase = np.zeros((2, g["ny"], g["nx"]), np.float32)
+                phase[k] = disc
+                contrast.append(float(self.ib.bf({**SPEC, "z": dz / 2 + focus * dz}, 2, 2 * dz, dz / 2, phase).std()))
+            self.assertLess(contrast[focus], 0.5 * contrast[1 - focus], f"focus at slice {focus}: {contrast}")
 
     def test_empty_screens_give_T_1(self):
         # The engine's float32 round-off grows about 2 ulps per slice (1.07e-6 at 3 slices): the contract
@@ -215,13 +308,15 @@ class TestIscBridge(unittest.TestCase):
         self.assertTrue(r["pcg4d_parity"])
         self.assertTrue(r["ok"], r)
 
-    def test_module_sha256_check_refuses_a_modified_copy(self):
+    def test_module_sha256_check_refuses_a_modified_copy_before_evaluating_it(self):
+        # Evaluating this copy would exit with code 7; the check must stop it first (exit code 1).
         with tempfile.TemporaryDirectory() as tmp:
             copy = Path(tmp) / "insiliscope_module.js"
-            copy.write_bytes(MODULE.read_bytes() + b"\n// modified\n")
+            copy.write_bytes(MODULE.read_bytes() + b"\nprocess.exit(7);\n")
             got = hashlib.sha256(copy.read_bytes()).hexdigest()
             with self.assertRaises(BridgeError) as e:
                 IscBridge(copy, SRC.sha256)
+        self.assertIn("exit code 1", str(e.exception))
         self.assertIn(SRC.sha256, str(e.exception))
         self.assertIn(got, str(e.exception))
 

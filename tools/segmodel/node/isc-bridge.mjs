@@ -6,21 +6,29 @@
 // Protocol: websmlm-bridge.mjs's (serve()). Every op but ping reads its arguments from header.args:
 //   {op:"ping"}                        -> {module_sha256, abi, world_version}
 //   {op:"pcg4d", args:{a,b,c,d}}       -> Uint32Array(4), isc_pcg4d
-//   {op:"grid", args:{spec}}           -> {nx, ny, slices, z_top_um, object_z_um, sources, upscale}: the engine's
-//                                         optics grid for spec with specimen=Slide (no cells, one slice)
+//   {op:"grid", args:{spec, upscale}}  -> {nx, ny, slices, z_top_um, object_z_um, sources, upscale, x0, y0}: the
+//                                         engine's optics grid for spec with specimen=Slide (no cells: slices,
+//                                         z_top_um and object_z_um are the Slide's constant 1, 1.0, 0.5; a scene
+//                                         takes its slices from its own rule). spec must give bf-margin-um. upscale
+//                                         (optional) is the one the caller expects; without it, the engine's rule
 //   {op:"bf", args:{spec, slices, z_top_um, object_z_um, phase, atten}}
-//                                      -> {t: Float32Array(w*h), w, h}: isc_bf_begin_phase on the caller's screens
-//                                         (phase[k*nx*ny + y*nx + x], k = 0 the lowest slice; atten the amplitude
-//                                         factor per element, null = 1; no taper on this path), then the mean of
-//                                         isc_bf_source_image over all sources in source order (empty field = 1)
+//                                      -> {t: Float32Array(w*h), w, h}: isc_bf_begin_phase on the caller's screens,
+//                                         then the mean of isc_bf_source_image over all sources in source order
+//                                         (empty field = 1)
 //   {op:"bf-world", args:{spec}}       -> {t, w, h}: the same mean for spec's own world (the default CellField)
+// Screen layout (bf): phase[k*nx*ny + y*nx + x], x fastest, k = 0 the lowest slice, at height object_z_um, the
+// next ones dz = z_top_um/slices higher; atten the amplitude factor per element, null = 1; no taper on this path.
+// The camera field covers cells [x0, x0 + w*upscale) x [y0, y0 + h*upscale) of the nx x ny screens: the margin
+// on the low side of each axis, the FFT padding on the high side (test_bridge pins slice order, layout and origin).
 // spec is a flat object of the engine's option names (isc_scope_options: modality, size, pixel-nm, na, z,
 // bf-quality, bf-upscale, bf-margin-um, bf-condenser-na, bf-wavelength-nm, bf-n-medium, bf-aberrations, seed, ...).
-// The C ABI as this module exports it (read from its WASM export types):
-//   isc_bf_begin(spec, 0, err, errLen) and
-//   isc_bf_begin_phase(spec, slices, zTopUm f64, objectZUm f64, phase f32*, atten f32* | 0, n, err, errLen)
-//     -> a handle > 0, or -1 with the reason in err;
-//   isc_bf_info(h, i32[8] {w, h, frames, sources, slices, nx, ny, hasAtten}, f64[2] {zTop, objectZ}) -> 0 | -1;
+// The C ABI (inSiliScope cli/scope_wasm.cpp at the pinned commit):
+//   isc_bf_begin(spec, defer, err, errLen): defer != 0 leaves the per-source propagation to helper workers (the
+//     viewer's movie split); 0, as here, keeps it in this session, which then answers isc_bf_source_image itself;
+//   isc_bf_begin_phase(spec, slices, zTopUm f64, objectZUm f64, phase f32*, atten f32* | 0, n, err, errLen): the
+//     scene from caller screens, no world; both return a handle > 0, or -1 with the reason in err;
+//   isc_bf_info(h, i32[9] {w, h, frames, sources, slices, nx, ny, hasAtten, imageCached}, f64[2] {zTop, objectZ})
+//     -> 0 | -1;
 //   isc_bf_source_image(h, source, f32[w*h]) -> 0 | -1; isc_bf_end(h);
 //   isc_pcg4d(a, b, c, d, u32[4]); isc_abi_version(); isc_world_version() -> char*.
 import fs from 'node:fs';
@@ -61,6 +69,15 @@ function specText(spec, extra = {}) {
   }).join(' ');
 }
 
+// The engine's FFT size, FastSize(n, 2): the smallest even 2^a 3^b 5^c >= n.
+function fastSize(n) {
+  for (let m = n + (n & 1); ; m += 2) {
+    let k = m;
+    for (const p of [2, 3, 5]) while (k % p === 0) k /= p;
+    if (k === 1) return m;
+  }
+}
+
 export function makeHandler({ M, sha256, options }) {
   const malloc = n => M._malloc(n) >>> 0;
   const cstr = (alloc, s) => { const n = M.lengthBytesUTF8(s) + 1, p = alloc(n); M.stringToUTF8(s, p, n); return p; };
@@ -80,7 +97,7 @@ export function makeHandler({ M, sha256, options }) {
     return h;
   }
   function info(h, alloc) {
-    const ip = alloc(32), dp = alloc(16);
+    const ip = alloc(4 * 9), dp = alloc(16);
     if (M._isc_bf_info(h, ip, dp) !== 0) throw new Error('isc_bf_info failed');
     const [w, hgt, , sources, slices, nx, ny] = M.HEAP32.subarray(ip >>> 2, (ip >>> 2) + 8);
     const [zTop, objectZ] = M.HEAPF64.subarray(dp >>> 3, (dp >>> 3) + 2);
@@ -110,17 +127,25 @@ export function makeHandler({ M, sha256, options }) {
         return M.HEAPU32.slice(p >>> 2, (p >>> 2) + 4);
       });
       case 'grid': return withHeap((alloc, own) => {
+        const margin = Number(a.spec['bf-margin-um']);
+        if (!(margin > 0)) throw new Error('grid: spec must give bf-margin-um > 0 (the engine does not report the margin it takes from bf-quality)');
         const err = alloc(ERR_LEN);
         const h = own(begin('isc_bf_begin', () => M._isc_bf_begin(cstr(alloc, specText(a.spec, { specimen: 'Slide' })), 0, err, ERR_LEN), err));
         const g = info(h, alloc);
-        // The engine reports no upscale: bf-upscale (0 = 1) raised until the pitch is <= lambda / (4 n_medium),
-        // as its option text says. Checked against the grid it chose: the FOV must fit inside it.
+        // The engine reports neither the upscale nor the field origin, so both come from its rules (option text;
+        // research-e section 2): bf-upscale (0 = 1) raised while the pitch exceeds lambda / (4 n_medium); a margin of
+        // ceil(margin / pitch) cells on the low side of each axis (1e-9 absorbs the rounding of an exact quotient);
+        // n = fastSize(size * up + 2 * margin cells). The grid the engine chose must equal that on both axes.
         const px = num(a.spec, 'pixel-nm'), lim = num(a.spec, 'bf-wavelength-nm') / (4 * num(a.spec, 'bf-n-medium'));
-        let up = Math.max(1, num(a.spec, 'bf-upscale') || 1);
-        while (px / up > lim) up++;
-        if (g.nx < g.w * up || g.ny < g.hgt * up)
-          throw new Error(`grid: ${g.nx} x ${g.ny} cannot hold ${g.w} x ${g.hgt} px at upscale ${up}: the upscale rule does not match this module`);
-        return { nx: g.nx, ny: g.ny, slices: g.slices, z_top_um: g.zTop, object_z_um: g.objectZ, sources: g.sources, upscale: up };
+        let up = a.upscale;
+        if (up == null) {
+          up = Math.max(1, num(a.spec, 'bf-upscale') || 1);
+          while (px / up > lim) up++;
+        }
+        const m = Math.ceil(margin * 1000 * up / px - 1e-9), nx = fastSize(g.w * up + 2 * m), ny = fastSize(g.hgt * up + 2 * m);
+        if (g.nx !== nx || g.ny !== ny)
+          throw new Error(`grid: the engine chose ${g.nx} x ${g.ny} cells; upscale ${up} with a ${m}-cell margin gives ${nx} x ${ny}`);
+        return { nx, ny, slices: g.slices, z_top_um: g.zTop, object_z_um: g.objectZ, sources: g.sources, upscale: up, x0: m, y0: m };
       });
       case 'bf': return withHeap((alloc, own) => {
         const { phase, atten } = a;
