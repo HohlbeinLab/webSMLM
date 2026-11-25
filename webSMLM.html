@@ -6772,7 +6772,7 @@ function parseSafetensors(buf){
       for(const [mk,mv] of Object.entries(v)) if(typeof mv!=='string') throw new Error(`__metadata__.${mk} is not a string`);
       metadata=v; continue;
     }
-    const sz=v && Object.hasOwn(ST_DTYPES, v.dtype) ? ST_DTYPES[v.dtype] : 0;     // own keys only: a dtype "constructor" is unknown
+    const sz=v && Object.prototype.hasOwnProperty.call(ST_DTYPES, v.dtype) ? ST_DTYPES[v.dtype] : 0;     // own keys only: a dtype "constructor" is unknown
     if(!sz) throw new Error(`tensor ${k}: unknown dtype ${v&&v.dtype}`);
     if(!Array.isArray(v.shape) || !v.shape.every(d=>Number.isSafeInteger(d)&&d>=0)) throw new Error(`tensor ${k}: bad shape`);
     const o=v.data_offsets;
@@ -20488,6 +20488,7 @@ const SEG_FORMAT='webSMLM-segmodel';
 const SEG_CONTRACT='1';
 const SEG_MAX_FILE_BYTES=256*1048576;        // R0
 const SEG_MAX_PARAMS=33554432;               // R13: 128 MiB as f32
+const SEG_MAX_MAC_PER_PX=1000000;            // R13c: multiply-accumulates per input pixel, sum over convs of cin·cout·k²/4^level
 const SEG_MAX_MODELS=4;                      // main-thread registry, least recently selected evicted
 const SEG_DW_SCALE=1000;                     // hWatershedLabels() floods on trunc(f32): [0,1] maps are scaled
 const SEG_MAX_RESAMPLE=4;
@@ -20674,12 +20675,13 @@ function segOodScore(windows, mean, std, ref, nRef, k){
 // ---- model file validation (§3.9), graph compiler, halo, tiles, buffer plan (§4, §7.3) ----
 
 function segFail(code, ...args){ const e=new Error(code+': '+args.join(' | ')); e.segCode=code; e.segArgs=args; throw e; }
-// The refusal texts of §3.9 in one place (R10p: unknown post-processing parameter; R13m/R13w: the
-// working-memory and weights checks of R13). Substituted values are header text, so each is cut at
+// The refusal texts of §3.9 in one place (R10p: unknown post-processing parameter; R13c/R13m/R13w: the
+// operations, working-memory and weights checks of R13). Substituted values are header text, so each is cut at
 // 120 characters, has its control characters blanked (a model file cannot start a line of its own
 // in the log) and any run of three or more "!" spread out (the log marks every "!!!" as a warning).
 // R6's problem text (its second value) is the app's own and passes through: it may be the fixed phrase
-// that contains "!!!".
+// that contains "!!!", so every R6 problem text that embeds a header value must pattern- or range-check
+// that value first.
 function segRefusal(code, file, ...a){
   const s=v=>{ v=String(v);
     if(v.length>120) v=v.slice(0,120)+'…';
@@ -20702,6 +20704,7 @@ function segRefusal(code, file, ...a){
     case 'R11': return `${m} tensor ${a[0]}: ${a[1]}; contract 1 accepts F32, F16, and I8 with <op>.weight_scale — re-export it.`;
     case 'R12': return `${m} contains non-finite values in ${a[0]} — re-export it.`;
     case 'R13': return `${m} has ${a[0]} M parameters, over the 33.5 M limit of this runtime — use a smaller model.`;
+    case 'R13c':return `${m} needs ${a[0]} M operations per pixel, over the ${a[1]} M limit of this runtime — use a smaller model.`;
     case 'R13m':return `${m} needs ${a[0]} of working memory for its smallest tile, over the ${a[1]} per segmentation worker — use a smaller model.`;
     case 'R13w':return `${m} needs ${a[0]} for its weights (${a[1]} copies), over the memory budget — free memory or raise Total memory budget.`;
     case 'R14': return `${m} failed its self-test on the CPU (max difference ${a[0]}, allowed ${a[1]}) — this build computes the model differently; report it with the file.`;
@@ -20937,6 +20940,7 @@ async function parseSegModel(buf, name, {onLog=()=>{}, maxFileBytes=SEG_MAX_FILE
   const c=guard(()=>segCompileGraph(desc,dec));
   guard(()=>segCheckTensorShapes(desc,c,dec,names));
   for(const n of names){ const d=dec[n].data; for(let i=0;i<d.length;i++) if(!Number.isFinite(d[i])) refuse('R12',n); }
+  if(c.macPerPx>SEG_MAX_MAC_PER_PX) refuse('R13c',(c.macPerPx/1e6).toFixed(2),String(SEG_MAX_MAC_PER_PX/1e6));   // before R13m: no arena is sized or allocated
   // The first tile this load runs is the self-test's own W×H, which may exceed the smallest tile 2h+2^D,
   // so the check sizes the larger of the two (R14 then allocates no more than this).
   const si=dec['selftest.input'].shape, E0=2*c.halo+(1<<c.D), need=segArenaBytes(c,Math.max(E0,si[3]),Math.max(E0,si[2]),true);
@@ -21069,8 +21073,10 @@ function segCompileGraph(desc, tensors){
     bufs[slots[s]].uses.push([o.ch,o.level]);
     slotOf[i]=s; loc[i]={buf:slots[s], ch:0};
   });
+  // multiply-accumulates per input pixel: a conv at level l runs on 1/4^l of the pixels (parseSegModel() refuses above SEG_MAX_MAC_PER_PX, R13c)
+  let macPerPx=0; ops.forEach(o=>{ if(o.op==='conv2d') macPerPx+=o.cin*o.ch*o.k*o.k/4**o.level; });
   const c={D, ops, outputs, featOp, featCh:ops[featOp].ch, featLevel:ops[featOp].level, loc, bufs, wts, cin:cinIn,
-           paramCount:nW, scratchSlots:slots.length};
+           paramCount:nW, scratchSlots:slots.length, macPerPx};
   c.halo=segTileHalo(c);
   return c;
 }

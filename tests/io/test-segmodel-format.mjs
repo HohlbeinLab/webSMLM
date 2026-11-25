@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // Segmentation model files (contract 1): the sniff is disjoint from the movie formats, both fixtures
-// parse with a passing CPU self-test, and every load-time refusal R0-R14 (spec §3.9) gives its exact text
-// when built from fixture A or B by tests/lib/segmodel-fixture.mjs. Also: a tensor read at a misaligned
-// offset, the F16 table against Float16Array, the I8 dequantisation, and a page without crypto.subtle.
+// parse with a passing CPU self-test, and every load-time refusal R0-R14 and R13c (spec §3.9) gives its exact
+// text when built from fixture A or B by tests/lib/segmodel-fixture.mjs. Also: a tensor read at a misaligned
+// offset, the F16 table against Float16Array, the I8 dequantisation, a page without crypto.subtle, and the
+// compiled operation count (macPerPx) that R13c bounds.
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { launchPage } from '../lib/launch.mjs';
 import { writeResults } from '../lib/report.mjs';
-import { FIXTURES, b64, readSegModel, writeSegModel } from '../lib/segmodel-fixture.mjs';
+import { FIXTURES, TREF_SRC, b64, readSegModel, writeSegModel } from '../lib/segmodel-fixture.mjs';
 
 const fileA = readFileSync(FIXTURES.A.model), fileB = readFileSync(FIXTURES.B.model);
 const A = readSegModel(fileA), B = readSegModel(fileB);
@@ -30,7 +31,7 @@ const parse = (buf, opts = {}, withWts = false) => page.evaluate(async ({ b, nam
   const bytes = Uint8Array.from(atob(b), c => c.charCodeAt(0));
   try {
     const m = await parseSegModel(bytes.buffer, name, opts);
-    return { ok: true, key: m.key, D: m.compiled.D, maxDiff: m.selftest.maxDiff, wts: withWts ? Array.from(m.wts) : null };
+    return { ok: true, key: m.key, D: m.compiled.D, mac: m.compiled.macPerPx, maxDiff: m.selftest.maxDiff, wts: withWts ? Array.from(m.wts) : null };
   } catch (e) { return { ok: false, msg: e.message }; }
 }, { b: b64(buf), name: F, opts, withWts });
 try {
@@ -106,9 +107,9 @@ try {
     ['R12', withTensors(A, ts => ts.map(t => t.name === 'head.bias' ? { ...t, bytes: f32(NaN, 0) } : t)), {},
       { exact: REFUSED + 'contains non-finite values in head.bias — re-export it.' }],
     ['R13a', fileA, { maxParams: 100 }, { exact: REFUSED + 'has 0.01 M parameters, over the 33.5 M limit of this runtime — use a smaller model.' }],
-    ['R13b', fileA, { cpuArenaBudget: 1024 },
+    ['R13m', fileA, { cpuArenaBudget: 1024 },
       { starts: REFUSED + 'needs ', ends: 'of working memory for its smallest tile, over the 0 MB per segmentation worker — use a smaller model.' }],
-    ['R13c', fileA, { availBytes: 1000, copies: 3 },
+    ['R13w', fileA, { availBytes: 1000, copies: 3 },
       { starts: REFUSED + 'needs ', ends: 'for its weights (3 copies), over the memory budget — free memory or raise Total memory budget.' }],
     ['R14', withTensors(A, ts => { const t = ts.find(x => x.name === 'selftest.output'); t.bytes.writeFloatLE(t.bytes.readFloatLE(0) + 1, 0); }), {},
       { match: /^!!! Load model: v\.safetensors failed its self-test on the CPU \(max difference [0-9.e+-]+, allowed 1\.00e-4\) — this build computes the model differently; report it with the file\.$/ }],
@@ -212,6 +213,63 @@ try {
     !t0.ok && t0.msg === `${REFUSED}needs ${gb(need)} of working memory for its smallest tile, over the 64 MB per segmentation worker — use a smaller model.` && need > budget,
     JSON.stringify(t0));
   record('R13m refusal allocates no tile (largest Float32Array < 8 MiB)', !t0.ok && t0.maxElems * 4 < 8 * 1048576, `${Math.round(t0.ms)} ms, largest Float32Array ${t0.maxElems * 4} bytes (arena would be ${need})`);
+  // 4c-bis. R13c bounds the operations per input pixel (SEG_MAX_MAC_PER_PX), so the self-test (up to 256 x 256) cannot
+  // run for hours. macWalk() is the independent sum over convs of cin*cout*k^2*4^-level, the level of a conv's input
+  // plane walked from the description (input 0, maxpool +1, upsample -1), not from the compiler's own bookkeeping.
+  const macWalk = desc => {
+    const lvl = { input: 0 }; let sum = 0;
+    for (const o of desc.graph.ops) {
+      const l = lvl[o.in[0]];
+      lvl[o.id] = o.op === 'maxpool2d' ? l + 1 : o.op === 'upsample2d' ? l - 1 : l;
+      if (o.op === 'conv2d') sum += o.cin * o.cout * o.k * o.k / 4 ** l;
+    }
+    return sum;
+  };
+  await page.evaluate(src => (0, eval)(src), TREF_SRC);
+  const v1 = await page.evaluate(() => { const { desc, tensors } = trefModel(4, 16, 2, 'bilinear'); return { desc, mac: segCompileGraph(desc, tensors).macPerPx }; });
+  const macCap = await page.evaluate(() => typeof SEG_MAX_MAC_PER_PX === 'number' ? SEG_MAX_MAC_PER_PX : null);
+  record(`compiled macPerPx = the independent sum: fixture A ${pa.mac}, fixture B ${pb.mac}, v1 topology trefModel(4,16,2) ${v1.mac} (${(v1.mac / 1e6).toFixed(3)} M)`,
+    Math.abs(pa.mac - macWalk(A.model)) < 1e-6 && Math.abs(pb.mac - macWalk(B.model)) < 1e-6 && Math.abs(v1.mac - macWalk(v1.desc)) < 1e-6
+    && v1.mac > 0.05e6 && v1.mac < 0.056e6, JSON.stringify({ A: [pa.mac, macWalk(A.model)], B: [pb.mac, macWalk(B.model)], v1: [v1.mac, macWalk(v1.desc)] }));
+  record('R13c cap is 1 M MAC per pixel and the v1 topology is far below it', macCap === 1e6 && v1.mac * 10 < macCap, `cap ${macCap}, v1 ${v1.mac}`);
+  // a valid D=0 chain of nine 3x3 convs of 128 channels (about 1.18 M parameters, so well inside R13) needs about
+  // 1.18 M MAC per pixel; its 256 x 256 self-test would be 77 G MAC and 33 MB scratch tiles.
+  const macHostile = (() => {
+    const m = clone(A), md = m.model;
+    md.id = 'hostile-mac'; md.name = 'Hostile MAC'; md.input.pad.multiple = 1;
+    const ops = [{ id: 'conv0', op: 'conv2d', in: ['input'], cin: 1, cout: 128, k: 3, act: 'relu' }];
+    for (let i = 1; i <= 8; i++) ops.push({ id: 'conv' + i, op: 'conv2d', in: ['conv' + (i - 1)], cin: 128, cout: 128, k: 3, act: 'relu' });
+    ops.push({ id: 'head', op: 'conv2d', in: ['conv8'], cin: 128, cout: 2, k: 1, act: 'none' });
+    md.graph = { ops, outputs: [{ name: 'foreground', from: 'head', channel: 0, act: 'sigmoid' }, { name: 'distance', from: 'head', channel: 1, act: 'sigmoid' }] };
+    md.ood = { feature: 'head', window_px: 64, k: 3, metric: 'rms-standardised', threshold: 1, margin: 1.1, n_reference: 8, n_calibration: 0 };
+    const zeros = n => Buffer.alloc(n), f32s = (n, v) => Buffer.from(new Float32Array(n).fill(v).buffer);
+    m.tensors = [
+      ...ops.flatMap(o => [{ name: o.id + '.weight', dtype: 'F16', shape: [o.cout, o.cin, o.k, o.k], bytes: zeros(2 * o.cout * o.cin * o.k * o.k) },
+                           { name: o.id + '.bias', dtype: 'F32', shape: [o.cout], bytes: zeros(4 * o.cout) }]),
+      { name: 'ood.mean', dtype: 'F32', shape: [2], bytes: zeros(8) }, { name: 'ood.std', dtype: 'F32', shape: [2], bytes: f32s(2, 1) },
+      { name: 'ood.reference', dtype: 'F32', shape: [8, 2], bytes: zeros(64) },
+      { name: 'selftest.input', dtype: 'F32', shape: [1, 1, 256, 256], bytes: zeros(4 * px) },
+      { name: 'selftest.output', dtype: 'F32', shape: [1, 2, 256, 256], bytes: f32s(2 * px, 0.5) },   // zero weights and biases: sigmoid(0)
+    ];
+    return { file: writeSegModel(m), desc: md };
+  })();
+  const macSum = macWalk(macHostile.desc);
+  // A runSelfTest hook that records its call stands for R14, which must never start. With a 16 MiB working-memory budget
+  // R13m would also refuse this file (its arena is 67 MB at 256 x 256): R13c comes first.
+  const hostileMac = budget => page.evaluate(async ({ b, budget }) => {
+    const bytes = Uint8Array.from(atob(b), c => c.charCodeAt(0)), Orig = Float32Array;
+    let maxElems = 0, selfTestRan = false;
+    globalThis.Float32Array = new Proxy(Orig, { construct(t, args) { if (typeof args[0] === 'number') maxElems = Math.max(maxElems, args[0]); return Reflect.construct(t, args); } });
+    try { await parseSegModel(bytes.buffer, 'v.safetensors', { cpuArenaBudget: budget ?? Infinity, runSelfTest: async m => { selfTestRan = true; return m.selftest.output.slice(); } }); return { ok: true, maxElems, selfTestRan }; }
+    catch (e) { return { ok: false, msg: e.message, maxElems, selfTestRan }; }
+    finally { globalThis.Float32Array = Orig; }
+  }, { b: b64(macHostile.file), budget });
+  const [tc, tn] = [await hostileMac(16 * 1048576), await hostileMac()];
+  const wantMac = `${REFUSED}needs ${(macSum / 1e6).toFixed(2)} M operations per pixel, over the 1 M limit of this runtime — use a smaller model.`;
+  record(`R13c: a valid file needing ${(macSum / 1e6).toFixed(2)} M operations per pixel is refused with its exact text`, !tn.ok && macSum > macCap && tn.msg === wantMac, JSON.stringify(tn));
+  record('R13c comes before R13m: the same file under a 16 MiB working-memory budget gives the R13c text', !tc.ok && tc.msg === wantMac, JSON.stringify(tc));
+  record('R13c refusal starts no self-test and allocates no tile (largest Float32Array < 8 MiB)', !tn.ok && !tn.selfTestRan && tn.maxElems * 4 < 8 * 1048576 && !tc.selfTestRan,
+    `self-test ran ${tn.selfTestRan}, largest Float32Array ${tn.maxElems * 4} bytes`);
   // 4c'. An oversized fixed tensor (an F16 ood.reference of 1025 x 512 values, over 1024 x 512) is refused by R11
   // before anything is decoded.
   const bigRef = withTensors(A, ts => ts.map(t => t.name === 'ood.reference' ? { name: t.name, dtype: 'F16', shape: [1025, 512], bytes: Buffer.alloc(2 * 1025 * 512) } : t));
