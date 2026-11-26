@@ -339,6 +339,57 @@ class TestReport(unittest.TestCase):
         self.assertEqual(data["runs"][0]["throughput_concurrent_runs"], 1)
         self.assertAlmostEqual(data["runs"][0]["throughput_steps_per_s"], 2 / 7)
 
+    def test_compare_parses_each_compared_log_once_and_preserves_existing_fields(self):
+        ctx = self.fixture()
+        self.fixture("other")
+        original = html._train
+        calls = []
+        def read(run, *args, **kwargs):
+            calls.append(run.name)
+            return original(run, *args, **kwargs)
+        with patch.object(html, "_train", side_effect=read):
+            html.compare(self.work, ["one", "other"])
+        self.assertEqual(sorted(calls), ["one", "other"])
+        with patch.object(html, "_throughput", return_value={}):
+            before = set(self.work.runs.glob("compare-*.json"))
+            html.compare(self.work, [ctx.run_id])
+            baseline = json.loads(next(iter(set(self.work.runs.glob("compare-*.json")) - before)).read_text(encoding="utf-8"))["runs"][0]
+        before = set(self.work.runs.glob("compare-*.json"))
+        html.compare(self.work, [ctx.run_id])
+        actual = json.loads(next(iter(set(self.work.runs.glob("compare-*.json")) - before)).read_text(encoding="utf-8"))["runs"][0]
+        self.assertEqual({k: v for k, v in actual.items() if not k.startswith("throughput_")}, baseline)
+
+    def test_training_log_read_oserror_is_named(self):
+        ctx = self.fixture()
+        with patch.object(Path, "read_text", side_effect=OSError("locked")):
+            with self.assertRaisesRegex(SegmodelError, "train_log.jsonl.*locked"):
+                html._train(ctx.run_dir)
+
+    def test_peer_read_oserror_is_unknown_and_shares_render_as_percent(self):
+        ctx = self.fixture()
+        other = self.fixture("other")
+        from tests.test_throughput import rows
+        paths.atomic_write(ctx.run_dir / "train_log.jsonl", "".join(json.dumps(row) + "\n" for row in rows()))
+        original = html._train
+        def read(run, *args, **kwargs):
+            if run == other.run_dir:
+                raise OSError("locked peer")
+            return original(run, *args, **kwargs)
+        with patch.object(html, "_train", side_effect=read):
+            html.cmd_report(ctx)
+        text = (ctx.run_dir / "report.html").read_text(encoding="utf-8")
+        section = text.split("<h2>Training throughput</h2>", 1)[1].split("</section>", 1)[0]
+        self.assertIn("20%", section)
+        self.assertIn("Other runs without timestamps", section)
+
+    def test_peer_interval_scan_skips_non_validation_json_rows(self):
+        ctx = self.fixture()
+        other = self.fixture("other")
+        paths.atomic_write(other.run_dir / "train_log.jsonl", "not-json-step\n" + json.dumps(
+            {"step": 1, "val_mAP": .5, "t": 100.}) + "\n")
+        data = html._throughput(self.work, ctx.run_dir, [{"step": 1, "val_mAP": .5, "t": 100.}])
+        self.assertEqual(data["throughput_concurrent_runs"], 1)
+
     def test_manifest_config_and_path_errors_become_named_notes(self):
         ctx = self.fixture()
         for error in (config.ConfigError("bad config", "fix it"), paths.PathRuleError("bad path", "fix it")):

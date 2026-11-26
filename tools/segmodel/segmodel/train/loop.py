@@ -194,6 +194,8 @@ def run_training(ctx, train_records, val_records):
     paths.refuse_baseline(ctx.run_dir, root=ctx.work.root)
     cfg, t = ctx.cfg, ctx.cfg["train"]
     train_started_t = time.time()
+    resumed_t = train_started_t
+    idle_seconds = 0.
     checkpoint_seconds = 0.
     checkpoint_dir = paths.check_len(ctx.run_dir / "checkpoints")
     resume = getattr(ctx.args, "resume", False)
@@ -247,6 +249,7 @@ def run_training(ctx, train_records, val_records):
     history = dict(ck.get("timing_history", {})) if ck else {}
     if ck:
         train_started_t = ck.get("train_started_t")
+        idle_seconds = ck.get("idle_s")
         model.load_state_dict(ck["model"])
         optimiser.load_state_dict(ck["optimiser"])
         scaler.load_state_dict(ck["scaler"])
@@ -264,6 +267,7 @@ def run_training(ctx, train_records, val_records):
     logfile = paths.check_len(ctx.run_dir / "train_log.jsonl")
     validation_logged = False
     committed_validations = {}
+    last_committed_t = None
     if ck and logfile.exists():
         committed = []
         for row in logfile.read_text(encoding="utf-8").splitlines():
@@ -274,9 +278,17 @@ def run_training(ctx, train_records, val_records):
                     validation_logged |= parsed["step"] == step and "val_mAP" in parsed
                     if "val_mAP" in parsed:
                         committed_validations[parsed["step"]] = parsed["val_mAP"]
+                        if parsed.get("t") is not None:
+                            last_committed_t = max(last_committed_t or parsed["t"], parsed["t"])
             except (json.JSONDecodeError, KeyError):
                 continue
         paths.atomic_write(logfile, "".join(row + "\n" for row in committed))
+    if ck:
+        saved_t = ck.get("saved_t")
+        if idle_seconds is not None and saved_t is not None:
+            idle_seconds += max(0., resumed_t - max(saved_t, last_committed_t or saved_t))
+        else:
+            idle_seconds = None
     validation_pending = bool(ck and step and not validation_logged and
                               (step % t["eval_every"] == 0 or step == ck["config"]["train"]["steps"]))
     async_validation = t.get("async_validation", False)
@@ -323,7 +335,7 @@ def run_training(ctx, train_records, val_records):
                  "step": step, "sampler": {"next_index": next_index}, "effective": dict(effective),
                  "config_sha256": configuration_hash(cfg), "config": copy.deepcopy(cfg),
                   "resume_count": resume_count, "best_val_mAP": best, "timing_history": history,
-                  "train_started_t": train_started_t}
+                  "train_started_t": train_started_t, "saved_t": time.time(), "idle_s": idle_seconds}
         if async_validation:
             state["validation_pending_step"] = pending_step
         buffer = io.BytesIO()
@@ -338,12 +350,12 @@ def run_training(ctx, train_records, val_records):
                 old.unlink()
         checkpoint_seconds += time.perf_counter() - save_started
 
-    def validation_row(snapshot_step, value, val_seconds):
+    def validation_row(snapshot_step, value, val_seconds, blocked_seconds):
         nonlocal checkpoint_seconds
         row = {"step": snapshot_step, "val_mAP": value, "t": time.time(), "val_s": val_seconds,
                "ckpt_s": checkpoint_seconds, **vram_evidence(cuda),
                "loader_workers": loader.num_workers if loader is not None else None,
-               "train_started_t": train_started_t}
+               "train_started_t": train_started_t, "val_block_s": blocked_seconds, "idle_s": idle_seconds}
         checkpoint_seconds = 0.
         return row
 
@@ -372,7 +384,7 @@ def run_training(ctx, train_records, val_records):
         if cuda:
             torch.cuda.empty_cache()
 
-    def commit_validation(validated_step, value, val_seconds):
+    def commit_validation(validated_step, value, val_seconds, blocked_seconds):
         nonlocal best, pending_step, checkpoint_seconds
         save_started = time.perf_counter()
         checkpoint = checkpoint_dir / f"step-{validated_step:06d}.pt"
@@ -389,7 +401,7 @@ def run_training(ctx, train_records, val_records):
         if improved:
             paths.atomic_write(checkpoint_dir / "best.pt", payload)
         checkpoint_seconds += time.perf_counter() - save_started
-        emit(validation_row(validated_step, value, val_seconds))
+        emit(validation_row(validated_step, value, val_seconds, blocked_seconds))
         committed_validations[validated_step] = value
         pending_step = None
 
@@ -397,6 +409,7 @@ def run_training(ctx, train_records, val_records):
         nonlocal future
         if future is None:
             return
+        wait_started = time.perf_counter()
         try:
             value, val_seconds = future.result()
         except Exception as exc:
@@ -404,7 +417,7 @@ def run_training(ctx, train_records, val_records):
             raise log.SegmodelError("train", f"validation of step {pending_step} failed: {exc}",
                                     "fix the cause and rerun with --resume; the pending step is re-validated") from exc
         future = None
-        commit_validation(pending_step, value, val_seconds)
+        commit_validation(pending_step, value, val_seconds, time.perf_counter() - wait_started)
 
     def start_validation(snapshot_step, snapshot_model):
         nonlocal future, pending_step
@@ -425,10 +438,10 @@ def run_training(ctx, train_records, val_records):
                 finish_validation()
             return
         value, val_seconds = timed_validation(validate, model, val_records, cfg)
+        emit(validation_row(step, value, val_seconds, val_seconds))
         improved = value > best
         best = max(best, value)
         save(improved)
-        emit(validation_row(step, value, val_seconds))
 
     def stopped():
         save()
@@ -445,7 +458,7 @@ def run_training(ctx, train_records, val_records):
                 finish_validation()
             else:
                 value, val_seconds = timed_validation(validate, snapshot, val_records, cfg)
-                commit_validation(pending_step, value, val_seconds)
+                commit_validation(pending_step, value, val_seconds, val_seconds)
         if validation_pending and step not in committed_validations:
             evaluate()
         if step == t["steps"]:

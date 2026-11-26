@@ -76,7 +76,7 @@ class TestTrain(unittest.TestCase):
 
     def semantic_log(self, ctx):
         timing = {"step_s", "mem_free_frac", "wait_s", "t", "train_started_t", "val_s", "ckpt_s",
-                  "peak_vram_mb", "other_vram_mb", "loader_workers"}
+                  "val_block_s", "idle_s", "peak_vram_mb", "other_vram_mb", "loader_workers"}
         return [{k: v for k, v in json.loads(row).items() if k not in timing}
                 for row in (ctx.run_dir / "train_log.jsonl").read_text(encoding="utf-8").splitlines()]
 
@@ -853,6 +853,10 @@ class TestTrain(unittest.TestCase):
                 else:
                     self.assertEqual(list(row)[:2], ["step", "val_mAP"])
                     self.assertGreaterEqual(row["val_s"], .01)
+                    self.assertGreaterEqual(row["val_block_s"], 0.)
+                    if not async_:
+                        self.assertEqual(row["val_block_s"], row["val_s"])
+                    self.assertEqual(row["idle_s"], 0.)
                     self.assertGreaterEqual(row["ckpt_s"], 0.)
                     self.assertGreaterEqual(row["t"], row["train_started_t"])
                     self.assertEqual(row["loader_workers"], 2)
@@ -860,6 +864,49 @@ class TestTrain(unittest.TestCase):
                     self.assertIsNone(row["other_vram_mb"])
             ck = self.weights(ctx)
             self.assertEqual(ck["train_started_t"], rows[-1]["train_started_t"])
+
+    def test_resume_preserves_start_and_accounts_for_idle_time(self):
+        for async_ in (False, True):
+            ctx = self.ctx("idle-" + str(async_), **{"train.steps": 2, "train.eval_every": 1,
+                                                    "train.async_validation": str(async_).lower()})
+            self.train(ctx)
+            ck = self.weights(ctx)
+            self.assertIn("saved_t", set(ck))
+            last_t = json.loads((ctx.run_dir / "train_log.jsonl").read_text(encoding="utf-8").splitlines()[-1])["t"]
+            start = ck["train_started_t"]
+            ctx.args.resume = True
+            ctx.cfg["train"]["steps"] = 3
+            with patch.object(loop.time, "time", return_value=max(ck["saved_t"], last_t) + 7200.):
+                self.train(ctx)
+            current = self.weights(ctx)
+            self.assertEqual(current["train_started_t"], start)
+            self.assertAlmostEqual(current["idle_s"], 7200.)
+
+    def test_resuming_legacy_checkpoint_keeps_missing_wall_evidence_unavailable(self):
+        ctx = self.ctx(**{"train.steps": 1, "train.eval_every": 1})
+        self.train(ctx)
+        ck = self.weights(ctx)
+        for key in ("train_started_t", "saved_t", "idle_s"):
+            ck.pop(key, None)
+        torch.save(ck, ctx.run_dir / "checkpoints/last.pt")
+        ctx.args.resume = True
+        ctx.cfg["train"]["steps"] = 2
+        self.train(ctx)
+        last = json.loads((ctx.run_dir / "train_log.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+        self.assertIsNone(last["train_started_t"])
+        self.assertIsNone(last["idle_s"])
+
+    def test_blocking_val_log_failure_does_not_commit_last_checkpoint(self):
+        ctx = self.ctx(**{"train.steps": 2, "train.eval_every": 2})
+        original = loop.json.dumps
+        def dumps(value, *args, **kwargs):
+            if isinstance(value, dict) and "val_mAP" in value:
+                raise OSError("locked validation log")
+            return original(value, *args, **kwargs)
+        with patch.object(loop.json, "dumps", side_effect=dumps), patch.object(loop, "validate", return_value=.8):
+            with self.assertRaisesRegex(OSError, "locked validation log"):
+                loop.run_training(ctx, scenes(), scenes())
+        self.assertEqual(self.weights(ctx)["step"], 0)
 
     def test_vram_evidence_uses_reserved_peak_and_other_processes(self):
         mib = 1024 ** 2

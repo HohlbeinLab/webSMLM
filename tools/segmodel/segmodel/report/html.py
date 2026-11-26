@@ -125,26 +125,34 @@ def _scene_records(work, directory, manifest):
     return records
 
 
-def _train(run):
+def _train(run, validation_only=False):
     path = run / "train_log.jsonl"
     if not path.exists():
         return []
     try:
-        return [json.loads(line, parse_constant=_nonfinite) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    except ValueError as exc:
-        raise SegmodelError("report", f"invalid training log: {exc}", "repair train_log.jsonl") from None
+        return [json.loads(line, parse_constant=_nonfinite) for line in path.read_text(encoding="utf-8").splitlines()
+                if line.strip() and (not validation_only or '"val_mAP"' in line)]
+    except (ValueError, OSError) as exc:
+        raise SegmodelError("report", f"invalid training log {path}: {exc}", "repair train_log.jsonl") from None
 
 
-def _throughput(work, run, train):
-    peers = []
+def _peer_intervals(work, cached_rows):
+    intervals = {}
     for other in sorted(work.runs.iterdir()):
-        if other.is_dir() and other != run and (other / "train_log.jsonl").is_file():
+        if other.is_dir() and (other / "train_log.jsonl").is_file():
             try:
-                peers.append(throughput.interval(_train(other)))
-            except SegmodelError:
+                rows = cached_rows[other] if other in cached_rows else _train(other, validation_only=True)
+                intervals[other] = throughput.interval(rows)
+            except (SegmodelError, OSError):
                 # An unreadable peer cannot establish whether its interval overlaps this run.
-                peers.append(None)
-    return throughput.summarise(train, peers)
+                intervals[other] = None
+    return intervals
+
+
+def _throughput(work, run, train, intervals=None):
+    if intervals is None:
+        intervals = _peer_intervals(work, {run: train})
+    return throughput.summarise(train, [value for other, value in intervals.items() if other != run])
 
 
 def _document(title, sections):
@@ -192,11 +200,16 @@ def cmd_report(ctx):
         curves += svg.line(series, "step", label)
     body.append(curves if train else _missing("train_log.jsonl missing"))
     timing = _throughput(work, run, train)
-    body.append(_table([{"Measurement": label, "Value": timing[key] if timing[key] is not None else "n/a"}
+    def timing_value(key):
+        value = timing[key]
+        return "n/a" if value is None else f"{value * 100:.5g}%" if key.endswith("_share") else value
+    body.append(_table([{"Measurement": label, "Value": timing_value(key)}
                         for key, label in throughput.LABELS.items()], ["Measurement", "Value"])
-                + "<p>Wall steps/s uses run wall minus recorded validation and checkpoint time. "
-                  "Overlapping async durations can leave this rate unavailable. Concurrent runs use "
-                  "the first and last validation timestamps; a peer without timestamps makes the count n/a.</p>")
+                + "<p>Wall steps/s includes only steps through the last validation and subtracts estimated idle, "
+                  "trainer-blocked validation and checkpoint time; async validation work overlaps training. "
+                  "Idle is estimated from the last durable timestamp; unlogged work before a stop cannot be reconstructed. "
+                  "Loader wait includes worker startup. Concurrent intervals start at the recorded training start "
+                  "(or first validation timestamp) and end at the last validation; peers without timestamps are counted separately.</p>")
     tables = ""
     for kind, title in (("accuracy", "Accuracy (synth-test)"), ("agreement", "Agreement with Fiji watershed")):
         tables += "<h3>" + title + "</h3>"
@@ -280,7 +293,10 @@ def cmd_report(ctx):
 
 def compare(work, run_ids):
     rows = []
-    for run_id in dict.fromkeys(run_ids):
+    run_ids = list(dict.fromkeys(run_ids))
+    train_by_run = {work.run(paths.safe_component(run_id)): _train(work.run(paths.safe_component(run_id))) for run_id in run_ids}
+    intervals = _peer_intervals(work, train_by_run)
+    for run_id in run_ids:
         run = work.run(paths.safe_component(run_id))
         cfg = config.load([run / "config.toml"])
         scientific = copy.deepcopy(cfg)
@@ -288,7 +304,7 @@ def compare(work, run_ids):
         for section, key in config.HASH_EXCLUDED:
             scientific[section].pop(key, None)
         digest = hashlib.sha256(json.dumps(scientific, sort_keys=True).encode()).hexdigest()
-        train, objects = _train(run), _objects(run)
+        train, objects = train_by_run[run], _objects(run)
         vals = [row["val_mAP"] for row in train if row.get("val_mAP") is not None]
         tune = _read(run / "tune.json") or {}
         cells = tune.get("post", {}).get("grid", [])
@@ -299,7 +315,7 @@ def compare(work, run_ids):
                "train_seed": cfg["run"]["seed"], "steps": cfg["train"]["steps"], "train_log_last_val_mAP": vals[-1] if vals else None,
                "tune_best_val_mAP": best[2] if best else None, "tune_best_fg_threshold": best[0] if best else None, "tune_best_h_min": best[1] if best else None,
                "synth_test_mAP": None, "synth_test_F1_50": None, "synth_test_merges_splits_per_100": None}
-        row.update(_throughput(work, run, train))
+        row.update(_throughput(work, run, train, intervals))
         for obj in objects:
             if not obj["method"].startswith("model:"):
                 continue

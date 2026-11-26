@@ -14,6 +14,7 @@ LABELS = {
     "throughput_peak_vram_mb": "Peak reserved VRAM (MiB)",
     "throughput_loader_workers": "Loader workers",
     "throughput_concurrent_runs": "Concurrent runs (other runs)",
+    "throughput_concurrent_unknown": "Other runs without timestamps",
 }
 
 
@@ -27,8 +28,12 @@ def _values(rows, key):
 
 
 def interval(rows):
-    times = _values([row for row in rows if "val_mAP" in row], "t")
-    return (min(times), max(times)) if times else None
+    validations = [row for row in rows if "val_mAP" in row]
+    times = _values(validations, "t")
+    if not times:
+        return None
+    start = validations[0].get("train_started_t")
+    return (min(start, min(times)) if _number(start) else min(times), max(times))
 
 
 def _percentile(values, q):
@@ -40,19 +45,22 @@ def _percentile(values, q):
 
 def summarise(rows, peer_intervals=()):
     out = dict.fromkeys(LABELS)
-    steps = [row for row in rows if "loss" in row]
     validations = [row for row in rows if "val_mAP" in row]
+    last_step = max((row["step"] for row in validations), default=0)
+    steps = [row for row in rows if "loss" in row and row.get("step", 0) <= last_step]
     compute, wait = _values(steps, "step_s"), _values(steps, "wait_s")
     val, ckpt = _values(validations, "val_s"), _values(validations, "ckpt_s")
+    blocked = _values(validations, "val_block_s")
     start = validations[0].get("train_started_t") if validations else None
     own_interval = interval(rows)
-    wall = own_interval[1] - start if own_interval and _number(start) else None
+    idle = validations[-1].get("idle_s") if validations else None
+    wall = own_interval[1] - start - idle if own_interval and _number(start) and _number(idle) else None
     if val:
         out["throughput_val_s_total"] = sum(val)
         if wall is not None and wall > 0:
             out["throughput_val_wall_share"] = sum(val) / wall
-    if wall is not None and val and ckpt and steps:
-        train_wall = wall - sum(val) - sum(ckpt)
+    if wall is not None and blocked and ckpt and steps:
+        train_wall = wall - sum(blocked) - sum(ckpt)
         if train_wall > 0:
             out["throughput_steps_per_s"] = len(steps) / train_wall
     if compute:
@@ -67,8 +75,9 @@ def summarise(rows, peer_intervals=()):
     if workers:
         counts = sorted(set(workers))
         out["throughput_loader_workers"] = counts[0] if len(counts) == 1 else ", ".join(map(str, counts))
-    if own_interval and all(peer is not None for peer in peer_intervals):
+    if own_interval:
+        out["throughput_concurrent_unknown"] = sum(peer is None for peer in peer_intervals)
         out["throughput_concurrent_runs"] = sum(max(own_interval[0], peer[0]) <= min(own_interval[1], peer[1])
-                                               for peer in peer_intervals)
+                                               for peer in peer_intervals if peer is not None)
     return {key: None if isinstance(value, float) and not math.isfinite(value) else value
             for key, value in out.items()}
