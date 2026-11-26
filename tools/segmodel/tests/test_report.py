@@ -308,10 +308,11 @@ class TestReport(unittest.TestCase):
         with self.assertRaises(SegmodelError):
             html.compare(self.work, [ctx.run_id])
 
-    def test_compare_does_not_import_torch_for_manifest_resolution(self):
+    def test_compare_does_not_import_torch_for_compare(self):
         self.fixture()
         code = "import sys\nfrom segmodel.report.html import compare\nfrom segmodel.paths import Work\ncompare(Work(sys.argv[1]), ['one'])\nassert 'torch' not in sys.modules\n"
-        result = subprocess.run([sys.executable, "-c", code, str(self.work.root)], capture_output=True, text=True, encoding="utf-8")
+        result = subprocess.run([sys.executable, "-c", code, str(self.work.root)], cwd=cli.KIT,
+                                capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_manifest_config_and_path_errors_become_named_notes(self):
