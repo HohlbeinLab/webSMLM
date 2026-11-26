@@ -8,9 +8,10 @@ written under runs/<id>/baseline/ only (never training data).
 
 job.json: {"model_dir": dir holding bact_phase_omnitorch_0 (pre-downloaded, never fetched here),
            "gpu": bool, "out_dir": dir,
-           "images": [{"id": str, "npy": path to a 2D float32 image}],
+           "images": [{"id": str, "npy": path to a 2D float32 image, "pixel_size_nm": float}],
            "settings": [{"name": str, "invert": bool, "mask_threshold": float, "flow_threshold": float,
                          "cluster": bool, "rescale": float or null}]}
+Non-null rescale selects physical scaling, evaluated per image as pixel_size_nm / 65.
 Writes <out_dir>/<setting>/<id>.npy (int32 labels) and <out_dir>/runner.json (versions, timings).
 """
 import json
@@ -41,9 +42,10 @@ def main(job_path):
         for im in job["images"]:
             img = np.load(im["npy"]).astype(np.float32)
             t0 = time.perf_counter()
-            masks = model.eval(img, channels=None, rescale=s.get("rescale"), invert=bool(s["invert"]),
+            rescale = None if s.get("rescale") is None else float(im["pixel_size_nm"]) / 65.
+            masks = model.eval(img, channels=None, rescale=rescale, invert=False,
                                mask_threshold=float(s["mask_threshold"]),
-                               flow_threshold=float(s["flow_threshold"]), cluster=bool(s["cluster"]),
+                               flow_threshold=0, cluster=True,
                                omni=True, resample=True, show_progress=False)[0]
             timings.append({"setting": s["name"], "id": im["id"], "s": time.perf_counter() - t0})
             np.save(out_dir / s["name"] / f"{im['id']}.npy", np.asarray(masks, dtype=np.int32))

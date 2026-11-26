@@ -1,165 +1,175 @@
-"""Baseline agreement on the two Cas12a brightfield fields (spec §13.12; Task 0.4).
-
-    python -m segmodel.eval.baselines [--work-dir DIR] [--no-omnipose] [--cpu]
-
-Reference = the lab's Fiji watershed masks. They partition the WHOLE field (background regions get labels
-too), and sptPALM-Python keeps as cells only regions of 50-500 px (cellarea_pixels_min/max in its
-input_parameter.pkl, read without unpickling). The same area gate is applied to every method's output,
-as the lab's pipeline does. Scores are "agreement with Fiji watershed", never accuracy.
-
-The test fields have no validation split, so every "tuned" row is tuned on the two fields themselves:
-an optimistic ceiling, labelled as such.
-"""
-import argparse
+"""Offline comparator methods, tuned only on synthetic validation (spec 13.3/13.13)."""
+import hashlib
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
 
 import numpy as np
 
-from segmodel.bridge import KIT, Bridge
-from segmodel.download import fetch
-from segmodel.eval import metrics as M
-from segmodel.eval.metrics import area_gate
-from segmodel.train.norm import percentile_linear
+from .. import env, paths
+from ..bridge import KIT, Bridge
+from ..log import SegmodelError, skip
+from ..prepare import load_set
+from ..train.norm import percentile_linear
+from .metrics import area_gate
+from .evaluate import score_set, synthetic_records
+from . import results
 
 REPO = KIT.parents[1]
 DATA = REPO / "temp" / "sptPALM-Python" / "experimental_data"
 SETS = {"cas12a-targeting": "Cas12aTargeting", "cas12a-scrambled": "Cas12aScrambled"}
-AREA_GATE = (50, 500)                       # px at 119 nm/px, inclusive
+AREA_GATE = (50, 500)
 PIXEL_NM = 119.0
 LABELS = "algorithm:fiji-watershed-macro"
-OMNI_URL = "https://raw.githubusercontent.com/kevinjohncutler/omnipose-models/main/bact_phase_omnitorch_0"
-OMNI_SIZE = 26_556_243
-
-
 
 
 def load_sets(data_dir=DATA):
+    """Raw Cas12a fields for generator calibration; evaluation uses prepared load_set."""
     import tifffile
     out = {}
     for name, stem in SETS.items():
-        img_p, lab_p = data_dir / f"{stem}_procBrightfield.tif", data_dir / f"{stem}_procBrightfield_segm.tif"
-        if not img_p.exists() or not lab_p.exists():
-            raise SystemExit(f"segmodel baseline: {img_p.name} is missing — run "
-                             f"\"npm --prefix tools run data:download:{name}\" first.")
-        out[name] = (tifffile.imread(img_p).astype(np.float32), tifffile.imread(lab_p).astype(np.int32))
+        image, labels = Path(data_dir) / f"{stem}_procBrightfield.tif", Path(data_dir) / f"{stem}_procBrightfield_segm.tif"
+        if not image.is_file() or not labels.is_file():
+            raise SegmodelError("baseline", f"{name} is missing", "run download for the local source")
+        out[name] = (tifffile.imread(image).astype(np.float32), tifffile.imread(labels).astype(np.int32))
     return out
 
 
 def watershed_settings():
-    """webSMLM's source defaults (setSegmentationDefaults: H = 5 % of range, threshold = min) + the grid."""
     default = {"name": "default", "h_pct": 5.0, "threshold": "min", "invert": False}
     grid = [{"name": f"h{h}-t{t}-{'inv' if inv else 'pos'}", "h_pct": h, "threshold": t, "invert": inv}
-            for h in (2.5, 5.0, 10.0, 20.0) for t in ("min", "P10", "P30") for inv in (False, True)]
+            for h in (2.5, 5., 10., 20.) for t in ("min", "P10", "P30") for inv in (False, True)]
     return [default] + grid
 
 
-def watershed(bridge, img, s):
+def watershed(bridge, img, setting):
     lo, hi = float(img.min()), float(img.max())
-    thr = lo if s["threshold"] == "min" else float(percentile_linear(img, float(s["threshold"][1:])))
-    lab = bridge.call("hWatershedLabels", img, img.shape[1], img.shape[0],
-                      {"hMin": s["h_pct"] / 100 * (hi - lo), "threshold": thr, "peakFlooding": 100,
-                       "invert": bool(s["invert"])})
-    return lab.reshape(img.shape)
+    threshold = lo if setting["threshold"] == "min" else float(percentile_linear(img, float(setting["threshold"][1:])))
+    labels = bridge.call("hWatershedLabels", img, img.shape[1], img.shape[0],
+                         {"hMin": setting["h_pct"] / 100 * (hi - lo), "threshold": threshold,
+                          "peakFlooding": 100, "invert": bool(setting["invert"])})
+    return labels.reshape(img.shape)
 
 
-def omnipose_settings():
-    default = {"name": "default", "invert": False, "mask_threshold": 0.0, "cluster": False,
-               "flow_threshold": 0.4, "rescale": None}
-    grid = [{"name": f"inv{int(inv)}-mt{mt}-cl{int(cl)}-ft{ft}-rs{rs or 1}", "invert": inv, "mask_threshold": mt,
-             "cluster": cl, "flow_threshold": ft, "rescale": rs}
-            for inv in (False, True) for mt in (-1.0, 0.0, 0.3) for cl in (False, True)
-            for ft in (0.0, 0.4) for rs in (None, round(PIXEL_NM / 65.0, 3))]
-    return [default] + grid
+def omnipose_settings(pixel_nm=PIXEL_NM):
+    common = {"invert": False, "flow_threshold": 0., "cluster": True}
+    default = {"name": "default", **common, "mask_threshold": 0., "rescale": None}
+    return [default] + [{"name": f"mt{mt}-{'native' if scale is None else 'physical'}", **common,
+                         "mask_threshold": mt, "rescale": scale}
+                        for mt in (-1., 0., .3) for scale in (None, pixel_nm / 65.)]
 
 
-def run_omnipose(work, sets, baseline_python, gpu):
-    model_dir = work / "data" / "baseline-models"
-    sha = fetch(OMNI_URL, model_dir / "bact_phase_omnitorch_0", size=OMNI_SIZE)
-    jobdir = work / "runs" / "phase0-baseline" / "omnipose-job"
+def _answer(labels):
+    return {"labels": labels, "score": 0., "threshold": 1.}
+
+
+def pick_val(settings, val_records, predict, cfg, method):
+    if not val_records:
+        raise SegmodelError("baseline", "synthetic val is empty", "run synth before baseline")
+    grid = []
+    for setting in settings[1:]:
+        predictor = lambda image, meta: _answer(predict(setting, image, meta))
+        obj = score_set(val_records, predictor, cfg, method + ":" + setting["name"], "synth-val")
+        grid.append({"setting": setting, "mAP": obj["pooled"]["mAP"]})
+    best = max(grid, key=lambda row: row["mAP"])
+    return best["setting"], grid
+
+
+def run_omnipose(work, sets, baseline_python, gpu, job_dir=None, settings=None):
+    """Numpy-only isolated job. Every image may have its own physical pixel size."""
+    root = work.root if isinstance(work, paths.Work) else Path(work)
+    model_dir = root / "data" / "baseline-models"
+    weights = model_dir / "bact_phase_omnitorch_0"
+    if not weights.is_file():
+        raise SegmodelError("baseline", f"Omnipose weights missing at {weights}", "run the authorised download step")
+    digest = hashlib.sha256(weights.read_bytes()).hexdigest()
+    jobdir = Path(job_dir) if job_dir is not None else root / "runs" / "phase0-baseline" / "baseline" / "omnipose-job"
+    if "baseline" not in jobdir.relative_to(root).parts:
+        raise SegmodelError("baseline", "Omnipose job must stay under runs/<id>/baseline/", "choose this run's baseline directory")
     jobdir.mkdir(parents=True, exist_ok=True)
     images = []
-    for k, (img, _) in sets.items():
-        np.save(jobdir / f"{k}.npy", img)
-        images.append({"id": k, "npy": str(jobdir / f"{k}.npy")})
-    settings = omnipose_settings()
-    job = {"model_dir": str(model_dir), "gpu": gpu, "out_dir": str(jobdir / "masks"), "images": images,
-           "settings": settings}
-    (jobdir / "job.json").write_text(json.dumps(job, indent=1), encoding="utf-8")
+    for key, record in sets.items():
+        paths.safe_component(key)
+        image, _ = record[:2]
+        meta = record[2] if len(record) > 2 else {"pixel_size_nm": PIXEL_NM}
+        image_path = jobdir / f"{key}.npy"
+        np.save(image_path, np.asarray(image, np.float32), allow_pickle=False)
+        images.append({"id": key, "npy": str(image_path), "pixel_size_nm": meta["pixel_size_nm"]})
+    settings = omnipose_settings() if settings is None else settings
+    job = {"model_dir": str(model_dir), "gpu": bool(gpu), "out_dir": str(jobdir / "masks"),
+           "images": images, "settings": settings}
+    paths.atomic_write(jobdir / "job.json", json.dumps(job, indent=2) + "\n")
     runner = Path(__file__).with_name("omnipose_runner.py")
     subprocess.run([str(baseline_python), "-I", str(runner), str(jobdir / "job.json")], check=True)
     info = json.loads((jobdir / "masks" / "runner.json").read_text(encoding="utf-8"))
-    preds = {s["name"]: {k: np.load(jobdir / "masks" / s["name"] / f"{k}.npy") for k in sets} for s in settings}
-    return settings, preds, info, sha
+    preds = {setting["name"]: {key: np.load(jobdir / "masks" / setting["name"] / f"{key}.npy", allow_pickle=False)
+                               for key in sets} for setting in settings}
+    return settings, preds, info, digest
 
 
-def score(preds, refs):
-    return M.summarise([M.image_metrics(refs[k], area_gate(preds[k])) for k in refs], px_nm=PIXEL_NM)
+def _score(ctx, name, setting, predict, datasets, extra=None):
+    for set_name, records in datasets.items():
+        if not records:
+            skip("baseline", f"{set_name}: no prepared images")
+            continue
+        output = paths.check_len(ctx.run_dir / "baseline" / paths.slug(name) / paths.safe_component(set_name))
+        obj = score_set(records, lambda image, meta: _answer(predict(setting, image, meta)), ctx.cfg, name, set_name, output)
+        obj["params"] = setting
+        obj["ood"] = {"flag_rate": None, "scores": []}
+        for image in obj["images"]:
+            image.pop("ood", None)
+        if extra:
+            obj.update(extra)
+        results.write(output / "metrics.json", obj)
 
 
-def report_method(out, rows, method, s, preds, refs, extra=None):
-    """Writes one metrics.json per set plus the pooled 'cas12a-both' row."""
-    for setname, sub in [(k, [k]) for k in refs] + [("cas12a-both", list(refs))]:
-        summ = score({k: preds[k] for k in sub}, {k: refs[k] for k in sub})
-        rec = {"method": method, "set": setname, "kind": "agreement", "labels": LABELS,
-               "area_gate_px": list(AREA_GATE), "pixel_size_nm": PIXEL_NM, "params": {**s, **(extra or {})}, **summ}
-        d = out / method / setname
-        d.mkdir(parents=True, exist_ok=True)
-        (d / "metrics.json").write_text(json.dumps(rec, indent=1), encoding="utf-8")
-        rows.append(rec)
+def _use_gpu(cfg):
+    if cfg["run"]["device"] == "cpu":
+        return False
+    try:
+        query = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader"],
+                               capture_output=True, text=True, check=True)
+        free = float(query.stdout.splitlines()[0].split()[0])
+    except (OSError, ValueError, IndexError, subprocess.CalledProcessError):
+        free = 0
+    if free < 4096:
+        skip("baseline", f"Omnipose CUDA: {free:g} MiB free is below 4 GB; using CPU")
+        return False
+    return True
 
 
-def pick(settings, preds, refs):
-    """Default plus the grid setting with the best pooled mAP over both fields (tuned on test)."""
-    best = max((s for s in settings if s["name"] != "default"), key=lambda s: score(preds[s["name"]], refs)["pooled"]["mAP"])
-    return settings[0], best
-
-
-def table(rows):
-    f = lambda v: "—" if v is None else f"{v:.3f}"
-    out = ["| method | set | n ref | mAP | AP50 | F1@0.5 | merges/100 | splits/100 | HD95 px | Δwidth px |",
-           "|---|---|---|---|---|---|---|---|---|---|"]
-    for r in rows:
-        p, sm = r["pooled"], r["split_merge"]
-        out.append(f"| {r['method']} | {r['set']} | {r['n_gt']} | {f(p['mAP'])} | {f(p['ap'][0])} | {f(p['F1_50'])} | "
-                   f"{f(sm['merges_per_100'])} | {f(sm['splits_per_100'])} | {f(r['boundary']['hd95_px_median'])} | "
-                   f"{f(r['width']['err_px_median'])} |")
-    return "\n".join(out)
-
-
-def main(argv=None):
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")   # Windows pipes default to cp1252
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--work-dir", type=Path, default=REPO / "temp" / "segmodel")
-    ap.add_argument("--no-omnipose", action="store_true")
-    ap.add_argument("--cpu", action="store_true", help="run Omnipose on the CPU")
-    ap.add_argument("--baseline-python", type=Path,
-                    default=Path(os.environ.get("LOCALAPPDATA", "")) / "webSMLM" / "segmodel" / "venv-baseline"
-                    / "Scripts" / "python.exe")
-    a = ap.parse_args(argv)
-    sets = load_sets()
-    refs = {k: area_gate(lab) for k, (_, lab) in sets.items()}
-    out = a.work_dir / "runs" / "phase0-baseline" / "baseline"
-    rows = []
-    settings = watershed_settings()
-    with Bridge() as b:
-        preds = {s["name"]: {k: watershed(b, img, s) for k, (img, _) in sets.items()} for s in settings}
-    d, t = pick(settings, preds, refs)
-    report_method(out, rows, "watershed-default", d, preds[d["name"]], refs)
-    report_method(out, rows, "watershed-tuned-on-test", t, preds[t["name"]], refs)
-    if not a.no_omnipose:
-        settings, preds, info, sha = run_omnipose(a.work_dir, sets, a.baseline_python, gpu=not a.cpu)
-        d, t = pick(settings, preds, refs)
-        extra = {"weights_sha256": sha, "runner": {k: v for k, v in info.items() if k != "timings"}}
-        report_method(out, rows, "omnipose-default", d, preds[d["name"]], refs, extra)
-        report_method(out, rows, "omnipose-tuned-on-test", t, preds[t["name"]], refs, extra)
-    md = table(rows)
-    (out / "summary.md").write_text(md + "\n", encoding="utf-8")
-    print(md)
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+def cmd_baseline(ctx):
+    val = synthetic_records(ctx, "val")
+    datasets = {name: synthetic_records(ctx) if name == "synth-test" else load_set(ctx.work, name)
+                for name in ctx.cfg["data"]["test_sets"]}
+    summary = {"tuned_on": "synth-val"}
+    with Bridge() as bridge:
+        predict = lambda setting, image, meta: watershed(bridge, image, setting)
+        settings = watershed_settings()
+        best, grid = pick_val(settings, val, predict, ctx.cfg, "watershed")
+        summary["watershed"] = {"best": best, "grid": grid}
+        _score(ctx, "watershed:default", settings[0], predict, datasets)
+        _score(ctx, "watershed:tuned", best, predict, datasets)
+    try:
+        python = env.ensure_baseline(ctx) if getattr(ctx.args, "setup", False) else env.venv_python(env.venv_dir(baseline=True))
+        if not python.is_file():
+            raise SegmodelError("baseline", f"baseline environment missing at {python}", "run baseline --setup when authorised")
+        records = {"val-" + str(i): record for i, record in enumerate(val)}
+        for name, items in datasets.items():
+            records.update({name + "-" + str(i): item for i, item in enumerate(items)})
+        settings, predictions, runner, digest = run_omnipose(ctx.work, records, python, _use_gpu(ctx.cfg),
+                                                            job_dir=ctx.run_dir / "baseline" / "omnipose-job")
+        def predict(setting, image, meta):
+            key = next(key for key, record in records.items() if record[0] is image and record[2] is meta)
+            return predictions[setting["name"]][key]
+        best, grid = pick_val(settings, val, predict, ctx.cfg, "omnipose")
+        summary["omnipose"] = {"best": best, "grid": grid, "weights_sha256": digest, "runner": runner}
+        note = "bact_phase_omni is a phase-contrast model run on brightfield."
+        for label, setting in (("default", settings[0]), ("tuned", best)):
+            _score(ctx, "omnipose:" + label, setting, predict, datasets, {"note": note, "weights_sha256": digest})
+    except (SegmodelError, OSError, subprocess.CalledProcessError) as exc:
+        reason = getattr(exc, "what", str(exc))
+        print("segmodel baseline: Omnipose skipped — " + reason, file=sys.stderr)
+        summary["omnipose"] = {"skipped": reason}
+    paths.atomic_write(ctx.run_dir / "baseline" / "summary.json", json.dumps(summary, indent=2, allow_nan=False) + "\n")
