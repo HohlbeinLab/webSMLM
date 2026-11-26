@@ -1222,7 +1222,7 @@ that (gate 6 class N3).
    |---|---|---|---|
    | In-domain real | `cas12a-targeting`, `cas12a-scrambled` (2 fields) | score, threshold, flagged | report only |
    | In-domain synthetic | `synth-test` | flag rate | ≤ 1 % |
-   | N1 SMLM projections | mean projections of the `epfl-as-ld`, `epfl-as-hd` and `epfl-dh` movies (`tests/lib/datasets.mjs`, fetched by its downloader), up to four 256-px crops each | flag rate | 100 % |
+   | N1 SMLM projections | mean projections of the `epfl-as-ld`, `epfl-as-hd` and `epfl-dh` movies (`tests/lib/datasets.mjs`, fetched by its downloader), each used whole when it is smaller than 256 px on either axis (the three cached movies are 64×64 at 100 nm, so n = 3 images; ids `<set>__<source_sha8>`), otherwise up to four 256-px crops (ids `<set>__<source_sha8>-c<k>`, source digest kept) | flag rate | 100 % |
    | N2 eukaryotic brightfield | inSiliScope's own CellField world rendered in brightfield through the bridge (`bf-world`): 8 seeded scenes at 65, 100, 130 and 160 nm | flag rate | 100 % |
    | N3 mis-declared scale | 8 synth-test scenes: 4 rendered at 65 nm and declared as 520 nm (resampled ×3.25, cells about twice as wide as the widest training cell), 4 rendered at 160 nm and declared as 20 nm (×0.31, cells about half as wide as the narrowest) | flag rate | 100 % |
 
@@ -1588,7 +1588,8 @@ one single-threaded process per script per Python worker):
   with them off every other value is the one a scene had before the keys existed. Values are drawn with
   `numpy.random.Generator(PCG64(s))`; the camera seed is webSMLM's noise seed. Every seed stays
   below 2^31 (inSiliScope casts seeds to a 32-bit `long` on Windows and WASM).
-- synth hash = SHA-256 of the resolved `[synth]` text, the generator version, the module sha256 and
+- synth hash = SHA-256 of the resolved `[synth]` text (without `node_workers`, which only sets speed), `[model]`'s
+  `pixel_size_min_nm` and `pixel_size_max_nm` (every scene's pixel size is drawn from that range), the generator version, the module sha256 and
   the sha256 of the sliced camera functions (not of the whole `webSMLM.html`, so an unrelated app
   edit does not regenerate data; `websmlm-bridge.mjs`'s `ping` gains that slice hash in Phase 2).
 - `manifest.json`: generator version, kit commit, `seed`, `test_seed`, synth hash; inSiliScope
@@ -1848,6 +1849,8 @@ the pixel size p (nm). Both are relabelled to consecutive ids. Edge-touching cel
 | Count error | (n_P − n_G)/n_G; `null` when n_G = 0. |
 | Kind | `accuracy` iff the labels are human or synthetic true geometry; `agreement` otherwise. The Cas12a masks come from the lab's Fiji watershed macro, so scores against them are "agreement with Fiji watershed" and never appear in accuracy tables. |
 | Cas12a area gate | Before any Cas12a score, G is the Fiji mask restricted to regions of 50–500 px (n_G = 175 targeting, 328 scrambled; §13.6), and every method's P is restricted the same way (instances outside [50, 500] px set to 0). Without the gate, the Fiji mask's labelled background regions (up to 9,487 px) would count as missed cells for every method. |
+| Convention k (P2-1) | Cas12a only. The Fiji masks draw cells wider than the generator's width prior, so the predictions are also scored in the reference's drawing convention: k = max(0, round((w_ref − w_prior)/2)) px, with w_ref the median width (the Width error definition above) of the gated reference instances and w_prior = `[synth] width_um[0]` × 1000 / pixel size (nm); `round` is Python's (ties to even). k is fixed a priori from the reference width and the config prior before any prediction exists and is never tuned on a score. Every method's raw prediction is expanded by k px (each unlabelled pixel within Euclidean distance k takes its nearest instance) and then area-gated; the result is the `agreement_matched` block, which records k. The plain block (no expansion) stays the headline. On the two pinned fields k = 1 (median widths 8.602 and 8.485 px against the prior 7.143 px at 119 nm). |
+| Cas12a diagnostics | Reported beside the Cas12a scores, labelled diagnostics, and never used to select a checkpoint, a method or a default: `c5_tight_mAP` (mAP of the prediction against the tighter, Otsu-bright reference of Task S's C5 control) and `unlit_ref_share` (the share of gated reference cells with less than 10 % of their pixels predicted as foreground; `n_unlit` of `n_ref`). |
 
 - **Result JSON** (`results.py`, one file per method × set): `{method, set, kind, labels,
   thresholds, pooled:{tp[],fp[],fn[],ap[],mAP,F1_50,precision_50,recall_50},
