@@ -263,6 +263,7 @@ def run_training(ctx, train_records, val_records):
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     logfile = paths.check_len(ctx.run_dir / "train_log.jsonl")
     validation_logged = False
+    committed_validations = {}
     if ck and logfile.exists():
         committed = []
         for row in logfile.read_text(encoding="utf-8").splitlines():
@@ -271,17 +272,30 @@ def run_training(ctx, train_records, val_records):
                 if parsed["step"] <= step:
                     committed.append(row)
                     validation_logged |= parsed["step"] == step and "val_mAP" in parsed
+                    if "val_mAP" in parsed:
+                        committed_validations[parsed["step"]] = parsed["val_mAP"]
             except (json.JSONDecodeError, KeyError):
                 continue
         paths.atomic_write(logfile, "".join(row + "\n" for row in committed))
     validation_pending = bool(ck and step and not validation_logged and
                               (step % t["eval_every"] == 0 or step == ck["config"]["train"]["steps"]))
     async_validation = t.get("async_validation", False)
-    pending_step = ck.get("validation_pending_step") if ck and async_validation else None
-    if pending_step and logfile.exists():
-        if any(json.loads(row).get("step") == pending_step and "val_mAP" in json.loads(row)
-               for row in logfile.read_text(encoding="utf-8").splitlines()):
-            pending_step = None
+    pending_step = ck.get("validation_pending_step") if ck else None
+    if committed_validations:
+        checkpoint_best = best
+        best_step = max(sorted(committed_validations), key=committed_validations.get)
+        best = committed_validations[best_step]
+        # A logged result is committed even if last.pt still predates it. Repair the atomic best copy.
+        if best > checkpoint_best:
+            source = checkpoint_dir / f"step-{best_step:06d}.pt"
+            state = torch.load(source, map_location="cpu", weights_only=False)
+            state["best_val_mAP"] = best
+            state["validation_pending_step"] = None
+            buffer = io.BytesIO()
+            torch.save(state, buffer)
+            paths.atomic_write(checkpoint_dir / "best.pt", buffer.getvalue())
+    if pending_step in committed_validations:
+        pending_step = None
     worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="segmodel-validation") if async_validation else None
     future = None
     loader = None
@@ -358,12 +372,8 @@ def run_training(ctx, train_records, val_records):
         if cuda:
             torch.cuda.empty_cache()
 
-    def finish_validation():
-        nonlocal best, future, pending_step, checkpoint_seconds
-        if future is None:
-            return
-        value, val_seconds = future.result()
-        validated_step = pending_step
+    def commit_validation(validated_step, value, val_seconds):
+        nonlocal best, pending_step, checkpoint_seconds
         save_started = time.perf_counter()
         checkpoint = checkpoint_dir / f"step-{validated_step:06d}.pt"
         state = torch.load(checkpoint, map_location="cpu", weights_only=False)
@@ -379,9 +389,22 @@ def run_training(ctx, train_records, val_records):
         if improved:
             paths.atomic_write(checkpoint_dir / "best.pt", payload)
         checkpoint_seconds += time.perf_counter() - save_started
-        future, pending_step = None, None
-        save()
         emit(validation_row(validated_step, value, val_seconds))
+        committed_validations[validated_step] = value
+        pending_step = None
+
+    def finish_validation():
+        nonlocal future
+        if future is None:
+            return
+        try:
+            value, val_seconds = future.result()
+        except Exception as exc:
+            future = None
+            raise log.SegmodelError("train", f"validation of step {pending_step} failed: {exc}",
+                                    "fix the cause and rerun with --resume; the pending step is re-validated") from exc
+        future = None
+        commit_validation(pending_step, value, val_seconds)
 
     def start_validation(snapshot_step, snapshot_model):
         nonlocal future, pending_step
@@ -413,13 +436,17 @@ def run_training(ctx, train_records, val_records):
         raise SystemExit(130) from None
 
     try:
-        if async_validation and pending_step:
+        if pending_step:
             snapshot = copy.deepcopy(model).cpu().eval()
             state = torch.load(checkpoint_dir / f"step-{pending_step:06d}.pt", map_location="cpu", weights_only=False)
             snapshot.load_state_dict(state["model"])
-            start_validation(pending_step, snapshot)
-            finish_validation()
-        elif validation_pending:
+            if async_validation:
+                start_validation(pending_step, snapshot)
+                finish_validation()
+            else:
+                value, val_seconds = timed_validation(validate, snapshot, val_records, cfg)
+                commit_validation(pending_step, value, val_seconds)
+        if validation_pending and step not in committed_validations:
             evaluate()
         if step == t["steps"]:
             return None
@@ -494,9 +521,13 @@ def run_training(ctx, train_records, val_records):
     except KeyboardInterrupt:
         if in_update and before is not None:
             scaler = _rollback(model, optimiser, scaler, before, device)
-        if async_validation:
-            finish_validation()
-        stopped()
+        try:
+            if async_validation:
+                finish_validation()
+        except log.SegmodelError as exc:
+            log.info("train", str(exc))
+        finally:
+            stopped()
     except Exception:
         if async_validation:
             if in_update and before is not None:

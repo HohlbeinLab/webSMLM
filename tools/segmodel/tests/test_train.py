@@ -572,21 +572,28 @@ class TestTrain(unittest.TestCase):
         contexts = [self.ctx(name, **{"train.async_validation": str(async_).lower(),
                                      "train.eval_every": 2, "train.keep_last": 1})
                     for name, async_ in [("blocking", False), ("async", True)]]
-        validations = []
+        validations, snapshots = [], []
         for ctx in contexts:
             values = iter([.7, .7, .6])
+            recorded = []
             def validate(snapshot, records, cfg):
                 self.assertTrue(all(p.device.type == "cpu" for p in snapshot.parameters()))
+                recorded.append(copy.deepcopy(snapshot.state_dict()))
                 time.sleep(.03)
                 return next(values)
             with patch.object(loop, "validate", side_effect=validate):
                 loop.run_training(ctx, scenes(), scenes())
             validations.append([row for row in self.semantic_log(ctx) if "val_mAP" in row])
+            snapshots.append(recorded)
             best = torch.load(ctx.run_dir / "checkpoints/best.pt", map_location="cpu", weights_only=False)
             self.assertEqual(best["step"], 2)
             self.assertEqual(best["best_val_mAP"], .7)
-            self.assertFalse(self.weights(ctx).get("validation_pending_step"))
+            pending = self.weights(ctx).get("validation_pending_step")
+            self.assertTrue(pending is None or pending in {r["step"] for r in validations[-1]})
         self.assertEqual(validations[0], validations[1])
+        for blocking, async_ in zip(*snapshots):
+            for key in blocking:
+                self.assertTrue(torch.equal(blocking[key], async_[key]), key)
         for k, tensor in self.weights(contexts[0])["model"].items():
             self.assertTrue(torch.equal(tensor, self.weights(contexts[1])["model"][k]), k)
 
@@ -642,7 +649,7 @@ class TestTrain(unittest.TestCase):
     def test_async_failed_validation_is_retried_on_resume(self):
         ctx = self.ctx(**{"train.async_validation": "true", "train.eval_every": 2, "train.steps": 2})
         with patch.object(loop, "validate", side_effect=RuntimeError("validator offline")):
-            with self.assertRaisesRegex(RuntimeError, "validator offline"):
+            with self.assertRaisesRegex(cli.SegmodelError, "validation of step 2 failed: validator offline"):
                 loop.run_training(ctx, scenes(), scenes())
         self.assertEqual(self.weights(ctx)["validation_pending_step"], 2)
         rng_before = self.weights(ctx)["rng"]["torch"]
@@ -682,13 +689,147 @@ class TestTrain(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "Node required by validation bridge")
     def test_async_snapshot_real_deployed_validation_equals_blocking(self):
-        from concurrent.futures import ThreadPoolExecutor
-        ctx = self.ctx()
-        model = SegUNet(levels=1, base=4, convs=1).train()
-        reference = loop.validate(model, scenes(), ctx.cfg)
-        with ThreadPoolExecutor(max_workers=1) as worker:
-            value = worker.submit(loop.validate, copy.deepcopy(model).cpu().eval(), scenes(), ctx.cfg).result()
-        self.assertEqual(value, reference)
+        model = SegUNet(levels=1, base=4, convs=1, batchnorm=False)
+        with torch.no_grad():
+            for parameter in model.parameters():
+                parameter.zero_()
+            model.down[0][0].weight[0, 0, 1, 1] = 1.
+            model.dec[0][0].weight[0, 0, 1, 1] = 1.
+            model.head.weight[:, 0, 0, 0] = 20.
+            model.head.bias.fill_(-10.)
+        record = copy.deepcopy(scenes()[0])
+        record["labels"][:] = 0
+        record["labels"][16:48, 16:48] = 1
+        record["image"] = (record["labels"] > 0).astype(np.float32)
+        record["dist"] = record["image"].copy()
+        record["meta"]["cell_count"] = 1
+        scores = []
+        for async_ in (False, True):
+            ctx = self.ctx("real-" + str(async_), **{"train.async_validation": str(async_).lower(),
+                           "model.batchnorm": "false", "train.steps": 2,
+                           "train.eval_every": 1, "train.eval_subset": 1})
+            with patch.object(loop, "model_for", side_effect=lambda cfg: copy.deepcopy(model)):
+                loop.run_training(ctx, [record], [record])
+            scores.append([r["val_mAP"] for r in self.semantic_log(ctx) if "val_mAP" in r])
+        self.assertTrue(all(value > 0 for value in scores[0]))
+        self.assertEqual(scores[0], scores[1])
+
+    def test_resume_recovers_pending_older_snapshot_and_final_boundary_in_both_modes(self):
+        excluded = patch.object(config, "HASH_EXCLUDED", config.HASH_EXCLUDED | {("train", "async_validation")})
+        excluded.start()
+        self.addCleanup(excluded.stop)
+        for mode in (True, False):
+            ctx = self.ctx("recover-" + str(mode), **{"train.async_validation": "true", "train.steps": 3,
+                            "train.eval_every": 2, "train.keep_last": 1})
+            reached_final = threading.Event()
+            original, calls = loop.train_step, 0
+            def update(*args):
+                nonlocal calls
+                calls += 1
+                result = original(*args)
+                if calls == 3:
+                    reached_final.set()
+                return result
+            def failed(*args):
+                self.assertTrue(reached_final.wait(5))
+                raise RuntimeError("offline")
+            with patch.object(loop, "train_step", side_effect=update), patch.object(loop, "validate", side_effect=failed):
+                with self.assertRaisesRegex(Exception, "offline"):
+                    loop.run_training(ctx, scenes(), scenes())
+            self.assertEqual(self.weights(ctx)["step"], 3)
+            self.assertEqual(self.weights(ctx)["validation_pending_step"], 2)
+            self.assertTrue((ctx.run_dir / "checkpoints/step-000002.pt").is_file())
+            ctx.args.resume = True
+            ctx.cfg["train"]["async_validation"] = mode
+            # The controller owns the execution-only exclusion; exercise both modes independently of that patch.
+            with patch.object(loop, "validate", side_effect=[.5, .8]) as validate:
+                loop.run_training(ctx, scenes(), scenes())
+            self.assertEqual(validate.call_count, 2)
+            self.assertEqual([(r["step"], r["val_mAP"]) for r in self.semantic_log(ctx) if "val_mAP" in r],
+                             [(2, .5), (3, .8)])
+            best = torch.load(ctx.run_dir / "checkpoints/best.pt", map_location="cpu", weights_only=False)
+            self.assertEqual(best["step"], 3)
+
+    def test_resume_rebuilds_best_from_logged_result_after_hard_stop_window(self):
+        ctx = self.ctx(**{"train.async_validation": "true", "train.steps": 4, "train.eval_every": 2})
+        with patch.object(loop, "validate", side_effect=[.5, .8]):
+            loop.run_training(ctx, scenes(), scenes())
+        checkpoint = self.weights(ctx)
+        checkpoint["best_val_mAP"] = .5
+        checkpoint["validation_pending_step"] = 4
+        torch.save(checkpoint, ctx.run_dir / "checkpoints/last.pt")
+        # Durable state from the old emission window: row4 exists, last/best still reflect the previous best.
+        paths.atomic_write(ctx.run_dir / "checkpoints/best.pt", (ctx.run_dir / "checkpoints/step-000002.pt").read_bytes())
+        ctx.args.resume = True
+        ctx.cfg["train"]["steps"] = 6
+        with patch.object(loop, "validate", return_value=.7):
+            loop.run_training(ctx, scenes(), scenes())
+        best = torch.load(ctx.run_dir / "checkpoints/best.pt", map_location="cpu", weights_only=False)
+        self.assertEqual(best["step"], 4)
+        self.assertEqual(best["best_val_mAP"], .8)
+
+    def test_worker_failure_between_boundaries_retains_pending_checkpoint_with_keep_last_one(self):
+        ctx = self.ctx(**{"train.async_validation": "true", "train.eval_every": 2, "train.keep_last": 1})
+        release, failed = threading.Event(), threading.Event()
+        original, calls = loop.train_step, 0
+        def update(*args):
+            nonlocal calls
+            calls += 1
+            result = original(*args)
+            if calls == 3:
+                release.set()
+                self.assertTrue(failed.wait(5))
+            return result
+        def validate(*args):
+            self.assertTrue(release.wait(5))
+            failed.set()
+            raise RuntimeError("offline")
+        with patch.object(loop, "train_step", side_effect=update), patch.object(loop, "validate", side_effect=validate):
+            with self.assertRaisesRegex(Exception, "offline"):
+                loop.run_training(ctx, scenes(), scenes())
+        self.assertEqual(self.weights(ctx)["step"], 3)
+        self.assertTrue((ctx.run_dir / "checkpoints/step-000002.pt").is_file())
+        ctx.args.resume = True
+        with patch.object(loop, "validate", return_value=.8):
+            loop.run_training(ctx, scenes(), scenes())
+        self.assertEqual([r["step"] for r in self.semantic_log(ctx) if "val_mAP" in r], [2, 4, 6])
+
+    def test_ctrl_c_with_failed_validation_still_saves_and_exits_130(self):
+        ctx = self.ctx(**{"train.async_validation": "true", "train.eval_every": 2})
+        original, calls = loop.train_step, 0
+        release = threading.Event()
+        def update(*args):
+            nonlocal calls
+            calls += 1
+            if calls == 4:
+                release.set()
+                raise KeyboardInterrupt
+            return original(*args)
+        def validate(*args):
+            self.assertTrue(release.wait(5))
+            raise RuntimeError("offline")
+        with patch.object(loop, "train_step", side_effect=update), patch.object(loop, "validate", side_effect=validate):
+            with self.assertRaises(SystemExit) as stopped:
+                loop.run_training(ctx, scenes(), scenes())
+        self.assertEqual(stopped.exception.code, 130)
+        self.assertEqual(self.weights(ctx)["step"], 3)
+        self.assertEqual(self.weights(ctx)["validation_pending_step"], 2)
+
+    def test_blocking_pending_final_checkpoint_resumes_as_async(self):
+        excluded = patch.object(config, "HASH_EXCLUDED", config.HASH_EXCLUDED | {("train", "async_validation")})
+        excluded.start()
+        self.addCleanup(excluded.stop)
+        ctx = self.ctx(**{"train.async_validation": "false", "train.steps": 2, "train.eval_every": 2})
+        with patch.object(loop, "validate", side_effect=KeyboardInterrupt):
+            with self.assertRaises(SystemExit):
+                loop.run_training(ctx, scenes(), scenes())
+        self.assertEqual(self.weights(ctx)["step"], 2)
+        ctx.args.resume = True
+        ctx.cfg["train"]["async_validation"] = True
+        with patch.object(loop, "validate", return_value=.75) as validate:
+            loop.run_training(ctx, scenes(), scenes())
+        validate.assert_called_once()
+        self.assertEqual([(r["step"], r["val_mAP"]) for r in self.semantic_log(ctx) if "val_mAP" in r], [(2, .75)])
 
     def test_training_log_adds_finite_timing_without_cpu_cuda_queries(self):
         for async_ in (False, True):
