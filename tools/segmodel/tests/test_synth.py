@@ -3,7 +3,11 @@
 Geometry and rasterisation (steps 0-2: packing, septa, debris, the 50 % label rule, distance targets, volume
 fractions) are pure numpy. Optics, camera, the manifest and the synth command (steps 3-7, 13.9.2) need Node and the
 pinned inSiliScope module in temp/segmodel/vendor, and skip with the reason without them."""
+import contextlib
+import hashlib
+import io
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -14,6 +18,7 @@ import numpy as np
 from scipy import ndimage
 
 from segmodel import cli, config, imageio, paths, registry, seeds
+from segmodel.bridge import BridgeError
 from segmodel.log import SegmodelError
 from segmodel.synth import geometry as G
 from segmodel.synth import raster as R
@@ -376,6 +381,14 @@ def _bridges(cls):
     cls.addClassCleanup(cls.ib.close)
 
 
+def js_gauss(seed, frame, n):
+    """A test-only reference of webSMLM's simNoiseGauss on pixel i's own stream (makeSimNoiseRng(seed, frame), then
+    u.pixel(i)): its two uniforms are ((w >>> 9) + 0.5) 2^-23 of words 0 and 1 of pcg4d(seed, frame, i, 0)."""
+    w = np.array([seeds.pcg4d(seed, frame, i, 0)[:2] for i in range(n)], np.float64)
+    u = (np.floor(w / 512) + 0.5) * 2.0 ** -23
+    return np.sqrt(-2 * np.log(u[:, 0])) * np.cos(6.283185307179586 * u[:, 1])
+
+
 def one_cell(meta, cx, cy, angle, dn, mu, dz, condenser_na=0.3, L=2.5, W=0.85):
     """meta with one hand-placed capsule (um, canvas coordinates, 100 nm pixels) in place of its drawn scene: no
     debris, no Zernike terms, fixed optics, focus at the cell's mid-height + dz."""
@@ -398,22 +411,37 @@ class TestOpticsAndCamera(unittest.TestCase):
         _bridges(cls)
         cls.template = cls.gen.draw_scene(cls.cfg["synth"]["seed"], 0, "train", cls.cfg)
 
-    def test_contrast_centroid_of_an_isolated_cell_in_focus_is_its_mask_centroid(self):
-        # The mask is the generator's footprint (the sub-sample lattice the labels come from): the 50 % pixel
-        # mask's own centroid sits up to 0.2 px off it. The cell absorbs and has no index step: the engine's
-        # condenser sources (a Fibonacci spiral, not centrosymmetric) shift phase contrast along +y by up to
-        # 0.15 px at NA_c 0.55, which this registration check is not about.
-        rng, yy, xx = np.random.default_rng(7), *np.mgrid[:64, :64]
-        for _ in range(6):
+    def _offsets(self, n, dn, mu, condenser_na):
+        """(dy, dx) of the contrast centroid from the footprint centroid, in pixels, for n isolated cells in focus at
+        random sub-pixel positions and angles. The footprint is the sub-sample lattice the labels come from: the
+        50 % pixel mask's own centroid sits up to 0.2 px off it. The window is the pixel mask dilated 4 px."""
+        rng, yy, xx, out = np.random.default_rng(7), *np.mgrid[:64, :64], []
+        for _ in range(n):
             cx, cy, ang = 1.6 + 3.2 + rng.uniform(0, 0.1), 1.6 + 3.2 + rng.uniform(0, 0.1), rng.uniform(0, np.pi)
-            meta = one_cell(self.template, cx, cy, ang, dn=0.0, mu=0.1, dz=0.0)
+            meta = one_cell(self.template, cx, cy, ang, dn=dn, mu=mu, dz=0.0, condenser_na=condenser_na)
             t, lab, _, _ = self.gen.render_optics(meta, self.ib)
             lat = R.rasterise_lattice(G.capsules(meta["geometry"]["capsules"]), (96, 96), 0.1, 4)[0]
             ys, xs = np.nonzero(lat == 1)
             mask_c = np.array([ys.mean(), xs.mean()]) / 4 + 0.125 - 0.5 - 16     # sub-sample centres -> field pixels
             c = np.abs(t.astype(np.float64) - 1) * ndimage.binary_dilation(lab == 1, iterations=4)
-            con = np.array([(yy * c).sum(), (xx * c).sum()]) / c.sum()
-            self.assertLess(float(np.hypot(*(con - mask_c))), 0.1, f"angle {ang:.2f}")
+            out.append(np.array([(yy * c).sum(), (xx * c).sum()]) / c.sum() - mask_c)
+        return np.array(out)
+
+    def test_contrast_centroid_of_an_isolated_cell_in_focus_is_its_mask_centroid(self):
+        # Spec 14's row is met for an ABSORBING cell (no index step): phase contrast is shifted by the engine's
+        # condenser sources (next test), which this registration check is not about.
+        d = self._offsets(6, dn=0.0, mu=0.1, condenser_na=0.3)
+        self.assertLess(float(np.hypot(*d.T).max()), 0.1, d)
+
+    def test_the_engines_off_centre_condenser_sources_shift_phase_contrast_by_at_most_0_2_px(self):
+        # The pinned module's condenser sources are a Fibonacci spiral (r = NA_c sqrt((i + 0.5)/N), theta = i x the
+        # golden angle), not centrosymmetric, so a phase cell's in-focus image sits off its footprint along +y
+        # (measured 0.10 / 0.07 / 0.15 px at NA_c 0.15 / 0.3 / 0.55). A module that changes this fails here: re-measure.
+        for na_c in (0.15, 0.35, 0.55):
+            d = self._offsets(3, dn=0.04, mu=0.1, condenser_na=na_c)
+            self.assertLessEqual(float(np.hypot(*d.T).max()), 0.2, (na_c, d))
+            if na_c == 0.55:
+                self.assertGreater(float(d[:, 0].mean()), 0.05, d)              # the +y shift is still there
 
     def test_a_pure_phase_cell_shows_contrast_out_of_focus_with_opposite_signs(self):
         mean = {}
@@ -437,14 +465,18 @@ class TestOpticsAndCamera(unittest.TestCase):
         var = self._frames(np.full((32, 32), 500.0), g, 2.0, cam).var(0, ddof=1).mean()
         self.assertLess(abs(var / (2 * (0.9 * 500 + 0.002) / g ** 2) - 1), 0.05)
 
-    def test_offset_and_prnu_maps_are_fixed_per_seed(self):
-        cam = {"type": "scmos", "bitDepth": 16}
-        dark = self._frames(np.zeros((64, 64)), 1.0, 0.0, cam, n=2, offset_std=3.0)
-        self.assertLess(abs(dark[0].std() / 3.0 - 1), 0.1)                     # offset + 3 x N(0, 1), whole ADU
-        a = self.wb.camera(np.zeros((64, 64)), 100.0, 3.0, 0.0, 1.0, 0.0, 5, cam)
-        np.testing.assert_array_equal(a, self.wb.camera(np.zeros((64, 64)), 100.0, 3.0, 0.0, 1.0, 0.0, 5, cam))
-        bright = self._frames(np.full((64, 64), 1e5), 4.0, 0.0, cam, n=1, prnu=0.01)[0]   # 25,000 ADU: no clipping
-        self.assertLess(abs(bright.std() / (np.sqrt(1e5 + (0.01 * 1e5) ** 2) / 4) - 1), 0.1)   # PRNU 1 % dominates
+    def test_offset_and_prnu_maps_come_from_frames_1_and_2_of_the_noise_seed(self):
+        cam, n = {"type": "scmos", "bitDepth": 16}, 64 * 64
+        # Dark and without read noise the ADU are exactly the offset map rounded: f32(offset + 3 x gauss(frame 1)).
+        dark = self.wb.camera(np.zeros((64, 64)), 100.0, 3.0, 0.0, 1.0, 0.0, 5, cam).ravel().astype(np.float64)
+        off = (100.0 + 3.0 * js_gauss(5, 1, n)).astype(np.float32).astype(np.float64)
+        np.testing.assert_array_equal(dark, np.floor(off + 0.5))
+        # Bright (25,000 ADU, no clipping) with a 1 % PRNU that dominates the shot noise: the ADU follow frame 2.
+        bright = self.wb.camera(np.full((64, 64), 1e5), 100.0, 0.0, 0.01, 4.0, 0.0, 5, cam).ravel()
+        corr = {f: float(np.corrcoef(bright, js_gauss(5, f, n))[0, 1]) for f in (1, 2)}
+        self.assertGreater(corr[2], 0.9, corr)
+        self.assertLess(abs(corr[1]), 0.1, corr)
+        self.assertLess(abs(bright.std() / (np.sqrt(1e5 + (0.01 * 1e5) ** 2) / 4) - 1), 0.1)
 
 
 @unittest.skipUnless(HAVE_NODE and MODULE.is_file(), NEEDS)
@@ -459,15 +491,31 @@ class TestScenes(unittest.TestCase):
     def scene(self, i, **kw):
         return self.gen.generate_scene(self.D, i, "train", self.cfg, self.wb, self.ib, **kw)
 
+    # One scene's output at GENERATOR_VERSION 2.0.0: scene train/1 of the default [synth] at 64 px (TINY); recorded on
+    # Windows 11, Node 24.21.0, numpy 2.x. A change of the generator, the engine or the camera chain changes it.
+    PINNED_2_0_0 = {"image": "0177ba1f254e6f8a9216ce4375c102d107ffd1e2ca7eb0cdae821e31b549d628",
+                    "labels": "1c3e165a39bbc2c67a1e15858ba41786e817e2ea734e391e919b8da461fb9c90",
+                    "dist": "bcbf2a1ab863c52a623c1ad1f1e5177d13df358f6b22a3cc3e39c5e20deab8ba"}
+
+    def test_the_generator_output_is_pinned_at_its_version(self):
+        from segmodel.synth.manifest import GENERATOR_VERSION
+        s = self.scene(1)
+        got = {k: hashlib.sha256(np.ascontiguousarray(s[k]).tobytes()).hexdigest() for k in self.PINNED_2_0_0}
+        self.assertEqual((GENERATOR_VERSION, got), ("2.0.0", self.PINNED_2_0_0),
+                         "the generator's output changed: bump GENERATOR_VERSION (synth/manifest.py) and re-pin here")
+
     def test_at_most_max_clip_frac_clipped_after_the_fill_rule_over_20_scenes(self):
+        rejections = 0
         for i in range(20):
             s = self.scene(i)
             m, top = s["meta"], 2 ** s["meta"]["camera"]["bits"] - 1
+            rejections += m["rejections"]
             self.assertLessEqual(m["result"]["clipped_frac"], self.cfg["synth"]["max_clip_frac"])
             self.assertEqual(m["rejections"], m["attempts"]["geometry"] + m["attempts"]["camera"])
             self.assertEqual(m["seeds"]["camera"], seeds.stage_seed(self.D, i, "camera", m["attempts"]["camera"]))
             if not m["camera"]["export8"]:
                 self.assertLessEqual(np.mean((s["image"] <= 0) | (s["image"] >= top)), 0.001)
+        self.assertLessEqual(rejections, 2)      # the fill prior itself rarely clips (spec 13.9.3 step 5, review I20)
 
     def test_camera_redraws_are_counted_and_reseeded(self):
         real, calls = self.gen.render_camera, []
@@ -554,6 +602,12 @@ class TestSynthHash(unittest.TestCase):
             cfg["synth"][k] = v
             self.assertNotEqual(mf.synth_hash(cfg, "m", "s"), base, k)
         self.assertEqual(mf.synth_hash(config.load([], ["synth.node_workers=3"]), "m", "s"), base)
+        # [model]'s pixel-size range: every scene's pixel size is drawn from it (geometry step 0)
+        for k, v in (("pixel_size_min_nm", 60.0), ("pixel_size_max_nm", 170.0)):
+            cfg = json.loads(json.dumps(CFG))
+            cfg["model"][k] = v
+            self.assertNotEqual(mf.synth_hash(cfg, "m", "s"), base, k)
+        self.assertEqual(mf.synth_hash(config.load([], ["model.base_channels=8"]), "m", "s"), base)
         self.assertNotEqual(mf.synth_hash(CFG, "m2", "s"), base)
         self.assertNotEqual(mf.synth_hash(CFG, "m", "s2"), base)
         with mock.patch.object(mf, "GENERATOR_VERSION", "9.9.9"):
@@ -638,31 +692,101 @@ class TestSynthCommand(unittest.TestCase):
                              (e["split"], e["index"], meta["geometry"]["pixel_nm"]))
         self.assertEqual(list(mf.scenes(self.out[2])), m["scenes"])
         self.assertTrue(cli.up_to_date(self.ctx[2], "synth"))
+        from segmodel.train.data import synth_directory              # train and eval find the same folder
+        self.assertEqual(synth_directory(self.ctx[2]), self.out[2])
+        moved = self.context(self.ctx[2].work.root, "model.pixel_size_max_nm=170.0")
+        self.assertNotEqual(cli.synth_inputs(moved), self.out[2].name)   # a new pixel-size range is a new dataset
+        self.assertFalse(cli.up_to_date(moved, "synth"))
 
     def test_verify_passes_and_catches_a_changed_scene(self):
-        ctx = self.context(self.ctx[2].work.root, "synth.node_workers=2", verify=4)
-        marker = cli.marker_path(ctx, "synth").read_bytes()
-        cli.run_step(ctx, "synth")                                # passes, keeps the marker
-        self.assertEqual(cli.marker_path(ctx, "synth").read_bytes(), marker)
-        img = self.out[2] / "train" / "0" / "image.tif"
-        saved = img.read_bytes()
-        try:
+        with tempfile.TemporaryDirectory() as d:                 # its own copy: the failing run drops the marker
+            root = Path(d) / "w"
+            shutil.copytree(self.ctx[2].work.root, root)
+            ctx = self.context(root, verify=4)
+            marker = cli.marker_path(ctx, "synth").read_bytes()
+            cli.run_step(ctx, "synth")                            # passes, keeps the marker
+            self.assertEqual(cli.marker_path(ctx, "synth").read_bytes(), marker)
+            img = ctx.work.synth(self.out[2].name) / "train" / "0" / "image.tif"
             imageio.write(img, imageio.read(img) + np.float32(1))
             with self.assertRaisesRegex(SegmodelError, r"--verify: scene train/0 renders differently"):
                 cli.run_step(ctx, "synth")
-        finally:
-            img.write_bytes(saved)
 
-    def test_a_stopped_run_resumes_without_half_scenes(self):
-        before = self.manifest(3)["scenes"]
+    def _run(self, n):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cli.run_step(self.ctx[n], "synth")
+        return out.getvalue()
+
+    def test_a_stopped_run_resumes_without_half_scenes_and_keeps_the_first_runs_record(self):
+        before = self.manifest(3)
         split = self.out[3] / "train"
         shutil.rmtree(split / "2")
         (split / ".tmp-4-99999").mkdir()                          # a scene a stopped worker left half written
         (split / ".tmp-4-99999" / "image.tif").write_bytes(b"half")
-        (self.out[3] / "manifest.json").unlink()                  # stopped before its first manifest write
-        cli.run_step(self.ctx[3], "synth")
-        self.assertEqual(self.manifest(3)["scenes"], before)
+        self._run(3)
+        self.assertEqual(self.manifest(3), before)               # scenes appended; kit commit, node, numpy, rate kept
         self.assertEqual(sorted(p.name for p in split.iterdir()), [str(i) for i in range(6)])
+        (self.out[3] / "manifest.json").unlink()                  # stopped before its first manifest write
+        log = self._run(3)
+        m = self.manifest(3)
+        self.assertEqual(m["scenes"], before["scenes"])
+        self.assertEqual(m["generation"], {"scenes_per_s": None, "workers": None, "size_px": 64})
+        self.assertIn("leakage: not compared (no real sets prepared)", log)
+        self.assertNotIn("clean", log)
+        report = {"clean": True, "checks": [{"synth_dir": str(self.out[3]), "compared": True, "n_real": 3}]}
+        with mock.patch("segmodel.prepare.image_leakage", return_value=report):
+            self.assertIn("leakage check against 3 prepared real test images: clean", self._run(3))
+
+    def test_a_worker_whose_isc_bridge_fails_closes_its_websmlm_bridge(self):
+        gen, started = _gen(), []
+        real = gen.Bridge
+
+        def spy():
+            started.append(real())
+            return started[-1]
+
+        try:
+            with mock.patch.object(gen, "Bridge", spy), mock.patch.object(gen, "IscBridge",
+                                                                          side_effect=BridgeError("no module")), \
+                    mock.patch.object(gen.signal, "signal"), mock.patch.object(gen.util, "Finalize"):
+                gen._init_worker("m", "s")
+            self.assertEqual(len(started), 1)
+            self.assertIsNotNone(started[0]._p.poll())            # closed: its Node process has ended
+            self.assertNotIn("wb", gen._W)
+            self.assertIn("BridgeError: no module", gen._W["error"])
+            with self.assertRaisesRegex(gen.SceneError, "bridges did not start"):
+                gen._job(("out", "train", 1, 0, {}))
+        finally:
+            for b in started:
+                b.close()
+            gen._W.clear()
+
+
+class TestWriteScene(unittest.TestCase):
+    SCENE = {"image": np.zeros((4, 4), np.float32), "labels": np.zeros((4, 4), np.uint16),
+             "dist": np.zeros((4, 4), np.float32), "meta": {"seeds": {"geometry": 1}, "rejections": 0}}
+
+    def test_a_briefly_held_temp_folder_is_renamed_after_retries_else_named(self):
+        gen, real, calls = _gen(), os.rename, []
+
+        def held(n):
+            def rename(a, b):
+                calls.append(a)
+                if len(calls) <= n:
+                    raise PermissionError(13, "The process cannot access the file")
+                return real(a, b)
+            return rename
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(gen.time, "sleep"):
+            with mock.patch.object(gen.os, "rename", held(2)):
+                gen.write_scene(d, "train", 0, self.SCENE)
+            self.assertEqual(len(calls), 3)
+            self.assertTrue(Path(d, "train", "0", "image.tif").is_file())
+            calls.clear()
+            with mock.patch.object(gen.os, "rename", held(99)):
+                with self.assertRaisesRegex(gen.SceneError, r"cannot rename .*after 5 tries"):
+                    gen.write_scene(d, "train", 1, self.SCENE)
+            self.assertEqual(len(calls), 5)
 
 
 if __name__ == "__main__":

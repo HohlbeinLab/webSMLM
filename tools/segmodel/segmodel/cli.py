@@ -63,16 +63,18 @@ def _stat(p):
 
 
 def synth_inputs(ctx):
-    """synth's marker key (ruling F-12): the synth hash, which covers the [synth] text, GENERATOR_VERSION, the
-    inSiliScope module's sha256 and the websmlm bridge's sliced_sha256 (spec §13.9.2), so a generator or camera
-    change makes synth out of date. Without the module or Node it names what is missing (synth cannot run then).
-    Memoised per [synth] text, module and webSMLM.html (it runs several times per step; the slice hash needs Node)."""
+    """synth's marker key (ruling F-12): the synth hash, which covers the [synth] text, [model]'s pixel-size range,
+    GENERATOR_VERSION, the inSiliScope module's sha256 and the websmlm bridge's sliced_sha256 (spec §13.9.2), so a
+    generator or camera change makes synth out of date. Without the module or Node it names what is missing (synth
+    cannot run then). Memoised per configuration text, module and webSMLM.html (it runs several times per step; the
+    slice hash needs Node)."""
     module = ctx.work.vendor / "insiliscope_module.js"
     if not module.is_file():
         return "insiliscope module absent"
     if not shutil.which("node"):
         return "node absent"
-    key = (str(module), _stat(module), _stat(REPO / "webSMLM.html"), config.section_text(ctx.cfg, "synth"))
+    from .synth.manifest import config_text
+    key = (str(module), _stat(module), _stat(REPO / "webSMLM.html"), config_text(ctx.cfg))
     if key not in _SYNTH_MEMO:
         from .bridge import Bridge
         from .synth.manifest import file_sha256, synth_hash

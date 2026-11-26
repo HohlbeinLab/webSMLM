@@ -1,7 +1,8 @@
 """The synthetic dataset's identity and manifest (spec 13.9.2).
 
-synth hash = sha256 of the resolved [synth] text (config.section_text, which leaves out execution-only keys such as
-node_workers), GENERATOR_VERSION, the inSiliScope module's sha256 and the sha256 of the sliced camera functions
+synth hash = sha256 of config_text() (the resolved [synth] text, which leaves out execution-only keys such as
+node_workers, plus [model]'s pixel-size range, which every scene's pixel size is drawn from: spec 13.9.2's list leaves
+it out), GENERATOR_VERSION, the inSiliScope module's sha256 and the sha256 of the sliced camera functions
 (websmlm-bridge ping's sliced_sha256), never the whole webSMLM.html. The dataset lives in <work>/data/synth/<hash>/.
 
 manifest.json has exactly the keys KEYS; each scenes entry is {index, split, seeds{geometry, optics, illumination,
@@ -22,9 +23,13 @@ SPLITS = ("train", "val", "test")
 FILES = ("image", "labels", "dist", "meta")
 
 
+PIXEL_KEYS = ("pixel_size_min_nm", "pixel_size_max_nm")   # [model] keys the generator reads (geometry step 0)
+
+
 def config_text(cfg):
-    """The resolved [synth] text the hash covers."""
-    return config.section_text(cfg, "synth")
+    """The configuration the hash covers: the resolved [synth] text and [model]'s pixel-size range."""
+    return (config.section_text(cfg, "synth") + "[model]\n"
+            + "".join(f"{k} = {json.dumps(cfg['model'][k])}\n" for k in PIXEL_KEYS))
 
 
 def synth_hash(cfg, module_sha256, sliced_sha256):

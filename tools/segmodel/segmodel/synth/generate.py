@@ -267,8 +267,22 @@ def write_scene(out, split, i, scene):
         imageio.write(tmp / f"{k}.tif", scene[k])
     meta = {**scene["meta"], "written_on": {"platform": _platform(), "numpy": np.__version__}}
     paths.atomic_write(tmp / "meta.json", json.dumps(meta, indent=1) + "\n")
-    os.rename(tmp, final)
+    _rename(tmp, final)
     return mf.entry(final, split, i)
+
+
+RENAME_TRIES, RENAME_WAIT_S = 5, 0.2   # a virus scanner or the indexer can hold a just-written file for a moment
+
+
+def _rename(tmp, final):
+    for k in range(RENAME_TRIES):
+        try:
+            return os.rename(tmp, final)
+        except PermissionError as e:
+            if k == RENAME_TRIES - 1:
+                raise SceneError(f"cannot rename {tmp} to {final} after {RENAME_TRIES} tries ({e}); another program "
+                                 "holds a file in it") from None
+            time.sleep(RENAME_WAIT_S)
 
 
 _W = {}   # per pool worker: its two bridges, or why they did not start
@@ -282,11 +296,13 @@ def _close_worker():
 
 def _init_worker(module, sha):
     signal.signal(signal.SIGINT, signal.SIG_IGN)   # Ctrl+C is the parent's; it stops the pool
-    try:
-        _W["wb"], _W["ib"] = Bridge(), IscBridge(module, sha)
-    except Exception as e:   # a raising initializer would make the pool restart workers forever
-        _W["error"] = f"{type(e).__name__}: {e}"
     util.Finalize(None, _close_worker, exitpriority=10)
+    try:
+        _W["wb"] = Bridge()
+        _W["ib"] = IscBridge(module, sha)
+    except Exception as e:   # a raising initializer would make the pool restart workers forever
+        _close_worker()      # the bridge that did start
+        _W["error"] = f"{type(e).__name__}: {e}"
 
 
 def _job(job):
@@ -350,6 +366,8 @@ def cmd_synth(ctx):
     if getattr(ctx.args, "verify", None) is not None:
         return verify(ctx, out, ctx.args.verify, module, src.sha256)
     old = mf.read(out / "manifest.json") or {}
+    if old:   # a resumed dataset keeps the record of the run that started it; scenes are only appended
+        header = {k: old[k] for k in mf.KEYS if k not in ("generation", "scenes")}
     known = {(e["split"], e["index"]): e for e in old.get("scenes", [])}
     for split in mf.SPLITS:
         for p in (out / split).glob(".tmp-*"):   # scenes a stopped run left half written
@@ -361,8 +379,9 @@ def cmd_synth(ctx):
             entries[(split, i)] = known.get((split, i)) or mf.entry(d, split, i)
         else:
             todo.append((str(out), split, D, i, ctx.cfg))
-    n = workers(ctx.cfg, len(todo))
-    generation = old.get("generation")
+    n, size = workers(ctx.cfg, len(todo)), ctx.cfg["synth"]["size_px"]
+    # The rate of the first run that made scenes (also a stopped one) stays the dataset's rate.
+    generation = old.get("generation") if (old.get("generation") or {}).get("scenes_per_s") is not None else None
 
     def save():
         mf.write(out / "manifest.json", {**header, "generation": generation, "scenes": list(entries.values())})
@@ -385,11 +404,14 @@ def cmd_synth(ctx):
         except (SceneError, BridgeError) as e:
             raise SegmodelError("synth", str(e), "rerun synth to continue; complete scenes are kept") from None
         finally:
+            dt = time.monotonic() - t0
+            if generation is None and made:
+                generation = {"scenes_per_s": made / dt, "workers": n, "size_px": size}
             save()
-        dt = time.monotonic() - t0
-        generation = {"scenes_per_s": len(todo) / dt, "workers": n, "size_px": ctx.cfg["synth"]["size_px"]}
-        log.info("synth", f"{len(todo)} scenes in {dt:.1f} s: {len(todo) / dt:.3f} scenes/s with {n} workers at "
-                          f"{ctx.cfg['synth']['size_px']} px")
+        log.info("synth", f"{made} scenes in {dt:.1f} s: {made / dt:.3f} scenes/s with {n} workers at {size} px")
+    if generation is None:   # the manifest that recorded it is gone and nothing was left to make
+        generation = {"scenes_per_s": None, "workers": None, "size_px": size}
+        log.warn("synth", "the generation rate was lost with the earlier manifest; it is recorded as unknown")
     save()
     try:
         from segmodel import prepare
@@ -397,8 +419,12 @@ def cmd_synth(ctx):
     except (ImportError, AttributeError) as e:
         log.skip("synth", f"the leakage check against the real test sets (prepare.image_leakage unavailable: {e})")
     else:
-        image_leakage(ctx.work, out)   # raises on a hit
-        log.info("synth", "leakage check against the prepared real test sets: clean")
+        report = image_leakage(ctx.work, out)   # raises on a hit; None without a manifest
+        check = next((c for c in (report or {}).get("checks", []) if Path(c["synth_dir"]) == out), None)
+        if check and check.get("compared"):
+            log.info("synth", f"leakage check against {check['n_real']} prepared real test images: clean")
+        else:
+            log.info("synth", "leakage: not compared (no real sets prepared)")
 
 
 def verify(ctx, out, n, module, sha):
