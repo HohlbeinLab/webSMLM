@@ -4,6 +4,8 @@ import json
 import argparse
 import shutil
 import subprocess
+import contextlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -119,7 +121,20 @@ class TestDownstream(unittest.TestCase):
             with self.subTest(error=error), patch.object(D.subprocess, "run", side_effect=error):
                 with self.assertRaisesRegex(SegmodelError, "segmodel downstream:.*part 1") as caught:
                     D.run_mask(ctx, "cas12a-targeting", "fiji-watershed", self.ref, [Path("part.csv")])
-                self.assertTrue("Node" in caught.exception.todo or "npm --prefix tools ci" in caught.exception.todo)
+                if isinstance(error, FileNotFoundError):
+                    self.assertIn("Node.js is unavailable", caught.exception.what)
+                    self.assertIn("install Node.js 20+", caught.exception.todo)
+                else:
+                    self.assertIn("CLI failed", caught.exception.what)
+                    self.assertIn("npm --prefix tools ci", caught.exception.todo)
+
+    def test_few_track_zero_reference_is_undefined_but_not_compared(self):
+        rows = [(i, float(i), 0., 1, i, 0.) for i in range(5)]
+        path = self.write("few-zero.csv", rows)
+        obj = D.compare(self.ref, self.ref, [path], [path])
+        self.assertEqual(obj["n_cells_d_undefined"], 1)
+        self.assertEqual(obj["n_cells_d_compared"], 0)
+        self.assertIsNone(obj["d_rel_err_median"])
 
     def ctx(self, name="one", no_baseline=False):
         cfg = config.load([], ["run.device=cpu", "data.test_sets=['cas12a-targeting']"])
@@ -148,7 +163,7 @@ class TestDownstream(unittest.TestCase):
                 out.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, out / "result.csv")
                 shutil.copyfile(source.parent / "spt_tracks.ndjson", out / "spt_tracks.ndjson")
-            with patch.object(D.registry, "load", return_value=sources), patch.object(D, "load_set", return_value=[record]), \
+            with contextlib.redirect_stdout(io.StringIO()), patch.object(D.registry, "load", return_value=sources), patch.object(D, "load_set", return_value=[record]), \
                     patch.object(D.subprocess, "run", side_effect=node) as run:
                 self.assertIsNone(D.cmd_downstream(ctx))
             expected = [method, "fiji-watershed"] + (["omnipose:tuned"] if present and not no_baseline else [])
@@ -170,7 +185,7 @@ class TestDownstream(unittest.TestCase):
             record = (np.zeros(self.ref.shape), self.ref, {"image_id": "field"})
             records = [] if reason == "no prepared images" else [record]
             sources = {"cas12a-targeting": SimpleNamespace(expect_paths=lambda repo: [self.root / "absent_localisations_part1.csv"])}
-            with patch.object(D.registry, "load", return_value=sources), patch.object(D, "load_set", return_value=records), \
+            with contextlib.redirect_stdout(io.StringIO()), patch.object(D.registry, "load", return_value=sources), patch.object(D, "load_set", return_value=records), \
                     patch.object(cli, "_target", return_value=D.cmd_downstream), patch.object(cli, "write_marker") as marker:
                 cli.run_step(ctx, "downstream")
             marker.assert_not_called()
