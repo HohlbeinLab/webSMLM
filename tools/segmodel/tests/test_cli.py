@@ -380,9 +380,11 @@ class TestRunConfiguration(CliCase):
         self.assertEqual(self.calls, [])
 
     def test_a_change_no_finished_step_read_is_kept(self):
-        self.ok("check", "--run", RUN, "--set", "check.headless=true", "--set", "run.name=other")
-        self.assertTrue(self.seen["check"].cfg["check"]["headless"])
-        self.assertTrue(self.stored_cfg()["check"]["headless"])
+        # [eval] disable_tf32 is hashed, but only eval reads it and eval has not run on this run.
+        self.assertNotIn(("eval", "disable_tf32"), config.HASH_EXCLUDED)
+        self.ok("eval", "--run", RUN, "--set", "eval.disable_tf32=false", "--set", "run.name=other")
+        self.assertFalse(self.seen["eval"].cfg["eval"]["disable_tf32"])
+        self.assertFalse(self.stored_cfg()["eval"]["disable_tf32"])
         self.assertEqual(self.stored_cfg()["run"]["name"], "other")
 
 

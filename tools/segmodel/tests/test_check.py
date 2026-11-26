@@ -96,7 +96,16 @@ class TestCheck(unittest.TestCase):
         p = self.old_table()
         self.contract = dict(GOOD, abi=19, failed=["abi"], ok=False)
         self.fails(self.ctx())
-        self.assertEqual(json.loads(p.read_text(encoding="utf-8")), {"pass": False, "contract": self.contract, "rows": []})
+        self.assertEqual(json.loads(p.read_text(encoding="utf-8")),
+                         {"pass": False, "contract": self.contract, "rows": []})
+
+    def test_a_non_finite_contract_value_is_written_as_null(self):
+        self.contract = dict(GOOD, empty_T_max_dev=float("nan"), failed=["empty_T_max_dev"], ok=False)
+        self.fails(self.ctx())
+        text = (self.run_dir / "check.json").read_text(encoding="utf-8")
+        out = json.loads(text, parse_constant=lambda c: self.fail(f"{c} in check.json"))  # strict JSON, as the report
+        self.assertIsNone(out["contract"]["empty_T_max_dev"])
+        self.assertEqual(out["contract"]["failed"], ["empty_T_max_dev"])
 
     def test_a_bridge_that_cannot_start_is_a_contract_failure(self):
         p = self.old_table()
@@ -149,7 +158,8 @@ class TestCheck(unittest.TestCase):
     def test_the_model_file_follows_the_model_id_and_version(self):
         (self.export / "x-2.0.0.safetensors").write_bytes(b"m")
         check.cmd_check(self.ctx("model.id=x", "model.version=2.0.0"))
-        self.assertEqual(self.argv[self.argv.index("--model") + 1], str((self.export / "x-2.0.0.safetensors").resolve()))
+        self.assertEqual(self.argv[self.argv.index("--model") + 1],
+                         str((self.export / "x-2.0.0.safetensors").resolve()))
 
     def test_gpu_on_needs_a_gpu_row(self):
         err = self.fails(self.ctx("check.gpu=on"))

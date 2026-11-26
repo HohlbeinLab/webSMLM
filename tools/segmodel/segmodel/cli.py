@@ -45,7 +45,7 @@ COMMANDS = {
     "eval": ("segmodel.eval.evaluate:cmd_eval", ["data", "eval", "synth.width_um"], ["tune", "prepare"]),
     "downstream": ("segmodel.eval.downstream:cmd_downstream", ["data", "model.id", "model.version"], ["eval", "baseline", "prepare"]),
     "export": ("segmodel.export.cases:cmd_export", ["model", "input", "export", "ood"], ["tune", "eval"]),
-    "check": ("segmodel.check:cmd_check", ["check"], ["export"]),
+    "check": ("segmodel.check:cmd_check", [], ["export"]),   # every [check] key is execution-only (HASH_EXCLUDED)
     "report": ("segmodel.report.html:cmd_report", [],
                ["train", "tune", "eval", "baseline", "downstream", "export", "check"]),
 }
@@ -126,19 +126,25 @@ def _parser():
     add("train", "train the network").add_argument("--resume", action="store_true")
     add("tune", "post-processing defaults and the OOD reference")
     add("eval", "the metrics on the test sets")
-    add("downstream", "per-cell tracking on Cas12a (gate 5)").add_argument("--no-baseline", action="store_true")
+    add("downstream", "per-cell tracking on Cas12a (gate 5)").add_argument(
+        "--no-baseline", action="store_true",
+        help="skip the Omnipose comparison: the model is compared with the Fiji masks only "
+             "(all --no-baseline passes it)")
     add("export", "the model file and its parity cases")
     add("check", "the browser parity test").add_argument("--headless", action="store_true")
     add("report", "runs/<id>/report.html").add_argument("--compare", nargs="+", metavar="RUN")
     a = add("all", "every step in order, skipping those up to date")
     a.add_argument("--from", dest="from_step", choices=STEPS, metavar="STEP")
     a.add_argument("--to", dest="to_step", choices=STEPS, metavar="STEP")
+    no_baseline = {d: "neither fetch nor verify the Omnipose weights (all --no-baseline passes it)",
+                   a: "skip the baseline step (Omnipose and the watershed baselines); downstream then compares the "
+                      "model with the Fiji masks only"}
     for q in (d, a):
         q.add_argument("--accept-licences", action="store_true")
         q.add_argument("--allow-missing", action="append", default=[], metavar="NAME")
         q.add_argument("--offline", action="store_true", help="verify only what is present")
         q.add_argument("--ca-bundle", type=Path, metavar="FILE", help="PEM file of the certificates to trust")
-        q.add_argument("--no-baseline", action="store_true", help="skip the Omnipose weights (all --no-baseline)")
+        q.add_argument("--no-baseline", action="store_true", help=no_baseline[q])
     f = sub.add_parser("fixtures", help="the browser test fixtures (spec §14)")
     f.add_argument("--out", type=Path)
     f.add_argument("--bench", action="store_true")

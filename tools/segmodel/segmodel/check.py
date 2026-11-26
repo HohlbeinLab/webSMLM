@@ -6,6 +6,7 @@ exists, "on" also requires one, "off" passes --no-gpu: the page never opens a We
 GPU unticked before Load model, so no GPU self-test) and only CPU rows run. Both keys are execution-only
 (config.HASH_EXCLUDED)."""
 import json
+import math
 import shutil
 import subprocess
 
@@ -22,7 +23,10 @@ def _contract(ctx, out):
         raise SegmodelError("check", f"the bridge contract test could not run: {e}",
                             "run download (the pinned module), check Node, then rerun check") from None
     if r["failed"]:
-        paths.atomic_write(out, json.dumps({"pass": False, "contract": r, "rows": []}, indent=2) + "\n")
+        # check.json is strict JSON (the report refuses NaN): a non-finite measurement is written as null.
+        table = {k: None if isinstance(v, float) and not math.isfinite(v) else v for k, v in r.items()}
+        paths.atomic_write(out, json.dumps({"pass": False, "contract": table, "rows": []}, indent=2,
+                                           allow_nan=False) + "\n")
         raise SegmodelError("check", f"the bridge contract failed: {', '.join(r['failed'])} "
                             f"({json.dumps({k: r[k] for k in r['failed']})})",
                             "the inSiliScope module, the camera chain or webSMLM.html changed: see spec §13.9.1")
@@ -43,7 +47,7 @@ def cmd_check(ctx):
         if not f.is_file():
             raise SegmodelError("check", f"{f.name} is missing in {f.parent}", "run export first")
     contract = _contract(ctx, out)
-    argv =["node", str(ctx.repo.joinpath(*PARITY)), "--model", str(model.resolve()), "--cases", str(cases.resolve()),
+    argv = ["node", str(ctx.repo.joinpath(*PARITY)), "--model", str(model.resolve()), "--cases", str(cases.resolve()),
             "--json", str(out.resolve())]
     if ctx.cfg["check"]["headless"] or getattr(ctx.args, "headless", False):
         argv.append("--headless")
