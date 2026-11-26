@@ -119,7 +119,8 @@ def seed_worker(seed, resume_count, worker_id):
 
 
 def make_loader(dataset, batch, start, count, num_workers, resume_count, device):
-    workers = max(0, min(8, (os.cpu_count() or 1) - 1)) if num_workers == -1 else min(8, num_workers)
+    cap = dataset.cfg["train"].get("loader_cap", 8)
+    workers = max(0, min(cap, (os.cpu_count() or 1) - 1)) if num_workers == -1 else min(cap, num_workers)
     generator = torch.Generator().manual_seed(dataset.seed)
     return DataLoader(dataset, batch_size=batch, sampler=range(start, start + count),
                       num_workers=workers, persistent_workers=workers > 0, pin_memory=str(device).startswith("cuda"),

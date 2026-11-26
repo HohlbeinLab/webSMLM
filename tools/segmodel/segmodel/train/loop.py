@@ -142,6 +142,8 @@ def validate(model, records, cfg):
 
 def train_step(model, optimiser, scaler, batch, device, amp_dtype, cfg):
     x, labels, dist = (v.to(device, non_blocking=True) for v in batch)
+    if cfg["train"].get("channels_last", False):
+        x = x.contiguous(memory_format=torch.channels_last)
     optimiser.zero_grad(set_to_none=True)
     with torch.autocast(device.type, dtype=amp_dtype, enabled=amp_dtype is not None):
         z = model(x)
@@ -217,8 +219,17 @@ def run_training(ctx, train_records, val_records):
     np.random.seed(cfg["run"]["seed"])
     torch.manual_seed(cfg["run"]["seed"])
     torch.backends.cudnn.allow_tf32 = torch.backends.cuda.matmul.allow_tf32 = False
-    torch.backends.cudnn.benchmark = False
+    torch.backends.cudnn.benchmark = t.get("cudnn_benchmark", False)
     model = model_for(cfg).to(device).train()
+    if t.get("channels_last", False):
+        model.to(memory_format=torch.channels_last)
+    training_model = model
+    if t.get("compile", False):
+        try:
+            training_model = torch.compile(model)
+        except Exception as exc:
+            raise log.SegmodelError("train", f"torch.compile unavailable: {exc}",
+                                    "install a compatible Triton backend and C compiler, or set [train] compile=false") from exc
     optimiser = torch.optim.AdamW(model.parameters(), lr=t["lr"], weight_decay=t["weight_decay"])
     amp_dtype = None
     if cuda and t["amp"] != "off":
@@ -351,7 +362,16 @@ def run_training(ctx, train_records, val_records):
             try:
                 before = _snapshot(model, optimiser, scaler, cuda)
                 in_update = True
-                loss, fg, distance = train_step(model, optimiser, scaler, batch, device, amp_dtype, cfg)
+                try:
+                    loss, fg, distance = train_step(training_model, optimiser, scaler, batch, device, amp_dtype, cfg)
+                except (torch.cuda.OutOfMemoryError, log.SegmodelError):
+                    raise
+                except Exception as exc:
+                    # Compilation may be deferred until the first forward. Never silently change backends.
+                    if t.get("compile", False):
+                        raise log.SegmodelError("train", f"torch.compile execution failed: {exc}",
+                                                "install a compatible Triton backend and C compiler, or set [train] compile=false") from exc
+                    raise
                 if cuda:
                     torch.cuda.synchronize()
                 if not all(math.isfinite(value) for value in (loss, fg, distance)):

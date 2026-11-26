@@ -76,6 +76,10 @@ dist_weight = 1.0
 dist_bg_weight = 0.1
 fg_crop_share = 0.9
 oom_fallback = true
+cudnn_benchmark = false
+channels_last = false
+compile = false
+loader_cap = 8
 
 [augment]
 preset = "full"

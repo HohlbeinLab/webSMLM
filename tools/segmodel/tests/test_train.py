@@ -503,6 +503,64 @@ class TestTrain(unittest.TestCase):
         for name, value in before.items():
             self.assertTrue(torch.equal(value, model.state_dict()[name]), name)
 
+    def test_speed_switch_defaults_preserve_training_layout_and_loader_cap(self):
+        cfg = config.load([])
+        self.assertEqual({k: cfg["train"][k] for k in
+                          ("cudnn_benchmark", "channels_last", "compile", "loader_cap")},
+                         {"cudnn_benchmark": False, "channels_last": False,
+                          "compile": False, "loader_cap": 8})
+        ctx = self.ctx(**{"train.steps": 1})
+        original = loop.train_step
+
+        def inspect(model, optimiser, scaler, batch, device, amp_dtype, cfg):
+            self.assertFalse(torch.backends.cudnn.benchmark)
+            weight = next(p for p in model.parameters() if p.ndim == 4)
+            self.assertTrue(weight.is_contiguous())
+            return original(model, optimiser, scaler, batch, device, amp_dtype, cfg)
+
+        with patch.object(loop, "train_step", side_effect=inspect), patch.object(torch, "compile") as compile_:
+            self.train(ctx)
+        compile_.assert_not_called()
+
+    def test_loader_cap_resolves_auto_and_explicit_workers(self):
+        dataset = SynthCrops(scenes(), self.ctx().cfg)
+        with patch("segmodel.train.data.os.cpu_count", return_value=24):
+            for requested, cap, expected in [(-1, 12, 12), (17, 12, 12), (2, 12, 2), (-1, 8, 8)]:
+                dataset.cfg["train"]["loader_cap"] = cap
+                loader = make_loader(dataset, 2, 0, 2, requested, 0, "cpu")
+                self.assertEqual(loader.num_workers, expected)
+
+    def test_channels_last_and_compile_keep_checkpoint_names(self):
+        ctx = self.ctx(**{"train.steps": 1, "train.channels_last": "true", "train.compile": "true",
+                          "train.cudnn_benchmark": "true"})
+        original = loop.train_step
+
+        def inspect(model, optimiser, scaler, batch, device, amp_dtype, cfg):
+            self.assertTrue(torch.backends.cudnn.benchmark)
+            weight = next(p for p in model.parameters() if p.ndim == 4)
+            self.assertTrue(weight.is_contiguous(memory_format=torch.channels_last))
+            seen = []
+            hook = model.register_forward_pre_hook(lambda module, args: seen.append(
+                args[0].is_contiguous(memory_format=torch.channels_last)))
+            try:
+                result = original(model, optimiser, scaler, batch, device, amp_dtype, cfg)
+            finally:
+                hook.remove()
+            self.assertEqual(seen, [True])
+            return result
+
+        with patch.object(torch, "compile", side_effect=lambda model: model) as compile_, \
+                patch.object(loop, "train_step", side_effect=inspect):
+            self.train(ctx)
+        compile_.assert_called_once()
+        self.assertTrue(all(not k.startswith("_orig_mod.") for k in self.weights(ctx)["model"]))
+
+    def test_compile_failure_names_missing_backend_remedy(self):
+        ctx = self.ctx(**{"train.steps": 1, "train.compile": "true"})
+        with patch.object(torch, "compile", side_effect=ImportError("No module named triton")):
+            with self.assertRaisesRegex(cli.SegmodelError, r"compile.*Triton.*compiler.*compile=false"):
+                self.train(ctx)
+
 
 if __name__ == "__main__":
     unittest.main()
