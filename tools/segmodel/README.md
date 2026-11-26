@@ -122,7 +122,10 @@ command lists them. `fixtures` takes `--out`, `--bench`, `--trained` and `--work
 
 A run keeps its settings in `runs/<id>/config.toml`. The kit refuses a changed setting that a finished step
 has already used. Settings that only say how to run (`[run] device`, `[train] num_workers`,
-`[synth] node_workers`, `[check] headless`, `[check] gpu`) may change at any time. On a finished run,
+`[train] loader_cap`, `[train] async_validation`, `[tune] workers`, `[synth] node_workers`, `[check] headless`,
+`[check] gpu`) may change at any time. `train.channels_last`, `train.cudnn_benchmark` and `train.compile` are not on
+that list: they can move a number, so a run that has trained cannot change them (`--resume` refuses a different
+value). On a finished run,
 `all --run <id> --set check.gpu=on` (add `--no-baseline` for a run made with it; without it `all` also runs
 the baseline step) only stores the setting and does not run `check`: `check` stays up to date. To check again,
 run `check --run <id> --set check.headless=false --set check.gpu=on` (or `all --run <id> --force check`, again
@@ -151,6 +154,46 @@ python tools/segmodel/segmodel.py all --config tools/segmodel/config/ablations/p
 This needs `setup` and the earlier steps (download, prepare, synth) to have run for the same data, and has not
 yet been run on this PC. `report --compare RUN1 RUN2 ...` then puts the runs side by side.
 
+### Making a run faster on one PC
+
+The defaults train exactly as before. The settings below change only how fast a run goes; set them with `--set`
+(or in an overlay file), most effective first. The numbers are measurements from this PC on 2026-11-26 (Windows 11,
+24 cores, RTX 4500 Ada 24 GB, 63 GB RAM, batch 32, crop 256, bf16), not promises. One training alone ran at
+9.36 steps per second.
+
+1. `train.async_validation=true`. Blocking validation costs about a third of a 30,000-step run (64 scenes through
+   one Node bridge, about 60 seconds per 1,000 steps). With this switch the validation of each checkpoint runs in
+   a worker thread while training goes on, and gives the same value as the blocking one: a 2,100-step run with
+   two validations went from 5.95 to 9.25 steps per second (1.56 times). Ctrl+C then also waits for the
+   validation in flight.
+2. `train.channels_last=true` and `train.cudnn_benchmark=true`. Alone 13.1 and 9.8 steps per second, both together
+   13.7 (14.3 with 6 loader workers). A paired test (seeds 1234 to 1236, 5,000 steps, the baseline against both
+   switches) gave a mean difference of +0.0006 mAP at step 5,000 with the loss identical, well inside what two
+   runs of one seed already differ by (0.0005 to 0.003, GPU non-determinism; different seeds differ by up to 0.07).
+3. `train.num_workers=6` (4 to 6). 4 loader workers match 8 at 10.4 GB of RAM per run instead of 18.0 GB; 2 workers
+   are loader-bound (6.8 steps per second). The default (-1) is the smaller of `train.loader_cap` (8) and the
+   cores minus one; an explicit number is capped by `train.loader_cap` too.
+4. `tune.workers=4` (4 to 8). `tune` on the default run's model took 45.6 minutes with 4 workers under load against
+   109.7 minutes serial, and writes the same `tune.json` for any count. Each worker needs about 0.9 GB of working
+   memory and 2.9 GB of commit charge, so memory limits the count before the cores do.
+5. One training at a time. Two concurrent trainings gave 7.85 steps per second in total and three 7.68, less than
+   one alone.
+6. Keep other CPU-heavy work (`synth`, `tune`, `eval`, a browser) away from the trainer. With such work running
+   beside it the stream reached about 10 to 11.5 steps per second instead of 14.3, and a 15,000-step arm took
+   about 28.5 minutes; background jobs cost it about 18 percent while they run.
+
+The set passed for the Phase 3 arms was
+`--set train.cudnn_benchmark=true --set train.channels_last=true --set train.num_workers=6 --set train.async_validation=true --set tune.workers=4`
+on the command line (`config/default.toml` is unchanged). Every arm of a comparison must use the same switches, and
+the default run made without them (B3 in the Phase 2 notes) is a baseline run, not an arm.
+`train.compile=true` does not work on this PC: the training environment has no Triton, and the run stops with a
+message that names the missing backend.
+
+The report's "Training throughput" section (and `report --compare`, as `throughput_*` columns) shows what a run
+achieved: wall steps per second, compute step time, loader wait, validation share, peak graphics memory, loader
+workers and how many other runs overlapped it. "n/a" means the log lacks an input, for example in a run made before
+these entries existed. A run resumed after a hard stop can show a slightly too high rate.
+
 ## How long it takes on this PC
 
 RTX 4500 Ada (24 GB), 24 processor threads. Only measured numbers are given; every other cell is filled
@@ -163,8 +206,9 @@ was taken with nothing else on it; the short run's row says what else was runnin
 | Short run, all steps (`tests.test_smoke`, CPU only, headless) | 63 seconds of step time, 64 s wall (the limit is 10 minutes): download 0 s, prepare 0 s, synth 4 s, train 24 s, tune 4 s, eval 14 s, export 4 s, check 11 s, report 0 s. Measured with a training run on the same PC, so it is an upper bound. |
 | `synth`, 128 px images | 8.7 images per second (8 processes) |
 | `synth`, 512 px images (the default) | 0.85 to 0.91 images per second (8 processes). The default 6,600 images take about 2 hours (calculated). |
-| `train` | 9.5 steps per second at batch 32 and crop 256, using 2.6 GB of graphics memory. Time for 30,000 steps: measured in Phase 3. |
-| `baseline`, `tune`, `eval`, `downstream`, `report` on a real model | measured in Phase 3 |
+| `train` | 9.5 steps per second at batch 32 and crop 256, using 2.6 GB of graphics memory (9.36 again on 2026-11-26; 13.7 with `channels_last` and `cudnn_benchmark`, see "Making a run faster on one PC"). Time for 30,000 steps: measured in Phase 3. |
+| `tune` on the default run's model | 109.7 minutes serial; 45.6 minutes with `tune.workers=4` under load (2026-11-26) |
+| `baseline`, `eval`, `downstream`, `report` on a real model | measured in Phase 3 |
 | `check` (short-run model, no browser window) | about 13 seconds |
 | `fixtures --trained` | about 25 seconds |
 

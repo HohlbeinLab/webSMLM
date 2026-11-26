@@ -1362,13 +1362,13 @@ tools/segmodel/
     seeds.py                  # pcg4d mirror, stage seeds
     synth/  geometry.py  raster.py  screens.py  illum.py  generate.py  manifest.py
             measure_real.py  measure_coverage.py   # real-field statistics, the optics-prior envelope check, the coverage histogram
-    train/  model.py  targets.py  losses.py  augment.py  norm.py  data.py  loop.py
+    train/  model.py  targets.py  losses.py  augment.py  norm.py  data.py  loop.py  telemetry.py
     export/ fold.py  graph.py  writer.py  reader.py  ood.py  proxy32.py  selftest.py  cases.py
     eval/   metrics.py        # pure numpy/scipy metric definitions (§13.13); no torch import
             pipeline.py       # the torch forward only; pre- and post-processing through the bridge
             evaluate.py  results.py  tune.py  baselines.py  downstream.py
             omnipose_runner.py  # standalone: stdlib + numpy + cellpose_omni only; runs in the baseline env
-    report/ html.py  svg.py  png.py   # zero-dependency HTML: inline SVG charts, stdlib PNG encoder
+    report/ html.py  svg.py  png.py  throughput.py   # zero-dependency HTML: inline SVG charts, stdlib PNG encoder; the throughput numbers
     check.py                  # runs the Node parity test
   tests/                      # unittest; fixtures/ (tiny TIFFs, label cases, nvidia-smi outputs), fixture HTTP server
 ```
@@ -1475,15 +1475,16 @@ Rules for the baseline env:
            height_field_um = [0.0, 1.0]; raised_p = 0.3; raised_dz_um = [1.0, 3.0]   # focus varying over the field; raised cluster
 [train]    steps = 30000; batch = 32; crop_px = 256; lr = 1.0e-3; lr_min = 1.0e-5; warmup = 1000
            weight_decay = 1.0e-4; grad_clip = 1.0; amp = "auto"            # bf16 if supported, else fp16+GradScaler; CPU: off
-           eval_every = 1000; eval_subset = 64; keep_last = 3; num_workers = -1   # -1 = min(8, cpu_count - 1)
+           eval_every = 1000; eval_subset = 64; keep_last = 3; num_workers = -1   # -1 = min(loader_cap, cpu_count - 1)
            w_gap = 10.0; dist_loss = "bce"; dist_weight = 1.0; dist_bg_weight = 0.1   # dist_loss: "bce" | "smoothl1" (beta 0.1, on the sigmoid)
            fg_crop_share = 0.9; oom_fallback = true
+           async_validation = false; cudnn_benchmark = false; channels_last = false; compile = false; loader_cap = 8   # speed switches (§13.10), all default-neutral
 [augment]  preset = "full"; scale = [0.85, 1.18]; scale_p = 0.5; rot90_flip = true   # preset: "full" | "flips" (flips and rot90 only)
            gamma_p = 0.5; gamma = [0.67, 1.5]; brightness_p = 0.3; contrast_p = 0.3; pct_jitter_p = 0.5
            illum_p = 0.5; illum_amp = [0.0, 0.3]; hist_warp_p = 0.3; blur_p = 0.3; blur_sigma_px = [0.0, 1.0]
            noise_p = 0.5; noise_sigma = [0.0, 0.02]; requant_p = 0.3; requant_bits = [8, 10, 12]
 [tune]     post_grid_fg = [0.3, 0.4, 0.5, 0.6, 0.7]; post_grid_h = [0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5]
-           min_area_um2 = 0.1
+           min_area_um2 = 0.1; workers = 1                                # processes for the val scenes (§13.11); 1 = this process
 [export]   dtype = "F16"; selftest_px = 64; parity_atol = 1e-4; parity_rtol = 1e-3
 [ood]      feature = "bott.conv1"; window_px = 256; k = 5; n_reference = 400; margin = 1.1
 [eval]     thresholds = "0.50:0.05:0.95"; disable_tf32 = true
@@ -1491,10 +1492,12 @@ Rules for the baseline env:
 ```
 
 In the file, each key sits on its own line; the block above is condensed. Unknown keys are an
-error naming the key, and every value is range-checked. Five keys describe how a step executes, not what
-it computes, and are outside every section hash: `[run] device`, `[train] num_workers`,
-`[synth] node_workers`, `[check] headless` and `[check] gpu`; `[run] name` and `[run] work_dir` name a run and a
-place and are outside the hashes too.
+error naming the key, and every value is range-checked. Eight keys describe how a step executes, not what
+it computes, and are outside every section hash: `[run] device`, `[train] num_workers`, `[train] loader_cap`,
+`[train] async_validation`, `[tune] workers`, `[synth] node_workers`, `[check] headless` and `[check] gpu`;
+`[run] name` and `[run] work_dir` name a run and a place and are outside the hashes too. Changing one therefore
+neither re-runs a step nor splits seed groups in `report --compare`. `[train] cudnn_benchmark`,
+`channels_last` and `compile` stay inside the hash on purpose: each can move a number.
 
 ### 13.6 Source registry and licences (`datasets.toml`)
 
@@ -1856,16 +1859,54 @@ built.
   `segmodel train: GPU memory is spilling to system memory (step time ×<k>) — lower [train] batch, or set "CUDA - Sysmem Fallback Policy" to "Prefer No Sysmem Fallback" in the NVIDIA Control Panel.`
 - **Seeds.** `[run] seed` for Python, numpy and torch; each loader worker is seeded from
   (seed, worker_id, resume count). Bit-exact reproducibility is promised on CPU only.
-- **Data loading.** `num_workers = -1` means min(8, cpu_count − 1); `persistent_workers`;
-  `pin_memory` on CUDA.
+- **Data loading.** `num_workers = -1` means min(`loader_cap`, cpu_count − 1), and an explicit `num_workers` is
+  capped by `loader_cap` too (default 8); `persistent_workers`; `pin_memory` on CUDA.
+- **Speed switches** (`[train]`; every default leaves the step exactly as it was). `cudnn_benchmark` turns on
+  cuDNN's algorithm search; `channels_last` puts the model and every input batch in the channels-last memory
+  layout; `compile` runs the training forward through `torch.compile`, which needs a Triton backend and a C
+  compiler: when either is missing the run stops with a `SegmodelError` that names the backend and the remedy
+  (`[train] compile=false`), never a silent fall-back to eager. The training environment on the owner's Windows PC
+  has no Triton (`requirements/train.txt` carries no triton line), so `compile` is unavailable there.
+  `async_validation` is described under **Evaluation during training**, `loader_cap` under **Data loading**.
+- **Measured speed** (2026-11-26; Windows 11, 24 cores, RTX 4500 Ada 24 GB, 63 GB RAM, batch 32, crop 256, bf16;
+  measurements, not promises). One training alone: 9.36 steps/s. Blocking validation costs about a third of a
+  30,000-step run (64 scenes through one Node bridge, about 60 s per 1,000 steps); `async_validation` took a
+  2,100-step run with two validations from 5.95 to 9.25 steps/s (1.56×). Alone, `channels_last` gave 13.1 and
+  `cudnn_benchmark` 9.8 steps/s, both together 13.7 (14.3 with 6 loader workers). 4 loader workers matched 8 at
+  10.4 GB instead of 18.0 GB RAM per run; 2 workers were loader-bound (6.8 steps/s). Two concurrent trainings gave
+  7.85 steps/s in total and three 7.68, below one alone, so trainings run one at a time. A paired quality test
+  (seeds 1234–1236, 5,000 steps, the baseline against both switches) gave a mean paired difference of +0.0006 mAP
+  at step 5,000 with the loss identical; same-seed pairs differ by 0.0005–0.003 mAP at step 5,000 (GPU
+  non-determinism) and different seeds by up to 0.07. With other CPU work beside the trainer (synthesis, tune,
+  eval) the stream reaches about 10–11.5 steps/s instead of 14.3 and a 15k-step arm takes about 28.5 minutes:
+  background jobs cost it about 18 percent while they run.
 - **Evaluation during training.** Every `eval_every` steps: pooled mAP (§13.13) on a fixed seeded
   subset of `eval_subset` = 64 synthetic val scenes, through the bridge's pre- and
   post-processing at fg 0.5 and h 0.2, on the BN-folded training weights: the eval path, so the
-  validation mAP equals `eval`'s in float32. `best.pt` is chosen by that synthetic-val mAP (A4).
+  validation mAP equals `eval`'s in float32. `best.pt` is chosen by that synthetic-val mAP (A4), and only a value
+  strictly greater than the best so far replaces it, so a tie keeps the earlier step. By default the trainer
+  waits for the validation. With `async_validation` the validation of each checkpoint runs in one worker thread on
+  a CPU copy of the weights while training continues; at most one is in flight (the next checkpoint boundary
+  waits for it), and the value for a checkpoint equals the blocking value, because the worker uses the process's
+  torch thread count (CPU forward maps are not bit-identical across thread counts: 1 and 6 threads differ from
+  24). The validation row of step N may therefore follow step rows N + 1…; its `step` names the checkpoint it
+  scored.
 - **Checkpoints.** Every `eval_every` steps: model, optimiser, scheduler, scaler, every RNG state,
   step and sampler state, and the run's resolved configuration with its hash. `--resume` continues from
   `last.pt`. `train_log.jsonl` holds one JSON object per logging step (rows beyond the restored checkpoint
-  are dropped on resume).
+  are dropped on resume). A checkpoint also carries `train_started_t`, `saved_t`, `idle_s` and, with
+  `async_validation`, `validation_pending_step` (the checkpointed step whose validation is not yet committed).
+- **Training log keys.** Keys are only ever added to `train_log.jsonl`; the earlier keys and their order are
+  unchanged. A step row also has `wait_s` (seconds the step waited for the loader). A validation row also has `t`
+  (wall clock), `val_s` (the validation's own seconds), `val_block_s` (seconds the trainer thread was blocked by
+  it: `val_s` when blocking, the wait for the worker when async), `ckpt_s` (checkpoint writing since the previous
+  validation row), `peak_vram_mb` (peak reserved device memory since the previous row; null on CPU),
+  `other_vram_mb` (device memory in use beyond this process's allocator pool: other programs and the CUDA
+  context; null on CPU), `loader_workers`, `train_started_t` and `idle_s` (seconds the run spent stopped
+  between earlier stops and their resumes). A resume adds now − max(`saved_t`, the last committed validation
+  row's `t`) to `idle_s`, so after a hard kill (work after the last durable timestamp is redone) the estimate can
+  slightly overstate the rate; a checkpoint written before these keys leaves `idle_s` unknown, and the throughput
+  numbers that need it show n/a (§13.14).
 - **Resume and interrupts.** A fresh `train` refuses a run that already has checkpoints, naming
   `--resume` and a new `--set run.name=…`. `--resume` accepts only a configuration whose hash equals the
   checkpoint's apart from `train.steps` and the execution-only keys (§13.5); a larger `train.steps`
@@ -1876,7 +1917,12 @@ built.
   boundary is repeated on resume, so an interrupted final step still ends with a `best.pt`. After an
   out-of-memory error or a non-finite loss the update is rolled back (model, optimiser, scaler, BatchNorm
   buffers, every RNG) and, for memory, retried with the fallback values. Every scene is checked before
-  step 0, so bad data fails before the first checkpoint. The device is `[run] device`.
+  step 0, so bad data fails before the first checkpoint. The device is `[run] device`. With `async_validation`,
+  Ctrl+C also waits for the validation in flight and commits it before `last.pt` is written. A pending
+  validation is repeated on resume from its own `step-NNNNNN.pt` (kept out of `keep_last` pruning while it is
+  pending); the best value is taken from the committed validation rows of the log (the earliest step wins a tie),
+  and `best.pt` is repaired from that step's checkpoint when its own `best_val_mAP` is lower. A blocking and an
+  async run resume into each other (`async_validation` is execution-only).
 
 **Recipe evidence** (research-f1 §6, research-f2 §1–§6; PMIDs as cited there). "To tune" names
 the ablation arm below that decides it.
@@ -1902,8 +1948,9 @@ the ablation arm below that decides it.
 
 **Ablation grid** (Phase 3; research-f2 §7 protocol, shortened to fit a day on the 24 GB GPU).
 Each arm is a config overlay in `config/ablations/`, run with `all --from train --to eval`. One
-factor at a time from the default; screening at 15 k steps with one seed; an arm wins if its
-synthetic-val mAP is ≥ 0.02 higher (the best cell of the run's `tune.json` grid over all synthetic val
+factor at a time from the default, every arm of one comparison with the same speed switches (`channels_last` and
+`cudnn_benchmark` are in the hash and can move a number; a run trained without them is a baseline run, not an
+arm); screening at 15 k steps with one seed; an arm wins if its synthetic-val mAP is ≥ 0.02 higher (the best cell of the run's `tune.json` grid over all synthetic val
 scenes, read with `report --compare`). Cas12a agreement is recorded for every arm but decides
 nothing (it is test data, A4); an augmentation arm that ties on synthetic val is left to the
 owner.
@@ -1966,6 +2013,17 @@ drawn from a seeded subset of train scenes that gives at least 4 × `n_reference
 refuses fewer), by seeded farthest-point sampling in the standardised space, and is stored F16 for F16
 weights and F32 otherwise. `post.grid` holds the rows `[fg, h, mAP]` that §13.10's screening reads.
 
+`[tune] workers` (default 1, execution-only) spreads the val scenes over processes. With 1, every forward map and
+grid cell is made in this process. With N > 1 (at most one per scene), N spawned processes each start their own
+Node bridge and own the val scenes whose index is r mod N; each makes its scenes' forward maps once and then, for
+every grid cell, their metric rows and OOD scores, which the main process merges in scene order, so `tune.json`
+is byte-identical for any N (`tools/segmodel/tests/test_tune_parallel.py` compares 3 workers with the serial run). A worker uses
+the parent's torch thread count, because forward maps are not bit-identical across thread counts (1 and 6
+threads differ from 24). The self-test, the proxy checks and the OOD reference stay on the main process, which
+the workers' forward maps overlap. A worker needed about 0.9 GB working set and about 2.9 GB commit (measured
+2026-11-26), so memory limits N before the cores do. A worker that fails or exits is named in a `SegmodelError`,
+and no worker outlives `tune`. Measured 2026-11-26 under load: 45.6 min with 4 workers against 109.7 min serial.
+
 ### 13.12 `export`
 
 `export` never scores anything; its metrics come from `eval`.
@@ -2021,6 +2079,10 @@ the pixel size p (nm). Both are relabelled to consecutive ids. Edge-touching cel
 | Convention k (P2-1) | Cas12a only. The Fiji masks draw cells wider than the generator's width prior, so the predictions are also scored in the reference's drawing convention: k = max(0, round((w_ref − w_prior)/2)) px, with w_ref the median width (the Width error definition above) of the gated reference instances and w_prior = `[synth] width_um[0]` × 1000 / pixel size (nm); `round` is Python's (ties to even). k is fixed a priori from the reference width and the config prior before any prediction exists and is never tuned on a score. Every method's raw prediction is expanded by k px (each unlabelled pixel within Euclidean distance k takes its nearest instance) and then area-gated; the result is the `agreement_matched` block, which records k. The plain block (no expansion) stays the headline. On the two pinned fields k = 1 (median widths 8.602 and 8.485 px against the prior 7.143 px at 119 nm). |
 | Cas12a diagnostics | Reported beside the Cas12a scores, labelled diagnostics, and never used to select a checkpoint, a method or a default: `c5_tight_mAP` (mAP of the prediction against the tighter, Otsu-bright reference of Task S's C5 control) and `unlit_ref_share` (the share of gated reference cells with less than 10 % of their pixels predicted as foreground, counted on the ungated raw prediction, before the convention expansion and the area gate; `n_unlit` of `n_ref`). |
 
+- **Thresholds.** The list is `[eval] thresholds` (`start:step:stop`, default `0.50:0.05:0.95`) under one rule,
+  `config.thresholds_ok` (public; the configuration check and `eval.thresholds_for` both call it): all three
+  numbers finite, start exactly 0.50, start ≤ stop ≤ 1, step > 0 and at most `MAX_THRESHOLDS` = 100 values. A
+  value that breaks the rule, an overflowing count included, is a configuration error.
 - **Mixed pixel sizes.** HD95 and the width error are converted to nm per image with that image's pixel
   size before pooling (a synthetic set spans 65–160 nm), and the nm means and medians pool those values.
 - **Result JSON** (`results.py`, one file per method × set): `{method, set, kind, labels,
@@ -2083,15 +2145,21 @@ links. It has inline SVG charts from `report/svg.py` and base64 PNG thumbnails f
 4. Sample grids: synthetic scenes across the pixel-size range with label overlays; the Cas12a
    fields.
 5. Training curves (loss terms, lr, synthetic-val mAP).
-6. Metrics tables per set for the model, watershed default/tuned and Omnipose default/tuned, with
+6. Training throughput: wall steps/s (the steps up to the last validated step over the wall time from the
+   recorded training start to the last validation row, minus `val_block_s`, `ckpt_s` and `idle_s`), compute step
+   mean, p50 and p95, the loader wait's share of step time, validation seconds and their share of the wall (as
+   percent), peak reserved VRAM, loader workers, and the concurrent runs (other runs whose interval from training
+   start to last validation overlaps this run's; peers without timestamps counted separately). Every input the
+   log lacks shows n/a.
+7. Metrics tables per set for the model, watershed default/tuned and Omnipose default/tuned, with
    accuracy (synth-test) and agreement (Cas12a) in separate sections.
-7. Per-image predictions with TP (green), FP (magenta) and FN (red) outlines.
-8. OOD score histograms with the threshold and every gate-6 class, under the line
+8. Per-image predictions with TP (green), FP (magenta) and FN (red) outlines.
+9. OOD score histograms with the threshold and every gate-6 class, under the line
    `!!! Gate 6 at risk: the OOD reference and threshold come from synthetic scenes only.`
-9. The post-processing grid heat map.
-10. Gate 5 (downstream) tables.
-11. Check (parity) results.
-12. The exported file's header summary.
+10. The post-processing grid heat map.
+11. Gate 5 (downstream) tables.
+12. Check (parity) results.
+13. The exported file's header summary.
 
 Every section is always written; an input that is missing shows "not run" with the reason. The prediction
 outlines are the model's only (no Omnipose mask is embedded), a run's synthetic data are found by the same
@@ -2102,7 +2170,8 @@ Per run: the resolved differences from the defaults, training seed and steps, `t
 (training's last validation score, on its 64-scene subset), `tune_best_val_mAP` (the best cell of
 `tune.json`'s grid over all synthetic val scenes, the number §13.10's screening decides on), synth-test mAP,
 F1@0.5 and merges plus splits per 100, the Cas12a plain and convention-matched agreement, and every OOD
-class's flag rate. Runs are grouped by the hash of their configuration without `run.seed`, `run.name` and
+class's flag rate, plus the section 6 numbers as `throughput_*` keys (shares as fractions, null where an input is
+missing). Runs are grouped by the hash of their configuration without `run.seed`, `run.name` and
 the execution-only keys, so training seeds replicate while another synthetic seed or dataset setting is
 another group; each group shows mean ± sd (n) (sample sd, null for one run).
 
@@ -2192,7 +2261,7 @@ values: percentiles from `np.percentile` on float64 and resamples from
 | `…/test_downstream.py` | On a tiny synthetic CSV and mask: identical masks → agreement 1 and relative D error 0; a mask with one cell removed → the known agreement. | exact | kit |
 | `…/test_report.py`, `test_smoke.py` | Report self-contained (no external `src`/`href` except citations) and ≤ the size cap. Smoke: `segmodel.py all --config config/smoke.toml --from download --offline --no-baseline` (synth 24 scenes of 128² (16 train, 4 val, 4 test), 50 steps, tune, eval, export, headless check) finishes on CPU in ≤ 10 min (63 s on this PC, measured with a training run on the same PC). It needs Node and the viewer module (copied from the default work dir into the temporary one, never linked), and it skips with the named reason when either is missing, or skips only `check` when Playwright's browser is missing. `test_smoke` runs by default in `segmodel.py test`; `WEBSMLM_SEGMODEL_SKIP_SMOKE=1` skips it, and a reviewer who runs the suite sets it. `config/smoke.toml` sets, beyond the scene counts and steps above: `[synth] size_px = 128` and `margin_px = 32`; `[train] batch = 4`, `crop_px = 128`, `eval_every = 25` and `eval_subset = 4`; `[run] device = "cpu"`; `[synth] node_workers = 8` (the default −1 starts 23 processes on a 24-thread PC); `[ood] window_px = 64` and `n_reference = 16` (`tune` needs 4 × `n_reference` OOD windows, and a 128 px scene gives one 256 px window but four 64 px ones); a 2×2 `[tune]` grid; `[data] test_sets = ["synth-test"]` and `ood_negatives = []`; `[check] headless = true` and `gpu = "off"`. | — | kit |
 | `…/test_config.py`, `test_cli.py`, `test_seeds.py`, `test_check.py`, `test_overlays.py` | Config schema, ranges and hashes (the execution-only keys outside them); step markers, `--from`/`--to`, the stored run configuration and its guard, `all`; pcg4d parity and stage seeds; `check`'s texts, exit codes and `check.json`; every ablation overlay equals the defaults plus exactly its keys. | exact | kit |
-| `…/test_train.py`, `test_tune.py`, `test_eval.py`, `test_results.py`, `test_baselines.py`, `test_dist_targets.py` | The trainer (same-seed logs and weights, bit-exact CPU resume, the OOM ladder, interrupt and resume), tune's gates and folds, the eval pipeline and its metric blocks, the result schema, the baselines, and the numpy-only distance target. | — | kit |
+| `…/test_train.py`, `test_tune.py`, `test_tune_parallel.py`, `test_throughput.py`, `test_eval.py`, `test_results.py`, `test_baselines.py`, `test_dist_targets.py` | The trainer (same-seed logs and weights, bit-exact CPU resume, the OOM ladder, interrupt and resume, blocking against async validation including a hard stop at each commit window), tune's gates and folds (`workers` > 1 writes the serial bytes), the report's throughput arithmetic, the eval pipeline and its metric blocks, the result schema, the baselines, and the numpy-only distance target. | — | kit |
 
 The kit's tests run with `python tools/segmodel/segmodel.py test` on any machine, including
 CI-style Linux (496 tests in 288 s on this PC with the smoke test skipped; the smoke test itself passes in 63 s,
