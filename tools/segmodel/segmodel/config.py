@@ -110,16 +110,20 @@ HASH_EXCLUDED = {("run", "name"), ("run", "work_dir"), ("run", "device"), ("trai
 MAX_THRESHOLDS = 100  # values in one [eval] thresholds range; the same cap and rule as eval.thresholds_for
 
 
-def _thresholds_ok(v):
+def thresholds_ok(v):
+    """True for a "start:step:stop" string that eval accepts (the one rule; eval.thresholds_for calls it)."""
     try:
         start, step, stop = (float(x) for x in v.split(":"))
-    except (AttributeError, ValueError):
+        if not all(math.isfinite(x) for x in (start, step, stop)):
+            return False
+        # start is 0.50 because the matching IoU thresholds begin there (spec 13.13); the count formula is eval's.
+        return (start == 0.5 and start <= stop <= 1 and step > 0
+                and int((stop - start) / step + 1e-8) + 1 <= MAX_THRESHOLDS)
+    except (AttributeError, ValueError, OverflowError):  # OverflowError: a step so small that the count is infinite
         return False
-    if not all(math.isfinite(x) for x in (start, step, stop)):
-        return False
-    # start is 0.50 because the matching IoU thresholds begin there (spec 13.13); the count formula is eval's.
-    return (start == 0.5 and start <= stop <= 1 and step > 0
-            and int((stop - start) / step + 1e-8) + 1 <= MAX_THRESHOLDS)
+
+
+_thresholds_ok = thresholds_ok  # the name config's own checker and older callers use
 
 
 def _check(v, k):

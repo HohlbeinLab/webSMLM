@@ -87,6 +87,8 @@ class TestConfig(unittest.TestCase):
         for bad in ("0.4:0.05:0.95", "0.55:0.05:0.95", "0.5:0.05:0.45", "0.5:0.05:1.05", "0.5:0:0.9", "0.5:-0.1:0.9",
                     "0.5:0.004:0.95", "0.5:nan:0.9", "0.5:0.05:inf", "nan:0.05:0.9", "0.5:0.05", "bad", "", 0.5):
             self.assertFalse(config._thresholds_ok(bad), bad)
+        self.assertFalse(config.thresholds_ok("0.5:1e-320:1"))  # the count overflows: a plain False, not an OverflowError
+        self.assertIn("[eval] thresholds", self.error(sets=["eval.thresholds=0.5:1e-320:1"]))
         msg = self.error(sets=["eval.thresholds=0.4:0.05:0.95"])
         self.assertIn("[eval] thresholds", msg)
         self.assertIn("start 0.50", msg)
