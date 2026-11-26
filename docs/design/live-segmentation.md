@@ -1306,7 +1306,8 @@ it with another Python.
   baseline env and still run. `--no-baseline` skips the step, and `downstream` then compares the
   model with the Fiji masks only. `--offline` makes `download` verify only what is present.
 - **`all --from STEP`.** Every earlier step must have a marker for this configuration (a run step
-  also needs `--run ID`); only `setup` is exempt, because its product is the venv the process runs in.
+  also needs `--run ID`); only `setup` is exempt, because its product is the venv the process runs in, and
+  `baseline` under `--no-baseline`.
   Without `--run`, `all` starts a new run when its range reaches a run step (`baseline` onwards), prints
   `new run <id> (later commands on it take --run <id>)` and stores the resolved configuration in
   `runs/<id>/config.toml`.
@@ -1573,7 +1574,8 @@ citation = "Cutler et al., Omnipose, Nat. Methods 19:1438 (2022)"; doi = "10.103
     exits non-zero; `all` continues past a failed source only with `--allow-missing NAME`
     (never for `insiliscope-viewer-module`, which `synth` needs). `--offline` verifies what is present
     and lists what is missing, with no network, Node or acceptance. A `--only` run, and a run in which an
-    allowed source failed, leave no marker (the step stays out of date and the next `all` tries again);
+    allowed source failed, leave the step's marker alone (a finished earlier run keeps it; without one the step
+    stays out of date and the next `all` tries again);
     `data/download_summary.json` records every source's status, and `prepare` skips a set only when its
     source is allowed missing and its files are absent.
 
@@ -1609,7 +1611,9 @@ reference and style matching; and a defocus series for `calibrate`. v1 keeps no 
   area-resampled, z-scored thumbnail (Pearson r > 0.98), matches a synthetic train or val scene. `synth`
   runs the same image-level check against the prepared real sets when it finishes, so whichever of the two
   runs second does the comparison. With no prepared real set the check logs a named skip and records
-  `compared: false`, never "clean". The OOD negatives are checked for split placement only.
+  `compared: false` on that check; the file's top-level `clean` only says that no hit was found, so read the
+  checks' `compared` flags before treating a dataset as checked. The OOD negatives are checked for split
+  placement only.
 
 ### 13.9 Synthetic generator (geometry after SyMBac, own code; brightfield optics from inSiliScope; camera from webSMLM)
 
@@ -1911,12 +1915,13 @@ owner.
 | P3 | augmentation | flips and rot90 only (SyMBac style) |
 | P5 | normalisation | 0.01/99.99 |
 | G0 | generator | the spec-only generator: `confluent_p` 0, no height field, no raised cluster |
-| G1 | generator | confluent colonies only: no height field, no raised cluster |
+| G1 | generator | the confluent change alone: `confluent_p` at its default, no height field, no raised cluster |
 | A1 | appearance | focus offset U(0, 1) µm (only at or above the median cell's mid-height) |
 | F | finalists | the best two configurations × 3 seeds × 30 k steps |
 
 That is 7 screening runs (about 15 min each by research-f2's estimate) and 6 finalist runs
-(about 30 min), on one synthetic dataset. research-f1's 17 generator arms and research-f2's P4,
+(about 30 min), on one synthetic dataset; G0, G1 and A1 add three more runs, each on its own synthetic
+dataset. research-f1's 17 generator arms and research-f2's P4,
 P6 and P7 are not run in v1: A2 settles pixel-size handling, and the others need real labelled
 data to be decisive.
 
@@ -2115,7 +2120,8 @@ writes `{pass: false, contract, rows: []}`. `[check] headless` (or `--headless`)
 `[check] gpu` is `auto` (the test decides), `off` (`--no-gpu`: no WebGPU probe or device, Use GPU unticked, CPU
 rows only, and the test fails if the page opened WebGPU anyway) or `on` (also fails when no GPU row ran).
 Both keys are execution-only (§13.5), so `check --run <id> --set check.headless=false --set check.gpu=on`
-re-checks a finished run.
+(or `all --run <id> --force check`) re-checks a finished run; `all --run <id> --set check.gpu=on` stores the
+key and does not run `check` again, because `check` stays up to date.
 
 ---------------------------------------------------------------------------------------------------
 
@@ -2180,7 +2186,7 @@ values: percentiles from `np.percentile` on float64 and resamples from
 | `…/test_norm.py` | `percentile_linear` = `np.percentile(x.astype(np.float64))` exactly and = the JS through the bridge; the normalise mirror = the JS bit for bit; a lint test finds no `np.percentile`/`np.quantile` call on images in `segmodel/`. | exact | kit |
 | `…/test_metrics.py` (exists) | Hand cases: identical → mAP 1; both empty → 1; a missed cell; a 2→1 merge counts 1 merge / 2 merged_gt; a 1→2 split; a rod shifted 1 px gives HD95 = 1; axis-aligned rods w = 6..10 give width w exactly, a rod rotated 30° within 0.25 px; the Cas12a area gate on a mask with a labelled background region; pooled vs per-image. | exact | kit |
 | `…/test_downstream.py` | On a tiny synthetic CSV and mask: identical masks → agreement 1 and relative D error 0; a mask with one cell removed → the known agreement. | exact | kit |
-| `…/test_report.py`, `test_smoke.py` | Report self-contained (no external `src`/`href` except citations) and ≤ the size cap. Smoke: `segmodel.py all --config config/smoke.toml --from download --offline --no-baseline` (synth 24 scenes of 128² (16 train, 4 val, 4 test), 50 steps, tune, eval, export, headless check) finishes on CPU in ≤ 10 min. It needs Node and the viewer module (copied from the default work dir into the temporary one, never linked), and it skips with the named reason when either is missing, or skips only `check` when Playwright's browser is missing. `test_smoke` runs by default in `segmodel.py test`; `WEBSMLM_SEGMODEL_SKIP_SMOKE=1` skips it, and a reviewer who runs the suite sets it. `config/smoke.toml` sets, beyond the sizes above: `[run] device = "cpu"`; `[synth] node_workers = 8` (the default −1 starts 23 processes on a 24-thread PC); `[ood] window_px = 64` and `n_reference = 16` (`tune` needs 4 × `n_reference` OOD windows, and a 128 px scene gives one 256 px window but four 64 px ones); a 2×2 `[tune]` grid; `[data] test_sets = ["synth-test"]` and `ood_negatives = []`; `[check] headless = true` and `gpu = "off"`. | — | kit |
+| `…/test_report.py`, `test_smoke.py` | Report self-contained (no external `src`/`href` except citations) and ≤ the size cap. Smoke: `segmodel.py all --config config/smoke.toml --from download --offline --no-baseline` (synth 24 scenes of 128² (16 train, 4 val, 4 test), 50 steps, tune, eval, export, headless check) finishes on CPU in ≤ 10 min. It needs Node and the viewer module (copied from the default work dir into the temporary one, never linked), and it skips with the named reason when either is missing, or skips only `check` when Playwright's browser is missing. `test_smoke` runs by default in `segmodel.py test`; `WEBSMLM_SEGMODEL_SKIP_SMOKE=1` skips it, and a reviewer who runs the suite sets it. `config/smoke.toml` sets, beyond the scene counts and steps above: `[synth] size_px = 128` and `margin_px = 32`; `[train] batch = 4`, `crop_px = 128`, `eval_every = 25` and `eval_subset = 4`; `[run] device = "cpu"`; `[synth] node_workers = 8` (the default −1 starts 23 processes on a 24-thread PC); `[ood] window_px = 64` and `n_reference = 16` (`tune` needs 4 × `n_reference` OOD windows, and a 128 px scene gives one 256 px window but four 64 px ones); a 2×2 `[tune]` grid; `[data] test_sets = ["synth-test"]` and `ood_negatives = []`; `[check] headless = true` and `gpu = "off"`. | — | kit |
 | `…/test_config.py`, `test_cli.py`, `test_seeds.py`, `test_check.py`, `test_overlays.py` | Config schema, ranges and hashes (the execution-only keys outside them); step markers, `--from`/`--to`, the stored run configuration and its guard, `all`; pcg4d parity and stage seeds; `check`'s texts, exit codes and `check.json`; every ablation overlay equals the defaults plus exactly its keys. | exact | kit |
 | `…/test_train.py`, `test_tune.py`, `test_eval.py`, `test_results.py`, `test_baselines.py`, `test_dist_targets.py` | The trainer (same-seed logs and weights, bit-exact CPU resume, the OOM ladder, interrupt and resume), tune's gates and folds, the eval pipeline and its metric blocks, the result schema, the baselines, and the numpy-only distance target. | — | kit |
 

@@ -53,12 +53,14 @@ The results are in `temp/segmodel/` (git ignores it). The report is
 ### What accepting the licences means
 
 `download` prints each source with its licence and asks you to accept it. `--accept-licences` answers yes
-for all of them. A run without the flag asks one question per source (type `yes`); a run with no terminal
-stops after printing the licences and tells you to add the flag.
+for all of them. A run without the flag asks one question for each source it has to fetch (type `yes`; a
+source that is already on disk is not asked about and gets no record); a run with no terminal stops after
+printing the licences and tells you to add the flag.
 
 Accepting writes a record (name, licence, hash, time) to `temp/segmodel/data/licences_accepted.json`. It is
 your statement that you have read the licence for the use named in the table, and for no other use. Nothing
-downloaded is ever committed. Files are checked before they are used: a wrong hash stops the run.
+downloaded is ever committed. Files are checked before they are used: a wrong hash stops the run
+(`epfl-dh` has no registered hash; only its presence is checked).
 
 | Source | Licence | Used for | Size |
 |---|---|---|---|
@@ -72,14 +74,21 @@ files are stored where webSMLM's own test downloader keeps them, under `temp/` (
 `temp/sptPALM-Python/`); the rest is under `temp/segmodel/`.
 
 To leave a source out, start with `--allow-missing NAME` (not allowed for the inSiliScope module, which `synth`
-needs) or fetch only some with `download --only NAME`. `--no-baseline` leaves out Omnipose (the weights, its
-environment and the comparison).
+needs) or fetch only some with `download --only NAME`.
+
+`--no-baseline` skips the whole `baseline` step: neither the Omnipose comparison nor the two watershed rows
+(`watershed:default` and `watershed:tuned`) are made, and the Omnipose weights are not fetched. `downstream`
+then compares the model with the Fiji masks only. The provisional target "mAP at least `watershed:tuned` plus
+0.10" needs the watershed rows, so do not use the flag for a run you want to judge. To add the comparison to
+a run later, run `python tools/segmodel/segmodel.py all --run <id> --from baseline` (the Omnipose part also
+needs the weights: `download --only omnipose-bact-phase`).
 
 ## Every command
 
-All commands run as `python tools/segmodel/segmodel.py <command>` from the repository root. Every command
-accepts `--config FILE` (repeatable), `--set SECTION.KEY=VALUE` (repeatable), `--run ID`, `--work-dir DIR` and
-`--force STEP`; `--help` after a command lists them.
+All commands run as `python tools/segmodel/segmodel.py <command>` from the repository root. Every step
+command (all but `fixtures` and `test`) accepts `--config FILE` (repeatable), `--set SECTION.KEY=VALUE`
+(repeatable), `--run ID`, `--work-dir DIR` and `--force STEP` (only `all` uses `--force`); `--help` after a
+command lists them. `fixtures` takes `--out`, `--bench`, `--trained` and `--work-dir`; `test` takes nothing.
 
 | Command | What it does | Writes (under `temp/segmodel/`) |
 |---|---|---|
@@ -113,7 +122,10 @@ accepts `--config FILE` (repeatable), `--set SECTION.KEY=VALUE` (repeatable), `-
 
 A run keeps its settings in `runs/<id>/config.toml`. The kit refuses a changed setting that a finished step
 has already used. Settings that only say how to run (`[run] device`, `[train] num_workers`,
-`[synth] node_workers`, `[check] headless`, `[check] gpu`) may change at any time.
+`[synth] node_workers`, `[check] headless`, `[check] gpu`) may change at any time. On a finished run,
+`all --run <id> --set check.gpu=on` only stores the setting: `check` stays up to date and is not run again.
+To check again, run `check --run <id> --set check.headless=false --set check.gpu=on` (or
+`all --run <id> --force check`).
 
 ### Smaller runs
 
@@ -124,8 +136,8 @@ not make a useful model:
 python tools/segmodel/segmodel.py all --config config/smoke.toml --from download --offline --no-baseline
 ```
 
-It needs the inSiliScope module to be downloaded already (`download --only insiliscope-viewer-module
---accept-licences`).
+It needs `setup` to have run (every command except `setup` uses the training environment) and the inSiliScope
+module to be downloaded already (`download --only insiliscope-viewer-module --accept-licences`).
 
 One experiment from `config/ablations/` (nine settings files, one change each), for example flips and
 rotations only:
@@ -134,8 +146,8 @@ rotations only:
 python tools/segmodel/segmodel.py all --config tools/segmodel/config/ablations/p3-flips.toml --set run.name=p3-flips --from train --to eval --no-baseline
 ```
 
-This needs the earlier steps (download, prepare, synth) to have run for the same data, and has not yet been
-run on this PC. `report --compare RUN1 RUN2 ...` then puts the runs side by side.
+This needs `setup` and the earlier steps (download, prepare, synth) to have run for the same data, and has not
+yet been run on this PC. `report --compare RUN1 RUN2 ...` then puts the runs side by side.
 
 ## How long it takes on this PC
 
@@ -165,9 +177,8 @@ graphics card.
   server is a typical case). Look at `nvidia-smi` and close the other program. Training at the defaults needs
   about 2.6 GB. When memory runs out, the kit halves the batch size (down to 4), then shrinks the crop, and
   says so in the log. Windows can instead move graphics memory into ordinary memory, which is very slow; the
-  kit then prints `GPU memory is spilling to system memory (step time x<k>) - lower [train] batch, or set "CUDA
-  - Sysmem Fallback Policy" to "Prefer No Sysmem Fallback" in the NVIDIA Control Panel.` Either follow that
-  advice or start with `--set train.batch=16`. `--set run.device=cpu` forces the CPU (slow).
+  kit then prints `GPU memory is spilling to system memory (step time ×<k>) — lower [train] batch, or set "CUDA - Sysmem Fallback Policy" to "Prefer No Sysmem Fallback" in the NVIDIA Control Panel.`
+  Either follow that advice or start with `--set train.batch=16`. `--set run.device=cpu` forces the CPU (slow).
 - **`needs Node.js 20+`**: install Node from nodejs.org and start again. **`check needs the test tools`**:
   run `npm --prefix tools install`.
 - **`the licence of ... is not accepted yet, and there is no terminal to ask`**: you started `download` or `all`
@@ -187,11 +198,17 @@ graphics card.
 
 These are known and not fixed.
 
-- **The short run does not pass unpatched yet.** `tune` stops with `BN fold relative error 4.6e-05 exceeds 1e-5`
-  on a model that has trained. The check adds up float32 rounding; the fold itself is correct (2e-6 in float64).
-  The fix is in the check of `tune` (`segmodel/eval/tune.py`: compare in float64, same tolerance). Until it
-  lands, a full run also stops at `tune`. Run `segmodel.py test` afterwards to confirm; it includes the short
-  run, and `WEBSMLM_SEGMODEL_SKIP_SMOKE=1` leaves the short run out (reviewers set it).
+- **A full run currently stops at the tuning step (`tune`), and the short run does not pass yet.** On a model
+  that has trained, a self-check in `tune` fails with `BN fold relative error 4.6e-05 exceeds 1e-5`, although
+  the model is fine: the check adds up its numbers with 32-bit precision, and the same check with 64-bit
+  precision differs by only 2e-6. The fix is known and pending (do the check in 64-bit, same limit). Afterwards
+  run `segmodel.py test` to confirm; it includes the short run, and `WEBSMLM_SEGMODEL_SKIP_SMOKE=1` leaves the
+  short run out (reviewers set it).
+- **Licence records.** Only the inSiliScope module has an acceptance record
+  (`temp/segmodel/data/licences_accepted.json`). The two Cas12a fields (CC-BY-4.0), the three EPFL movies (terms
+  not verified) and the Omnipose weights (NonCommercial, comparison only) are in use without a record: the kit
+  needs none for files that are already on disk. If you want the records, run
+  `python tools/segmodel/segmodel.py download --accept-licences` (it also records sources already on disk).
 - **Condenser asymmetry.** The pinned inSiliScope module puts a phase cell's image up to 0.15 px off its
   outline along +y. It is small and accepted; the fix belongs upstream and changes every dataset.
 - **Aberration indices.** The generator reads "Zernike j = 5 to 11" as Noll indices and sets the module's OSA
@@ -211,10 +228,6 @@ These are known and not fixed.
   with the Fiji watershed masks, not accuracy. The final targets for downstream tracking (gate 5) and for the
   out-of-range flags (gate 6) are yours to set.
 - **Disk.** Images are stored as 32-bit floats (about 17 GB per default dataset).
-- **For the person who keeps the branch.** The weights half of the Phase 1 items I-3 and M-10 (process
-  documents) is open; a few small items in the evaluation code (the clip redraw of the eukaryotic test images,
-  test hygiene) are listed in the checkpoint of `docs/design/live-segmentation/progress-ledger.md`; nothing is
-  pushed, merged or tagged by the kit's work; a pull request into `webSMLM_local` is opened only when you say so.
 
 ## For developers
 
@@ -252,3 +265,9 @@ node tests/gpu/bench-segmodel.mjs [--full] [--model FILE]
 `--model <file.safetensors> --cases <cases.safetensors> [--json <path>]`. On a laptop with two graphics
 cards Chrome picks the integrated one; the parity test's `--adapter high` and the bench use the discrete one
 (`launchPage({highPerfGpu: true})`, or `WEBSMLM_HIGH_PERF_GPU=1`).
+
+For whoever keeps the branch: the weights half of the Phase 1 review items I-3 and M-10 (process documents in
+the pull request) is open; a few small items in the evaluation code (the clip redraw of the eukaryotic test
+images, test hygiene) are listed in the Phase 2 checkpoint of `docs/design/live-segmentation/progress-ledger.md`;
+nothing is pushed, merged or tagged by the kit's work, and a pull request into `webSMLM_local` is opened only
+when the owner says so.

@@ -569,7 +569,8 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
     that the memory figures do not count: a `segDrop` message on eviction or selection change, and freeing the
     arena after a run, would make them hold only the selected model. The load-time self-test of a hostile model
     is bounded by R13c (1 M multiply-accumulates per pixel, about 19× the v1 topology, one constant,
-    `SEG_MAX_MAC_PER_PX`); no model near the cap has been built or timed. The cached maps and the Data projection they keep alive are not in the Mem readout.
+    `SEG_MAX_MAC_PER_PX`); no model near the cap has been built or timed. The cached maps and the Data
+    projection they keep alive are not in the Mem readout.
   - *Other models and post-processing.* Omnipose-style flows: a `flow-euler` post-processing id and a 3-channel
     head, no new ops. Cell-TRACTR: contract 2 with matmul, softmax, layer norm, GELU and attention, plus a
     multi-frame input. DINOSim: contract 2 ViT ops, a patch embedding and a prompt-similarity post-processing.
