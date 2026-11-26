@@ -23,7 +23,7 @@ from segmodel.log import SegmodelError
 from segmodel.synth import geometry as G
 from segmodel.synth import raster as R
 
-CFG = config.load([])
+CFG = config.load([], ["synth.confluent_p=0"])   # the Task 7 generator: the geometry tests below describe it
 KIT = Path(__file__).resolve().parents[1]
 SRC = registry.load()["insiliscope-viewer-module"]
 MODULE = KIT.parents[1] / "temp" / "segmodel" / SRC.dest
@@ -368,6 +368,102 @@ class TestGeometry(unittest.TestCase):
 
 # --- steps 3-7 and 13.9.2: optics, camera, scenes, manifest and the synth command --------------------------------
 
+class TestConfluent(unittest.TestCase):
+    # Digests of the Task 7 generator (a89d285): draw_geometry over 30 scenes of dataset D at the default [synth], and
+    # draw_scene (its meta) over 12 scenes at TINY. With confluent_p = 0 they must not move.
+    GEOMETRY = {None: "037ab95ecd0194a5d8e74db7e583ada16e85e30fdaab545e46b679bd625e0c59",
+                7: "564e4f65ff3a37acf049a5832e39aac9e29d1f03c03dd0da4aa765f7f0f60373"}
+    SCENE_META = {None: "3b8a5274ae73108f0ae3d990cd2fc9b69a3581a2386844e2577f7294f5f9be10",
+                  7: "9b6e8e820dc7eaba98820aec48c55845759827a83bb005690fdf792596af07f2"}
+
+    @staticmethod
+    def geometry_digest(cfg, D, n=30):
+        h = hashlib.sha256()
+        for i in range(n):
+            p, caps, debris, meta = G.draw_geometry(D, i, cfg)
+            h.update(np.float64(p).tobytes() + caps.tobytes() + np.ascontiguousarray(debris).tobytes()
+                     + json.dumps(meta, sort_keys=True).encode())
+        return h.hexdigest()
+
+    @staticmethod
+    def meta_digest(cfg, D, n=12):
+        from segmodel.synth import generate
+        h = hashlib.sha256()
+        for i in range(n):
+            h.update(json.dumps(generate.draw_scene(D, i, "train", cfg), sort_keys=True).encode())
+        return h.hexdigest()
+
+    def test_confluent_p_0_reproduces_the_task_7_geometry_and_meta_bit_for_bit(self):
+        off = config.load([], ["synth.confluent_p=0"])
+        tiny = config.load([], TINY + ["synth.confluent_p=0"])
+        for D in (None, 7):
+            d = off["synth"]["seed"] if D is None else D
+            self.assertEqual(self.geometry_digest(off, d), self.GEOMETRY[D], f"geometry of dataset {d}")
+            self.assertEqual(self.meta_digest(tiny, d), self.SCENE_META[D], f"meta of dataset {d}")
+
+    def test_the_digests_can_fail_confluent_scenes_differ(self):
+        on = config.load([], TINY + ["synth.confluent_p=1"])
+        off = config.load([], TINY + ["synth.confluent_p=0"])
+        self.assertNotEqual(self.geometry_digest(on, 7, 20), self.geometry_digest(off, 7, 20))
+
+    def test_confluent_draws_come_from_stage_7_and_only_when_switched_on(self):
+        calls = []
+        real = seeds.stage_seed
+        tiny = TINY + ["synth.confluent_p=%s"]
+        with mock.patch.object(seeds, "stage_seed", lambda D, i, st, a=0: (calls.append(st), real(D, i, st, a))[1]):
+            for i in range(20):
+                G.draw_geometry(7, i, config.load([], tiny[:-1] + ["synth.confluent_p=0"]))
+            self.assertNotIn("confluent", calls)
+            for i in range(20):
+                G.draw_geometry(7, i, config.load([], tiny[:-1] + ["synth.confluent_p=0.3"]))
+        self.assertIn("confluent", calls)
+        self.assertNotIn("height", calls)
+
+    def test_a_confluent_colony_fills_its_mask_without_overlap(self):
+        cfg = config.load([])
+        fills, drops = [], []
+        for s in range(10):
+            caps, m = G.place_confluent(seeds.rng(s), seeds.rng(1000 + s), 50.0, 50.0, cfg)
+            if not m["settled"]:
+                continue                                    # draw_geometry redraws these (the policy test below)
+            rc = seeds.rng(1000 + s)
+            rc.uniform(*cfg["synth"]["confluent_cover"])
+            mask, cell = G.draw_mask(rc, 50.0, 50.0, m["cover_drawn"])
+            lab = R.rasterise_lattice(caps, 500, 0.1, 2)[0] > 0
+            yy, xx = np.mgrid[:1000, :1000]
+            mk = mask[np.minimum(((yy + .5) * 0.05 / cell).astype(int), mask.shape[0] - 1),
+                      np.minimum(((xx + .5) * 0.05 / cell).astype(int), mask.shape[1] - 1)]
+            fills.append(float(lab[mk].mean()))
+            drops.append(m["n_deleted"] / m["n_placed"])
+            self.assertGreaterEqual(float(nn_gaps(caps).min()), -0.02, msg=f"seed {s}")
+            self.assertLessEqual(m["max_overlap_um"], 0.02)
+            self.assertGreaterEqual(m["mask_share"], m["cover_drawn"] - 1e-9)       # at least the drawn share: blobs merge in jumps
+        self.assertGreaterEqual(len(fills), 8, "at most 2 of 10 colonies unsettled")
+        self.assertGreaterEqual(float(np.mean(fills)), 0.85, fills)
+        self.assertLessEqual(max(drops), 0.05, drops)
+
+    def test_the_mask_covers_the_drawn_share_and_is_one_blob(self):
+        for cover in (0.3, 0.6, 1.0):
+            mask, cell = G.draw_mask(seeds.rng(4), 40.0, 30.0, cover)
+            self.assertGreaterEqual(float(mask.mean()), cover - 1e-9)
+            self.assertEqual(ndimage.label(mask)[1], 1)
+
+    def test_draw_geometry_marks_confluent_and_ordinary_colonies_and_an_unsettled_one_is_flagged(self):
+        cfg = config.load([], TINY + ["synth.confluent_p=1"])
+        meta = None
+        for i in range(60):
+            m = G.draw_geometry(5, i, cfg)[3]
+            if m["packing"] == "colony":
+                meta = m
+                break
+        self.assertTrue(meta["confluent"] and meta["n_deleted"] <= 0.05 * meta["n_placed"] + 1)
+        with mock.patch.object(G, "CONFLUENT_DROP_SHARE", -1.0):
+            self.assertFalse(G.draw_geometry(5, i, cfg)[3]["settled"])
+        mid = config.load([], TINY + ["synth.confluent_p=0.5"])
+        flags = {G.draw_geometry(5, i, mid)[3].get("confluent") for i in range(60)}
+        self.assertEqual(flags, {True, False, None})        # None: a scattered scene carries no such key
+
+
 def _gen():
     from segmodel.synth import generate
     return generate
@@ -591,27 +687,28 @@ class TestSynthHash(unittest.TestCase):
     ALT = {"seed": 1, "test_seed": 2, "n_train": 7, "n_val": 3, "n_test": 4, "size_px": 65, "margin_px": 17,
            "bf_quality": 2, "bf_upscale": 3, "slice_um": 0.3, "width_um": [0.9, 0.08], "length_um": [2.4, 0.3],
            "fill": [0.1, 0.6], "max_clip_frac": 0.002, "prnu_pct": [0.0, 2.0], "zernike_sigma_waves": 0.04,
-           "focus_offset_um": [-0.5, 0.5]}
+           "focus_offset_um": [-0.5, 0.5], "confluent_p": 0.5, "confluent_cover": [0.4, 0.9]}
 
     def test_the_synth_hash_follows_every_synth_value_and_its_inputs(self):
         from segmodel.synth import manifest as mf
+        DEFAULTS = config.load([])
         self.assertEqual(set(self.ALT), set(config.SCHEMA["synth"]) - {"node_workers"})   # a new key needs a row
-        base = mf.synth_hash(CFG, "m", "s")
+        base = mf.synth_hash(DEFAULTS, "m", "s")
         for k, v in self.ALT.items():
-            cfg = json.loads(json.dumps(CFG))
+            cfg = json.loads(json.dumps(DEFAULTS))
             cfg["synth"][k] = v
             self.assertNotEqual(mf.synth_hash(cfg, "m", "s"), base, k)
         self.assertEqual(mf.synth_hash(config.load([], ["synth.node_workers=3"]), "m", "s"), base)
         # [model]'s pixel-size range: every scene's pixel size is drawn from it (geometry step 0)
         for k, v in (("pixel_size_min_nm", 60.0), ("pixel_size_max_nm", 170.0)):
-            cfg = json.loads(json.dumps(CFG))
+            cfg = json.loads(json.dumps(DEFAULTS))
             cfg["model"][k] = v
             self.assertNotEqual(mf.synth_hash(cfg, "m", "s"), base, k)
         self.assertEqual(mf.synth_hash(config.load([], ["model.base_channels=8"]), "m", "s"), base)
-        self.assertNotEqual(mf.synth_hash(CFG, "m2", "s"), base)
-        self.assertNotEqual(mf.synth_hash(CFG, "m", "s2"), base)
+        self.assertNotEqual(mf.synth_hash(DEFAULTS, "m2", "s"), base)
+        self.assertNotEqual(mf.synth_hash(DEFAULTS, "m", "s2"), base)
         with mock.patch.object(mf, "GENERATOR_VERSION", "9.9.9"):
-            self.assertNotEqual(mf.synth_hash(CFG, "m", "s"), base)
+            self.assertNotEqual(mf.synth_hash(DEFAULTS, "m", "s"), base)
 
     @unittest.skipUnless(HAVE_NODE, "needs Node.js 20+ on the PATH (nodejs.org)")
     def test_an_unrelated_edit_of_webSMLM_html_keeps_the_slice_hash(self):

@@ -1432,6 +1432,7 @@ Rules for the baseline env:
            node_workers = -1                                              # -1 = cpu_count - 1
            width_um = [0.85, 0.08]; length_um = [2.5, 0.30]               # normal (mean, sd); log-normal (median, sigma_log)
            fill = [0.15, 0.6]; max_clip_frac = 0.001; prnu_pct = [0.0, 1.0]; zernike_sigma_waves = 0.03
+           confluent_p = 0.3; confluent_cover = [0.5, 1.0]                # share of colony scenes that are confluent; share of the field their mask covers
 [train]    steps = 30000; batch = 32; crop_px = 256; lr = 1.0e-3; lr_min = 1.0e-5; warmup = 1000
            weight_decay = 1.0e-4; grad_clip = 1.0; amp = "auto"            # bf16 if supported, else fp16+GradScaler; CPU: off
            eval_every = 1000; eval_subset = 64; keep_last = 3; num_workers = -1   # -1 = min(8, cpu_count - 1)
@@ -1579,8 +1580,10 @@ one single-threaded process per script per Python worker):
 - `[synth] seed` D ∈ [0, 2^31 − 1] is separate from `[run] seed`, so a new training seed never
   regenerates data. Synth-test has its own `test_seed`.
 - Per scene i and stage: s = `pcg4d(D, i, STAGE, a)[0] & 0x7fffffff`, with STAGE = {geometry: 1,
-  optics: 2, illumination: 3, camera: 4, scale: 5} (a number is never reused) and a = 0 except for
-  the camera's rejection redraws (step 5). Values are drawn with
+  optics: 2, illumination: 3, camera: 4, scale: 5, height: 6, confluent: 7} (a number is never reused)
+  and a = 0 except for the camera's rejection redraws (step 5) and the geometry stream's and `confluent`
+  stream's redraws of a colony that did not settle. The `confluent` stream draws only when
+  `confluent_p` > 0, so with it 0 every other value is the one a scene had before the key existed. Values are drawn with
   `numpy.random.Generator(PCG64(s))`; the camera seed is webSMLM's noise seed. Every seed stays
   below 2^31 (inSiliScope casts seeds to a 32-bit `long` on Windows and WASM).
 - synth hash = SHA-256 of the resolved `[synth]` text, the generator version, the module sha256 and
@@ -1610,6 +1613,17 @@ one single-threaded process per script per Python worker):
    - **Colony** packing (p 0.4): 1–4 founders. Cells grow and divide at 2·L_median·N(1, 0.1);
      daughters are placed end to end with ±5° jitter; 50 push-apart relaxation iterations per
      generation, until U(20, 200) cells.
+   - **Confluent colony** (a colony scene is confluent with p `confluent_p` = 0.3, drawn from the
+     `confluent` stream): a smooth mask (Gaussian-filtered noise, σ = 0.15·field, thresholded so its largest blob
+     covers a share U(`confluent_cover` = [0.5, 1.0]) of the canvas) is filled with orientation domains
+     (about one per 500 µm²), each a lattice of rows of rods with its own widths and brick-offset rows
+     (lengths U(0.5, 1) × the division length, ±5° axis jitter). Rods start at 0.8 of their length and grow in 9
+     steps under push-apart relaxation that also turns them, centres held inside the mask dilated by 1 µm; a pair
+     that still overlaps by more than 0.02 µm loses the cell in most such overlaps. A colony that drops more than
+     5 % of its cells counts as unsettled and is redrawn like any colony. Measured: 0.85–0.91 of the mask
+     covered by cells, under 2 % of cells dropped (Task 8 report). (The spec's 20–200-cell division colony cannot
+     cover more than about 0.36 of a 512² field at 160 nm, and division-and-push with rigid rods jammed at
+     0.65–0.75 of the mask, so the confluent colony is seeded as a lattice instead.)
    - Dividing cells (p 0.2) get a septum: thickness × (1 − d·exp(−(s/0.15 µm)²)) along the axis
      coordinate s from mid-cell, with d ~ U(0.2, 0.8); still one cell.
    - Debris (p 0.5 of scenes): Poisson(8) discs of radius U(0.1, 0.4) µm; labelled background.

@@ -6,6 +6,7 @@ capsule cells packed in a field; no SyMBac code is used. A scene's pixel size co
 everything else from the `geometry` stream of `seeds.stage_seed`, so a scene depends on (D, i) and the config only.
 """
 import numpy as np
+from scipy import ndimage
 from scipy.spatial import cKDTree
 
 from segmodel import seeds
@@ -127,22 +128,39 @@ def divide(rng, ctr, th, Ld):
     return (ctr - Ld / 4 * axis, th + jit[0]), (ctr + Ld / 4 * axis, th + jit[1])
 
 
-def relax(ctr, th, W, L, iters=RELAX_ITERS, tol=1e-3, omega=0.5):
+def relax(ctr, th, W, L, iters=RELAX_ITERS, tol=1e-3, omega=0.5, wall=None, stall=0, rotate=False):
     """Push-apart relaxation: centres move along the closest-point normal until no pair overlaps by more than
     `tol` um or `iters` rounds passed (cells stay rigid capsules, no rotation). Each cell of an overlapping pair moves
     by omega * the penetration (0.5: together they separate by exactly it, so cells end up touching, not apart).
+    `wall` (confluent colonies) is called on the centres after every round and keeps them inside the colony's mask;
+    `stall` > 0 also stops when the largest overlap has not fallen by 2 % in that many rounds (a jammed colony).
+    `rotate` (confluent colonies) lets a push also turn the cell (th is edited in place): position-based dynamics of
+    rigid rods of unit mass and moment L^2 / 12, so a pair separates by exactly its penetration as before, but a
+    colony can slide and buckle instead of jamming.
     Returns the largest overlap left."""
     n = len(ctr)
+    best, since = np.inf, 0
     d = np.c_[np.cos(th), np.sin(th)]
     R, hl = W / 2, (L - W) / 2
     pen_max = 0.0
     for it in range(iters + 1):
-        pr = cKDTree(ctr).query_pairs(float(L.max()) + 1e-6, output_type="ndarray")
-        if not len(pr):
-            return 0.0
-        I, J = pr[:, 0], pr[:, 1]
-        near = np.hypot(*(ctr[I] - ctr[J]).T) < (L[I] + L[J]) / 2
-        I, J = I[near], J[near]
+        if rotate:
+            d = np.c_[np.cos(th), np.sin(th)]
+        if rotate:       # a pair list with slack, rebuilt when a centre has moved far enough to matter
+            if it == 0 or 2 * float(np.hypot(*(ctr - ref).T).max()) > PAIR_SLACK_UM:
+                pr = cKDTree(ctr).query_pairs(float(L.max()) + PAIR_SLACK_UM, output_type="ndarray")
+                I, J = pr[:, 0], pr[:, 1]
+                near = np.hypot(*(ctr[I] - ctr[J]).T) < (L[I] + L[J]) / 2 + PAIR_SLACK_UM
+                I, J, ref = I[near], J[near], ctr.copy()
+            if not len(I):
+                return 0.0
+        else:
+            pr = cKDTree(ctr).query_pairs(float(L.max()) + 1e-6, output_type="ndarray")
+            if not len(pr):
+                return 0.0
+            I, J = pr[:, 0], pr[:, 1]
+            near = np.hypot(*(ctr[I] - ctr[J]).T) < (L[I] + L[J]) / 2
+            I, J = I[near], J[near]
         p, q = seg_closest(ctr[I] - hl[I, None] * d[I], ctr[I] + hl[I, None] * d[I],
                            ctr[J] - hl[J, None] * d[J], ctr[J] + hl[J, None] * d[J])
         v = p - q
@@ -151,14 +169,28 @@ def relax(ctr, th, W, L, iters=RELAX_ITERS, tol=1e-3, omega=0.5):
         pen_max = max(float(pen.max(initial=0.0)), 0.0)
         if pen_max <= tol or it == iters:
             break
+        if stall:
+            best, since = (pen_max, 0) if pen_max < 0.98 * best else (best, since + 1)
+            if since >= stall:
+                break
         hit = pen > 0
         cd = ctr[I[hit]] - ctr[J[hit]]                          # crossed or nearly crossed: the closest-point normal is noise
         cd = cd / np.maximum(np.hypot(cd[:, 0], cd[:, 1]), 1e-9)[:, None]
         deep = (dist[hit] < 0.1 * R[I[hit]])[:, None]
         nrm = np.where(deep, cd, v[hit] / np.maximum(dist[hit, None], 1e-9))
-        push = omega * pen[hit, None] * nrm
+        if rotate:
+            rI, rJ = p[hit] - ctr[I[hit]], q[hit] - ctr[J[hit]]
+            cI, cJ = rI[:, 0] * nrm[:, 1] - rI[:, 1] * nrm[:, 0], rJ[:, 0] * nrm[:, 1] - rJ[:, 1] * nrm[:, 0]
+            iI, iJ = L[I[hit]] ** 2 / 12, L[J[hit]] ** 2 / 12
+            push = (2 * omega * pen[hit] / (2 + cI ** 2 / iI + cJ ** 2 / iJ))[:, None] * nrm
+            th += (np.bincount(I[hit], push[:, 0] * 0 + np.hypot(*push.T) * cI / iI, n)
+                   - np.bincount(J[hit], np.hypot(*push.T) * cJ / iJ, n))
+        else:
+            push = omega * pen[hit, None] * nrm
         for ax in (0, 1):
             ctr[:, ax] += np.bincount(I[hit], push[:, ax], n) - np.bincount(J[hit], push[:, ax], n)
+        if wall is not None:
+            wall(ctr)
     return pen_max
 
 
@@ -203,6 +235,156 @@ def place_colony(rng, ex, ey, cfg):
         "settled": bool(over <= SETTLED_OVERLAP_UM)}
 
 
+CONFLUENT_GRID = 192         # mask samples along the field's longer side
+MASK_SIGMA = 0.15            # the mask's noise is Gaussian-filtered with sigma = this x the field per axis
+CONFLUENT_DOMAIN_UM2 = 500.0  # orientation domains of about this area (um^2); smaller ones leave more walls to settle
+CONFLUENT_DROP_SHARE = 0.05  # a colony that has to drop more than this share of its cells is not settled
+CONFLUENT_ITERS, CONFLUENT_STALL, CONFLUENT_TOL = 5000, 800, 0.01   # settle rounds, stall rounds, stop overlap (um)
+GROW_ROUNDS = 25            # push-apart rounds after each of the lattice's 9 growth steps
+START_SHARE = 0.8            # the lattice's cells start at this share of their length and grow to it
+EDGE_REACH_UM = 1.0          # centres may lie this far past the mask edge, so the edge strip fills
+FOUNDER_INSET_UM = 4.0       # domain seeds keep this far inside the mask edge (um)
+PAIR_SLACK_UM = 0.6          # relax(rotate=True) keeps a pair list good while centres move less than half of this (um)
+
+
+def draw_mask(r, ex, ey, cover):
+    """A smooth colony mask on an (ny, nx) grid over the ex x ey um field: (bool mask, cell size um).
+
+    Gaussian-filtered noise (sigma MASK_SIGMA x the field) is thresholded at the lowest quantile whose largest connected
+    blob covers at least `cover` of the field (a single blob, so cover = 1 is the whole field)."""
+    cell = max(ex, ey) / CONFLUENT_GRID
+    ny, nx = max(1, round(ey / cell)), max(1, round(ex / cell))
+    f = ndimage.gaussian_filter(r.standard_normal((ny, nx)), (MASK_SIGMA * ny, MASK_SIGMA * nx), mode="reflect")
+    order = np.sort(f.ravel())
+
+    def blob(q):
+        lab, k = ndimage.label(f <= order[max(int(np.ceil(q * f.size)) - 1, 0)])
+        return lab == (1 + np.argmax(np.bincount(lab.ravel())[1:])) if k else np.zeros(f.shape, bool)
+
+    lo, hi = cover, 1.0
+    for _ in range(14):
+        mid = (lo + hi) / 2
+        lo, hi = (lo, mid) if blob(mid).mean() >= cover else (mid, hi)
+    return blob(hi), cell
+
+
+def _mask_wall(mask, cell):
+    """A function that moves centres outside the mask to the nearest mask sample (centres in um, edited in place)."""
+    idx = ndimage.distance_transform_edt(~mask, return_distances=False, return_indices=True)
+    ny, nx = mask.shape
+
+    def wall(ctr):
+        fx, fy = np.floor(ctr[:, 0] / cell).astype(int), np.floor(ctr[:, 1] / cell).astype(int)
+        ix, iy = np.clip(fx, 0, nx - 1), np.clip(fy, 0, ny - 1)
+        out = ~mask[iy, ix] | (ix != fx) | (iy != fy)
+        if out.any():
+            ctr[out, 0] = (idx[1][iy[out], ix[out]] + 0.5) * cell
+            ctr[out, 1] = (idx[0][iy[out], ix[out]] + 0.5) * cell
+    return wall
+
+
+def _spread_founders(rng, mask, cell, n):
+    """n points inside the mask spread by farthest-point sampling from a random start (centres in um)."""
+    inner = ndimage.binary_erosion(mask, iterations=max(1, round(FOUNDER_INSET_UM / cell)))
+    iy, ix = np.nonzero(inner if inner.any() else mask)
+    if len(iy) > 4000:
+        k = rng.choice(len(iy), 4000, replace=False)
+        iy, ix = iy[k], ix[k]
+    pts = np.c_[ix + rng.random(len(ix)), iy + rng.random(len(iy))] * cell
+    chosen = [int(rng.integers(len(pts)))]
+    dmin = np.hypot(*(pts - pts[chosen[0]]).T)
+    while len(chosen) < min(n, len(pts)):
+        chosen.append(int(np.argmax(dmin)))
+        dmin = np.minimum(dmin, np.hypot(*(pts - pts[chosen[-1]]).T))
+    return pts[chosen].copy()
+
+
+def _domain_lattice(rng, cfg, seed_pt, theta, others_tree, k, ex, ey, inside):
+    """Cells of one orientation domain: rows of end-to-end rods at angle `theta` through `seed_pt` (row k of a file
+    has its own width, rows touch, each row starts at a random axial offset so neighbouring rows are brick-offset;
+    a rod's length is U(0.5, 1) x its division length with +-5 degrees of jitter on its axis). Only rods whose centre
+    lies in the domain (nearest seed is k) and `inside(x, y)` are kept. Returns rows (cx, cy, theta, W, L)."""
+    s = cfg["synth"]
+    lm = s["length_um"][0]
+    far = float(np.hypot(max(seed_pt[0], ex - seed_pt[0]), max(seed_pt[1], ey - seed_pt[1])))
+    nrow = int(np.ceil(2 * far / W_CLIP[0])) + 1
+    ncol = int(np.ceil(2 * far / L_CLIP[0])) + 1
+    w = np.clip(rng.normal(*s["width_um"], nrow), *W_CLIP)
+    yc = -far + np.cumsum(w) - w / 2
+    Lc = np.maximum(np.clip(2 * lm * rng.uniform(0.5, 1.0, (nrow, ncol)) * (1 + DIVISION_CV * rng.normal(size=(nrow, ncol))),
+                            L_CLIP[0], L_CLIP[1]), w[:, None])
+    step = Lc + rng.uniform(0, 0.05, (nrow, ncol))
+    xc = -far + rng.uniform(0, 5.0, (nrow, 1)) + np.cumsum(step, 1) - step + Lc / 2
+    u, v = np.array([np.cos(theta), np.sin(theta)]), np.array([-np.sin(theta), np.cos(theta)])
+    cx, cy = seed_pt[0] + u[0] * xc + v[0] * yc[:, None], seed_pt[1] + u[1] * xc + v[1] * yc[:, None]
+    jit = np.deg2rad(rng.uniform(-DAUGHTER_JITTER_DEG, DAUGHTER_JITTER_DEG, (nrow, ncol)))
+    keep = (cx >= 0) & (cx < ex) & (cy >= 0) & (cy < ey)
+    keep[keep] = inside(cx[keep], cy[keep])
+    if others_tree is not None:
+        keep[keep] = others_tree.query(np.c_[cx[keep], cy[keep]])[1] == k
+    W = np.broadcast_to(w[:, None], xc.shape)
+    return np.c_[cx[keep], cy[keep], theta + jit[keep], W[keep], Lc[keep]]
+
+
+def _overlaps(ctr, th, W, L):
+    """(I, J, penetration) of every pair of cells that overlaps."""
+    d = np.c_[np.cos(th), np.sin(th)]
+    R, hl = W / 2, (L - W) / 2
+    pr = cKDTree(ctr).query_pairs(float(L.max()) + 1e-6, output_type="ndarray")
+    I, J = pr[:, 0], pr[:, 1]
+    p, q = seg_closest(ctr[I] - hl[I, None] * d[I], ctr[I] + hl[I, None] * d[I],
+                       ctr[J] - hl[J, None] * d[J], ctr[J] + hl[J, None] * d[J])
+    pen = R[I] + R[J] - np.hypot(*(p - q).T)
+    return I, J, pen
+
+
+def place_confluent(rng, rc, ex, ey, cfg):
+    """A confluent monolayer inside a smooth mask: orientation domains of row lattices, grown and relaxed.
+
+    `rc` is the `confluent` stage's stream (cover share, mask); `rng` the geometry stream. The mask (draw_mask) covers
+    a share U(confluent_cover) of the field; domain seeds are spread inside it, about one per CONFLUENT_DOMAIN_UM2, each
+    seed's rows of rods (_domain_lattice) fill its Voronoi cell. Rods start at START_SHARE of their length and grow to it
+    in 9 steps, then the colony settles under relax(rotate=True), which turns and pushes rods apart with the centres held
+    inside the mask's reach. A pair that still overlaps by more than SETTLED_OVERLAP_UM loses the cell in most such
+    overlaps (no pair then overlaps more than that); the colony is `settled` only if no more than CONFLUENT_DROP_SHARE of
+    its cells were dropped. A division-and-push colony of the spec's rules jammed at 0.65-0.75 of the mask because rigid
+    rods cannot rearrange, so a lattice is the seed. Returns (capsules, meta) like place_colony.
+    """
+    cover = float(rc.uniform(*cfg["synth"]["confluent_cover"]))
+    mask, cell = draw_mask(rc, ex, ey, cover)
+    reach = ndimage.binary_dilation(mask, iterations=max(1, round(EDGE_REACH_UM / cell)))   # where centres may be
+    wall = _mask_wall(reach, cell)
+    inside = lambda x, y: reach[np.minimum((y / cell).astype(int), reach.shape[0] - 1),
+                                np.minimum((x / cell).astype(int), reach.shape[1] - 1)]
+    nd = max(1, round(float(reach.sum()) * cell * cell / CONFLUENT_DOMAIN_UM2))
+    seeds_pt = _spread_founders(rng, mask, cell, nd)
+    tree = cKDTree(seeds_pt) if len(seeds_pt) > 1 else None
+    theta = rng.uniform(0, np.pi, len(seeds_pt))
+    rows = np.concatenate([_domain_lattice(rng, cfg, seeds_pt[k], theta[k], tree, k, ex, ey, inside)
+                           for k in range(len(seeds_pt))])
+    ctr, th, W, L0 = rows[:, :2].copy(), rows[:, 2].copy(), rows[:, 3], rows[:, 4]
+    n0 = len(ctr)
+    for u in np.linspace(START_SHARE, 1.0, 9):
+        relax(ctr, th, W, np.maximum(L0 * u, W), GROW_ROUNDS, wall=wall, rotate=True)
+    over = relax(ctr, th, W, L0, CONFLUENT_ITERS, tol=CONFLUENT_TOL, wall=wall, stall=CONFLUENT_STALL, rotate=True)
+    I, J, pen = _overlaps(ctr, th, W, L0)
+    bad = pen > SETTLED_OVERLAP_UM
+    I, J = I[bad], J[bad]
+    drop = np.zeros(n0, bool)
+    while len(I):
+        drop[np.argmax(np.bincount(np.r_[I, J], minlength=n0))] = True
+        left = ~(drop[I] | drop[J])
+        I, J = I[left], J[left]
+    keep = ~drop
+    ctr, th, W, L = ctr[keep], th[keep], W[keep], L0[keep]
+    I, J, pen = _overlaps(ctr, th, W, L)
+    over = float(max(pen.max(initial=0.0), 0.0))
+    return capsules(_rows(ctr[:, 0], ctr[:, 1], th, W, L)), {
+        "packing": "colony", "confluent": True, "domains": len(seeds_pt), "n_placed": n0, "n_deleted": int(drop.sum()),
+        "max_overlap_um": over, "settled": bool(over <= SETTLED_OVERLAP_UM and drop.sum() <= CONFLUENT_DROP_SHARE * n0),
+        "cover_drawn": cover, "mask_share": float(mask.mean())}
+
+
 def draw_pixel_size(D, i, cfg):
     """Step 0: p (nm) ~ LogUniform(pixel_size_min_nm, pixel_size_max_nm), the first draw of the `scale` stream."""
     lo, hi = cfg["model"]["pixel_size_min_nm"], cfg["model"]["pixel_size_max_nm"]
@@ -218,6 +400,8 @@ def draw_geometry(D, i, cfg, p_nm=None, a=0):
     `settled` (False: a colony kept an overlap above SETTLED_OVERLAP_UM; the caller redraws or rejects the scene).
     `p_nm` forces the pixel size (a test or override); every other draw is the same as without it. `a` is the
     geometry stream's attempt index (stage_seed's a): a redraw of an unsettled scene keeps its pixel size.
+    With confluent_p > 0 a colony scene draws from the `confluent` stream (same attempt index) whether it is a
+    confluent monolayer (place_confluent); with confluent_p = 0 nothing is drawn from it.
     """
     sy, sx, mg = cfg["synth"].get("size_py", cfg["synth"]["size_px"]), cfg["synth"]["size_px"], cfg["synth"]["margin_px"]
     p_nm = draw_pixel_size(D, i, cfg) if p_nm is None else float(p_nm)
@@ -227,7 +411,14 @@ def draw_geometry(D, i, cfg, p_nm=None, a=0):
     if rg.random() < P_SCATTERED:
         caps, meta = place_scattered(rg, ex, ey, cfg)
     else:
-        caps, meta = place_colony(rg, ex, ey, cfg)
+        p_conf = cfg["synth"].get("confluent_p", 0.0)
+        rc = seeds.rng(seeds.stage_seed(D, i, "confluent", a)) if p_conf > 0 else None   # drawn only when switched on
+        if rc is not None and rc.random() < p_conf:
+            caps, meta = place_confluent(rg, rc, ex, ey, cfg)
+        else:
+            caps, meta = place_colony(rg, ex, ey, cfg)
+            if rc is not None:
+                meta["confluent"] = False
     sep = rg.random(len(caps)) < P_SEPTUM
     caps["septum_d"] = np.where(sep, rg.uniform(*SEPTUM_D, len(caps)), 0.0)
     debris = np.zeros((0, 3))

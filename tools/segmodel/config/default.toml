@@ -50,6 +50,8 @@ max_clip_frac = 0.001
 prnu_pct = [0.0, 1.0]
 zernike_sigma_waves = 0.03
 focus_offset_um = [-1.0, 1.0]   # focus = the median cell's mid-height + U(low, high)
+confluent_p = 0.3            # share of colony scenes that grow into a confluent monolayer
+confluent_cover = [0.5, 1.0]  # share of the field the confluent colony's smooth mask covers: U(low, high)
 
 [train]
 steps = 30000

@@ -29,7 +29,7 @@ class TestSeeds(unittest.TestCase):
 
     def test_stage_numbers_never_change(self):
         self.assertEqual(seeds.STAGES, {"geometry": 1, "optics": 2, "illumination": 3, "camera": 4, "scale": 5,
-                                        "height": 6})
+                                        "height": 6, "confluent": 7})
 
     def test_stage_seed_is_word_0_of_the_stage_tuple_below_2_31(self):
         for D in (0, 1, 123456789, 2**31 - 1):

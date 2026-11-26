@@ -7,7 +7,8 @@ because inSiliScope casts seeds to a 32-bit long on Windows and WASM.
 import numpy as np
 
 # A stage number is never reused or renumbered: it addresses every scene's stream.
-STAGES = {"geometry": 1, "optics": 2, "illumination": 3, "camera": 4, "scale": 5, "height": 6}
+STAGES = {"geometry": 1, "optics": 2, "illumination": 3, "camera": 4, "scale": 5, "height": 6,
+          "confluent": 7}
 
 _M = 0xFFFFFFFF
 
