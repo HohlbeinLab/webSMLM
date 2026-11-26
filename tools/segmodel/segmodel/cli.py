@@ -39,11 +39,11 @@ COMMANDS = {
                  "synth.n_test"], ["download"]),
     # The vendor module's sha256 reaches synth through its hook, not through download's marker (ruling F-12).
     "synth": ("segmodel.synth.generate:cmd_synth", ["synth", "hook:synth"], []),
-    "baseline": ("segmodel.eval.baselines:cmd_baseline", ["data", "tune", "eval"], ["prepare", "synth"]),
+    "baseline": ("segmodel.eval.baselines:cmd_baseline", ["data", "tune", "eval", "synth.width_um"], ["prepare", "synth"]),
     "train": ("segmodel.train.loop:cmd_train", ["run", "model", "input", "train", "augment", "tune.min_area_um2"], ["synth"]),
     "tune": ("segmodel.eval.tune:cmd_tune", ["tune", "ood", "eval", "export"], ["train"]),
     "eval": ("segmodel.eval.evaluate:cmd_eval", ["data", "eval", "synth.width_um"], ["tune", "prepare"]),
-    "downstream": ("segmodel.eval.downstream:cmd_downstream", ["data"], ["eval", "baseline", "prepare"]),
+    "downstream": ("segmodel.eval.downstream:cmd_downstream", ["data", "model.id", "model.version"], ["eval", "baseline", "prepare"]),
     "export": ("segmodel.export.cases:cmd_export", ["model", "input", "export", "ood"], ["tune", "eval"]),
     "check": ("segmodel.check:cmd_check", ["check"], ["export"]),
     "report": ("segmodel.report.html:cmd_report", [],
@@ -124,10 +124,10 @@ def _parser():
     add("train", "train the network").add_argument("--resume", action="store_true")
     add("tune", "post-processing defaults and the OOD reference")
     add("eval", "the metrics on the test sets")
-    add("downstream", "per-cell tracking on Cas12a (gate 5)")
+    add("downstream", "per-cell tracking on Cas12a (gate 5)").add_argument("--no-baseline", action="store_true")
     add("export", "the model file and its parity cases")
     add("check", "the browser parity test").add_argument("--headless", action="store_true")
-    add("report", "runs/<id>/report.html")
+    add("report", "runs/<id>/report.html").add_argument("--compare", nargs="+", metavar="RUN")
     a = add("all", "every step in order, skipping those up to date")
     a.add_argument("--from", dest="from_step", choices=STEPS, metavar="STEP")
     a.add_argument("--to", dest="to_step", choices=STEPS, metavar="STEP")
@@ -158,6 +158,10 @@ def main(argv):
         if a.cmd == "fixtures":
             return _fixtures(a)
         ctx = context(a)
+        if a.cmd == "report" and a.compare:
+            from .report.html import compare
+            compare(ctx.work, a.compare)
+            return 0
         if a.cmd == "all":
             run_all(ctx)
         else:
@@ -202,7 +206,7 @@ def context(a):
     if a.run:
         run_dir = work.run(paths.safe_component(a.run))  # one name: --run ../x is refused
         cfg = _run_config(a, run_dir, files)
-    elif a.cmd in RUN_STEPS:
+    elif a.cmd in RUN_STEPS and not (a.cmd == "report" and getattr(a, "compare", None)):
         raise SegmodelError(a.cmd, "no run given", "pass --run <id> (see temp/segmodel/runs/).")
     return Ctx(cfg, a, work, a.run, run_dir, REPO, KIT)
 
