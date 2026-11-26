@@ -1,4 +1,4 @@
-"""Known-answer tests for segmodel.eval.metrics (spec §13.12)."""
+"""Known-answer tests for segmodel.eval.metrics (spec §13.13)."""
 import unittest
 from unittest.mock import patch
 
@@ -8,6 +8,21 @@ from segmodel.eval import metrics as M
 
 
 class TestAgreementMetrics(unittest.TestCase):
+    def test_c5_can_reuse_the_already_computed_tight_row(self):
+        ref = np.ones((10, 10), np.int32)
+        row = M.image_metrics(ref, ref)
+        with patch.object(M, "image_metrics", side_effect=AssertionError("tight metrics computed twice")):
+            obj = M.cas12a_diagnostics(ref, ref, ref, tight_row=row)
+        self.assertEqual(obj["c5_tight_mAP"], 1.)
+
+    def test_expand_matches_skimage_including_distance_ties(self):
+        from skimage.segmentation import expand_labels
+        lab = np.zeros((17, 21), np.int32)
+        lab[8, 5], lab[8, 15] = 3, 9
+        for source in (lab, np.zeros_like(lab)):
+            for distance in (0, 1, 5, 8):
+                np.testing.assert_array_equal(M.expand(source, distance), expand_labels(source, distance=distance))
+
     def test_convention_half_ties_use_python_even_rounding(self):
         ref = np.ones((10, 10), np.int32)
         for width, expected in ((11., 2), (13., 4)):

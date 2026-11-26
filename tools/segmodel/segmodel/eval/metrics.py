@@ -42,13 +42,15 @@ def expand(lab, k):
     return result
 
 
-def cas12a_diagnostics(ref, pred, tight, thresholds=THRESHOLDS, foreground=None):
+def cas12a_diagnostics(ref, pred, tight, thresholds=THRESHOLDS, foreground=None, tight_row=None):
     """C5 uses the scored mask; unlit counts use the supplied ungated foreground."""
     ids = np.unique(ref)
     ids = ids[ids > 0]
     foreground = pred if foreground is None else foreground
     unlit = sum(np.count_nonzero((ref == label) & (foreground > 0)) < .1 * np.count_nonzero(ref == label) for label in ids)
-    return {"c5_tight_mAP": summarise([image_metrics(tight, pred, thresholds)], thresholds=thresholds)["pooled"]["mAP"],
+    if tight_row is None:
+        tight_row = image_metrics(tight, pred, thresholds)
+    return {"c5_tight_mAP": summarise([tight_row], thresholds=thresholds)["pooled"]["mAP"],
             "unlit_ref_share": int(unlit) / len(ids) if len(ids) else None,
             "n_ref": len(ids), "n_unlit": int(unlit)}
 
