@@ -284,9 +284,10 @@ def _parity_tuples():
 
 
 def contract_check(work, sources):
-    """The bridge contract (spec §13.9.1): {abi, empty_T_max_dev, scene_sha256, pcg4d_parity, ok}. `sources` is
-    registry.load()'s dict; the module is <work>/<dest> of its insiliscope-viewer-module entry. A bridge that
-    cannot start (no Node, a missing or modified module, a renamed webSMLM function) raises BridgeError."""
+    """The bridge contract (spec §13.9.1): {abi, empty_T_max_dev, scene_sha256, pcg4d_parity, failed, ok}, `failed`
+    naming the items off their pinned values. `sources` is registry.load()'s dict; the module is <work>/<dest> of its
+    insiliscope-viewer-module entry. A bridge that cannot start (no Node, a missing or modified module, a renamed
+    webSMLM function) raises BridgeError."""
     src = sources["insiliscope-viewer-module"]
     with IscBridge(Path(work.root) / src.dest, src.sha256) as ib, Bridge() as wb:
         abi = ib.ping()["abi"]
@@ -300,5 +301,8 @@ def contract_check(work, sources):
             _, js = wb.call("pcg4dInto", *tup, np.zeros(4, np.uint32), out=(4,))
             py = seeds.pcg4d(*tup)
             parity = parity and ib.pcg4d(*tup) == py == tuple(int(v) for v in js)
-    return {"abi": abi, "empty_T_max_dev": dev, "scene_sha256": scene, "pcg4d_parity": parity,
-            "ok": abi == PINNED_ABI and dev <= 1e-6 and scene == PINNED_SCENE_SHA256 and parity}
+    good = {"abi": abi == PINNED_ABI, "empty_T_max_dev": dev <= 1e-6, "scene_sha256": scene == PINNED_SCENE_SHA256,
+            "pcg4d_parity": parity}
+    failed = [k for k, ok in good.items() if not ok]
+    return {"abi": abi, "empty_T_max_dev": dev, "scene_sha256": scene, "pcg4d_parity": parity, "failed": failed,
+            "ok": not failed}

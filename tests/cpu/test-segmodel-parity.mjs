@@ -9,10 +9,11 @@
 // would otherwise compare the CPU with itself.
 //
 // Usage: node tests/cpu/test-segmodel-parity.mjs [--model <abs> --cases <abs>] [--json <path>] [--headless]
-//                                                 [--adapter default|high|both]
+//                                                 [--adapter default|high|both] [--no-gpu]
 // Without --model it runs fixtures A and B. --adapter picks the WebGPU adapter of the GPU rows: `default` is Chrome's
 // own choice (the integrated GPU on a laptop with two), `high` adds --force_high_performance_gpu (the discrete GPU),
 // `both` runs the GPU rows on each in turn (the CPU rows once). The table records the adapter name and limits.
+// --no-gpu runs the CPU rows only (the kit's `check` with [check] gpu = "off").
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { launchPage, checkGpu } from '../lib/launch.mjs';
@@ -28,11 +29,12 @@ const opt = name => {
   if (v === undefined || v === '' || v.startsWith('--')) usage(`${name} needs a value`);
   return v;
 };
-const usage = msg => { console.error(`${msg}\nusage: node tests/cpu/test-segmodel-parity.mjs [--model <abs> --cases <abs>] [--json <path>] [--headless] [--adapter default|high|both]`); process.exit(2); };
+const usage = msg => { console.error(`${msg}\nusage: node tests/cpu/test-segmodel-parity.mjs [--model <abs> --cases <abs>] [--json <path>] [--headless] [--adapter default|high|both] [--no-gpu]`); process.exit(2); };
 const adapterArg = opt('--adapter') ?? 'default', modelArg = opt('--model'), casesArg = opt('--cases'), jsonArg = opt('--json');
 if (!['default', 'high', 'both'].includes(adapterArg)) usage(`--adapter must be default, high or both (got ${adapterArg})`);
 if (!modelArg !== !casesArg) usage('--model and --cases go together');
-const headless = argv.includes('--headless');
+const headless = argv.includes('--headless'), noGpu = argv.includes('--no-gpu');
+if (noGpu && adapterArg !== 'default') usage('--no-gpu runs no GPU rows: drop --adapter');
 const pairs = modelArg ? [{ label: basename(modelArg), model: modelArg, cases: casesArg }]
   : Object.entries(FIXTURES).map(([k, fx]) => ({ label: `fixture ${k}`, ...fx }));
 
@@ -96,9 +98,10 @@ async function runAdapter(selection, withCpu) {
     const gpu = await checkGpu(page);
     const name = gpu.available ? await page.evaluate(async () => { const i = (await getGpuEngine()).adapterInfo || {}; return [i.vendor, i.architecture, i.device, i.description].filter(Boolean).join(' / ') || '(not reported)'; }) : null;
     adapters.push({ selection, name, limits: gpu.limits });
-    if (!gpu.available) console.log(`SKIP: GPU rows on the ${selection} adapter (${await page.evaluate(() => navigator.gpu ? 'no adapter or device' : 'navigator.gpu is undefined')})`);
+    if (noGpu) console.log('SKIP: GPU rows (--no-gpu)');
+    else if (!gpu.available) console.log(`SKIP: GPU rows on the ${selection} adapter (${await page.evaluate(() => navigator.gpu ? 'no adapter or device' : 'navigator.gpu is undefined')})`);
     else console.log(`adapter ${selection}: ${name}; limits ${JSON.stringify(gpu.limits)}`);
-    const paths = [...(withCpu ? ['cpu'] : []), ...(gpu.available ? ['gpu'] : [])];
+    const paths = [...(withCpu ? ['cpu'] : []), ...(gpu.available && !noGpu ? ['gpu'] : [])];
     for (const pair of pairs) await runModel(page, pair, paths, { selection, name, limits: gpu.limits });
   } finally { await browser.close(); }
 }
@@ -116,7 +119,7 @@ printTable(rows.map(r => ({ adapter: r.adapter, model: r.model, case: r.case, pa
   { key: 'flag', label: 'flag', width: 6 }, { key: 'g2b', label: '2b', width: 4 }, { key: 'g2c', label: '2c', width: 7 }, { key: 'result', label: 'Result', width: 6 }]);
 console.log('flag: the OOD flag as measured; "~" differs from the stored flag within 1 % of the threshold (allowed), "!" differs beyond it.');
 
-const failures = rows.filter(r => !r.pass), out = { pass: failures.length === 0, args: { adapter: adapterArg, model: modelArg, cases: casesArg }, adapters, rows };
+const failures = rows.filter(r => !r.pass), out = { pass: failures.length === 0, args: { adapter: adapterArg, model: modelArg, cases: casesArg, noGpu }, adapters, rows };
 writeResults('test-segmodel-parity', out);
 if (jsonArg) { mkdirSync(dirname(jsonArg), { recursive: true }); writeFileSync(jsonArg, JSON.stringify(out, null, 2)); }
 if (failures.length) {

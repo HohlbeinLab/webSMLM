@@ -306,6 +306,7 @@ class TestIscBridge(unittest.TestCase):
         self.assertLessEqual(r["empty_T_max_dev"], 1e-6)
         self.assertEqual(r["scene_sha256"], PINNED_SCENE_SHA256)
         self.assertTrue(r["pcg4d_parity"])
+        self.assertEqual(r["failed"], [])
         self.assertTrue(r["ok"], r)
 
     def test_module_sha256_check_refuses_a_modified_copy_before_evaluating_it(self):

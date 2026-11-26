@@ -6,29 +6,36 @@
 // reported separately (segModelMapCache.info), against the §12 targets. A row that could not be measured as its mode (no
 // WebGPU, or the run fell back to another path) prints a SKIP line.
 // Modes: gpu, cpu-4 (4 workers), cpu-1 (1 worker), main (main thread). The model is the seeded v1-topology file
-// (`python tools/segmodel/segmodel.py fixtures --bench`): latency does not depend on the weights.
+// (`python tools/segmodel/segmodel.py fixtures --bench`; latency does not depend on the weights), or the file given with
+// --model (gate 7 is measured on the shipped topology).
 //
 // The GPU mode runs on the high-performance adapter (--force_high_performance_gpu: the discrete GPU on a laptop with two,
 // which the §12 "discrete GPU" column assumes) and then on Chrome's default adapter (the integrated one there, the
 // "integrated GPU" column); the CPU modes run once, on the first page. A measured value above its target is flagged
 // `missed` and reported, never an error (exit 0).
 //
-// Usage: node tests/gpu/bench-segmodel.mjs [--full]
+// Usage: node tests/gpu/bench-segmodel.mjs [--full] [--model <abs>]
 //   --full adds one 2048x2048 run per mode (targets: discrete GPU 2 s, CPU 4 workers 3 min, CPU 1 worker informational;
 //   post-processing at 4 MP 2 s). It takes many minutes: the CPU modes run the whole image through the interpreter.
+//   --model <abs> measures that model file instead of BENCH_MODEL.
 import os from 'node:os';
 import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { launchPage, checkGpu } from '../lib/launch.mjs';
 import { encodeSingleFrameTiff16, makeSyntheticFrame } from '../lib/mini-tiff.mjs';
 import { printTable, writeResults } from '../lib/report.mjs';
 import { BENCH_MODEL, readLogLines } from '../lib/segmodel-fixture.mjs';
 
-if (!existsSync(BENCH_MODEL)) {
+const argv = process.argv.slice(2), mi = argv.indexOf('--model');
+if (mi >= 0 && (!argv[mi + 1] || argv[mi + 1].startsWith('--'))) { console.error('--model needs a file\nusage: node tests/gpu/bench-segmodel.mjs [--full] [--model <abs>]'); process.exit(2); }
+const MODEL = mi >= 0 ? resolve(argv[mi + 1]) : BENCH_MODEL;
+if (!existsSync(MODEL)) {
+  if (mi >= 0) { console.error(`--model ${MODEL} not found`); process.exit(2); }
   console.log('SKIP: ' + BENCH_MODEL + ' not found — run "python tools/segmodel/segmodel.py fixtures --bench" first.');
   process.exit(0);
 }
 
-const full = process.argv.includes('--full');
+const full = argv.includes('--full');
 const PXNM = 119;                                             // the owner's fields: inside v1's range, so native size
 const SIZES = [{ id: '244x242', w: 244, h: 242, timed: 5, warm: 1, timeoutMs: 180000 },
   ...(full ? [{ id: '2048x2048', w: 2048, h: 2048, timed: 1, warm: 0, timeoutMs: 3600000 }] : [])];
@@ -88,7 +95,7 @@ async function measurePage(selection, modes, skipSameAs) {
     const hardware = { cpu: os.cpus()[0].model.trim(), logicalCores: os.cpus().length, hardwareConcurrency: await page.evaluate(() => navigator.hardwareConcurrency),
       ramGiB: +(os.totalmem() / 2 ** 30).toFixed(1), os: `${os.type()} ${os.release()}`, chrome: browser.version() };
 
-    await page.setInputFiles('#segModelFile', BENCH_MODEL);                  // the page's real Load model path
+    await page.setInputFiles('#segModelFile', MODEL);                        // the page's real Load model path
     try { await page.waitForFunction(() => segModels.size > 0, null, { timeout: 300000 }); }
     catch (e) { throw new Error(`Load model did not add the bench model: ${(await readLogLines(page)).filter(s => s.startsWith('!!!')).slice(-3).join(' | ') || e.message}`); }
     const model = await page.evaluate(() => { const m = segSelectedModel(); return { name: m.name, version: m.version, key: m.key, parameters: m.paramCount, dtypes: m.dtypes, range: m.desc.input.pixel_size_nm }; });
@@ -131,7 +138,7 @@ const first = await measurePage('high', MODES);
 const second = await measurePage('default', MODES.filter(m => m.gpu), first.adapter.name);
 const rows = [...first.rows, ...second.rows];
 
-console.log(`\nHardware: ${first.hardware.cpu}, ${first.hardware.logicalCores} logical cores, ${first.hardware.ramGiB} GiB RAM, ${first.hardware.os}; Chrome ${first.hardware.chrome}`);
+console.log(`\nHardware: ${first.hardware.cpu}, ${first.hardware.logicalCores} logical cores, ${first.hardware.ramGiB} GiB RAM, ${first.hardware.os}; Chrome ${first.hardware.chrome}; model file ${MODEL}`);
 for (const a of [first.adapter, second.adapter]) console.log(`GPU (${a.selection} adapter): ${a.name || 'none'}${a.limits ? `; storage binding ${(a.limits.maxStorageBufferBindingSize / 2 ** 20).toFixed(0)} MiB` : ''}`);
 console.log(`Model: ${first.model.name} ${first.model.version} (${first.model.key}), ${(first.model.parameters / 1e6).toFixed(2)} M parameters, ${first.model.dtypes}; ${PXNM} nm/px; ${first.poolWorkers} segmentation workers in the pool`);
 console.log('The "high" adapter is taken as the discrete GPU of the §12 table and "default" as the integrated one: check the adapter lines above.\n');
@@ -147,7 +154,7 @@ console.log(`\n${missed.length ? `Missed targets: ${missed.map(r => `${r.adapter
 // Missing data is a skip, never a measurement: one SKIP line per row that was not measured as its mode.
 for (const r of unmeasured) console.log(`SKIP: ${r.adapter} ${r.mode} ${r.size} not measured (${r.note})`);
 
-const CAVEAT = 'The bench model is seeded, not trained: its maps are near-uniform, so the post-processing times (above all at 4 MP) '
-  + 'are not those of a trained model; the network times do not depend on the weights. 2048x2048 rows are single cold runs.';
+const CAVEAT = (MODEL === BENCH_MODEL ? 'The bench model is seeded, not trained: its maps are near-uniform, so the post-processing times (above all at 4 MP) '
+  + 'are not those of a trained model; the network times do not depend on the weights. ' : '') + '2048x2048 rows are single cold runs.';
 writeResults('bench-segmodel', { full, pxnm: PXNM, timing: 'in-page rAF loop', caveat: CAVEAT, hardware: first.hardware, adapters: [first.adapter, second.adapter],
-  model: first.model, targets: TARGET, post4mpTargetMs: POST_4MP_MS, rows });
+  model: { ...first.model, file: MODEL }, targets: TARGET, post4mpTargetMs: POST_4MP_MS, rows });

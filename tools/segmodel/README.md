@@ -54,7 +54,8 @@ python tools/segmodel/segmodel.py fixtures --out tests/fixtures/segmodel
 # the latency-bench model (written to temp/segmodel/bench/, which git ignores)
 python tools/segmodel/segmodel.py fixtures --bench
 
-# the kit's unit tests
+# the kit's unit tests, including the end-to-end CPU smoke run (tests/test_smoke.py, up to 10 minutes);
+# set WEBSMLM_SEGMODEL_SKIP_SMOKE=1 to leave the smoke run out
 python tools/segmodel/segmodel.py test
 ```
 

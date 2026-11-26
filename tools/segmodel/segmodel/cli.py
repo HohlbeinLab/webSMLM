@@ -376,14 +376,16 @@ def _range(a):
 
 def step_args(a, step):
     """The options `step` gets inside all: its own defaults, the global options, and what spec §13.1 forwards
-    (--accept-licences, --allow-missing, --offline, --no-baseline and --ca-bundle to download only; --setup to
-    baseline)."""
+    (--accept-licences, --allow-missing, --offline and --ca-bundle to download only; --no-baseline to download and
+    downstream, which then logs it as the reason the Omnipose comparison is skipped; --setup to baseline)."""
     fwd = []
     if step == "download":
         fwd += ["--accept-licences"] * a.accept_licences + ["--offline"] * a.offline + ["--no-baseline"] * a.no_baseline
         fwd += ["--ca-bundle", str(a.ca_bundle)] * (a.ca_bundle is not None)
         for name in a.allow_missing:
             fwd += ["--allow-missing", name]
+    elif step == "downstream":
+        fwd += ["--no-baseline"] * a.no_baseline
     elif step == "baseline":
         fwd.append("--setup")
     ns = _parser().parse_args([step, *fwd])
@@ -407,7 +409,9 @@ def run_all(ctx):
     a = ctx.args
     lo, hi = _range(a)
     for s in STEPS[:lo]:
-        if (s == "baseline" and a.no_baseline) or _read_json(marker_path(ctx, s)) is not None:
+        # setup's product is the training venv this process runs in (the launcher re-executes only into an existing
+        # one), not a file of the work dir, so --from download also starts in a fresh work dir (spec §14 smoke run).
+        if s == "setup" or (s == "baseline" and a.no_baseline) or _read_json(marker_path(ctx, s)) is not None:
             continue
         if s in RUN_STEPS and ctx.run_dir is None:
             raise SegmodelError("all", f"--from {a.from_step} continues an existing run ({s} comes before it), and "

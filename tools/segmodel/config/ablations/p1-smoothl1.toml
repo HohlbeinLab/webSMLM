@@ -1,0 +1,3 @@
+# Ablation P1 (spec §13.10): smooth-L1 instead of BCE on the distance map.
+[train]
+dist_loss = "smoothl1"

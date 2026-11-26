@@ -1,0 +1,3 @@
+# Appearance arm A1 (carried item P2-5): focus only at or above the median cell's mid-height.
+[synth]
+focus_offset_um = [0.0, 1.0]

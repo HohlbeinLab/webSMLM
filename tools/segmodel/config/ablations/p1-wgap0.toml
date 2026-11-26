@@ -1,0 +1,3 @@
+# Ablation P1 (spec §13.10): no extra weight on the one-pixel gaps between touching cells.
+[train]
+w_gap = 0.0

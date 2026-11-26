@@ -1,0 +1,4 @@
+# Generator arm G1: P2-4 (confluent colonies) only, without P2-2 (height field and raised cluster).
+[synth]
+height_field_um = [0.0, 0.0]
+raised_p = 0.0

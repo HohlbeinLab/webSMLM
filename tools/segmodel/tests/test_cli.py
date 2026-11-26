@@ -138,7 +138,7 @@ class TestAll(CliCase):
     def test_from_fails_naming_a_step_that_has_not_run_for_this_configuration(self):
         err = self.fails("all", "--from", "synth")
         self.assertTrue(err.startswith("segmodel all: "), err)
-        self.assertIn("setup", err)
+        self.assertIn("download", err.split("—")[0])
         self.ok("all", "--to", "download")
         err = self.fails("all", "--from", "synth", "--set", "data.test_sets=[]")
         self.assertIn("download", err)
@@ -146,6 +146,12 @@ class TestAll(CliCase):
         self.ok("all", "--to", "synth")
         self.assertIn("baseline", self.fails("all", "--from", "train"))
         self.assertFalse((self.work / "runs").exists())
+
+    def test_from_download_in_a_fresh_work_dir_needs_no_setup_marker(self):
+        # The spec 14 smoke run: setup's product is the training venv this runs in, not a file of the work dir.
+        self.ok("all", "--from", "download", "--to", "synth")
+        self.assertEqual(self.calls, ["download", "prepare", "synth"])
+        self.assertEqual(list((self.work / "steps").glob("setup-*.json")), [])
 
     def test_an_interrupted_rerun_leaves_the_step_out_of_date(self):
         self.ok("all")
@@ -225,6 +231,17 @@ class TestAll(CliCase):
             for k in ("accept_licences", "allow_missing", "offline"):
                 self.assertFalse(getattr(a, k, None), f"{s} got {k}")
         self.assertTrue(self.seen["baseline"].args.setup)
+
+    def test_no_baseline_reaches_downstream(self):
+        # downstream then logs "--no-baseline" (not "not present") as the reason the Omnipose comparison is skipped.
+        self.ok("all", "--no-baseline")
+        self.assertTrue(self.seen["downstream"].args.no_baseline)
+        self.assertTrue(self.seen["download"].args.no_baseline)
+        for s in ("prepare", "synth", "train", "tune", "eval", "export", "check", "report"):
+            self.assertFalse(getattr(self.seen[s].args, "no_baseline", False), s)
+        self.calls.clear()
+        self.ok("all", "--run", RUN)
+        self.assertFalse(self.seen["downstream"].args.no_baseline)
 
     def test_no_baseline_logs_and_records_the_skip(self):
         out = self.ok("all", "--no-baseline")
