@@ -1582,9 +1582,10 @@ one single-threaded process per script per Python worker):
   regenerates data. Synth-test has its own `test_seed`.
 - Per scene i and stage: s = `pcg4d(D, i, STAGE, a)[0] & 0x7fffffff`, with STAGE = {geometry: 1,
   optics: 2, illumination: 3, camera: 4, scale: 5, height: 6, confluent: 7} (a number is never reused)
-  and a = 0 except for the camera's rejection redraws (step 5) and the geometry stream's and `confluent`
-  stream's redraws of a colony that did not settle. The `confluent` stream draws only when
-  `confluent_p` > 0, so with it 0 every other value is the one a scene had before the key existed. Values are drawn with
+  and a = 0 except for the camera's rejection redraws (step 5) and the geometry, `confluent` and `height`
+  streams' redraws of a colony that did not settle (all three take the geometry attempt index). The
+  `confluent` stream draws only when `confluent_p` > 0, and the `height` stream only when a height key is on, so
+  with them off every other value is the one a scene had before the keys existed. Values are drawn with
   `numpy.random.Generator(PCG64(s))`; the camera seed is webSMLM's noise seed. Every seed stays
   below 2^31 (inSiliScope casts seeds to a 32-bit `long` on Windows and WASM).
 - synth hash = SHA-256 of the resolved `[synth]` text, the generator version, the module sha256 and
@@ -1621,10 +1622,11 @@ one single-threaded process per script per Python worker):
      (lengths U(0.5, 1) × the division length, ±5° axis jitter). Rods start at 0.8 of their length and grow in 9
      steps under push-apart relaxation that also turns them, centres held inside the mask dilated by 1 µm; a pair
      that still overlaps by more than 0.02 µm loses the cell in most such overlaps. A colony that drops more than
-     5 % of its cells counts as unsettled and is redrawn like any colony. Measured: 0.85–0.91 of the mask
-     covered by cells, under 2 % of cells dropped (Task 8 report). (The spec's 20–200-cell division colony cannot
-     cover more than about 0.36 of a 512² field at 160 nm, and division-and-push with rigid rods jammed at
-     0.65–0.75 of the mask, so the confluent colony is seeded as a lattice instead.)
+     5 % of its cells counts as unsettled and is redrawn like any colony. Measured over ten colonies at a 50 µm
+     field: 0.89–0.91 of the mask covered by cells, 0–0.2 % of cells dropped (Task 8 report). (The spec's
+     20–200-cell division colony cannot cover more than about 0.36 of a 512² field at 160 nm, and
+     division-and-push with rigid rods jammed at 0.55–0.75 of the mask, so the confluent colony is seeded as a
+     lattice instead.)
    - **Height** (stage `height`, drawn only when `height_field_um` has a positive upper bound or `raised_p` > 0):
      every cell's axis sits at r + z, with z = A + h(x, y) at its centre, h a smooth random field (Gaussian
      σ = 0.3·field, max |h| = A) and A ~ U(`height_field_um`), so z ∈ [0, 2A]; focus varies over the field
@@ -1642,10 +1644,10 @@ one single-threaded process per script per Python worker):
      one rule is used by the generator and the evaluator alike.
    - **Distance target:** the per-instance max-normalised EDT on the sub-sample lattice,
      block-averaged to camera pixels → `dist.tif` (§6.1).
-   - **Volume fractions:** a capsule lies with its axis at height r (+ z, step 1's height offset); at
-     lateral distance d from the axis it spans heights r + z ± √(r² − d²). Slices of `slice_um` run from
-     0 to zTop = the largest cell diameter in the scene, max(z + 2r) with heights. Per slice, the fraction f = overlap/dz per sub-sample, box-averaged
-     2×2 to optics cells.
+   - **Volume fractions:** a capsule lies with its axis at height r + z (z = step 1's height offset, 0 without
+     the height keys); at lateral distance d from the axis it spans heights r + z ± √(r² − d²). Slices of
+     `slice_um` run from 0 to zTop = max(z + 2r), the largest cell diameter in the scene when z = 0. Per slice, the
+     fraction f = overlap/dz per sub-sample, box-averaged 2×2 to optics cells.
 3. **Screens** (inSiliScope's contract, research-e §2 and §6). phase_k = k0·dz·f·Δn and
    atten_k = exp(−µ·dz·f/2), with:
    - cells: Δn ~ U(0.02, 0.06) × (1 + 0.05·Gaussian-filtered noise) as texture; µ (intensity

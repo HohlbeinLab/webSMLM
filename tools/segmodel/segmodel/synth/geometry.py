@@ -133,8 +133,9 @@ def divide(rng, ctr, th, Ld):
 
 def relax(ctr, th, W, L, iters=RELAX_ITERS, tol=1e-3, omega=0.5, wall=None, stall=0, rotate=False):
     """Push-apart relaxation: centres move along the closest-point normal until no pair overlaps by more than
-    `tol` um or `iters` rounds passed (cells stay rigid capsules, no rotation). Each cell of an overlapping pair moves
-    by omega * the penetration (0.5: together they separate by exactly it, so cells end up touching, not apart).
+    `tol` um or `iters` rounds passed (cells stay rigid capsules; they only turn with `rotate`). Each cell of an
+    overlapping pair moves by omega * the penetration (0.5: together they separate by exactly it, so cells end up
+    touching, not apart).
     `wall` (confluent colonies) is called on the centres after every round and keeps them inside the colony's mask;
     `stall` > 0 also stops when the largest overlap has not fallen by 2 % in that many rounds (a jammed colony).
     `rotate` (confluent colonies) lets a push also turn the cell (th is edited in place): position-based dynamics of
@@ -147,9 +148,8 @@ def relax(ctr, th, W, L, iters=RELAX_ITERS, tol=1e-3, omega=0.5, wall=None, stal
     R, hl = W / 2, (L - W) / 2
     pen_max = 0.0
     for it in range(iters + 1):
-        if rotate:
-            d = np.c_[np.cos(th), np.sin(th)]
         if rotate:       # a pair list with slack, rebuilt when a centre has moved far enough to matter
+            d = np.c_[np.cos(th), np.sin(th)]
             if it == 0 or 2 * float(np.hypot(*(ctr - ref).T).max()) > PAIR_SLACK_UM:
                 pr = cKDTree(ctr).query_pairs(float(L.max()) + PAIR_SLACK_UM, output_type="ndarray")
                 I, J = pr[:, 0], pr[:, 1]
@@ -186,7 +186,7 @@ def relax(ctr, th, W, L, iters=RELAX_ITERS, tol=1e-3, omega=0.5, wall=None, stal
             cI, cJ = rI[:, 0] * nrm[:, 1] - rI[:, 1] * nrm[:, 0], rJ[:, 0] * nrm[:, 1] - rJ[:, 1] * nrm[:, 0]
             iI, iJ = L[I[hit]] ** 2 / 12, L[J[hit]] ** 2 / 12
             push = (2 * omega * pen[hit] / (2 + cI ** 2 / iI + cJ ** 2 / iJ))[:, None] * nrm
-            th += (np.bincount(I[hit], push[:, 0] * 0 + np.hypot(*push.T) * cI / iI, n)
+            th += (np.bincount(I[hit], np.hypot(*push.T) * cI / iI, n)
                    - np.bincount(J[hit], np.hypot(*push.T) * cJ / iJ, n))
         else:
             push = omega * pen[hit, None] * nrm
@@ -302,14 +302,14 @@ def _spread_founders(rng, mask, cell, n):
     return pts[chosen].copy()
 
 
-def _domain_lattice(rng, cfg, seed_pt, theta, others_tree, k, ex, ey, inside):
-    """Cells of one orientation domain: rows of end-to-end rods at angle `theta` through `seed_pt` (row k of a file
-    has its own width, rows touch, each row starts at a random axial offset so neighbouring rows are brick-offset;
-    a rod's length is U(0.5, 1) x its division length with +-5 degrees of jitter on its axis). Only rods whose centre
-    lies in the domain (nearest seed is k) and `inside(x, y)` are kept. Returns rows (cx, cy, theta, W, L)."""
+def _row_layout(rng, cfg, far):
+    """The rows of one domain's lattice in the domain's own axes (u along the rows, v across them, origin at its seed):
+    (xc, yc, Lc, w) = rod centres' u (nrow, ncol) and v (nrow,), rod lengths (nrow, ncol), row widths (nrow,). The rows
+    (a row has its own width, rows touch) cover the square of half-side `far`; each starts a random 0-5 um before -far
+    (rows are brick-offset and every row's first rod reaches past the far edge of the field), and a rod's length is
+    U(0.5, 1) x its division length."""
     s = cfg["synth"]
     lm = s["length_um"][0]
-    far = float(np.hypot(max(seed_pt[0], ex - seed_pt[0]), max(seed_pt[1], ey - seed_pt[1])))
     nrow = int(np.ceil(2 * far / W_CLIP[0])) + 1
     ncol = int(np.ceil(2 * far / L_CLIP[0])) + 1
     w = np.clip(rng.normal(*s["width_um"], nrow), *W_CLIP)
@@ -317,10 +317,19 @@ def _domain_lattice(rng, cfg, seed_pt, theta, others_tree, k, ex, ey, inside):
     Lc = np.maximum(np.clip(2 * lm * rng.uniform(0.5, 1.0, (nrow, ncol)) * (1 + DIVISION_CV * rng.normal(size=(nrow, ncol))),
                             L_CLIP[0], L_CLIP[1]), w[:, None])
     step = Lc + rng.uniform(0, 0.05, (nrow, ncol))
-    xc = -far + rng.uniform(0, 5.0, (nrow, 1)) + np.cumsum(step, 1) - step + Lc / 2
+    xc = -far - rng.uniform(0, 5.0, (nrow, 1)) + np.cumsum(step, 1) - step + Lc / 2
+    return xc, yc, Lc, w
+
+
+def _domain_lattice(rng, cfg, seed_pt, theta, others_tree, k, ex, ey, inside):
+    """Cells of one orientation domain: rows of end-to-end rods at angle `theta` through `seed_pt` (_row_layout, with
+    +-5 degrees of jitter on each rod's axis). Only rods whose centre lies in the domain (nearest seed is k) and
+    `inside(x, y)` are kept. Returns rows (cx, cy, theta, W, L)."""
+    far = float(np.hypot(max(seed_pt[0], ex - seed_pt[0]), max(seed_pt[1], ey - seed_pt[1])))
+    xc, yc, Lc, w = _row_layout(rng, cfg, far)
     u, v = np.array([np.cos(theta), np.sin(theta)]), np.array([-np.sin(theta), np.cos(theta)])
     cx, cy = seed_pt[0] + u[0] * xc + v[0] * yc[:, None], seed_pt[1] + u[1] * xc + v[1] * yc[:, None]
-    jit = np.deg2rad(rng.uniform(-DAUGHTER_JITTER_DEG, DAUGHTER_JITTER_DEG, (nrow, ncol)))
+    jit = np.deg2rad(rng.uniform(-DAUGHTER_JITTER_DEG, DAUGHTER_JITTER_DEG, xc.shape))
     keep = (cx >= 0) & (cx < ex) & (cy >= 0) & (cy < ey)
     keep[keep] = inside(cx[keep], cy[keep])
     if others_tree is not None:
@@ -350,7 +359,7 @@ def place_confluent(rng, rc, ex, ey, cfg):
     in 9 steps, then the colony settles under relax(rotate=True), which turns and pushes rods apart with the centres held
     inside the mask's reach. A pair that still overlaps by more than SETTLED_OVERLAP_UM loses the cell in most such
     overlaps (no pair then overlaps more than that); the colony is `settled` only if no more than CONFLUENT_DROP_SHARE of
-    its cells were dropped. A division-and-push colony of the spec's rules jammed at 0.65-0.75 of the mask because rigid
+    its cells were dropped. A division-and-push colony of the spec's rules jammed at 0.55-0.75 of the mask because rigid
     rods cannot rearrange, so a lattice is the seed. Returns (capsules, meta) like place_colony.
     """
     cover = float(rc.uniform(*cfg["synth"]["confluent_cover"]))

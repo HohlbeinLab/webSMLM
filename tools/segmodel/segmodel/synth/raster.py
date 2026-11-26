@@ -107,11 +107,11 @@ def _add_slab(out, cap, s, dz, z0=0.0):
 def volume_fractions(caps, debris, n, pitch_um, slice_um, z_top_um, z_off=None):
     """(f_cells, f_debris) float32 [slices, ny, nx] on the optics grid of pitch `pitch_um` (= p / bf_upscale).
 
-    Slices of `slice_um` run from 0 to z_top_um. A cell lies with its axis at height r and spans r +- h(d) at
-    lateral distance d from the axis (a dividing cell's h is scaled by 1 - d_sep * exp(-(s / 0.15 um)^2), s the
-    axis coordinate from mid-cell). A debris disc (x, y, radius) is a sphere resting on the coverslip, the same
-    chord rule. Per slice f = overlap / dz per sub-sample (lattice pitch/2), averaged 2x2 to optics cells;
-    cells are capped at 1 where capsules overlap. z_off (um, per capsule) lifts a capsule's axis to r + z_off.
+    Slices of `slice_um` run from 0 to z_top_um. A cell lies with its axis at height r + z_off (z_off = 0 when None)
+    and spans that +- h(d) at lateral distance d from the axis, h(d) = sqrt(r^2 - d^2) (a dividing cell's h is scaled
+    by 1 - d_sep * exp(-(s / 0.15 um)^2), s the axis coordinate from mid-cell). A debris disc (x, y, radius) is a
+    sphere resting on the coverslip, the same chord rule. Per slice f = overlap / dz per sub-sample (lattice
+    pitch/2), averaged 2x2 to optics cells; cells are capped at 1 where capsules overlap.
     """
     ny, nx = _shape(n)
     n_sl = max(int(np.ceil(z_top_um / slice_um - 1e-9)), 1)

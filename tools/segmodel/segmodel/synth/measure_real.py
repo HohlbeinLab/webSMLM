@@ -115,10 +115,12 @@ def fwhm(x, p, base):
 def fit_edge_profile(offs, rel, w_px, cap=FIT_CAP, hinge=FIT_HINGE):
     """Least-squares fit of profile_model to rel (I/B - 1 at offsets offs, px) for a rod of width w_px.
 
-    Returns {c, sigma1_px, h, sigma2_px, rms, on_bound}. c and h are bounded to [0, 3] and each carries a hinge penalty
-    (hinge * its excess over `cap` as one more residual), so a bright core cannot be cancelled by an equally strong
-    halo without paying for it; a profile whose amplitudes are below `cap` is recovered exactly. on_bound names the
-    parameters within 1 % of their range of a bound (a fit that reports any is not trusted); rms is the data's."""
+    Returns {c, sigma1_px, h, sigma2_px, rms, on_bound, hinge_active}. c and h are bounded to [0, 3] and each carries a
+    hinge penalty (hinge * its excess over `cap` as one more residual), so a bright core cannot be cancelled by an
+    equally strong halo without paying for it; a profile whose amplitudes are below `cap` is recovered exactly.
+    on_bound names the parameters within 1 % of their range of a bound, hinge_active the amplitudes above `cap` (set
+    by the penalty as much as by the data): a fit that reports either is not a measurement of those parameters. rms is
+    the data's."""
     offs, rel = np.asarray(offs, float), np.asarray(rel, float)
 
     def resid(q):
@@ -131,13 +133,14 @@ def fit_edge_profile(offs, rel, w_px, cap=FIT_CAP, hinge=FIT_HINGE):
     names = ("c", "sigma1_px", "h", "sigma2_px")
     on = [n for n, v, lo, hi, sp in zip(names, q, FIT_LO, FIT_HI, span) if v - lo < 0.01 * sp or hi - v < 0.01 * sp]
     return {"c": float(q[0]), "sigma1_px": float(q[1]), "h": float(q[2]), "sigma2_px": float(q[3]),
-            "rms": float(np.sqrt(np.mean(f.fun[:-2] ** 2))), "on_bound": on}
+            "rms": float(np.sqrt(np.mean(f.fun[:-2] ** 2))), "on_bound": on,
+            "hinge_active": [n for n, v in (("c", q[0]), ("h", q[2])) if v > cap]}
 
 
 # --- the optics-prior envelope check -------------------------------------------------------------------------------
 ENVELOPE_PX_NM = 119.0                 # the real fields' pixel size
 ENVELOPE_SIZE_PX, ENVELOPE_MARGIN_PX = 256, 32
-ENVELOPE_FIRST_INDEX = 900000          # scene indices of the envelope's draws (far above any dataset's n_train)
+ENVELOPE_FIRST_INDEX = 900000          # scene indices of the envelope's draws (a dataset past this size reuses them: harmless)
 ENVELOPE_MIN_ISOLATED = 3              # isolated cells a field needs for its edge-profile statistics
 HALO_DEPTH = 0.02                      # n below background that counts as the dark halo
 EDGE_RISE = 0.05                       # n above background a profile peak needs to count as a bright cell
@@ -148,22 +151,27 @@ STAT_TEXT = {"peak_n": "peak of the isolated edge profile (n)", "min_n": "minimu
 
 
 def halo_width(offs, p, bg):
-    """Width (px) of the dip below background just outside the profile's FWHM edge on the + side: from the first to
-    the last offset past the half-height edge where p < bg - HALO_DEPTH; 0 if there is none."""
+    """(width, censored): the width (px) of the dip below background just outside the profile's FWHM edge on the +
+    side, from the first to the last offset past the half-height edge where p < bg - HALO_DEPTH (0 if there is none),
+    and whether the dip is still there at the last offset of the window, so the width is only a lower bound."""
     step = float(offs[1] - offs[0])
     half = bg + (p.max() - bg) / 2
     edge = offs[p >= half].max()
     dip = (offs > edge) & (p < bg - HALO_DEPTH)
-    return float(offs[dip].max() - offs[dip].min() + step) if dip.any() else 0.0
+    if not dip.any():
+        return 0.0, False
+    return float(offs[dip].max() - offs[dip].min() + step), bool(dip[-1])
 
 
 def edge_stats(iso, bg_n):
-    """peak_n, min_n (offsets >= -2 px: the other side holds neighbours), fwhm_px and halo_px of the median isolated
-    edge profile `iso` (n units, on OFFS) over the background level bg_n. The last two describe a bright peak and are
-    left out for a profile whose peak does not rise EDGE_RISE above the background (a dark cell)."""
+    """peak_n, min_n (offsets >= -2 px: the other side holds neighbours), fwhm_px and halo_px (+ halo_censored, see
+    halo_width) of the median isolated edge profile `iso` (n units, on OFFS) over the background level bg_n. The last
+    three describe a bright peak and are left out for a profile whose peak does not rise EDGE_RISE above the
+    background (a dark cell)."""
     out = {"peak_n": float(iso.max()), "min_n": float(iso[OFFS >= -2].min())}
     if iso.max() - bg_n >= EDGE_RISE:
-        out.update(fwhm_px=fwhm(OFFS, iso, bg_n), halo_px=halo_width(OFFS, iso, bg_n))
+        halo, censored = halo_width(OFFS, iso, bg_n)
+        out.update(fwhm_px=fwhm(OFFS, iso, bg_n), halo_px=halo, halo_censored=censored)
     return out
 
 
@@ -198,7 +206,8 @@ def classify(real, lo, hi):
 
 def envelope_table(real, stats):
     """The envelope per statistic: real is {field: {statistic: value}}, stats the synthetic scenes' dicts. Returns
-    {statistic: {description, n, real, p5_p95, median, verdict}} (verdict per real field: IN / OUT (below|above))."""
+    {statistic: {description, n, real, p5_p95, median, verdict}} (verdict per real field: IN / OUT (below|above)); the
+    halo row also has `censored` (per real field) and `n_censored` (scenes), whose halo is only a lower bound."""
     out = {}
     for k in STATS:
         v = np.array([d[k] for d in stats if k in d], float)
@@ -207,8 +216,21 @@ def envelope_table(real, stats):
             lo, hi = (float(x) for x in percentile_linear(v, [5, 95]))
             row.update(p5_p95=[lo, hi], median=float(np.median(v)),
                        verdict={f: classify(r, lo, hi) for f, r in row["real"].items()})
+        if k == "halo_px":
+            row.update(censored={f: bool(r.get("halo_censored", False)) for f, r in real.items() if k in r},
+                       n_censored=sum(bool(d.get("halo_censored", False)) for d in stats if k in d))
         out[k] = row
     return out
+
+
+def envelope_line(k, row):
+    """One printed line of the table: the statistic, the scenes' P5-P95 and each real field's value with its verdict
+    (a censored halo is marked, since its value is a lower bound)."""
+    rng = "n/a" if "p5_p95" not in row else f"{row['p5_p95'][0]:.3f} to {row['p5_p95'][1]:.3f}"
+    cens = row.get("censored", {})
+    real_text = ", ".join(f"{f} {v:.3f} {row['verdict'][f]}" + (" (censored: the dip reaches the window end)" if cens.get(f) else "")
+                          for f, v in row["real"].items() if "verdict" in row)
+    return f"{k:11s} {row['description']:42s} synthetic P5-P95 {rng} (n {row['n']}); real: {real_text or 'n/a'}"
 
 
 def envelope_scenes(n, cfg, wb, ib, first=ENVELOPE_FIRST_INDEX, size_px=ENVELOPE_SIZE_PX, on_scene=None):
@@ -238,8 +260,9 @@ def real_field_stats():
 def envelope(ctx, n, real=None, size_px=ENVELOPE_SIZE_PX):
     """The optics-prior envelope check: n generated scenes against the real fields' statistics. Prints a table (per
     statistic the real value, the scenes' P5-P95 and IN / OUT) and writes <work>/envelope/envelope.json; returns the
-    table. It only reports: a real value outside the envelope may only widen the prior in default.toml, in a commit of
-    its own (task 8 ruling 4). `real` replaces the measured real fields (tests)."""
+    table. It only reports: a real value outside the envelope may widen a prior in default.toml only in a commit of
+    its own, informed by a test field; a censored halo (halo_width) is only a lower bound, so an OUT on it needs a
+    wider profile window before it counts as evidence. `real` replaces the measured real fields (tests)."""
     from segmodel.bridge import Bridge, IscBridge
     from segmodel.synth import generate
     real = real_field_stats() if real is None else real
@@ -248,9 +271,7 @@ def envelope(ctx, n, real=None, size_px=ENVELOPE_SIZE_PX):
         stats = envelope_scenes(n, ctx.cfg, wb, ib, size_px=size_px)
     table = envelope_table(real, stats)
     for k, row in table.items():
-        rng = "n/a" if "p5_p95" not in row else f"{row['p5_p95'][0]:.3f} to {row['p5_p95'][1]:.3f}"
-        real_text = ", ".join(f"{f} {v:.3f} {row['verdict'][f]}" for f, v in row["real"].items() if "verdict" in row)
-        print(f"{k:11s} {row['description']:42s} synthetic P5-P95 {rng} (n {row['n']}); real: {real_text or 'n/a'}")
+        print(envelope_line(k, row))
     path = ctx.work.root / "envelope" / "envelope.json"
     paths.atomic_write(path, json.dumps({"n_scenes": n, "pixel_nm": ENVELOPE_PX_NM, "size_px": size_px,
                                          "dataset_seed": ctx.cfg["synth"]["seed"], "first_index": ENVELOPE_FIRST_INDEX,
@@ -259,15 +280,22 @@ def envelope(ctx, n, real=None, size_px=ENVELOPE_SIZE_PX):
     return table
 
 
+def _scene_count(text):
+    n = int(text)
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"{text} is not a scene count (at least 1)")
+    return n
+
+
 def main(argv=None):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(prog="python -m segmodel.synth.measure_real", description=__doc__.split("\n")[0])
-    ap.add_argument("--envelope", type=int, metavar="N", help="render N scenes from the generator's priors and compare "
-                    "their statistics with the real fields' (writes <work>/envelope/envelope.json)")
+    ap.add_argument("--envelope", type=_scene_count, metavar="N", help="render N (>= 1) scenes from the generator's "
+                    "priors and compare their statistics with the real fields' (writes <work>/envelope/envelope.json)")
     ap.add_argument("--work-dir", help="the work dir (default: the kit's)")
     ap.add_argument("--set", action="append", default=[], metavar="section.key=value", help="a config override")
     a = ap.parse_args(argv)
-    if a.envelope:
+    if a.envelope is not None:
         from segmodel import cli
         envelope(cli.context(cli._parser().parse_args(
             ["synth", *(["--work-dir", a.work_dir] if a.work_dir else []), *[x for v in a.set for x in ("--set", v)]])),

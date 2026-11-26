@@ -409,21 +409,21 @@ class TestConfluent(unittest.TestCase):
     def test_confluent_draws_come_from_stage_7_and_only_when_switched_on(self):
         calls = []
         real = seeds.stage_seed
-        tiny = TINY + ["synth.confluent_p=%s"]
         with mock.patch.object(seeds, "stage_seed", lambda D, i, st, a=0: (calls.append(st), real(D, i, st, a))[1]):
             for i in range(20):
-                G.draw_geometry(7, i, config.load([], tiny[:-1] + ["synth.confluent_p=0"]))
+                G.draw_geometry(7, i, config.load([], TINY + ["synth.confluent_p=0"]))
             self.assertNotIn("confluent", calls)
             for i in range(20):
-                G.draw_geometry(7, i, config.load([], tiny[:-1] + ["synth.confluent_p=0.3"]))
+                G.draw_geometry(7, i, config.load([], TINY + ["synth.confluent_p=0.3"]))
         self.assertIn("confluent", calls)
         self.assertNotIn("height", calls)
 
     def test_a_confluent_colony_fills_its_mask_without_overlap(self):
         cfg = config.load([])
-        fills, drops = [], []
+        fills, placed, deleted = [], 0, 0
         for s in range(10):
             caps, m = G.place_confluent(seeds.rng(s), seeds.rng(1000 + s), 50.0, 50.0, cfg)
+            placed, deleted = placed + m["n_placed"], deleted + m["n_deleted"]       # every colony, settled or not
             if not m["settled"]:
                 continue                                    # draw_geometry redraws these (the policy test below)
             rc = seeds.rng(1000 + s)
@@ -434,13 +434,21 @@ class TestConfluent(unittest.TestCase):
             mk = mask[np.minimum(((yy + .5) * 0.05 / cell).astype(int), mask.shape[0] - 1),
                       np.minimum(((xx + .5) * 0.05 / cell).astype(int), mask.shape[1] - 1)]
             fills.append(float(lab[mk].mean()))
-            drops.append(m["n_deleted"] / m["n_placed"])
             self.assertGreaterEqual(float(nn_gaps(caps).min()), -0.02, msg=f"seed {s}")
             self.assertLessEqual(m["max_overlap_um"], 0.02)
             self.assertGreaterEqual(m["mask_share"], m["cover_drawn"] - 1e-9)       # at least the drawn share: blobs merge in jumps
         self.assertGreaterEqual(len(fills), 8, "at most 2 of 10 colonies unsettled")
         self.assertGreaterEqual(float(np.mean(fills)), 0.85, fills)
-        self.assertLessEqual(max(drops), 0.05, drops)
+        self.assertLessEqual(deleted / placed, 0.05, (deleted, placed))              # the share dropped over all 10, unfiltered
+
+    def test_every_row_of_a_lattice_reaches_past_both_far_edges_of_its_field(self):
+        cfg = config.load([])
+        far = float(np.hypot(7.5, 7.5))                     # a single domain on a 15 um canvas, its seed at the centre
+        for s in range(30):
+            xc, yc, Lc, w = G._row_layout(seeds.rng(s), cfg, far)
+            near, last = float((xc - Lc / 2)[:, 0].max()), float((xc + Lc / 2)[:, -1].min())
+            self.assertLessEqual(near, -far, f"seed {s}: a row starts {near + far:.2f} um inside the field")
+            self.assertGreaterEqual(last, far, f"seed {s}: a row ends {far - last:.2f} um short of the field")
 
     def test_the_mask_covers_the_drawn_share_and_is_one_blob(self):
         for cover in (0.3, 0.6, 1.0):
@@ -465,12 +473,12 @@ class TestConfluent(unittest.TestCase):
 
 
 class TestHeights(unittest.TestCase):
-    # The scenes of commit 1 (confluent_p at its default 0.3, no height keys) at TINY: the height keys at their off
-    # values must reproduce them. geometry = draw_geometry over 30 scenes, meta = draw_scene over 12.
-    GEOMETRY = {20261110: "aea46e3ddc4eb8454181dfccc9f0d49ca080a2ce7d1c637f4b38516eb992b682",
-                7: "21d33199990c04238513ea5e0401d0ebaa75caec5dad922e6107e1e0ca193f6f"}
+    # The scenes of the generator without the height keys (confluent_p at its default 0.3) at TINY: the height keys at
+    # their off values must reproduce them. geometry = draw_geometry over 30 scenes, meta = draw_scene over 12.
+    GEOMETRY = {20261110: "624af8a4e2f8c753ff42540c1428e086973bb3ad17fa6c7cb31d26bfe5cdf119",
+                7: "2ed1034d5b3190dec937a7a143d88c2ebb37a0ed845a810f31d947ffd176cdc9"}
     SCENE_META = {20261110: "847b6f89e82296d40da25b0d7647c821569f98566d298ab91966323cc59230f3",
-                  7: "4a48a4e7a1023e51b1245b9ee810875a7ade5b6310ea3271027732d3c9146860"}
+                  7: "19041704b477d34d5663a678034e921b9cc20ee33c842b96e656538c2555b360"}
     OFF = ["synth.height_field_um=[0.0, 0.0]", "synth.raised_p=0"]
 
     def test_both_keys_off_reproduce_commit_1_geometry_and_meta_bit_for_bit(self):
@@ -713,21 +721,31 @@ class TestScenes(unittest.TestCase):
         self.assertEqual((GENERATOR_VERSION, got), ("2.0.0", self.PINNED_2_0_0),
                          "the generator's output changed: bump GENERATOR_VERSION (synth/manifest.py) and re-pin here")
 
-    # The same at the default [synth]: height keys on (and confluent_p 0.3). Scene train/24 has a raised cluster.
+    # The same at the default [synth]: height keys on (and confluent_p 0.3). Scene train/24 is an ordinary colony with a
+    # raised cluster; train/18 and train/72 are confluent colonies (72 with a raised cluster).
     PINNED_ON = {1: {"image": "d028a4783774210d993d6d09acf4965c12ad36bca708f528d5623848ec1d502b",
                      "labels": "1c3e165a39bbc2c67a1e15858ba41786e817e2ea734e391e919b8da461fb9c90",
                      "dist": "bcbf2a1ab863c52a623c1ad1f1e5177d13df358f6b22a3cc3e39c5e20deab8ba"},
+                 18: {"image": "0200381d7f69b2775eb6c5c3098ab3c18949b97b601228b6a0b0bbba56e1d821",
+                      "labels": "320fd81a4998ed32b322205c9e8a6e448e6b5116a02fbd868e62291d8ead5840",
+                      "dist": "d2af0e58284e314aa016632268894c28d85f3e9de7e91a5a35dcd5ab131659b4"},
                  24: {"image": "50aa43aa9e87c963a57458949207f33c38242e716bddbe6dcd1e9f4fac116f1c",
                       "labels": "8d409820cdd3ae2b0629af981cbde0b3e38a020d4ca8b2bf086ece8ae6124cb2",
-                      "dist": "fff017800b231b4944f878c94bcae93b965f1d4369d0e38e2e216cc4ce533ae6"}}
+                      "dist": "fff017800b231b4944f878c94bcae93b965f1d4369d0e38e2e216cc4ce533ae6"},
+                 72: {"image": "fa1fdbda6e082d127486c0843b09c66ea9762bbfa085ed56455c0adeb8750da3",
+                      "labels": "b2874d3933e90eef810104c894cdc72d890e93f365374b899f225f7cfe8e6e39",
+                      "dist": "068acd3a59a8093746aa75eb5d8d382699199ba529e2f258e9932e46b370bfce"}}
 
     def test_the_default_generator_output_is_pinned(self):
+        from segmodel.synth.manifest import GENERATOR_VERSION
         cfg = config.load([], TINY)
         got = {}
         for i in self.PINNED_ON:
             s = self.gen.generate_scene(self.D, i, "train", cfg, self.wb, self.ib)
             got[i] = {k: hashlib.sha256(np.ascontiguousarray(s[k]).tobytes()).hexdigest() for k in ("image", "labels", "dist")}
-        self.assertEqual(got, self.PINNED_ON)
+        self.assertEqual((GENERATOR_VERSION, got), ("2.0.0", self.PINNED_ON),
+                         "the confluent or height path changed the default output: the synth hash covers the config "
+                         "text, not this code, so bump GENERATOR_VERSION (synth/manifest.py) and re-pin PINNED_ON here")
 
     def test_at_most_max_clip_frac_clipped_after_the_fill_rule_over_20_scenes(self):
         rejections = 0
@@ -828,11 +846,25 @@ class TestEdgeProfileFit(unittest.TestCase):
             self.assertAlmostEqual(f["c"] / c, 1.0, delta=0.1, msg=(c, h, f))
             self.assertAlmostEqual(f["h"] / h, 1.0, delta=0.1, msg=(c, h, f))
             self.assertEqual(f["on_bound"], [], (c, h, f))
+            self.assertEqual(f["hinge_active"], [], (c, h, f))          # amplitudes under the cap: the data decided
 
-    def test_a_runaway_core_and_halo_is_held_by_the_bounds_and_reported(self):
-        # a profile that only a huge core cancelled by a huge halo can follow: flat 0.2 plateau, no structure
-        f = self.mr.fit_edge_profile(self.offs, np.full(len(self.offs), 0.2), 7.14)
-        self.assertLessEqual(max(f["c"], f["h"]), 3.0)
+    def test_a_flat_plateau_is_held_at_the_cap_and_reported_not_run_to_the_bounds(self):
+        # a profile that only a huge core cancelled by a huge halo can follow: a flat 0.2 plateau, no structure
+        flat = np.full(len(self.offs), 0.2)
+        f = self.mr.fit_edge_profile(self.offs, flat, 7.14)
+        self.assertLessEqual(max(f["c"], f["h"]), self.mr.FIT_CAP + 0.1, f)         # the hinge holds the core near the cap
+        self.assertEqual(f["hinge_active"], ["c"], f)                               # ... and the result says so
+        self.assertEqual(f["on_bound"], ["sigma1_px"], f)                           # the width ran to its bound: not a measurement
+        free = self.mr.fit_edge_profile(self.offs, flat, 7.14, hinge=0.0)           # without the hinge the core runs to its bound
+        self.assertIn("c", free["on_bound"], free)
+
+    def test_a_halo_above_the_cap_is_reported_as_set_by_the_hinge(self):
+        # shaped like the real Targeting profile (core 1.4, 1.06 px; halo 3.81 px) but with a halo the cap does not allow
+        rel = self.mr.profile_model(self.offs, 1.4, 1.06, 1.8, 3.81, 7.14)
+        f = self.mr.fit_edge_profile(self.offs, rel, 7.14)
+        self.assertGreater(f["h"], self.mr.FIT_CAP)
+        self.assertLess(f["h"], 1.7)                                                # held near the cap, not at the true 1.8
+        self.assertEqual((f["hinge_active"], f["on_bound"]), (["h"], []), f)
 
     def test_halo_width_and_edge_statistics_of_a_hand_made_profile(self):
         o = self.mr.OFFS
@@ -843,8 +875,38 @@ class TestEdgeProfileFit(unittest.TestCase):
         self.assertAlmostEqual(st["fwhm_px"], 2 * 1.5 * np.sqrt(np.log(2)) * 1.0, delta=0.6)
         self.assertGreater(st["halo_px"], 1.0)
         self.assertLess(st["halo_px"], 6.0)
+        self.assertFalse(st["halo_censored"])                   # the dip closes inside the window
         dark = self.mr.edge_stats(0.4 - 0.2 * np.exp(-(o / 1.5) ** 2), 0.4)
         self.assertNotIn("fwhm_px", dark)                       # a dark cell has no bright peak to measure
+
+    def test_a_halo_that_runs_to_the_end_of_the_window_is_marked_censored(self):
+        o = self.mr.OFFS
+        closed = 0.4 + 0.4 * np.exp(-(o / 1.5) ** 2) - 0.1 * ((o > 3) & (o < 8))
+        open_ = 0.4 + 0.4 * np.exp(-(o / 1.5) ** 2) - 0.1 * (o > 3)           # still below the background at o[-1]
+        self.assertEqual(self.mr.halo_width(o, closed, 0.4), (4.5, False))
+        width, censored = self.mr.halo_width(o, open_, 0.4)
+        self.assertEqual((width, censored), (11.0, True))                      # 11 px is a lower bound on the halo's width
+        self.assertEqual(self.mr.halo_width(o, 0.4 + 0.4 * np.exp(-(o / 1.5) ** 2), 0.4), (0.0, False))
+        st = self.mr.edge_stats(open_, 0.4)
+        self.assertEqual((st["halo_px"], st["halo_censored"]), (11.0, True))
+
+    def test_the_envelope_row_and_line_say_censored_beside_the_verdict(self):
+        stats = [{"halo_px": float(v), "halo_censored": v >= 11.0} for v in np.linspace(0.0, 11.0, 21)]
+        t = self.mr.envelope_table({"T": {"halo_px": 12.0, "halo_censored": True}, "S": {"halo_px": 2.0, "halo_censored": False}}, stats)
+        row = t["halo_px"]
+        self.assertEqual(row["verdict"], {"T": "OUT (above)", "S": "IN"})
+        self.assertEqual((row["censored"], row["n_censored"]), ({"T": True, "S": False}, 1))
+        line = self.mr.envelope_line("halo_px", row)
+        self.assertIn("T 12.000 OUT (above) (censored: the dip reaches the window end)", line)
+        self.assertNotIn("S 2.000 IN (censored", line)
+
+    def test_the_envelope_count_must_be_a_positive_integer(self):
+        for bad in ("0", "-3", "x"):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as c:
+                self.mr.main(["--envelope", bad])
+            self.assertEqual(c.exception.code, 2, bad)
+            self.assertIn("--envelope", err.getvalue())
 
     def test_the_envelope_table_says_in_or_out_with_the_side(self):
         stats = [{"peak_n": v, "noise_frac": 0.02} for v in np.linspace(0.5, 0.9, 41)]
@@ -866,6 +928,7 @@ class TestEdgeProfileFit(unittest.TestCase):
         rel = (med * (m["P99"] - m["P1"]) + m["P1"]) / m["bg_B_adu"] - 1
         f = self.mr.fit_edge_profile(self.mr.OFFS[self.mr.OFFS >= -2], rel[self.mr.OFFS >= -2], 0.85 / self.mr.PX_UM)
         self.assertEqual(f["on_bound"], [], f)
+        self.assertEqual(f["hinge_active"], [n for n in ("c", "h") if f[n] > self.mr.FIT_CAP], f)   # a regularised value says so
 
 
 @unittest.skipUnless(HAVE_NODE and MODULE.is_file(), NEEDS)
@@ -896,10 +959,12 @@ class TestEnvelope(unittest.TestCase):
         ctx = cli.context(cli._parser().parse_args(["synth", "--work-dir", tmp]))
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.mr.envelope(ctx, 2, real={"fake": {"noise_frac": 0.02, "span_frac": 0.7}}, size_px=128)
+            self.mr.envelope(ctx, 2, real={"fake": {"noise_frac": 0.02, "span_frac": 0.7, "halo_px": 12.0, "halo_censored": True}},
+                             size_px=128)
         f = Path(tmp) / "envelope" / "envelope.json"
         d = json.loads(f.read_text(encoding="utf-8"))
         self.assertEqual((d["n_scenes"], d["pixel_nm"], set(d["statistics"])), (2, 119.0, set(self.mr.STATS)))
+        self.assertEqual(d["statistics"]["halo_px"]["censored"], {"fake": True})        # stored beside the verdict
         self.assertIn("noise_frac", out.getvalue())
         self.assertFalse((Path(tmp) / "runs").exists())
 
