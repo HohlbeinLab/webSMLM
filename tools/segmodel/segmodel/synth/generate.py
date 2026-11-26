@@ -84,10 +84,10 @@ def _force(d, override, used):
     return d
 
 
-def draw_optics(D, i, caps, cfg):
+def draw_optics(D, i, caps, cfg, z_off=None):
     """The optics stream: priors, Zernike terms, the screen materials and the texture seed; focus = the median cell's
-    mid-height (its radius: a cell lies on the coverslip) plus focus_offset_um. The per-cell draws come last, so
-    only they depend on the cell count."""
+    mid-height (its radius, plus its height offset z_off when the scene has one: a cell lies on the coverslip) plus
+    focus_offset_um. The per-cell draws come last, so only they depend on the cell count."""
     s = cfg["synth"]
     r = seeds.rng(seeds.stage_seed(D, i, "optics"))
     o = {"wavelength_nm": float(r.uniform(*WAVELENGTH_NM)), "na": float(r.uniform(*NA_OBJECTIVE)),
@@ -98,7 +98,8 @@ def draw_optics(D, i, caps, cfg):
     o["texture_seed"] = int(r.integers(0, 2 ** 31))
     o["cell_dn"] = r.uniform(*CELL_DN, len(caps)).tolist()
     o["cell_mu"] = r.uniform(*CELL_MU, len(caps)).tolist()
-    o["cell_mid_height_um"] = float(np.median(caps["r"])) if len(caps) else s["width_um"][0] / 2
+    o["cell_mid_height_um"] = (float(np.median(caps["r"] if z_off is None else caps["r"] + z_off)) if len(caps)
+                               else s["width_um"][0] / 2)
     return o
 
 
@@ -139,7 +140,8 @@ def draw_scene(D, i, split, cfg, override=None, a_geom=0, a_cam=0):
     s = c["synth"]
     p_nm, caps, debris, gmeta = geometry.draw_geometry(D, i, c, p_nm=override.get("pixel_nm"), a=a_geom)
     used = {"pixel_nm", *SIZE_KEYS} & override.keys()
-    optics = _force(draw_optics(D, i, caps, c), override, used)
+    heights = geometry.draw_heights(D, i, a_geom, caps, gmeta["packing"], gmeta["extent_um"][1], gmeta["extent_um"][0], c)
+    optics = _force(draw_optics(D, i, caps, c, None if heights is None else heights[0]), override, used)
     optics["focus_um"] = optics["cell_mid_height_um"] + optics["focus_offset_um"]
     meta = {"generator_version": GENERATOR_VERSION, "dataset_seed": D, "split": split, "index": i,
             "seeds": {st: seeds.stage_seed(D, i, st, a_geom if st == "geometry" else 0)
@@ -153,6 +155,9 @@ def draw_scene(D, i, split, cfg, override=None, a_geom=0, a_cam=0):
                          "debris": np.asarray(debris, float).tolist()},
             "optics": optics,
             "illumination": _force(illum.draw(D, i), override, used)}
+    if heights is not None:   # the height keys' own record; absent when both switches are off
+        meta["geometry"].update(capsule_z_um=[float(v) for v in heights[0]], height=heights[1],
+                                z_top_um=geometry.z_top_um(caps, heights[0]))
     used |= _set_camera(meta, D, i, c, override, a_cam)
     if override.keys() - used:
         raise ValueError(f"override keys {sorted(override.keys() - used)} are not drawn values of a scene")
@@ -193,7 +198,7 @@ def render_optics(meta, ib):
     cells = (canvas[0] * up, canvas[1] * up)
     # The label lattice (g per pixel) is the screens' sub-sample lattice (2 per optics cell) when g = 2 up.
     phase, atten, sl = screens.build(caps, debris, cells, p / 1000 / up, s["slice_um"], o, gr,
-                                     lab_f if g == 2 * up else None)
+                                     lab_f if g == 2 * up else None, meta["geometry"].get("capsule_z_um"))
     t = ib.bf(spec, sl["slices"], sl["z_top_um"], sl["object_z_um"], phase, atten)
     grid = {"spec": spec, **gr, **sl, "canvas_cells": list(cells),
             "mapping": "pad: canvas cell (0, 0) = grid cell (0, 0), FFT padding on the high side; camera field at "

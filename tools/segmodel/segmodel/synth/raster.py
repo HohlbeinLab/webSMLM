@@ -75,8 +75,8 @@ def labels_and_dist(caps, n_px, p_um, g):
     return relabel(lab)[0], dist
 
 
-def _add_slab(out, cap, s, dz):
-    """Add one body's volume fractions to out[slice, optics cell]: axis at height r, height span r +- h(d),
+def _add_slab(out, cap, s, dz, z0=0.0):
+    """Add one body's volume fractions to out[slice, optics cell]: axis at height r + z0, height span r + z0 +- h(d),
     h = sqrt(r^2 - d^2) times the septum factor; overlap with each slice / dz, box-averaged 2x2."""
     ax, ay, bx, by, r, sd = (float(cap[k]) for k in ("ax", "ay", "bx", "by", "r", "septum_d"))
     ny, nx = out.shape[1] * 2, out.shape[2] * 2
@@ -95,31 +95,31 @@ def _add_slab(out, cap, s, dz):
         ln = np.hypot(dx, dy)
         u = ((px - (ax + bx) / 2) * dx + (py - (ay + by) / 2) * dy) / ln if ln > 0 else np.zeros_like(px)
         h = h * (1 - sd * np.exp(-((u / SEPTUM_SIGMA_UM) ** 2)))
-    lo, hi = r - h, r + h
+    lo, hi = r + z0 - h, r + z0 + h
     if not (h > 0).any():
         return
-    for k in range(max(int(np.floor(lo[h > 0].min() / dz)), 0), min(int(np.ceil(2 * r / dz)), out.shape[0])):
+    for k in range(max(int(np.floor(lo[h > 0].min() / dz)), 0), min(int(np.ceil((2 * r + z0) / dz)), out.shape[0])):
         ov = np.clip(np.minimum(hi, (k + 1) * dz) - np.maximum(lo, k * dz), 0, None) / dz
         blk = ov.reshape((y1 - y0) // 2, 2, (x1 - x0) // 2, 2).mean((1, 3))
         out[k, y0 // 2:y1 // 2, x0 // 2:x1 // 2] += blk
 
 
-def volume_fractions(caps, debris, n, pitch_um, slice_um, z_top_um):
+def volume_fractions(caps, debris, n, pitch_um, slice_um, z_top_um, z_off=None):
     """(f_cells, f_debris) float32 [slices, ny, nx] on the optics grid of pitch `pitch_um` (= p / bf_upscale).
 
     Slices of `slice_um` run from 0 to z_top_um. A cell lies with its axis at height r and spans r +- h(d) at
     lateral distance d from the axis (a dividing cell's h is scaled by 1 - d_sep * exp(-(s / 0.15 um)^2), s the
     axis coordinate from mid-cell). A debris disc (x, y, radius) is a sphere resting on the coverslip, the same
     chord rule. Per slice f = overlap / dz per sub-sample (lattice pitch/2), averaged 2x2 to optics cells;
-    cells are capped at 1 where capsules overlap.
+    cells are capped at 1 where capsules overlap. z_off (um, per capsule) lifts a capsule's axis to r + z_off.
     """
     ny, nx = _shape(n)
     n_sl = max(int(np.ceil(z_top_um / slice_um - 1e-9)), 1)
     f_c = np.zeros((n_sl, ny, nx), np.float32)
     f_d = np.zeros((n_sl, ny, nx), np.float32)
     s = pitch_um / 2
-    for c in caps:
-        _add_slab(f_c, c, s, slice_um)
+    for k, c in enumerate(caps):
+        _add_slab(f_c, c, s, slice_um, 0.0 if z_off is None else float(z_off[k]))
     for x, y, rho in np.asarray(debris, float).reshape(-1, 3):
         _add_slab(f_d, capsules([(x, y, x, y, rho)])[0], s, slice_um)
     np.minimum(f_c, 1.0, out=f_c)

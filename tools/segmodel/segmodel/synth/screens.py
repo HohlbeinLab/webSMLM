@@ -41,7 +41,7 @@ def cell_map(lab, values):
     return total / np.maximum(count, 1)
 
 
-def build(caps, debris, cells, pitch_um, slice_um, optics, grid, lab=None):
+def build(caps, debris, cells, pitch_um, slice_um, optics, grid, lab=None, z_off=None):
     """(phase, atten) float32 [slices, ny, nx] for the engine, and {slices, z_top_um, dz_um, object_z_um, taper_cells}.
 
     cells = (cy, cx) canvas cells; grid = the grid op's reply (nx, ny, x0 = the margin in cells). Slices of slice_um
@@ -49,10 +49,10 @@ def build(caps, debris, cells, pitch_um, slice_um, optics, grid, lab=None):
     (its dz = z_top / slices = slice_um) and object_z = dz / 2. optics holds the material draws: per-cell dn and mu
     (mu the intensity absorption, 1/um; atten = exp(-mu dz f / 2)), the debris' dn and mu, the texture seed and the
     wavelength. lab is the sub-sample lattice at pitch_um / 2 (raster.rasterise_lattice with g = 2) if the caller
-    has it.
+    has it. z_off (um, per capsule) lifts each cell's axis above its radius (spatial focus and the raised cluster).
     """
     cy, cx = cells
-    f_c, f_d = raster.volume_fractions(caps, debris, cells, pitch_um, slice_um, geometry.z_top_um(caps))
+    f_c, f_d = raster.volume_fractions(caps, debris, cells, pitch_um, slice_um, geometry.z_top_um(caps, z_off), z_off)
     slices, dz = f_c.shape[0], slice_um
     if lab is None:
         lab = raster.rasterise_lattice(caps, cells, pitch_um, 2)[0]

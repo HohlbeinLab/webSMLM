@@ -38,9 +38,12 @@ def capsules(rows):
     return np.array(rows, dtype=CAPSULE) if rows else np.zeros(0, CAPSULE)
 
 
-def z_top_um(caps):
-    """zTop = the largest cell diameter in the scene (um); 0 for no cells."""
-    return float(2 * caps["r"].max()) if len(caps) else 0.0
+def z_top_um(caps, z_off=None):
+    """zTop = the largest cell diameter in the scene (um), or with the axis-height offsets `z_off` (um, per cell)
+    max(z + 2r); 0 for no cells."""
+    if not len(caps):
+        return 0.0
+    return float(2 * caps["r"].max()) if z_off is None else float((2 * caps["r"] + np.asarray(z_off)).max())
 
 
 def _pt_seg(px, py, ax, ay, bx, by):
@@ -383,6 +386,52 @@ def place_confluent(rng, rc, ex, ey, cfg):
         "packing": "colony", "confluent": True, "domains": len(seeds_pt), "n_placed": n0, "n_deleted": int(drop.sum()),
         "max_overlap_um": over, "settled": bool(over <= SETTLED_OVERLAP_UM and drop.sum() <= CONFLUENT_DROP_SHARE * n0),
         "cover_drawn": cover, "mask_share": float(mask.mean())}
+
+
+HEIGHT_GRID = 48          # samples per axis of the height field
+HEIGHT_SIGMA = 0.3        # its Gaussian sigma, as a share of the field per axis (as the illumination's)
+RAISED_SHARE = (0.1, 0.4)  # share of a colony's cells in its raised cluster
+
+
+def height_field(rng, amp):
+    """A smooth random field on a HEIGHT_GRID^2 grid over the canvas, Gaussian-filtered (sigma = HEIGHT_SIGMA x the
+    field) and scaled to max |h| = amp um."""
+    g = ndimage.gaussian_filter(rng.standard_normal((HEIGHT_GRID, HEIGHT_GRID)), HEIGHT_SIGMA * HEIGHT_GRID, mode="reflect")
+    return g / np.abs(g).max() * amp
+
+
+def sample_field(f, x, y, ex, ey):
+    """The field f (over the ex x ey um canvas) at positions x, y (um), bilinear."""
+    n = f.shape[0]
+    return ndimage.map_coordinates(f, [np.asarray(y) / ey * n - 0.5, np.asarray(x) / ex * n - 0.5], order=1, mode="nearest")
+
+
+def draw_heights(D, i, a, caps, packing, ex, ey, cfg):
+    """Spatially varying focus and a raised cluster (the `height` stage): (z, meta) or None with both switches off.
+
+    z (um, per cell) is added to the cell's axis height r: amp + h(x, y) at the cell's centre, h the smooth field of
+    max |h| = amp with amp ~ U(height_field_um), so z lies in [0, 2 amp]; a colony scene with probability raised_p gets
+    one raised cluster, the share U(RAISED_SHARE) of its cells nearest a random cell, lifted a further U(raised_dz_um).
+    Only heights change, so footprints stay disjoint. Every value is drawn, in a fixed order, whether or not it is used;
+    with height_field_um = [0, 0] and raised_p = 0 nothing is drawn and the scene is the one without these keys.
+    """
+    s = cfg["synth"]
+    lo, hi = s["height_field_um"]
+    p = s["raised_p"]
+    if hi <= 0 and p <= 0:
+        return None
+    seed = seeds.stage_seed(D, i, "height", a)
+    rh = seeds.rng(seed)
+    amp = float(rh.uniform(lo, hi))
+    f = height_field(rh, amp)
+    coin, dz, share, pick = float(rh.random()), float(rh.uniform(*s["raised_dz_um"])), float(rh.uniform(*RAISED_SHARE)), float(rh.random())
+    cx, cy = (caps["ax"] + caps["bx"]) / 2, (caps["ay"] + caps["by"]) / 2
+    z = amp + sample_field(f, cx, cy, ex, ey) if len(caps) else np.zeros(0)
+    n, raised = len(caps), 0
+    if packing == "colony" and coin < p and n >= 2:
+        raised = min(max(1, round(share * n)), n - 1)
+        z[np.argsort(np.hypot(cx - cx[int(pick * n)], cy - cy[int(pick * n)]), kind="stable")[:raised]] += dz
+    return z, {"seed": seed, "amplitude_um": amp, "raised_cells": raised, "raised_dz_um": dz if raised else 0.0}
 
 
 def draw_pixel_size(D, i, cfg):

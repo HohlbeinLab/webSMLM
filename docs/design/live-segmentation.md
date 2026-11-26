@@ -1433,6 +1433,7 @@ Rules for the baseline env:
            width_um = [0.85, 0.08]; length_um = [2.5, 0.30]               # normal (mean, sd); log-normal (median, sigma_log)
            fill = [0.15, 0.6]; max_clip_frac = 0.001; prnu_pct = [0.0, 1.0]; zernike_sigma_waves = 0.03
            confluent_p = 0.3; confluent_cover = [0.5, 1.0]                # share of colony scenes that are confluent; share of the field their mask covers
+           height_field_um = [0.0, 1.0]; raised_p = 0.3; raised_dz_um = [1.0, 3.0]   # focus varying over the field; raised cluster
 [train]    steps = 30000; batch = 32; crop_px = 256; lr = 1.0e-3; lr_min = 1.0e-5; warmup = 1000
            weight_decay = 1.0e-4; grad_clip = 1.0; amp = "auto"            # bf16 if supported, else fp16+GradScaler; CPU: off
            eval_every = 1000; eval_subset = 64; keep_last = 3; num_workers = -1   # -1 = min(8, cpu_count - 1)
@@ -1624,6 +1625,13 @@ one single-threaded process per script per Python worker):
      covered by cells, under 2 % of cells dropped (Task 8 report). (The spec's 20–200-cell division colony cannot
      cover more than about 0.36 of a 512² field at 160 nm, and division-and-push with rigid rods jammed at
      0.65–0.75 of the mask, so the confluent colony is seeded as a lattice instead.)
+   - **Height** (stage `height`, drawn only when `height_field_um` has a positive upper bound or `raised_p` > 0):
+     every cell's axis sits at r + z, with z = A + h(x, y) at its centre, h a smooth random field (Gaussian
+     σ = 0.3·field, max |h| = A) and A ~ U(`height_field_um`), so z ∈ [0, 2A]; focus varies over the field
+     against the cells. A colony scene (p `raised_p` = 0.3) also gets one raised cluster: the share U(0.1, 0.4)
+     of its cells nearest a random cell are lifted a further U(`raised_dz_um` = [1, 3]) µm. Only heights change,
+     so footprints stay disjoint and labels need no occlusion rule. With both keys off no number is drawn and
+     the scene is the one without them.
    - Dividing cells (p 0.2) get a septum: thickness × (1 − d·exp(−(s/0.15 µm)²)) along the axis
      coordinate s from mid-cell, with d ~ U(0.2, 0.8); still one cell.
    - Debris (p 0.5 of scenes): Poisson(8) discs of radius U(0.1, 0.4) µm; labelled background.
@@ -1634,9 +1642,9 @@ one single-threaded process per script per Python worker):
      one rule is used by the generator and the evaluator alike.
    - **Distance target:** the per-instance max-normalised EDT on the sub-sample lattice,
      block-averaged to camera pixels → `dist.tif` (§6.1).
-   - **Volume fractions:** a capsule lies with its axis at height r; at lateral distance d from the
-     axis it spans heights r ± √(r² − d²). Slices of `slice_um` run from 0 to zTop = the largest
-     cell diameter in the scene. Per slice, the fraction f = overlap/dz per sub-sample, box-averaged
+   - **Volume fractions:** a capsule lies with its axis at height r (+ z, step 1's height offset); at
+     lateral distance d from the axis it spans heights r + z ± √(r² − d²). Slices of `slice_um` run from
+     0 to zTop = the largest cell diameter in the scene, max(z + 2r) with heights. Per slice, the fraction f = overlap/dz per sub-sample, box-averaged
      2×2 to optics cells.
 3. **Screens** (inSiliScope's contract, research-e §2 and §6). phase_k = k0·dz·f·Δn and
    atten_k = exp(−µ·dz·f/2), with:
@@ -1651,7 +1659,7 @@ one single-threaded process per script per Python worker):
    `bf-upscale` = 2, the margin, and Zernike aberrations (option names from the pinned module).
    Priors, drawn broad on purpose (domain randomisation, §13.10):
    - λ ~ U(500, 650) nm; NA_o ~ U(1.25, 1.49); NA_c ~ U(0.15, 0.55); n_m ~ U(1.33, 1.34);
-   - focus Z (focal-plane height above the coverslip) = the median cell's mid-height + U(−1.0, 1.0) µm;
+   - focus Z (focal-plane height above the coverslip) = the median cell's mid-height (r + z) + U(−1.0, 1.0) µm;
    - Zernike j = 5–11 each ~ N(0, `zernike_sigma_waves` = 0.03) waves.
 5. **Illumination.** Expected signal λ_e = T·(1 + a·g + b·ramp)·B: g is a low-pass random field
    (Gaussian σ = 0.3·size, max |g| = 1), a ~ U(0, 0.25); the ramp is linear in a random

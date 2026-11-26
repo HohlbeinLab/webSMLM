@@ -52,6 +52,9 @@ zernike_sigma_waves = 0.03
 focus_offset_um = [-1.0, 1.0]   # focus = the median cell's mid-height + U(low, high)
 confluent_p = 0.3            # share of colony scenes that grow into a confluent monolayer
 confluent_cover = [0.5, 1.0]  # share of the field the confluent colony's smooth mask covers: U(low, high)
+height_field_um = [0.0, 1.0]  # amplitude U(low, high) of the smooth random height offset of every cell's axis (um)
+raised_p = 0.3                # share of colony scenes with one raised cluster of cells
+raised_dz_um = [1.0, 3.0]     # the raised cluster's extra height U(low, high) (um)
 
 [train]
 steps = 30000

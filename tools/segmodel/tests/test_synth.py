@@ -370,7 +370,7 @@ class TestGeometry(unittest.TestCase):
 
 class TestConfluent(unittest.TestCase):
     # Digests of the Task 7 generator (a89d285): draw_geometry over 30 scenes of dataset D at the default [synth], and
-    # draw_scene (its meta) over 12 scenes at TINY. With confluent_p = 0 they must not move.
+    # draw_scene (its meta) over 12 scenes at TINY. With confluent_p = 0 (and the later height keys off) they must not move.
     GEOMETRY = {None: "037ab95ecd0194a5d8e74db7e583ada16e85e30fdaab545e46b679bd625e0c59",
                 7: "564e4f65ff3a37acf049a5832e39aac9e29d1f03c03dd0da4aa765f7f0f60373"}
     SCENE_META = {None: "3b8a5274ae73108f0ae3d990cd2fc9b69a3581a2386844e2577f7294f5f9be10",
@@ -395,7 +395,7 @@ class TestConfluent(unittest.TestCase):
 
     def test_confluent_p_0_reproduces_the_task_7_geometry_and_meta_bit_for_bit(self):
         off = config.load([], ["synth.confluent_p=0"])
-        tiny = config.load([], TINY + ["synth.confluent_p=0"])
+        tiny = config.load([], TINY + ["synth.confluent_p=0", "synth.height_field_um=[0.0, 0.0]", "synth.raised_p=0"])
         for D in (None, 7):
             d = off["synth"]["seed"] if D is None else D
             self.assertEqual(self.geometry_digest(off, d), self.GEOMETRY[D], f"geometry of dataset {d}")
@@ -464,6 +464,105 @@ class TestConfluent(unittest.TestCase):
         self.assertEqual(flags, {True, False, None})        # None: a scattered scene carries no such key
 
 
+class TestHeights(unittest.TestCase):
+    # The scenes of commit 1 (confluent_p at its default 0.3, no height keys) at TINY: the height keys at their off
+    # values must reproduce them. geometry = draw_geometry over 30 scenes, meta = draw_scene over 12.
+    GEOMETRY = {20261110: "aea46e3ddc4eb8454181dfccc9f0d49ca080a2ce7d1c637f4b38516eb992b682",
+                7: "21d33199990c04238513ea5e0401d0ebaa75caec5dad922e6107e1e0ca193f6f"}
+    SCENE_META = {20261110: "847b6f89e82296d40da25b0d7647c821569f98566d298ab91966323cc59230f3",
+                  7: "4a48a4e7a1023e51b1245b9ee810875a7ade5b6310ea3271027732d3c9146860"}
+    OFF = ["synth.height_field_um=[0.0, 0.0]", "synth.raised_p=0"]
+
+    def test_both_keys_off_reproduce_commit_1_geometry_and_meta_bit_for_bit(self):
+        off = config.load([], TINY + self.OFF)
+        for D in (20261110, 7):
+            self.assertEqual(TestConfluent.geometry_digest(off, D), self.GEOMETRY[D], f"geometry of dataset {D}")
+            self.assertEqual(TestConfluent.meta_digest(off, D), self.SCENE_META[D], f"meta of dataset {D}")
+        meta = _gen().draw_scene(7, 3, "train", off)
+        self.assertFalse({"capsule_z_um", "height"} & set(meta["geometry"]))
+
+    def test_the_digests_can_fail_the_default_height_keys_change_the_meta(self):
+        on = config.load([], TINY)
+        self.assertNotEqual(TestConfluent.meta_digest(on, 7), self.SCENE_META[7])
+
+    def test_heights_draw_from_stage_height_only_when_switched_on_and_never_move_the_geometry(self):
+        calls = []
+        real = seeds.stage_seed
+        with mock.patch.object(seeds, "stage_seed", lambda D, i, st, a=0: (calls.append(st), real(D, i, st, a))[1]):
+            for i in range(6):
+                _gen().draw_scene(7, i, "train", config.load([], TINY + self.OFF))
+            self.assertNotIn("height", calls)
+            _gen().draw_scene(7, 1, "train", config.load([], TINY))
+        self.assertIn("height", calls)
+        on, off = config.load([], TINY), config.load([], TINY + self.OFF)
+        for i in range(10):
+            a, b = G.draw_geometry(7, i, on), G.draw_geometry(7, i, off)
+            np.testing.assert_array_equal(a[1], b[1])
+            self.assertEqual(a[3], b[3])
+
+    def test_the_height_field_is_smooth_and_has_the_drawn_range(self):
+        f = G.height_field(seeds.rng(3), 0.8)
+        self.assertAlmostEqual(float(np.abs(f).max()), 0.8, places=9)
+        n = 667                                               # a 40 um canvas at an optics pitch of 0.06 um
+        x = (np.arange(n) + 0.5) * 40.0 / n
+        h = G.sample_field(f, *np.meshgrid(x, x), 40.0, 40.0)
+        self.assertLess(float(max(np.abs(np.diff(h, axis=0)).max(), np.abs(np.diff(h, axis=1)).max())), 0.05)
+        self.assertLessEqual(float(np.abs(h).max()), 0.8 + 1e-9)
+        self.assertGreater(float(np.ptp(h)), 0.3)             # it does vary over the field
+
+    def test_cell_heights_stay_within_twice_the_drawn_amplitude_and_zTop_follows(self):
+        cfg = config.load([], TINY + ["synth.height_field_um=[0.4, 0.6]", "synth.raised_p=0"])
+        amps = []
+        for i in range(12):
+            p, caps, debris, gm = G.draw_geometry(5, i, cfg)
+            ex, ey = gm["extent_um"][1], gm["extent_um"][0]
+            z, hm = G.draw_heights(5, i, 0, caps, gm["packing"], ex, ey, cfg)
+            amps.append(hm["amplitude_um"])
+            self.assertTrue(0.4 <= hm["amplitude_um"] <= 0.6)
+            self.assertEqual(hm["raised_cells"], 0)
+            self.assertTrue(len(z) == len(caps) and (z >= -1e-12).all() and (z <= 2 * hm["amplitude_um"] + 1e-12).all())
+            if len(caps):
+                self.assertAlmostEqual(G.z_top_um(caps, z), float((2 * caps["r"] + z).max()))
+                self.assertGreaterEqual(G.z_top_um(caps, z), G.z_top_um(caps))
+        self.assertGreater(float(np.ptp(amps)), 0.05)
+
+    def test_a_raised_cluster_is_a_compact_part_of_a_colony_lifted_by_dz(self):
+        on = config.load([], TINY + ["synth.height_field_um=[0.0, 0.0]", "synth.raised_p=1"])
+        flat = config.load([], TINY + ["synth.height_field_um=[0.0, 0.5]", "synth.raised_p=0"])
+        got = 0
+        for i in range(40):
+            p, caps, debris, gm = G.draw_geometry(5, i, on)
+            ex, ey = gm["extent_um"][1], gm["extent_um"][0]
+            z, hm = G.draw_heights(5, i, 0, caps, gm["packing"], ex, ey, on)
+            if gm["packing"] != "colony":
+                self.assertEqual(hm["raised_cells"], 0)         # scattered scenes never carry a raised cluster
+                continue
+            self.assertTrue(1 <= hm["raised_cells"] <= len(caps) - 1)
+            self.assertTrue(1.0 <= hm["raised_dz_um"] <= 3.0)
+            up = z > 1e-9                                       # amplitude 0: only the cluster has a height
+            self.assertEqual(int(up.sum()), hm["raised_cells"])
+            self.assertTrue(np.allclose(z[up], hm["raised_dz_um"]))
+            c = np.c_[(caps["ax"] + caps["bx"]) / 2, (caps["ay"] + caps["by"]) / 2]
+            if hm["raised_cells"] >= 3 and len(caps) >= 20:
+                spread = lambda m: np.hypot(*(c[m] - c[m].mean(0)).T).mean()
+                self.assertLess(spread(up), spread(np.ones(len(caps), bool)))
+            got += 1
+        self.assertGreater(got, 5)
+        caps = G.draw_geometry(5, 2, flat)[1]
+        self.assertEqual(G.draw_heights(5, 2, 0, caps, "colony", 9.6, 9.6, flat)[1]["raised_cells"], 0)   # raised_p = 0
+
+    def test_volume_fractions_put_a_lifted_cell_higher(self):
+        cap = cap_at(5.0, 5.0, 2.5, 0.85, 0.3)
+        def centroid(z):
+            f = R.volume_fractions(cap, np.zeros((0, 3)), 100, 0.1, 0.25, G.z_top_um(cap, [z]), [z])[0]
+            prof = f.sum((1, 2))
+            return float(((np.arange(len(prof)) + 0.5) * 0.25 * prof).sum() / prof.sum()), len(prof)
+        (c0, n0), (c2, n2) = centroid(0.0), centroid(2.0)
+        self.assertAlmostEqual(c0, 0.425, delta=0.05)
+        self.assertAlmostEqual(c2 - c0, 2.0, delta=0.1)
+        self.assertGreater(n2, n0)
+
+
 def _gen():
     from segmodel.synth import generate
     return generate
@@ -492,6 +591,8 @@ def one_cell(meta, cx, cy, angle, dn, mu, dz, condenser_na=0.3, L=2.5, W=0.85):
     meta = json.loads(json.dumps(meta))
     meta["pixel_size_nm"] = 100.0
     meta["geometry"].update(capsules=[[cx - h * c, cy - h * s, cx + h * c, cy + h * s, r, 0.0]], debris=[])
+    meta["geometry"].pop("capsule_z_um", None)
+    meta["geometry"].pop("height", None)
     meta["optics"].update(cell_dn=[dn], cell_mu=[mu], zernike_noll_waves={str(j): 0.0 for j in range(5, 12)},
                           wavelength_nm=550.0, na=1.4, condenser_na=condenser_na, n_medium=1.337,
                           cell_mid_height_um=r, focus_um=r + dz)
@@ -547,6 +648,18 @@ class TestOpticsAndCamera(unittest.TestCase):
         self.assertLess(mean[-1.0] * mean[1.0], 0, mean)
         self.assertLess(abs(mean[0.0]), 0.1 * min(abs(mean[-1.0]), abs(mean[1.0])), mean)
 
+    def test_the_edge_of_a_cell_raised_by_2_um_is_softer_than_an_in_focus_one_at_the_same_focus(self):
+        def sharpness(raise_um):
+            meta = one_cell(self.template, 4.8, 4.8, 0.5, 0.04, 0.1, 0.0)
+            if raise_um:
+                meta["geometry"]["capsule_z_um"] = [raise_um]
+            t, lab, _, _ = self.gen.render_optics(meta, self.ib)
+            gy, gx = np.gradient(t.astype(np.float64))
+            near = ndimage.binary_dilation(lab == 1, iterations=4)
+            return float(np.hypot(gx, gy)[near].max() / (t.max() - t.min()))
+        focused, raised = sharpness(0.0), sharpness(2.0)
+        self.assertLess(raised, 0.85 * focused, (focused, raised))
+
     def _frames(self, lam, gain, read_e, cam, n=40, offset_std=0.0, prnu=0.0):
         return np.stack([self.wb.camera(lam, 100.0, offset_std, prnu, gain, read_e, 1000 + s, cam) for s in range(n)])
 
@@ -595,10 +708,26 @@ class TestScenes(unittest.TestCase):
 
     def test_the_generator_output_is_pinned_at_its_version(self):
         from segmodel.synth.manifest import GENERATOR_VERSION
-        s = self.scene(1)
+        s = self.gen.generate_scene(self.D, 1, "train", config.load([], TINY + TestHeights.OFF), self.wb, self.ib)
         got = {k: hashlib.sha256(np.ascontiguousarray(s[k]).tobytes()).hexdigest() for k in self.PINNED_2_0_0}
         self.assertEqual((GENERATOR_VERSION, got), ("2.0.0", self.PINNED_2_0_0),
                          "the generator's output changed: bump GENERATOR_VERSION (synth/manifest.py) and re-pin here")
+
+    # The same at the default [synth]: height keys on (and confluent_p 0.3). Scene train/24 has a raised cluster.
+    PINNED_ON = {1: {"image": "d028a4783774210d993d6d09acf4965c12ad36bca708f528d5623848ec1d502b",
+                     "labels": "1c3e165a39bbc2c67a1e15858ba41786e817e2ea734e391e919b8da461fb9c90",
+                     "dist": "bcbf2a1ab863c52a623c1ad1f1e5177d13df358f6b22a3cc3e39c5e20deab8ba"},
+                 24: {"image": "50aa43aa9e87c963a57458949207f33c38242e716bddbe6dcd1e9f4fac116f1c",
+                      "labels": "8d409820cdd3ae2b0629af981cbde0b3e38a020d4ca8b2bf086ece8ae6124cb2",
+                      "dist": "fff017800b231b4944f878c94bcae93b965f1d4369d0e38e2e216cc4ce533ae6"}}
+
+    def test_the_default_generator_output_is_pinned(self):
+        cfg = config.load([], TINY)
+        got = {}
+        for i in self.PINNED_ON:
+            s = self.gen.generate_scene(self.D, i, "train", cfg, self.wb, self.ib)
+            got[i] = {k: hashlib.sha256(np.ascontiguousarray(s[k]).tobytes()).hexdigest() for k in ("image", "labels", "dist")}
+        self.assertEqual(got, self.PINNED_ON)
 
     def test_at_most_max_clip_frac_clipped_after_the_fill_rule_over_20_scenes(self):
         rejections = 0
@@ -687,7 +816,8 @@ class TestSynthHash(unittest.TestCase):
     ALT = {"seed": 1, "test_seed": 2, "n_train": 7, "n_val": 3, "n_test": 4, "size_px": 65, "margin_px": 17,
            "bf_quality": 2, "bf_upscale": 3, "slice_um": 0.3, "width_um": [0.9, 0.08], "length_um": [2.4, 0.3],
            "fill": [0.1, 0.6], "max_clip_frac": 0.002, "prnu_pct": [0.0, 2.0], "zernike_sigma_waves": 0.04,
-           "focus_offset_um": [-0.5, 0.5], "confluent_p": 0.5, "confluent_cover": [0.4, 0.9]}
+           "focus_offset_um": [-0.5, 0.5], "confluent_p": 0.5, "confluent_cover": [0.4, 0.9],
+           "height_field_um": [0.0, 0.5], "raised_p": 0.5, "raised_dz_um": [1.0, 2.0]}
 
     def test_the_synth_hash_follows_every_synth_value_and_its_inputs(self):
         from segmodel.synth import manifest as mf
