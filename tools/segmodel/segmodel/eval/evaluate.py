@@ -18,13 +18,9 @@ from . import metrics, pipeline, results
 
 
 def thresholds_for(cfg):
-    """The [eval] thresholds values under config's one rule (config._thresholds_ok, config.MAX_THRESHOLDS)."""
+    """The [eval] thresholds values under config's one rule (config.thresholds_ok, config.MAX_THRESHOLDS)."""
     text = cfg["eval"]["thresholds"]
-    try:
-        ok = config._thresholds_ok(text)
-    except OverflowError:  # a step so small that the value count overflows
-        ok = False
-    if not ok:
+    if not config.thresholds_ok(text):   # False for a value count that overflows too
         raise log.SegmodelError("eval", "[eval] thresholds require finite 0.50:positive-step:stop with stop<=1 and at "
                                 f"most {config.MAX_THRESHOLDS} values", "use 0.50:0.05:0.95")
     start, step, stop = (float(value) for value in text.split(":"))
