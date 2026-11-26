@@ -5,6 +5,10 @@ import re
 import shutil
 import tempfile
 import unittest
+import subprocess
+import sys
+import contextlib
+from html import unescape
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -25,7 +29,7 @@ class TestReport(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.work = paths.Work(self.tmp.name)
-        resolver = patch.object(html, "synth_directory", side_effect=lambda ctx, step: ctx.work.synth("fixture"), create=True)
+        resolver = patch("segmodel.train.data.synth_directory", side_effect=lambda ctx, step: ctx.work.synth("fixture"))
         resolver.start()
         self.addCleanup(resolver.stop)
 
@@ -149,7 +153,7 @@ class TestReport(unittest.TestCase):
     def test_compare_uses_tune_best_and_renders_tables_without_duplicate_runs(self):
         self.fixture("a", seed=1)
         self.fixture("b", seed=2)
-        grid = [[.4, .1, .7123], [.5, .1, .8765]]
+        grid = [[.5, .1, .8765], [.4, .1, .7123]]
         for name in ("a", "b"):
             self.json(self.work.run(name) / "tune.json", {"post": {"grid": grid}})
         html.compare(self.work, ["a", "b", "a"])
@@ -168,8 +172,8 @@ class TestReport(unittest.TestCase):
 
     def test_compare_same_minute_keeps_both_artifacts(self):
         self.fixture()
-        with patch.object(html.datetime, "datetime") as clock:
-            clock.now.return_value.strftime.return_value = "20261126-1048"
+        with patch.object(html, "datetime") as clock:
+            clock.datetime.now.return_value.strftime.return_value = "20261126-1048"
             html.compare(self.work, ["one"])
             html.compare(self.work, ["one"])
         self.assertEqual(len(list(self.work.runs.glob("compare-*.json"))), 2)
@@ -205,12 +209,12 @@ class TestReport(unittest.TestCase):
     def test_manifest_resolution_and_failure_reason_in_all_three_sections(self):
         ctx = self.fixture()
         self.json(self.work.synth("other") / "manifest.json", {"scenes": []})
-        with patch.object(html, "synth_directory", return_value=self.work.synth("fixture")) as resolve:
+        with patch("segmodel.train.data.synth_directory", return_value=self.work.synth("fixture")) as resolve:
             html.cmd_report(ctx)
         resolve.assert_called_once_with(ctx, "report")
         text = (ctx.run_dir / "report.html").read_text(encoding="utf-8")
         self.assertIn("test/synth-0", text)
-        with patch.object(html, "synth_directory", side_effect=SegmodelError("report", "Node unavailable", "install Node")):
+        with patch("segmodel.train.data.synth_directory", side_effect=SegmodelError("report", "Node unavailable", "install Node")):
             html.cmd_report(ctx)
         text = (ctx.run_dir / "report.html").read_text(encoding="utf-8")
         self.assertGreaterEqual(text.count("synthetic dataset not identified: 2 data/synth folders"), 3)
@@ -232,8 +236,11 @@ class TestReport(unittest.TestCase):
         self.json(out / "meta.json", meta)
         self.json(self.work.prepared / "splits.json", {"test." + name: [image_id]})
         method = f"model:{ctx.cfg['model']['id']}-{ctx.cfg['model']['version']}"
-        obj = score_set([(image, lab, meta)], lambda x, m: {"labels": lab, "score": 0., "threshold": 1.}, ctx.cfg, method, name,
-                        ctx.run_dir / "eval" / paths.slug(method) / name)
+        pred = np.zeros_like(lab)
+        pred[10:16, 10:20] = 2
+        with contextlib.redirect_stdout(io.StringIO()):
+            obj = score_set([(image, lab, meta)], lambda x, m: {"labels": pred, "score": 0., "threshold": 1.}, ctx.cfg, method, name,
+                            ctx.run_dir / "eval" / paths.slug(method) / name)
         references = []
         original = html.Images.render
         def capture(owner, image, reference, prediction, caption):
@@ -246,8 +253,11 @@ class TestReport(unittest.TestCase):
         self.assertTrue(all(np.count_nonzero(ref) == 100 for ref in references))
         text = (ctx.run_dir / "report.html").read_text(encoding="utf-8")
         self.assertIn("plain area-gated labels", text)
-        self.assertEqual(obj["pooled"]["mAP"], 1.)
-        self.assertIn("<td>1</td>", text)
+        self.assertAlmostEqual(obj["pooled"]["mAP"], .3)
+        written = results.read(ctx.run_dir / "eval" / paths.slug(method) / name / "metrics.json")
+        row = next(row for row in re.findall(r'<tr>(.*?)</tr>', text) if row.startswith(f'<td>{method}</td><td>{name}</td>'))
+        cells = [unescape(value) for value in re.findall(r'<td>(.*?)</td>', row)]
+        self.assertEqual(float(cells[2]), written["pooled"]["mAP"])
 
     def test_fp_fn_colours_and_hostile_header_and_method_are_escaped(self):
         import base64
@@ -258,8 +268,12 @@ class TestReport(unittest.TestCase):
         rendered = html.Images().render(np.zeros((40, 40)), ref, pred, '<script>alert("caption")</script>')
         raw = re.search(r'base64,([^"]+)', rendered).group(1)
         with Image.open(io.BytesIO(base64.b64decode(raw))) as image:
-            colours = set(map(tuple, np.asarray(image).reshape(-1, 3)))
+            pixels = np.asarray(image).copy()
+            colours = set(map(tuple, pixels.reshape(-1, 3)))
         self.assertTrue({(30, 225, 90), (240, 40, 210), (245, 55, 55)} <= colours)
+        np.testing.assert_array_equal(pixels[2, 2], [30, 225, 90])
+        np.testing.assert_array_equal(pixels[20, 20], [240, 40, 210])
+        np.testing.assert_array_equal(pixels[20, 2], [245, 55, 55])
         self.assertNotIn("<script>", rendered)
         ctx = self.fixture()
         path = next((ctx.run_dir / "eval").glob("*/*/metrics.json"))
@@ -285,6 +299,27 @@ class TestReport(unittest.TestCase):
                 self.json(ctx.run_dir / file, {"error": float("nan")})
                 with self.assertRaises(SegmodelError):
                     html.cmd_report(ctx)
+
+    def test_nonfinite_training_log_has_named_error(self):
+        ctx = self.fixture()
+        paths.atomic_write(ctx.run_dir / "train_log.jsonl", json.dumps({"step": 1, "val_mAP": float("nan")}) + "\n")
+        with self.assertRaises(SegmodelError):
+            html.compare(self.work, [ctx.run_id])
+
+    def test_compare_does_not_import_torch_for_manifest_resolution(self):
+        self.fixture()
+        code = "import sys\nfrom segmodel.report.html import compare\nfrom segmodel.paths import Work\ncompare(Work(sys.argv[1]), ['one'])\nassert 'torch' not in sys.modules\n"
+        result = subprocess.run([sys.executable, "-c", code, str(self.work.root)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_manifest_config_and_path_errors_become_named_notes(self):
+        ctx = self.fixture()
+        for error in (config.ConfigError("bad config", "fix it"), paths.PathRuleError("bad path", "fix it")):
+            with self.subTest(error=error), patch("segmodel.train.data.synth_directory", side_effect=error):
+                directory, manifest, reason = html._manifest(ctx)
+            self.assertIsNone(directory)
+            self.assertIsNone(manifest)
+            self.assertIn(str(error), reason)
 
 
 if __name__ == "__main__":

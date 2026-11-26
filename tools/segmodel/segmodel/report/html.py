@@ -17,7 +17,6 @@ from ..export.reader import read_segmodel
 from ..log import SegmodelError
 from ..prepare import load_set
 from ..train.norm import percentile_linear
-from ..train.data import synth_directory
 from ..bridge import BridgeError
 from . import png, svg
 
@@ -42,13 +41,15 @@ def _missing(reason):
     return "<p>not run: " + _e(reason) + "</p>"
 
 
+def _nonfinite(value):
+    raise ValueError(f"nonfinite JSON value {value}")
+
+
 def _read(path):
     if not Path(path).is_file():
         return None
     try:
-        def nonfinite(value):
-            raise ValueError(f"nonfinite JSON value {value}")
-        return json.loads(Path(path).read_text(encoding="utf-8"), parse_constant=nonfinite)
+        return json.loads(Path(path).read_text(encoding="utf-8"), parse_constant=_nonfinite)
     except (OSError, ValueError) as exc:
         raise SegmodelError("report", f"cannot read {path}: {exc}", "repair the recorded artifact") from None
 
@@ -75,9 +76,10 @@ def _objects(run):
 def _manifest(ctx):
     found = list((ctx.work.root / "data" / "synth").glob("*/manifest.json"))
     try:
+        from ..train.data import synth_directory
         directory = synth_directory(ctx, "report")
         return directory, _read(directory / "manifest.json"), None
-    except (SegmodelError, BridgeError, OSError) as exc:
+    except (SegmodelError, BridgeError, OSError, config.ConfigError, paths.PathRuleError) as exc:
         return None, None, f"synthetic dataset not identified: {len(found)} data/synth folders; {exc}"
 
 
@@ -128,7 +130,7 @@ def _train(run):
     if not path.exists():
         return []
     try:
-        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        return [json.loads(line, parse_constant=_nonfinite) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     except ValueError as exc:
         raise SegmodelError("report", f"invalid training log: {exc}", "repair train_log.jsonl") from None
 
