@@ -81,6 +81,26 @@ class TestConfig(unittest.TestCase):
         self.assertIn("[eval] thresholds", self.error(sets=["eval.thresholds=0.5:0:0.9"]))
         self.assertIn("16 characters", self.error(sets=["run.name=" + "a" * 17]))
 
+    def test_eval_thresholds_follow_one_rule(self):
+        for ok in ("0.50:0.05:0.95", "0.5:0.1:1", "0.5:0.05:0.5", "0.50:0.005:0.995"):  # the last has exactly 100 values
+            self.assertTrue(config._thresholds_ok(ok), ok)
+        for bad in ("0.4:0.05:0.95", "0.55:0.05:0.95", "0.5:0.05:0.45", "0.5:0.05:1.05", "0.5:0:0.9", "0.5:-0.1:0.9",
+                    "0.5:0.004:0.95", "0.5:nan:0.9", "0.5:0.05:inf", "nan:0.05:0.9", "0.5:0.05", "bad", "", 0.5):
+            self.assertFalse(config._thresholds_ok(bad), bad)
+        msg = self.error(sets=["eval.thresholds=0.4:0.05:0.95"])
+        self.assertIn("[eval] thresholds", msg)
+        self.assertIn("start 0.50", msg)
+        self.assertIn(f"at most {config.MAX_THRESHOLDS} values", self.error(sets=["eval.thresholds=0.5:0.001:0.95"]))
+
+    def test_execution_only_train_keys_leave_the_section_hash_alone(self):
+        base = config.sections_sha256(config.load([], []), ["train"])
+        for key, value in (("async_validation", "true"), ("loader_cap", "2")):
+            self.assertIn(("train", key), config.HASH_EXCLUDED)
+            self.assertEqual(config.sections_sha256(config.load([], [f"train.{key}={value}"]), ["train"]), base, key)
+        for key in ("channels_last", "cudnn_benchmark"):  # these can move a number, so they stay in the hash
+            self.assertNotIn(("train", key), config.HASH_EXCLUDED)
+            self.assertNotEqual(config.sections_sha256(config.load([], [f"train.{key}=true"]), ["train"]), base, key)
+
     def test_toml_syntax_error_names_the_file(self):
         f = self.overlay("broken.toml", "[train\n")
         self.assertIn(str(f), self.error([f]))

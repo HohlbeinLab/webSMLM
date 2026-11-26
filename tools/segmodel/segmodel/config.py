@@ -2,6 +2,7 @@
 order, then by each `--set SECTION.KEY=VALUE`. Standard library only: `setup` reads it before the venv exists."""
 import hashlib
 import json
+import math
 import tomllib
 from pathlib import Path
 from typing import NamedTuple
@@ -101,7 +102,11 @@ ORDERED_KEYS = [("model", "pixel_size_min_nm", "pixel_size_max_nm"), ("input", "
 # name a run, a place, or how a step executes (device, worker counts, a headed browser, the check's GPU rows), not
 # what it computes. A re-check with other [check] keys is `check --run <id> --set ...` (or `all --force check`).
 HASH_EXCLUDED = {("run", "name"), ("run", "work_dir"), ("run", "device"), ("train", "num_workers"),
+                 ("train", "loader_cap"), ("train", "async_validation"),  # loader count, validation overlap: no number moves
                  ("synth", "node_workers"), ("check", "headless"), ("check", "gpu")}
+
+
+MAX_THRESHOLDS = 100  # values in one [eval] thresholds range; the same cap and rule as eval.thresholds_for
 
 
 def _thresholds_ok(v):
@@ -109,7 +114,11 @@ def _thresholds_ok(v):
         start, step, stop = (float(x) for x in v.split(":"))
     except (AttributeError, ValueError):
         return False
-    return 0 < start <= stop <= 1 and step > 0
+    if not all(math.isfinite(x) for x in (start, step, stop)):
+        return False
+    # start is 0.50 because the matching IoU thresholds begin there (spec 13.13); the count formula is eval's.
+    return (start == 0.5 and start <= stop <= 1 and step > 0
+            and int((stop - start) / step + 1e-8) + 1 <= MAX_THRESHOLDS)
 
 
 def _check(v, k):
@@ -152,7 +161,7 @@ def _allowed(k):
     if k.kind == "choice":
         return "one of " + ", ".join(f'"{c}"' for c in k.choices)
     if k.kind == "thresholds":
-        return '"start:step:stop" with 0 < start ≤ stop ≤ 1 and step > 0'
+        return f'"start:step:stop" with start 0.50, start ≤ stop ≤ 1, step > 0 and at most {MAX_THRESHOLDS} values'
     n = f"{k.lo}" if k.lo == k.hi else f"{k.lo} to {k.hi}"
     return f"a list of {n} items, each {_allowed(k.item)}" + (", in increasing order" if k.ordered else "")
 
