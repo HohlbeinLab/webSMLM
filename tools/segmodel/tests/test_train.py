@@ -75,7 +75,9 @@ class TestTrain(unittest.TestCase):
         return torch.load(ctx.run_dir / "checkpoints" / "last.pt", weights_only=False, map_location="cpu")
 
     def semantic_log(self, ctx):
-        return [{k: v for k, v in json.loads(row).items() if k not in ("step_s", "mem_free_frac")}
+        timing = {"step_s", "mem_free_frac", "wait_s", "t", "train_started_t", "val_s", "ckpt_s",
+                  "peak_vram_mb", "other_vram_mb", "loader_workers"}
+        return [{k: v for k, v in json.loads(row).items() if k not in timing}
                 for row in (ctx.run_dir / "train_log.jsonl").read_text(encoding="utf-8").splitlines()]
 
     def test_same_seed_same_log_and_weights(self):
@@ -687,6 +689,45 @@ class TestTrain(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=1) as worker:
             value = worker.submit(loop.validate, copy.deepcopy(model).cpu().eval(), scenes(), ctx.cfg).result()
         self.assertEqual(value, reference)
+
+    def test_training_log_adds_finite_timing_without_cpu_cuda_queries(self):
+        for async_ in (False, True):
+            ctx = self.ctx(str(async_), **{"train.async_validation": str(async_).lower(),
+                                          "train.steps": 2, "train.eval_every": 1})
+            def validate(*args):
+                time.sleep(.01)
+                return .5
+            with patch.object(loop, "validate", side_effect=validate), \
+                    patch.object(torch.cuda, "mem_get_info", side_effect=AssertionError("CPU queried CUDA")), \
+                    patch.object(torch.cuda, "max_memory_reserved", side_effect=AssertionError("CPU queried CUDA")), \
+                    patch.object(torch.cuda, "reset_peak_memory_stats", side_effect=AssertionError("CPU reset CUDA")):
+                loop.run_training(ctx, scenes(), scenes())
+            rows = [json.loads(line, parse_constant=lambda value: self.fail(value)) for line in
+                    (ctx.run_dir / "train_log.jsonl").read_text(encoding="utf-8").splitlines()]
+            for row in rows:
+                if "loss" in row:
+                    self.assertEqual(list(row)[:9], ["step", "loss", "fg", "dist", "lr", "batch",
+                                                     "crop_px", "step_s", "mem_free_frac"])
+                    self.assertGreaterEqual(row["wait_s"], 0.)
+                else:
+                    self.assertEqual(list(row)[:2], ["step", "val_mAP"])
+                    self.assertGreaterEqual(row["val_s"], .01)
+                    self.assertGreaterEqual(row["ckpt_s"], 0.)
+                    self.assertGreaterEqual(row["t"], row["train_started_t"])
+                    self.assertEqual(row["loader_workers"], 2)
+                    self.assertIsNone(row["peak_vram_mb"])
+                    self.assertIsNone(row["other_vram_mb"])
+            ck = self.weights(ctx)
+            self.assertEqual(ck["train_started_t"], rows[-1]["train_started_t"])
+
+    def test_vram_evidence_uses_reserved_peak_and_other_processes(self):
+        mib = 1024 ** 2
+        with patch.object(torch.cuda, "max_memory_reserved", return_value=7 * mib), \
+                patch.object(torch.cuda, "memory_reserved", return_value=5 * mib), \
+                patch.object(torch.cuda, "mem_get_info", return_value=(8 * mib, 20 * mib)), \
+                patch.object(torch.cuda, "reset_peak_memory_stats") as reset:
+            self.assertEqual(loop.vram_evidence(True), {"peak_vram_mb": 7., "other_vram_mb": 7.})
+        reset.assert_called_once()
 
 
 if __name__ == "__main__":

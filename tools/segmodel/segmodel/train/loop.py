@@ -23,6 +23,7 @@ from .data import SynthCrops, arrays, make_loader, split_records, synth_director
 from .losses import seg_loss
 from .model import SegUNet
 from .targets import gap_mask
+from .telemetry import timed_validation, vram_evidence
 
 
 def configuration_hash(cfg):
@@ -192,6 +193,8 @@ def run_training(ctx, train_records, val_records):
     """Train on loaded synthetic scene records; fixtures can supply hand-made arrays."""
     paths.refuse_baseline(ctx.run_dir, root=ctx.work.root)
     cfg, t = ctx.cfg, ctx.cfg["train"]
+    train_started_t = time.time()
+    checkpoint_seconds = 0.
     checkpoint_dir = paths.check_len(ctx.run_dir / "checkpoints")
     resume = getattr(ctx.args, "resume", False)
     if not resume and checkpoint_dir.exists() and any(checkpoint_dir.glob("*.pt")):
@@ -243,6 +246,7 @@ def run_training(ctx, train_records, val_records):
     best = ck.get("best_val_mAP", -1.) if ck else -1.
     history = dict(ck.get("timing_history", {})) if ck else {}
     if ck:
+        train_started_t = ck.get("train_started_t")
         model.load_state_dict(ck["model"])
         optimiser.load_state_dict(ck["optimiser"])
         scaler.load_state_dict(ck["scaler"])
@@ -298,11 +302,14 @@ def run_training(ctx, train_records, val_records):
             stream.write(json.dumps(row, allow_nan=False) + "\n")
 
     def save(is_best=False):
+        nonlocal checkpoint_seconds
+        save_started = time.perf_counter()
         state = {"model": model.state_dict(), "optimiser": optimiser.state_dict(),
                  "scheduler": dict(schedule.__dict__), "scaler": scaler.state_dict(), "rng": rng_state(cuda),
                  "step": step, "sampler": {"next_index": next_index}, "effective": dict(effective),
                  "config_sha256": configuration_hash(cfg), "config": copy.deepcopy(cfg),
-                 "resume_count": resume_count, "best_val_mAP": best, "timing_history": history}
+                  "resume_count": resume_count, "best_val_mAP": best, "timing_history": history,
+                  "train_started_t": train_started_t}
         if async_validation:
             state["validation_pending_step"] = pending_step
         buffer = io.BytesIO()
@@ -315,6 +322,16 @@ def run_training(ctx, train_records, val_records):
         for old in sorted(checkpoint_dir.glob("step-*.pt"))[:-t["keep_last"]]:
             if pending_step is None or old.name != f"step-{pending_step:06d}.pt":
                 old.unlink()
+        checkpoint_seconds += time.perf_counter() - save_started
+
+    def validation_row(snapshot_step, value, val_seconds):
+        nonlocal checkpoint_seconds
+        row = {"step": snapshot_step, "val_mAP": value, "t": time.time(), "val_s": val_seconds,
+               "ckpt_s": checkpoint_seconds, **vram_evidence(cuda),
+               "loader_workers": loader.num_workers if loader is not None else None,
+               "train_started_t": train_started_t}
+        checkpoint_seconds = 0.
+        return row
 
     def rebuild():
         nonlocal loader
@@ -342,33 +359,36 @@ def run_training(ctx, train_records, val_records):
             torch.cuda.empty_cache()
 
     def finish_validation():
-        nonlocal best, future, pending_step
+        nonlocal best, future, pending_step, checkpoint_seconds
         if future is None:
             return
-        value = future.result()
+        value, val_seconds = future.result()
         validated_step = pending_step
+        save_started = time.perf_counter()
         checkpoint = checkpoint_dir / f"step-{validated_step:06d}.pt"
         state = torch.load(checkpoint, map_location="cpu", weights_only=False)
         improved = value > best
         best = max(best, value)
         state["best_val_mAP"] = best
         state["validation_pending_step"] = None
+        state["train_started_t"] = train_started_t
         buffer = io.BytesIO()
         torch.save(state, buffer)
         payload = buffer.getvalue()
         paths.atomic_write(checkpoint, payload)
-        emit({"step": validated_step, "val_mAP": value})
         if improved:
             paths.atomic_write(checkpoint_dir / "best.pt", payload)
+        checkpoint_seconds += time.perf_counter() - save_started
         future, pending_step = None, None
         save()
+        emit(validation_row(validated_step, value, val_seconds))
 
     def start_validation(snapshot_step, snapshot_model):
         nonlocal future, pending_step
         pending_step = snapshot_step
         # Copy on the trainer thread. The worker owns only CPU parameters and its validate() Bridge.
         snapshot = copy.deepcopy(snapshot_model).cpu().eval()
-        future = worker.submit(validate, snapshot, val_records, cfg)
+        future = worker.submit(timed_validation, validate, snapshot, val_records, cfg)
 
     def evaluate():
         nonlocal best
@@ -381,11 +401,11 @@ def run_training(ctx, train_records, val_records):
             if step == t["steps"]:
                 finish_validation()
             return
-        value = validate(model, val_records, cfg)
-        emit({"step": step, "val_mAP": value})
+        value, val_seconds = timed_validation(validate, model, val_records, cfg)
         improved = value > best
         best = max(best, value)
         save(improved)
+        emit(validation_row(step, value, val_seconds))
 
     def stopped():
         save()
@@ -411,7 +431,9 @@ def run_training(ctx, train_records, val_records):
                 raise KeyboardInterrupt
             if future is not None and future.done():
                 finish_validation()
+            wait_started = time.perf_counter()
             batch = next(batches)
+            wait_seconds = time.perf_counter() - wait_started
             lr = schedule.lr(step + 1)
             for group in optimiser.param_groups:
                 group["lr"] = lr
@@ -459,7 +481,7 @@ def run_training(ctx, train_records, val_records):
                 history[step] = elapsed
             emit({"step": step, "loss": loss, "fg": fg, "dist": distance, "lr": effective["lr"],
                   "batch": effective["batch"], "crop_px": effective["crop_px"], "step_s": elapsed,
-                  "mem_free_frac": free})
+                  "mem_free_frac": free, "wait_s": wait_seconds})
             if step % t["eval_every"] == 0 or step == t["steps"]:
                 evaluate()
             if interrupted:
