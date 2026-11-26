@@ -141,7 +141,7 @@ def _prepare_source(ctx, src, negative=False):
 
 
 def load_set(work, set):
-    """Prepared records selected by splits.json, so stale source versions cannot enter evaluation."""
+    """Prepared records selected by splits.json; stale versions are ignored and absent sets return []."""
     name = paths.safe_component(set)
     folder = _safe(work, work.prepared / name)
     splits = _read_json(work.prepared / "splits.json")
@@ -199,11 +199,15 @@ def _leakage_report(work, check=None, reset=False, extra_hits=()):
 
 def image_leakage(work, synth_dir):
     directory = _safe(work, Path(synth_dir))
+    if not (directory / "manifest.json").is_file():
+        skip("prepare", f"no synthetic manifest at {directory}")
+        return None
     splits_path = work.prepared / "splits.json"
     splits = _read_json(splits_path) if splits_path.is_file() else {}
     hits = _split_hits(splits)
     real = []
     for split in sorted(splits):
+        # OOD negatives are intentionally excluded from thumbnail comparison; split placement is checked above.
         if split.startswith("test.") and split != "test.synth":
             for image, _, meta in load_set(work, split[5:]):
                 path = work.prepared / meta["set"] / meta["image_id"] / "image.tif"
@@ -214,7 +218,10 @@ def image_leakage(work, synth_dir):
         if scene["split"] not in ("train", "val"):
             continue
         path = directory / scene["split"] / str(scene["index"]) / "image.tif"
-        digest, thumb = _sha(path), thumbnail(tifffile.imread(path))
+        try:
+            digest, thumb = _sha(path), thumbnail(tifffile.imread(path))
+        except (OSError, ValueError) as exc:
+            raise SegmodelError("prepare", f"cannot read synthetic image {path}: {exc}", "run synth to restore the scene") from None
         count += 1
         for name, hashes, ref in real:
             match_sha = digest in hashes or scene.get("sha256", {}).get("image") in hashes
@@ -222,7 +229,9 @@ def image_leakage(work, synth_dir):
             if match_sha or r > .98:
                 hits.append({"reason": "equal sha256" if match_sha else "near-duplicate thumbnail", "image_id": name,
                              "scene": f"{scene['split']}/{scene['index']}", "r": r})
-    check = {"synth_dir": str(directory), "n_real": len(real), "n_synthetic": count, "hits": hits}
+    if not real:
+        skip("prepare", f"leakage at {directory}: not compared; no prepared real test images")
+    check = {"synth_dir": str(directory), "n_real": len(real), "n_synthetic": count, "compared": bool(real), "hits": hits}
     return _leakage_report(work, check)
 
 
@@ -237,12 +246,12 @@ def cmd_prepare(ctx):
         for name in names:
             if name == "synth-test":
                 continue
-            if name in missing:
+            if name not in sources:
+                raise SegmodelError("prepare", f"{name} is not registered", "add its source to datasets.toml before download")
+            if name in missing and not all(p.is_file() for p in sources[name].expect_paths(ctx.repo)):
                 skip("prepare", f"{name}: allowed missing by download: {missing[name]}")
                 dest[name] = []
                 continue
-            if name not in sources:
-                raise SegmodelError("prepare", f"{name} is not registered", "add its source to datasets.toml before download")
             dest[name] = _prepare_source(ctx, sources[name], is_negative)
     _json(ctx.work.prepared / "splits.json", make_splits(ctx.cfg, real, negative))
     for manifest in sorted((ctx.work.root / "data" / "synth").glob("*/manifest.json")):

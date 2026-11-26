@@ -146,6 +146,41 @@ class TestPrepare(unittest.TestCase):
         with self.assertRaises(paths.PathRuleError):
             prepare.load_set(self.work, "baseline")
 
+    def test_allowed_missing_present_source_is_prepared(self):
+        src, _, _, _ = self.source()
+        paths.atomic_write(self.work.root / "data" / "download_summary.json", json.dumps({src.name: {"allowed_missing": True, "detail": "old failure"}}))
+        self.run_prepare({src.name: src})
+        self.assertEqual(len(prepare.load_set(self.work, src.name)), 1)
+
+    def test_stale_version_excluded_and_unknown_set_empty(self):
+        src, _, _, _ = self.source()
+        self.run_prepare({src.name: src})
+        stale = self.work.prepared / src.name / "stale"
+        stale.mkdir()
+        paths.atomic_write(stale / "meta.json", "{}")
+        self.assertEqual(len(prepare.load_set(self.work, src.name)), 1)
+        self.assertEqual(prepare.load_set(self.work, "unknown-set"), [])
+        self.assertEqual(prepare.projection_crops(np.zeros((100, 400)))[0].shape, (100, 400))
+
+    def test_missing_manifest_skips_and_missing_image_is_named(self):
+        directory = self.work.synth("absent")
+        with patch.object(prepare, "skip") as skipped:
+            self.assertIsNone(prepare.image_leakage(self.work, directory))
+            skipped.assert_called_once()
+        directory.mkdir(parents=True)
+        paths.atomic_write(directory / "manifest.json", json.dumps({"scenes": [{"split": "train", "index": 0}]}))
+        with self.assertRaisesRegex(SegmodelError, "synthetic image"):
+            prepare.image_leakage(self.work, directory)
+
+    def test_no_real_data_records_not_compared(self):
+        directory = self.work.synth("empty")
+        directory.mkdir(parents=True)
+        paths.atomic_write(directory / "manifest.json", json.dumps({"scenes": []}))
+        with patch.object(prepare, "skip") as skipped:
+            report = prepare.image_leakage(self.work, directory)
+        self.assertFalse(report["checks"][0]["compared"])
+        skipped.assert_called_once()
+
     def real_and_synth(self):
         src, image, _, folder = self.source()
         self.run_prepare({src.name: src})
