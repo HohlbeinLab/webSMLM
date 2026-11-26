@@ -8,6 +8,7 @@ import signal
 import statistics
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -271,6 +272,14 @@ def run_training(ctx, train_records, val_records):
         paths.atomic_write(logfile, "".join(row + "\n" for row in committed))
     validation_pending = bool(ck and step and not validation_logged and
                               (step % t["eval_every"] == 0 or step == ck["config"]["train"]["steps"]))
+    async_validation = t.get("async_validation", False)
+    pending_step = ck.get("validation_pending_step") if ck and async_validation else None
+    if pending_step and logfile.exists():
+        if any(json.loads(row).get("step") == pending_step and "val_mAP" in json.loads(row)
+               for row in logfile.read_text(encoding="utf-8").splitlines()):
+            pending_step = None
+    worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="segmodel-validation") if async_validation else None
+    future = None
     loader = None
     interrupted = False
     in_update = False
@@ -284,6 +293,7 @@ def run_training(ctx, train_records, val_records):
         previous_handler = signal.signal(signal.SIGINT, stop_at_boundary)
 
     def emit(row):
+        # Async validation rows may follow later step rows; step identifies the snapshot, not file position.
         with logfile.open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(row, allow_nan=False) + "\n")
 
@@ -293,6 +303,8 @@ def run_training(ctx, train_records, val_records):
                  "step": step, "sampler": {"next_index": next_index}, "effective": dict(effective),
                  "config_sha256": configuration_hash(cfg), "config": copy.deepcopy(cfg),
                  "resume_count": resume_count, "best_val_mAP": best, "timing_history": history}
+        if async_validation:
+            state["validation_pending_step"] = pending_step
         buffer = io.BytesIO()
         torch.save(state, buffer)
         payload = buffer.getvalue()
@@ -301,7 +313,8 @@ def run_training(ctx, train_records, val_records):
         if is_best:
             paths.atomic_write(checkpoint_dir / "best.pt", payload)
         for old in sorted(checkpoint_dir.glob("step-*.pt"))[:-t["keep_last"]]:
-            old.unlink()
+            if pending_step is None or old.name != f"step-{pending_step:06d}.pt":
+                old.unlink()
 
     def rebuild():
         nonlocal loader
@@ -328,8 +341,46 @@ def run_training(ctx, train_records, val_records):
         if cuda:
             torch.cuda.empty_cache()
 
+    def finish_validation():
+        nonlocal best, future, pending_step
+        if future is None:
+            return
+        value = future.result()
+        validated_step = pending_step
+        checkpoint = checkpoint_dir / f"step-{validated_step:06d}.pt"
+        state = torch.load(checkpoint, map_location="cpu", weights_only=False)
+        improved = value > best
+        best = max(best, value)
+        state["best_val_mAP"] = best
+        state["validation_pending_step"] = None
+        buffer = io.BytesIO()
+        torch.save(state, buffer)
+        payload = buffer.getvalue()
+        paths.atomic_write(checkpoint, payload)
+        emit({"step": validated_step, "val_mAP": value})
+        if improved:
+            paths.atomic_write(checkpoint_dir / "best.pt", payload)
+        future, pending_step = None, None
+        save()
+
+    def start_validation(snapshot_step, snapshot_model):
+        nonlocal future, pending_step
+        pending_step = snapshot_step
+        # Copy on the trainer thread. The worker owns only CPU parameters and its validate() Bridge.
+        snapshot = copy.deepcopy(snapshot_model).cpu().eval()
+        future = worker.submit(validate, snapshot, val_records, cfg)
+
     def evaluate():
         nonlocal best
+        nonlocal pending_step
+        if async_validation:
+            finish_validation()  # At most one in flight; a boundary never skips a snapshot.
+            pending_step = step
+            save()
+            start_validation(step, model)
+            if step == t["steps"]:
+                finish_validation()
+            return
         value = validate(model, val_records, cfg)
         emit({"step": step, "val_mAP": value})
         improved = value > best
@@ -342,7 +393,13 @@ def run_training(ctx, train_records, val_records):
         raise SystemExit(130) from None
 
     try:
-        if validation_pending:
+        if async_validation and pending_step:
+            snapshot = copy.deepcopy(model).cpu().eval()
+            state = torch.load(checkpoint_dir / f"step-{pending_step:06d}.pt", map_location="cpu", weights_only=False)
+            snapshot.load_state_dict(state["model"])
+            start_validation(pending_step, snapshot)
+            finish_validation()
+        elif validation_pending:
             evaluate()
         if step == t["steps"]:
             return None
@@ -352,6 +409,8 @@ def run_training(ctx, train_records, val_records):
         while step < t["steps"]:
             if interrupted:
                 raise KeyboardInterrupt
+            if future is not None and future.done():
+                finish_validation()
             batch = next(batches)
             lr = schedule.lr(step + 1)
             for group in optimiser.param_groups:
@@ -413,12 +472,23 @@ def run_training(ctx, train_records, val_records):
     except KeyboardInterrupt:
         if in_update and before is not None:
             scaler = _rollback(model, optimiser, scaler, before, device)
+        if async_validation:
+            finish_validation()
         stopped()
     except Exception:
+        if async_validation:
+            if in_update and before is not None:
+                scaler = _rollback(model, optimiser, scaler, before, device)
+            try:
+                finish_validation()
+            finally:
+                save()
         if interrupted and not in_update:
             stopped()
         raise
     finally:
+        if worker is not None:
+            worker.shutdown(wait=True, cancel_futures=True)
         if previous_handler is not None:
             signal.signal(signal.SIGINT, previous_handler)
         if loader is not None:

@@ -78,6 +78,7 @@ SCHEMA = {
               "lr_min": _f(0.0, 1.0), "warmup": _i(0, 10_000_000), "weight_decay": _f(0.0, 1.0),
               "grad_clip": _f(0.0, 1000.0), "amp": _c("auto", "bf16", "fp16", "off"),
               "eval_every": _i(1, 10_000_000), "eval_subset": _i(1, 100_000), "keep_last": _i(1, 1000),
+              "async_validation": _B,
               "cudnn_benchmark": _B, "channels_last": _B, "compile": _B, "loader_cap": _i(1, 256),
               "num_workers": _i(-1, 64), "w_gap": _f(0.0, 1000.0), "dist_weight": _f(0.0, 1000.0),
               "dist_loss": _c("bce", "smoothl1"), "dist_bg_weight": _f(0.0, 1000.0), "fg_crop_share": _P, "oom_fallback": _B},

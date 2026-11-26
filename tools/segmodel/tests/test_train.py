@@ -7,6 +7,8 @@ import io
 import shutil
 import signal
 import tempfile
+import threading
+import time
 import types
 import unittest
 from pathlib import Path
@@ -560,6 +562,131 @@ class TestTrain(unittest.TestCase):
         with patch.object(torch, "compile", side_effect=ImportError("No module named triton")):
             with self.assertRaisesRegex(cli.SegmodelError, r"compile.*Triton.*compiler.*compile=false"):
                 self.train(ctx)
+
+    def test_async_validation_default_is_blocking(self):
+        self.assertFalse(config.load([])["train"]["async_validation"])
+
+    def test_async_validation_matches_blocking_rows_and_earliest_best(self):
+        contexts = [self.ctx(name, **{"train.async_validation": str(async_).lower(),
+                                     "train.eval_every": 2, "train.keep_last": 1})
+                    for name, async_ in [("blocking", False), ("async", True)]]
+        validations = []
+        for ctx in contexts:
+            values = iter([.7, .7, .6])
+            def validate(snapshot, records, cfg):
+                self.assertTrue(all(p.device.type == "cpu" for p in snapshot.parameters()))
+                time.sleep(.03)
+                return next(values)
+            with patch.object(loop, "validate", side_effect=validate):
+                loop.run_training(ctx, scenes(), scenes())
+            validations.append([row for row in self.semantic_log(ctx) if "val_mAP" in row])
+            best = torch.load(ctx.run_dir / "checkpoints/best.pt", map_location="cpu", weights_only=False)
+            self.assertEqual(best["step"], 2)
+            self.assertEqual(best["best_val_mAP"], .7)
+            self.assertFalse(self.weights(ctx).get("validation_pending_step"))
+        self.assertEqual(validations[0], validations[1])
+        for k, tensor in self.weights(contexts[0])["model"].items():
+            self.assertTrue(torch.equal(tensor, self.weights(contexts[1])["model"][k]), k)
+
+    def test_async_worker_overlaps_updates_and_protects_snapshot_checkpoint(self):
+        ctx = self.ctx(**{"train.async_validation": "true", "train.eval_every": 1,
+                          "train.steps": 3, "train.keep_last": 1})
+        updated = threading.Event()
+        original, calls = loop.train_step, 0
+        worker_threads = []
+        def update(*args):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                updated.set()
+            return original(*args)
+        def validate(snapshot, records, cfg):
+            worker_threads.append(threading.current_thread())
+            self.assertTrue(updated.wait(5), "training did not overlap validation")
+            if len(worker_threads) == 1:
+                ck = torch.load(ctx.run_dir / "checkpoints/step-000001.pt", map_location="cpu", weights_only=False)
+                for k, v in snapshot.state_dict().items():
+                    self.assertTrue(torch.equal(v, ck["model"][k]), k)
+            return .5
+        with patch.object(loop, "validate", side_effect=validate), patch.object(loop, "train_step", side_effect=update):
+            loop.run_training(ctx, scenes(), scenes())
+        self.assertEqual(len(worker_threads), 3)
+        self.assertEqual(len({id(t) for t in worker_threads}), 1)
+        self.assertIsNot(worker_threads[0], threading.current_thread())
+        self.assertFalse(worker_threads[0].is_alive())
+
+    def test_async_stop_drains_validation_and_preserves_best_snapshot(self):
+        ctx = self.ctx(**{"train.async_validation": "true", "train.eval_every": 2})
+        original, calls = loop.train_step, 0
+        release = threading.Event()
+        def update(*args):
+            nonlocal calls
+            calls += 1
+            if calls == 4:
+                release.set()
+                raise KeyboardInterrupt
+            return original(*args)
+        def validate(*args):
+            self.assertTrue(release.wait(5))
+            return .8
+        with patch.object(loop, "train_step", side_effect=update), patch.object(loop, "validate", side_effect=validate):
+            with self.assertRaises(SystemExit):
+                loop.run_training(ctx, scenes(), scenes())
+        self.assertEqual(self.weights(ctx)["step"], 3)
+        best = torch.load(ctx.run_dir / "checkpoints/best.pt", map_location="cpu", weights_only=False)
+        self.assertEqual(best["step"], 2)
+        self.assertEqual(best["best_val_mAP"], .8)
+
+    def test_async_failed_validation_is_retried_on_resume(self):
+        ctx = self.ctx(**{"train.async_validation": "true", "train.eval_every": 2, "train.steps": 2})
+        with patch.object(loop, "validate", side_effect=RuntimeError("validator offline")):
+            with self.assertRaisesRegex(RuntimeError, "validator offline"):
+                loop.run_training(ctx, scenes(), scenes())
+        self.assertEqual(self.weights(ctx)["validation_pending_step"], 2)
+        rng_before = self.weights(ctx)["rng"]["torch"]
+        ctx.args.resume = True
+        with patch.object(loop, "validate", return_value=.75) as validate:
+            loop.run_training(ctx, scenes(), scenes())
+        validate.assert_called_once()
+        self.assertTrue(torch.equal(self.weights(ctx)["rng"]["torch"], rng_before))
+        self.assertEqual([r for r in self.semantic_log(ctx) if "val_mAP" in r], [{"step": 2, "val_mAP": .75}])
+        self.assertEqual(torch.load(ctx.run_dir / "checkpoints/best.pt", map_location="cpu", weights_only=False)["step"], 2)
+
+    def test_async_crash_drains_worker_and_resume_keeps_late_validation_row(self):
+        ctx = self.ctx(**{"train.async_validation": "true", "train.eval_every": 2})
+        original, calls = loop.train_step, 0
+        release = threading.Event()
+        def update(*args):
+            nonlocal calls
+            calls += 1
+            if calls == 4:
+                release.set()
+                raise RuntimeError("injected update failure")
+            return original(*args)
+        def validate(*args):
+            self.assertTrue(release.wait(5))
+            return .8
+        with patch.object(loop, "train_step", side_effect=update), patch.object(loop, "validate", side_effect=validate):
+            with self.assertRaisesRegex(RuntimeError, "injected update failure"):
+                loop.run_training(ctx, scenes(), scenes())
+        rows = self.semantic_log(ctx)
+        self.assertEqual(rows[-1], {"step": 2, "val_mAP": .8})
+        self.assertEqual(self.weights(ctx)["step"], 3)
+        ctx.args.resume = True
+        with patch.object(loop, "validate", return_value=.6):
+            loop.run_training(ctx, scenes(), scenes())
+        self.assertEqual([r["step"] for r in self.semantic_log(ctx) if "val_mAP" in r], [2, 4, 6])
+        self.assertFalse(any(t.name.startswith("segmodel-validation") for t in threading.enumerate()))
+
+    @unittest.skipUnless(shutil.which("node"), "Node required by validation bridge")
+    def test_async_snapshot_real_deployed_validation_equals_blocking(self):
+        from concurrent.futures import ThreadPoolExecutor
+        ctx = self.ctx()
+        model = SegUNet(levels=1, base=4, convs=1).train()
+        reference = loop.validate(model, scenes(), ctx.cfg)
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            value = worker.submit(loop.validate, copy.deepcopy(model).cpu().eval(), scenes(), ctx.cfg).result()
+        self.assertEqual(value, reference)
 
 
 if __name__ == "__main__":
