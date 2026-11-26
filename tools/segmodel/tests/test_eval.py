@@ -311,8 +311,15 @@ class TestEval(unittest.TestCase):
                 evaluate.render_n2(ctx, Isc(), None)
         self.assertEqual(render.call_count, generate.CAMERA_REDRAWS + 1)
 
+    def test_thresholds_follow_the_config_rule_including_its_value_cap(self):
+        self.cfg["eval"]["thresholds"] = "0.50:0.005:0.995"  # exactly config.MAX_THRESHOLDS values
+        values = evaluate.thresholds_for(self.cfg)
+        self.assertEqual(len(values), config.MAX_THRESHOLDS)
+        self.assertEqual((values[0], values[-1]), (.5, .995))
+
     def test_invalid_thresholds_refuse_before_prediction(self):
-        for value in ("bad", "0.5:0:0.95", "0.5:-.1:.95", "0.5:.1:1.1", "nan:.05:.95", ".5:inf:.95"):
+        for value in ("bad", "0.5:0:0.95", "0.5:-.1:.95", "0.5:.1:1.1", "nan:.05:.95", ".5:inf:.95",
+                      "0.5:.004:.95", "0.5:1e-320:1"):  # 113 values over the cap; a count that overflows
             with self.subTest(value=value), patch.object(metrics, "image_metrics") as measured:
                 self.cfg["eval"]["thresholds"] = value
                 with self.assertRaises(evaluate.log.SegmodelError):

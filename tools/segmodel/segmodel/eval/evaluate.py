@@ -1,7 +1,6 @@
 """Deployed evaluation, prior-only agreement and gate-6 OOD classes (spec 13.13, 11.2.6)."""
 import io
 import json
-import math
 import shutil
 from pathlib import Path
 
@@ -9,7 +8,7 @@ import numpy as np
 import torch
 from skimage.filters import threshold_otsu
 
-from .. import log, paths, seeds
+from .. import config, log, paths, seeds
 from ..bridge import Bridge, IscBridge, CONTRACT_SPEC
 from ..export.graph import to_torch
 from ..train.data import pixel_size_nm, synth_directory, split_records, arrays
@@ -19,15 +18,17 @@ from . import metrics, pipeline, results
 
 
 def thresholds_for(cfg):
+    """The [eval] thresholds values under config's one rule (config._thresholds_ok, config.MAX_THRESHOLDS)."""
+    text = cfg["eval"]["thresholds"]
     try:
-        start, step, stop = (float(value) for value in cfg["eval"]["thresholds"].split(":"))
-        if not all(math.isfinite(v) for v in (start, step, stop)) or start != .5 or not start <= stop <= 1 or step <= 0:
-            raise ValueError("invalid threshold range")
-        values = tuple(round(start + i * step, 10) for i in range(int((stop - start) / step + 1e-8) + 1))
-    except (ValueError, AttributeError, TypeError, OverflowError):
-        raise log.SegmodelError("eval", "[eval] thresholds require finite 0.50:positive-step:stop with stop<=1",
-                               "use 0.50:0.05:0.95") from None
-    return values
+        ok = config._thresholds_ok(text)
+    except OverflowError:  # a step so small that the value count overflows
+        ok = False
+    if not ok:
+        raise log.SegmodelError("eval", "[eval] thresholds require finite 0.50:positive-step:stop with stop<=1 and at "
+                                f"most {config.MAX_THRESHOLDS} values", "use 0.50:0.05:0.95")
+    start, step, stop = (float(value) for value in text.split(":"))
+    return tuple(round(start + i * step, 10) for i in range(int((stop - start) / step + 1e-8) + 1))
 
 
 def tight_reference(image, reference):
