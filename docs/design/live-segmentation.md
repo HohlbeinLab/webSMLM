@@ -1227,7 +1227,7 @@ that (gate 6 class N3).
    | In-domain real | `cas12a-targeting`, `cas12a-scrambled` (2 fields) | score, threshold, flagged | report only |
    | In-domain synthetic | `synth-test` | flag rate | ≤ 1 % |
    | N1 SMLM projections | mean projections of the `epfl-as-ld`, `epfl-as-hd` and `epfl-dh` movies (`tests/lib/datasets.mjs`, fetched by its downloader), each used whole when it is smaller than 256 px on either axis (the three cached movies are 64×64 at 100 nm, so n = 3 images; ids `<set>__<source_sha8>`), otherwise up to four 256-px crops (ids `<set>__<source_sha8>-c<k>`, source digest kept) | flag rate | 100 % |
-   | N2 eukaryotic brightfield | inSiliScope's own CellField world rendered in brightfield through the bridge (`bf-world`): 8 seeded scenes, two at each of 65, 100, 130 and 160 nm, followed by the generator's camera and illumination | flag rate | 100 % |
+   | N2 eukaryotic brightfield | inSiliScope's own CellField world rendered in brightfield through the bridge (`bf-world`): 8 seeded scenes, two at each of 65, 100, 130 and 160 nm, followed by the generator's camera and illumination; the camera is redrawn as the generator redraws it (up to 20 redraws until the clipped fraction is within the limit, then the scene fails naming it) | flag rate | 100 % |
    | N3 mis-declared scale | 8 synth-test scenes: 4 rendered at 65 nm and declared as 520 nm (resampled ×3.25, cells about twice as wide as the widest training cell), 4 rendered at 160 nm and declared as 20 nm (×0.31, cells about half as wide as the narrowest) | flag rate | 100 % |
 
    The targets are provisional; the owner sets the final ones (§16.3).
@@ -1306,7 +1306,7 @@ it with another Python.
   baseline env and still run. `--no-baseline` skips the step, and `downstream` then compares the
   model with the Fiji masks only. `--offline` makes `download` verify only what is present.
 - **`all --from STEP`.** Every earlier step must have a marker for this configuration (a run step
-  also needs `--run ID`); only `setup` is exempt, because its product is the venv the process runs in, and
+  also needs `--run ID`); `setup` is exempt (its product is the venv the process runs in), and so is
   `baseline` under `--no-baseline`.
   Without `--run`, `all` starts a new run when its range reaches a run step (`baseline` onwards), prints
   `new run <id> (later commands on it take --run <id>)` and stores the resolved configuration in
@@ -1939,7 +1939,10 @@ configuration's three seeds beside it. "Still rises at 30 k" means that the best
    - w′ = w·γ/sqrt(var + ε);
    - b′ = (b − mean)·γ/sqrt(var + ε) + β.
 
-   Verify folded against unfolded on 4 random 256² inputs to ≤ 1e-5·(1 + |ref|).
+   Verify folded against unfolded on 4 random 256² inputs to ≤ 1e-5·(1 + |ref|). The check runs both forwards
+   (the unfolded reference and the folded weights) in float64, on copies of the model and of the stored float32
+   folded weights, so it verifies the fold and not float32 accumulation: the folded weights keep their stored
+   float32 rounding, the tolerance stays 1e-5, and the deployed model is not modified.
 2. Refuse any module outside: Conv2d (k ∈ {1,3}, stride 1, dilation 1, groups 1, zeros padding
    (k−1)/2, bias), folded BatchNorm2d, ReLU, MaxPool2d(2,2), Upsample(×2, nearest or bilinear with
    align_corners=False), Identity, and Dropout (removed).
@@ -2120,8 +2123,9 @@ writes `{pass: false, contract, rows: []}`. `[check] headless` (or `--headless`)
 `[check] gpu` is `auto` (the test decides), `off` (`--no-gpu`: no WebGPU probe or device, Use GPU unticked, CPU
 rows only, and the test fails if the page opened WebGPU anyway) or `on` (also fails when no GPU row ran).
 Both keys are execution-only (§13.5), so `check --run <id> --set check.headless=false --set check.gpu=on`
-(or `all --run <id> --force check`) re-checks a finished run; `all --run <id> --set check.gpu=on` stores the
-key and does not run `check` again, because `check` stays up to date.
+(or `all --run <id> --force check`, with `--no-baseline` added for a run made with it) re-checks a finished
+run; `all --run <id> --set check.gpu=on` (again with `--no-baseline` for such a run, or `all` also runs the
+baseline step) only stores the setting and does not run `check`, because `check` stays up to date.
 
 ---------------------------------------------------------------------------------------------------
 
@@ -2186,12 +2190,13 @@ values: percentiles from `np.percentile` on float64 and resamples from
 | `…/test_norm.py` | `percentile_linear` = `np.percentile(x.astype(np.float64))` exactly and = the JS through the bridge; the normalise mirror = the JS bit for bit; a lint test finds no `np.percentile`/`np.quantile` call on images in `segmodel/`. | exact | kit |
 | `…/test_metrics.py` (exists) | Hand cases: identical → mAP 1; both empty → 1; a missed cell; a 2→1 merge counts 1 merge / 2 merged_gt; a 1→2 split; a rod shifted 1 px gives HD95 = 1; axis-aligned rods w = 6..10 give width w exactly, a rod rotated 30° within 0.25 px; the Cas12a area gate on a mask with a labelled background region; pooled vs per-image. | exact | kit |
 | `…/test_downstream.py` | On a tiny synthetic CSV and mask: identical masks → agreement 1 and relative D error 0; a mask with one cell removed → the known agreement. | exact | kit |
-| `…/test_report.py`, `test_smoke.py` | Report self-contained (no external `src`/`href` except citations) and ≤ the size cap. Smoke: `segmodel.py all --config config/smoke.toml --from download --offline --no-baseline` (synth 24 scenes of 128² (16 train, 4 val, 4 test), 50 steps, tune, eval, export, headless check) finishes on CPU in ≤ 10 min. It needs Node and the viewer module (copied from the default work dir into the temporary one, never linked), and it skips with the named reason when either is missing, or skips only `check` when Playwright's browser is missing. `test_smoke` runs by default in `segmodel.py test`; `WEBSMLM_SEGMODEL_SKIP_SMOKE=1` skips it, and a reviewer who runs the suite sets it. `config/smoke.toml` sets, beyond the scene counts and steps above: `[synth] size_px = 128` and `margin_px = 32`; `[train] batch = 4`, `crop_px = 128`, `eval_every = 25` and `eval_subset = 4`; `[run] device = "cpu"`; `[synth] node_workers = 8` (the default −1 starts 23 processes on a 24-thread PC); `[ood] window_px = 64` and `n_reference = 16` (`tune` needs 4 × `n_reference` OOD windows, and a 128 px scene gives one 256 px window but four 64 px ones); a 2×2 `[tune]` grid; `[data] test_sets = ["synth-test"]` and `ood_negatives = []`; `[check] headless = true` and `gpu = "off"`. | — | kit |
+| `…/test_report.py`, `test_smoke.py` | Report self-contained (no external `src`/`href` except citations) and ≤ the size cap. Smoke: `segmodel.py all --config config/smoke.toml --from download --offline --no-baseline` (synth 24 scenes of 128² (16 train, 4 val, 4 test), 50 steps, tune, eval, export, headless check) finishes on CPU in ≤ 10 min (63 s on this PC, measured with a training run on the same PC). It needs Node and the viewer module (copied from the default work dir into the temporary one, never linked), and it skips with the named reason when either is missing, or skips only `check` when Playwright's browser is missing. `test_smoke` runs by default in `segmodel.py test`; `WEBSMLM_SEGMODEL_SKIP_SMOKE=1` skips it, and a reviewer who runs the suite sets it. `config/smoke.toml` sets, beyond the scene counts and steps above: `[synth] size_px = 128` and `margin_px = 32`; `[train] batch = 4`, `crop_px = 128`, `eval_every = 25` and `eval_subset = 4`; `[run] device = "cpu"`; `[synth] node_workers = 8` (the default −1 starts 23 processes on a 24-thread PC); `[ood] window_px = 64` and `n_reference = 16` (`tune` needs 4 × `n_reference` OOD windows, and a 128 px scene gives one 256 px window but four 64 px ones); a 2×2 `[tune]` grid; `[data] test_sets = ["synth-test"]` and `ood_negatives = []`; `[check] headless = true` and `gpu = "off"`. | — | kit |
 | `…/test_config.py`, `test_cli.py`, `test_seeds.py`, `test_check.py`, `test_overlays.py` | Config schema, ranges and hashes (the execution-only keys outside them); step markers, `--from`/`--to`, the stored run configuration and its guard, `all`; pcg4d parity and stage seeds; `check`'s texts, exit codes and `check.json`; every ablation overlay equals the defaults plus exactly its keys. | exact | kit |
 | `…/test_train.py`, `test_tune.py`, `test_eval.py`, `test_results.py`, `test_baselines.py`, `test_dist_targets.py` | The trainer (same-seed logs and weights, bit-exact CPU resume, the OOM ladder, interrupt and resume), tune's gates and folds, the eval pipeline and its metric blocks, the result schema, the baselines, and the numpy-only distance target. | — | kit |
 
 The kit's tests run with `python tools/segmodel/segmodel.py test` on any machine, including
-CI-style Linux (492 tests in 285 s on this PC with the smoke test skipped). The existing `test-watershed.mjs`, `test-watershed-ui.mjs`, `test-foundation.mjs`
+CI-style Linux (496 tests in 288 s on this PC with the smoke test skipped; the smoke test itself passes in 63 s,
+measured with a training run on the same PC, so all 497 tests pass). The existing `test-watershed.mjs`, `test-watershed-ui.mjs`, `test-foundation.mjs`
 and `test-load-clears-state.mjs` are re-run after every change that touches their modules.
 
 ---------------------------------------------------------------------------------------------------

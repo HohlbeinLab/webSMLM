@@ -562,9 +562,8 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
   - *The model itself.* webSMLM ships no model file. The training kit has every command (`segmodel.py all`, from
     setup to report); what is left is the first full run: the v1 model with its report and the gates measured on
     it (parity on the real file, the out-of-range rates, latency with trained maps), the ablation arms of §13.10
-    of the design, and the owner decisions listed below. The BN-fold check of `tune` compares in float32 and
-    stops a trained model (4.6e-5 against its 1e-5 tolerance; the fold itself is 2e-6 off in float64): it must
-    compare in float64 before a full run, and the CPU short run's acceptance (≤ 10 min) is measured after that.
+    of the design, and the owner decisions listed below. The CPU short run (`tests.test_smoke`) passes in 63 s
+    against its 10-minute limit (measured with a training run on the same PC), and the whole kit's 497 tests pass.
   - *Memory and limits.* Idle segmentation workers keep the previous model and a tile arena (up to 192 MiB each)
     that the memory figures do not count: a `segDrop` message on eviction or selection change, and freeing the
     arena after a run, would make them hold only the selected model. The load-time self-test of a hostile model

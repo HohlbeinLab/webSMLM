@@ -123,9 +123,10 @@ command lists them. `fixtures` takes `--out`, `--bench`, `--trained` and `--work
 A run keeps its settings in `runs/<id>/config.toml`. The kit refuses a changed setting that a finished step
 has already used. Settings that only say how to run (`[run] device`, `[train] num_workers`,
 `[synth] node_workers`, `[check] headless`, `[check] gpu`) may change at any time. On a finished run,
-`all --run <id> --set check.gpu=on` only stores the setting: `check` stays up to date and is not run again.
-To check again, run `check --run <id> --set check.headless=false --set check.gpu=on` (or
-`all --run <id> --force check`).
+`all --run <id> --set check.gpu=on` (add `--no-baseline` for a run made with it; without it `all` also runs
+the baseline step) only stores the setting and does not run `check`: `check` stays up to date. To check again,
+run `check --run <id> --set check.headless=false --set check.gpu=on` (or `all --run <id> --force check`, again
+with `--no-baseline` for a run made with it).
 
 ### Smaller runs
 
@@ -136,8 +137,9 @@ not make a useful model:
 python tools/segmodel/segmodel.py all --config config/smoke.toml --from download --offline --no-baseline
 ```
 
-It needs `setup` to have run (every command except `setup` uses the training environment) and the inSiliScope
-module to be downloaded already (`download --only insiliscope-viewer-module --accept-licences`).
+It needs `setup` to have run (every command except `setup`, and an `all` that starts at `setup`, uses the
+training environment) and the inSiliScope module to be downloaded already
+(`download --only insiliscope-viewer-module --accept-licences`).
 
 One experiment from `config/ablations/` (nine settings files, one change each), for example flips and
 rotations only:
@@ -152,13 +154,13 @@ yet been run on this PC. `report --compare RUN1 RUN2 ...` then puts the runs sid
 ## How long it takes on this PC
 
 RTX 4500 Ada (24 GB), 24 processor threads. Only measured numbers are given; every other cell is filled
-in when the full run is done ("measured in Phase 3"). These figures were taken with nothing else on the
-graphics card.
+in when the full run is done ("measured in Phase 3"). The figure that depends on the graphics card (`train`)
+was taken with nothing else on it; the short run's row says what else was running.
 
 | Step | Time |
 |---|---|
-| Unit tests (`segmodel.py test` with the short run left out) | about 5 minutes (492 tests in 285 s) |
-| Short run, all steps | about 63 seconds of step time. Measured with a temporary change to the `tune` check (see "Open items"), so the unpatched time is to be measured after that is fixed. |
+| Unit tests (`segmodel.py test` with the short run left out) | about 5 minutes (496 tests in 288 s) |
+| Short run, all steps (`tests.test_smoke`, CPU only, headless) | 63 seconds of step time, 64 s wall (the limit is 10 minutes): download 0 s, prepare 0 s, synth 4 s, train 24 s, tune 4 s, eval 14 s, export 4 s, check 11 s, report 0 s. Measured with a training run on the same PC, so it is an upper bound. |
 | `synth`, 128 px images | 8.7 images per second (8 processes) |
 | `synth`, 512 px images (the default) | 0.85 to 0.91 images per second (8 processes). The default 6,600 images take about 2 hours (calculated). |
 | `train` | 9.5 steps per second at batch 32 and crop 256, using 2.6 GB of graphics memory. Time for 30,000 steps: measured in Phase 3. |
@@ -198,13 +200,7 @@ graphics card.
 
 These are known and not fixed.
 
-- **A full run currently stops at the tuning step (`tune`), and the short run does not pass yet.** On a model
-  that has trained, a self-check in `tune` fails with `BN fold relative error 4.6e-05 exceeds 1e-5`, although
-  the model is fine: the check adds up its numbers with 32-bit precision, and the same check with 64-bit
-  precision differs by only 2e-6. The fix is known and pending (do the check in 64-bit, same limit). Afterwards
-  run `segmodel.py test` to confirm; it includes the short run, and `WEBSMLM_SEGMODEL_SKIP_SMOKE=1` leaves the
-  short run out (reviewers set it).
-- **Licence records.** Only the inSiliScope module has an acceptance record
+- **Licence records.** On this PC, only the inSiliScope module has an acceptance record
   (`temp/segmodel/data/licences_accepted.json`). The two Cas12a fields (CC-BY-4.0), the three EPFL movies (terms
   not verified) and the Omnipose weights (NonCommercial, comparison only) are in use without a record: the kit
   needs none for files that are already on disk. If you want the records, run
@@ -237,6 +233,9 @@ The kit's unit tests (including the end-to-end short run):
 python tools/segmodel/segmodel.py test
 ```
 
+`WEBSMLM_SEGMODEL_SKIP_SMOKE=1` leaves the short run out (a reviewer sets it); the rest of the kit's tests take
+about five minutes.
+
 The small model files for the browser tests, regenerated (the same bytes every time, under 200 KB in total;
 two models trained for 300 steps on synthetic images, plus their reference cases):
 
@@ -267,7 +266,6 @@ cards Chrome picks the integrated one; the parity test's `--adapter high` and th
 (`launchPage({highPerfGpu: true})`, or `WEBSMLM_HIGH_PERF_GPU=1`).
 
 For whoever keeps the branch: the weights half of the Phase 1 review items I-3 and M-10 (process documents in
-the pull request) is open; a few small items in the evaluation code (the clip redraw of the eukaryotic test
-images, test hygiene) are listed in the Phase 2 checkpoint of `docs/design/live-segmentation/progress-ledger.md`;
-nothing is pushed, merged or tagged by the kit's work, and a pull request into `webSMLM_local` is opened only
-when the owner says so.
+the pull request) is open; a few small items in the evaluation code (test hygiene and the like) are listed in
+the Phase 2 checkpoint of `docs/design/live-segmentation/progress-ledger.md`; nothing is pushed, merged or
+tagged by the kit's work, and a pull request into `webSMLM_local` is opened only when the owner says so.
