@@ -97,6 +97,9 @@ class TestConfig(unittest.TestCase):
         for key, value in (("async_validation", "true"), ("loader_cap", "2")):
             self.assertIn(("train", key), config.HASH_EXCLUDED)
             self.assertEqual(config.sections_sha256(config.load([], [f"train.{key}={value}"]), ["train"]), base, key)
+        self.assertIn(("tune", "workers"), config.HASH_EXCLUDED)
+        self.assertEqual(config.sections_sha256(config.load([], ["tune.workers=4"]), ["tune"]),
+                         config.sections_sha256(config.load([], []), ["tune"]))
         for key in ("channels_last", "cudnn_benchmark"):  # these can move a number, so they stay in the hash
             self.assertNotIn(("train", key), config.HASH_EXCLUDED)
             self.assertNotEqual(config.sections_sha256(config.load([], [f"train.{key}=true"]), ["train"]), base, key)

@@ -103,6 +103,7 @@ ORDERED_KEYS = [("model", "pixel_size_min_nm", "pixel_size_max_nm"), ("input", "
 # what it computes. A re-check with other [check] keys is `check --run <id> --set ...` (or `all --force check`).
 HASH_EXCLUDED = {("run", "name"), ("run", "work_dir"), ("run", "device"), ("train", "num_workers"),
                  ("train", "loader_cap"), ("train", "async_validation"),  # loader count, validation overlap: no number moves
+                 ("tune", "workers"),  # tune's process count: tune.json is merged in scene order, identical for any count
                  ("synth", "node_workers"), ("check", "headless"), ("check", "gpu")}
 
 
