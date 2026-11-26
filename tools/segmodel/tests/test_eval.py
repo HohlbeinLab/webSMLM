@@ -311,6 +311,58 @@ class TestEval(unittest.TestCase):
                 evaluate.render_n2(ctx, Isc(), None)
         self.assertEqual(render.call_count, generate.CAMERA_REDRAWS + 1)
 
+    def test_invalid_thresholds_refuse_before_prediction(self):
+        for value in ("bad", "0.5:0:0.95", "0.5:-.1:.95", "0.5:.1:1.1", "nan:.05:.95", ".5:inf:.95"):
+            with self.subTest(value=value), patch.object(metrics, "image_metrics") as measured:
+                self.cfg["eval"]["thresholds"] = value
+                with self.assertRaises(evaluate.log.SegmodelError):
+                    evaluate.score_set(records(), None, self.cfg, "model:tiny", "synth-test")
+                measured.assert_not_called()
+
+    def test_cas_scores_compute_tight_metrics_once(self):
+        image, ref, meta = records()[0]
+        with patch.object(metrics, "image_metrics", wraps=metrics.image_metrics) as measured:
+            evaluate.score_set([(image, ref, {**meta, "labels_kind": "algorithm:fiji-watershed-macro"})],
+                lambda x, m: {"labels": ref, "score": 0., "threshold": 1.}, self.cfg, "model:tiny", "cas12a-targeting")
+        self.assertEqual(measured.call_count, 3)  # plain, convention-matched and tight reference
+
+    def test_feature_without_expected_relu_has_named_error(self):
+        model = torch.nn.Sequential(torch.nn.Conv2d(1, 1, 3))
+        model.conv = {"feature": model[0]}
+        with self.assertRaisesRegex(evaluate.log.SegmodelError, "feature"):
+            evaluate._feature_module(model, [{"id": "feature", "act": "relu"}], "feature")
+
+    def test_cpu_device_fallback_and_tf32_configuration_without_cuda(self):
+        work = paths.Work(self.root)
+        ctx = cli.Ctx(self.cfg, argparse.Namespace(), work, "tiny", work.run("tiny"), cli.REPO, cli.KIT)
+        self.cfg["run"]["device"] = "cuda"
+        with patch.object(torch.cuda, "is_available", return_value=False):
+            with self.assertRaisesRegex(evaluate.log.SegmodelError, "CUDA is unavailable"):
+                evaluate.Predictor(ctx, None)
+        self.cfg["run"]["device"] = "auto"
+        before = torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32
+        try:
+            torch.backends.cuda.matmul.allow_tf32 = torch.backends.cudnn.allow_tf32 = True
+            with patch.object(torch.cuda, "is_available", return_value=False):
+                with self.assertRaisesRegex(evaluate.log.SegmodelError, "run tune first"):
+                    evaluate.Predictor(ctx, None)
+            self.assertFalse(torch.backends.cuda.matmul.allow_tf32)
+            self.assertFalse(torch.backends.cudnn.allow_tf32)
+        finally:
+            torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32 = before
+
+    def test_empty_generated_controls_do_not_claim_prepared_images(self):
+        self.cfg["data"]["test_sets"] = []
+        work = paths.Work(self.root)
+        ctx = cli.Ctx(self.cfg, argparse.Namespace(), work, "tiny", work.run("tiny"), cli.REPO, cli.KIT)
+        with patch.object(evaluate, "Bridge"), patch.object(evaluate, "Predictor") as predictor, patch.object(evaluate.log, "skip") as skipped:
+            predictor.return_value.threshold = 1.
+            evaluate.run_eval(ctx, {}, {"N1": [], "N2": [], "N3": []})
+        messages = {call.args[1].split(":")[0]: call.args[1] for call in skipped.call_args_list}
+        self.assertIn("prepared", messages["N1"])
+        self.assertNotIn("prepared", messages["N2"])
+        self.assertNotIn("prepared", messages["N3"])
+
 
 if __name__ == "__main__":
     unittest.main()

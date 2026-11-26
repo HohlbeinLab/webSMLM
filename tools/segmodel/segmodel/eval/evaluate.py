@@ -1,6 +1,7 @@
 """Deployed evaluation, prior-only agreement and gate-6 OOD classes (spec 13.13, 11.2.6)."""
 import io
 import json
+import math
 import shutil
 from pathlib import Path
 
@@ -18,10 +19,14 @@ from . import metrics, pipeline, results
 
 
 def thresholds_for(cfg):
-    start, step, stop = (float(value) for value in cfg["eval"]["thresholds"].split(":"))
-    values = tuple(round(start + i * step, 10) for i in range(int((stop - start) / step + 1e-8) + 1))
-    if not values or min(values) < .5 or .5 not in values:
-        raise log.SegmodelError("eval", "[eval] thresholds must start at 0.50 and stay at or above it", "use 0.50:0.05:0.95")
+    try:
+        start, step, stop = (float(value) for value in cfg["eval"]["thresholds"].split(":"))
+        if not all(math.isfinite(v) for v in (start, step, stop)) or start != .5 or not start <= stop <= 1 or step <= 0:
+            raise ValueError("invalid threshold range")
+        values = tuple(round(start + i * step, 10) for i in range(int((stop - start) / step + 1e-8) + 1))
+    except (ValueError, AttributeError, TypeError, OverflowError):
+        raise log.SegmodelError("eval", "[eval] thresholds require finite 0.50:positive-step:stop with stop<=1",
+                               "use 0.50:0.05:0.95") from None
     return values
 
 
@@ -83,9 +88,10 @@ def score_set(records, predictor, cfg, method, set_name, out_dir=None):
             item["agreement_matched"] = {"k": k, **_image_summary(match, image_id, thresholds)}
         if cas12a:
             tight = tight_reference(image, reference)
-            diagnostic = metrics.cas12a_diagnostics(reference, pred, tight, thresholds, foreground=raw)
+            tight_row = metrics.image_metrics(tight, pred, thresholds, px_nm=pixel_size_nm(meta))
+            diagnostic = metrics.cas12a_diagnostics(reference, pred, tight, thresholds, foreground=raw, tight_row=tight_row)
             diagnostics.append(diagnostic)
-            tight_rows.append(metrics.image_metrics(tight, pred, thresholds, px_nm=pixel_size_nm(meta)))
+            tight_rows.append(tight_row)
             item["diagnostic"] = diagnostic
         images.append(item)
         if out_dir is not None:
@@ -118,7 +124,9 @@ def _feature_module(model, graph, feature):
             children = list(module.children())
             if conv in children:
                 index = children.index(conv)
-                return next(child for child in children[index + 1:] if isinstance(child, torch.nn.ReLU))
+                activation = next((child for child in children[index + 1:] if isinstance(child, torch.nn.ReLU)), None)
+                if activation is not None:
+                    return activation
     raise log.SegmodelError("eval", f"cannot capture unfolded feature {feature}", "choose a supported convolution feature")
 
 
@@ -253,7 +261,8 @@ def run_eval(ctx, datasets, negative_sets):
             else:
                 classes[name] = score_ood(records, predictor)
                 if not records:
-                    log.skip("eval", f"{name}: no configured prepared images")
+                    reason = "no configured prepared images" if name == "N1" else "no generated control images"
+                    log.skip("eval", f"{name}: {reason}")
         paths.atomic_write(root / "ood.json", json.dumps({"threshold": predictor.threshold, "classes": classes}, indent=2, allow_nan=False) + "\n")
 
 
