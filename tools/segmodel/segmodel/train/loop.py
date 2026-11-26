@@ -294,11 +294,15 @@ def run_training(ctx, train_records, val_records):
     async_validation = t.get("async_validation", False)
     pending_step = ck.get("validation_pending_step") if ck else None
     if committed_validations:
-        checkpoint_best = best
         best_step = max(sorted(committed_validations), key=committed_validations.get)
         best = committed_validations[best_step]
-        # A logged result is committed even if last.pt still predates it. Repair the atomic best copy.
-        if best > checkpoint_best:
+        # A logged result is committed even if best.pt still predates it: an async stop before its best.pt copy,
+        # or a blocking stop between the last.pt and best.pt writes of save(improved), after which last.pt already
+        # holds the new best. So compare with best.pt's own record, not last.pt's, and repair the atomic best copy.
+        best_file = checkpoint_dir / "best.pt"
+        held = (torch.load(best_file, map_location="cpu", weights_only=False).get("best_val_mAP", -1.)
+                if best_file.is_file() else -1.)
+        if best > held:
             source = checkpoint_dir / f"step-{best_step:06d}.pt"
             state = torch.load(source, map_location="cpu", weights_only=False)
             state["best_val_mAP"] = best
@@ -393,6 +397,7 @@ def run_training(ctx, train_records, val_records):
         best = max(best, value)
         state["best_val_mAP"] = best
         state["validation_pending_step"] = None
+        # saved_t and idle_s stay as saved: resume reads them only from last.pt, which the next save() refreshes.
         state["train_started_t"] = train_started_t
         buffer = io.BytesIO()
         torch.save(state, buffer)
@@ -414,7 +419,9 @@ def run_training(ctx, train_records, val_records):
             value, val_seconds = future.result()
         except Exception as exc:
             future = None
-            raise log.SegmodelError("train", f"validation of step {pending_step} failed: {exc}",
+            # A worker SegmodelError already carries the "segmodel train:" prefix; keep only its what and todo.
+            detail = f"{exc.what} ({exc.todo})" if isinstance(exc, log.SegmodelError) else exc
+            raise log.SegmodelError("train", f"validation of step {pending_step} failed: {detail}",
                                     "fix the cause and rerun with --resume; the pending step is re-validated") from exc
         future = None
         commit_validation(pending_step, value, val_seconds, time.perf_counter() - wait_started)
@@ -423,6 +430,10 @@ def run_training(ctx, train_records, val_records):
         nonlocal future, pending_step
         pending_step = snapshot_step
         # Copy on the trainer thread. The worker owns only CPU parameters and its validate() Bridge.
+        # No torch thread limit for this worker: forward_maps results are not bit-identical across torch thread
+        # counts (measured: 1 and 6 threads differ from 24, 12 equals 24), and the async value equals the blocking
+        # one only while validation runs with the same count as blocking validation (set_num_threads is also
+        # process-wide, so it would slow the trainer too).
         snapshot = copy.deepcopy(snapshot_model).cpu().eval()
         future = worker.submit(timed_validation, validate, snapshot, val_records, cfg)
 
