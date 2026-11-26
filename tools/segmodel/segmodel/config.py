@@ -89,7 +89,7 @@ SCHEMA = {
                 "blur_sigma_px": _range(0.0, 10.0), "noise_p": _P, "noise_sigma": _range(0.0, 1.0),
                 "requant_p": _P, "requant_bits": _l(_i(1, 16), 1, 16)},
     "tune": {"post_grid_fg": _l(_f(0.05, 0.95), 1, 64), "post_grid_h": _l(_f(0.0, 1.0), 1, 64),
-             "min_area_um2": _f(0.0, 10.0)},
+             "min_area_um2": _f(0.0, 10.0), "workers": _i(1, 256)},
     "export": {"dtype": _c("F16", "F32", "I8"), "selftest_px": _i(32, 256), "parity_atol": _f(1e-12, 1e-3),
                "parity_rtol": _f(0.0, 1e-2)},
     "ood": {"feature": _s(1, 64), "window_px": _i(64, 1024), "k": _i(1, 32), "n_reference": _i(8, 1024),
