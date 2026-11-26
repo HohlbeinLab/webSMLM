@@ -33,6 +33,8 @@ def interval(rows):
     if not times:
         return None
     start = validations[0].get("train_started_t")
+    # A resumed run's interval also covers the time it was stopped (idle_s is known but not placed in time),
+    # so a peer that was stopped for hours can still count as concurrent: the count can be too high, never too low.
     return (min(start, min(times)) if _number(start) else min(times), max(times))
 
 
@@ -54,7 +56,9 @@ def summarise(rows, peer_intervals=()):
     start = validations[0].get("train_started_t") if validations else None
     own_interval = interval(rows)
     idle = validations[-1].get("idle_s") if validations else None
-    wall = own_interval[1] - start - idle if own_interval and _number(start) and _number(idle) else None
+    # train_started_t is taken before the model, data and loader are built, so wall and the rate include start-up
+    # (about 1 % of a long run, a large share of a run of a few steps).
+    wall =own_interval[1] - start - idle if own_interval and _number(start) and _number(idle) else None
     if val:
         out["throughput_val_s_total"] = sum(val)
         if wall is not None and wall > 0:

@@ -5,6 +5,7 @@ import datetime
 import hashlib
 import html as escaping
 import json
+import math
 import statistics
 from pathlib import Path
 
@@ -45,11 +46,19 @@ def _nonfinite(value):
     raise ValueError(f"nonfinite JSON value {value}")
 
 
+def _finite(text):
+    # parse_constant sees only NaN/Infinity; a literal such as 1e999 parses to inf through parse_float.
+    value = float(text)
+    if not math.isfinite(value):
+        _nonfinite(text)
+    return value
+
+
 def _read(path):
     if not Path(path).is_file():
         return None
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"), parse_constant=_nonfinite)
+        return json.loads(Path(path).read_text(encoding="utf-8"), parse_constant=_nonfinite, parse_float=_finite)
     except (OSError, ValueError) as exc:
         raise SegmodelError("report", f"cannot read {path}: {exc}", "repair the recorded artifact") from None
 
@@ -80,7 +89,7 @@ def _manifest(ctx):
         directory = synth_directory(ctx, "report")
         return directory, _read(directory / "manifest.json"), None
     except (SegmodelError, BridgeError, OSError, config.ConfigError, paths.PathRuleError) as exc:
-        return None, None, f"synthetic dataset not identified: {len(found)} data/synth folders; {exc}"
+        return None, None, f"synthetic dataset not identified: {len(found)} data/synth folders; {type(exc).__name__}: {exc}"
 
 
 class Images:
@@ -130,10 +139,19 @@ def _train(run, validation_only=False):
     if not path.exists():
         return []
     try:
-        return [json.loads(line, parse_constant=_nonfinite) for line in path.read_text(encoding="utf-8").splitlines()
-                if line.strip() and (not validation_only or '"val_mAP"' in line)]
-    except (ValueError, OSError) as exc:
-        raise SegmodelError("report", f"invalid training log {path}: {exc}", "repair train_log.jsonl") from None
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        raise SegmodelError("report", f"invalid training log {path}: {type(exc).__name__}: {exc}",
+                            "repair train_log.jsonl") from None
+    rows = []
+    for number, line in enumerate(lines, 1):
+        if line.strip() and (not validation_only or '"val_mAP"' in line):
+            try:
+                rows.append(json.loads(line, parse_constant=_nonfinite, parse_float=_finite))
+            except ValueError as exc:  # JSONDecodeError, or a nonfinite value
+                raise SegmodelError("report", f"invalid training log {path}:{number}: {type(exc).__name__}: {exc}",
+                                    "repair train_log.jsonl") from None
+    return rows
 
 
 def _peer_intervals(work, cached_rows):

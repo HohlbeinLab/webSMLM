@@ -296,17 +296,30 @@ class TestReport(unittest.TestCase):
 
     def test_nonfinite_recorded_artifacts_raise_named_error(self):
         for file in ("check.json", "downstream/model/cas12a-targeting.json"):
-            with self.subTest(file=file):
-                ctx = self.fixture()
-                self.json(ctx.run_dir / file, {"error": float("nan")})
-                with self.assertRaises(SegmodelError):
-                    html.cmd_report(ctx)
+            for text in (json.dumps({"error": float("nan")}), '{"error": 1e999}'):  # 1e999 overflows to inf
+                with self.subTest(file=file, text=text):
+                    ctx = self.fixture()
+                    paths.atomic_write(ctx.run_dir / file, text + "\n")
+                    with self.assertRaisesRegex(SegmodelError, "nonfinite"):
+                        html.cmd_report(ctx)
 
     def test_nonfinite_training_log_has_named_error(self):
         ctx = self.fixture()
         paths.atomic_write(ctx.run_dir / "train_log.jsonl", json.dumps({"step": 1, "val_mAP": float("nan")}) + "\n")
         with self.assertRaises(SegmodelError):
             html.compare(self.work, [ctx.run_id])
+
+    def test_training_log_refusal_names_file_line_and_exception_type(self):
+        ctx = self.fixture()
+        path = ctx.run_dir / "train_log.jsonl"
+        for bad, kind in (('{"step": 2, "val_mAP": 1e999}', "ValueError: nonfinite"),
+                          ('{"step": 2, "val_mAP": NaN}', "ValueError: nonfinite"),
+                          ("not-json", "JSONDecodeError")):
+            with self.subTest(bad=bad):
+                paths.atomic_write(path, json.dumps({"step": 1, "loss": .5}) + "\n\n" + bad + "\n")
+                with self.assertRaises(SegmodelError) as raised:
+                    html.compare(self.work, [ctx.run_id])
+                self.assertIn(f"{path}:3: {kind}", str(raised.exception))
 
     def test_compare_does_not_import_torch_for_compare(self):
         self.fixture()
@@ -362,7 +375,7 @@ class TestReport(unittest.TestCase):
     def test_training_log_read_oserror_is_named(self):
         ctx = self.fixture()
         with patch.object(Path, "read_text", side_effect=OSError("locked")):
-            with self.assertRaisesRegex(SegmodelError, "train_log.jsonl.*locked"):
+            with self.assertRaisesRegex(SegmodelError, "train_log.jsonl: OSError: locked"):
                 html._train(ctx.run_dir)
 
     def test_peer_read_oserror_is_unknown_and_shares_render_as_percent(self):
@@ -380,7 +393,7 @@ class TestReport(unittest.TestCase):
         text = (ctx.run_dir / "report.html").read_text(encoding="utf-8")
         section = text.split("<h2>Training throughput</h2>", 1)[1].split("</section>", 1)[0]
         self.assertIn("20%", section)
-        self.assertIn("Other runs without timestamps", section)
+        self.assertIn("<td>Other runs without timestamps</td><td>1</td>", section)
 
     def test_peer_interval_scan_skips_non_validation_json_rows(self):
         ctx = self.fixture()
@@ -397,7 +410,7 @@ class TestReport(unittest.TestCase):
                 directory, manifest, reason = html._manifest(ctx)
             self.assertIsNone(directory)
             self.assertIsNone(manifest)
-            self.assertIn(str(error), reason)
+            self.assertIn(f"{type(error).__name__}: {error}", reason)
 
 
 if __name__ == "__main__":
