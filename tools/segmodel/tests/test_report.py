@@ -25,6 +25,9 @@ class TestReport(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.work = paths.Work(self.tmp.name)
+        resolver = patch.object(html, "synth_directory", side_effect=lambda ctx, step: ctx.work.synth("fixture"), create=True)
+        resolver.start()
+        self.addCleanup(resolver.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -65,7 +68,7 @@ class TestReport(unittest.TestCase):
             self.json(run / "steps" / "baseline.json", {"skipped": "--no-baseline"})
         paths.atomic_write(run / "train_log.jsonl", "\n".join(json.dumps({"step": i, "loss": 1 / i, "fg": .2, "dist": .3, "lr": .001, "val_mAP": .7 + .01 * i}) for i in range(1, 4)) + "\n")
         self.json(run / "tune.json", {"post": {"fg_threshold": .5, "h_min": .1, "grid": [[.4, .1, .7], [.5, .1, .8]]}, "ood": {"threshold": 1.}, "window": {"size_px": 32}})
-        self.json(run / "eval" / "ood.json", {"N1": {"flag_rate": .1, "scores": [.2, 1.2]}, "N2": {"flag_rate": 1., "scores": [2.]}, "N3": {"status": "deferred", "reason": "source absent"}})
+        self.json(run / "eval" / "ood.json", {"threshold": 1., "classes": {"N1": {"flag_rate": .1, "images": [{"score": .2}, {"score": 1.2}]}, "N2": {"flag_rate": 1., "images": [{"score": 2.}]}, "N3": {"status": "deferred", "reason": "source absent"}}})
         self.json(run / "check.json", {"passed": True, "cpu": {"max_error": 0.}})
         self.json(run / "downstream" / paths.slug(method) / "cas12a-targeting.json", {"set": "cas12a-targeting", "method": method, "assignment_agreement": .8, "d_rel_err_median": .1, "n_locs": 20, "n_cells_matched": 2})
         export = run / "export"
@@ -142,6 +145,146 @@ class TestReport(unittest.TestCase):
             self.assertEqual(cli.main(["report", "--compare", "a", "b", "--work-dir", str(self.work.root)]), 0)
             self.assertEqual(compare.call_args.args[1], ["a", "b"])
         self.assertTrue(cli._parser().parse_args(["downstream", "--no-baseline"]).no_baseline)
+
+    def test_compare_uses_tune_best_and_renders_tables_without_duplicate_runs(self):
+        self.fixture("a", seed=1)
+        self.fixture("b", seed=2)
+        grid = [[.4, .1, .7123], [.5, .1, .8765]]
+        for name in ("a", "b"):
+            self.json(self.work.run(name) / "tune.json", {"post": {"grid": grid}})
+        html.compare(self.work, ["a", "b", "a"])
+        artifact = next(self.work.runs.glob("compare-*.json"))
+        data = json.loads(artifact.read_text(encoding="utf-8"))
+        self.assertEqual(len(data["runs"]), 2)
+        row = data["runs"][0]
+        expected = max(cell[2] for cell in json.loads((self.work.run("a") / "tune.json").read_text(encoding="utf-8"))["post"]["grid"])
+        self.assertEqual(row["tune_best_val_mAP"], expected)
+        self.assertEqual(row["train_log_last_val_mAP"], .73)
+        self.assertEqual(data["groups"][0]["metrics"]["tune_best_val_mAP"]["mean"], expected)
+        text = artifact.with_suffix(".html").read_text(encoding="utf-8")
+        self.assertIn(f"{expected:.5g} ± 0 (2)", text)
+        self.assertGreaterEqual(text.count("<table>"), 3)
+        self.assertIn("train.steps", text)
+
+    def test_compare_same_minute_keeps_both_artifacts(self):
+        self.fixture()
+        with patch.object(html.datetime, "datetime") as clock:
+            clock.now.return_value.strftime.return_value = "20261126-1048"
+            html.compare(self.work, ["one"])
+            html.compare(self.work, ["one"])
+        self.assertEqual(len(list(self.work.runs.glob("compare-*.json"))), 2)
+        self.assertEqual(len(list(self.work.runs.glob("compare-*.html"))), 2)
+
+    def test_histogram_shows_threshold_outside_scores_and_legend_has_colour_key(self):
+        chart = svg.hist([.1, .2, .3], 5, {"threshold": 5.})
+        self.assertIn("stroke-dasharray", chart)
+        self.assertIn("threshold", chart)
+        doc = ElementTree.fromstring(svg.line({"loss": [(0, 1)], "fg": [(0, .5)]}, "step", "loss"))
+        ns = {"s": "http://www.w3.org/2000/svg"}
+        legend = [node for node in doc.findall("s:text", ns) if node.text in ("loss", "fg") and node.attrib.get("y") == "35"]
+        self.assertEqual(len(legend), 2)
+        self.assertNotEqual(legend[0].attrib.get("style"), legend[1].attrib.get("style"))
+
+    def test_heatmap_cell_text_contrast_and_neutral_missing(self):
+        doc = ElementTree.fromstring(svg.heatmap([[.3, .7, .9, None]], [1, 2, 3, 4], [0]))
+        ns = {"s": "http://www.w3.org/2000/svg"}
+        rects = doc.findall("s:rect", ns)
+        labels = [n for n in doc.findall("s:text", ns) if n.text in ("0.300", "0.700", "0.900", "—")]
+        self.assertEqual(len(labels), 4)
+        def lum(rgb):
+            channels = [c / 255 for c in rgb]
+            return sum(w * (c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4) for w, c in zip((.2126, .7152, .0722), channels))
+        for rect, label in zip(rects[:3], labels[:3]):
+            fill = [int(c) for c in re.findall(r'\d+', rect.attrib["fill"])]
+            style = label.attrib.get("style", "")
+            self.assertIn(style, ("fill:#000000", "fill:#ffffff"))
+            foreground = 0 if style.endswith("#000000") else 1
+            self.assertGreaterEqual((max(foreground, lum(fill)) + .05) / (min(foreground, lum(fill)) + .05), 4.5)
+        self.assertEqual(rects[-1].attrib["fill"], "#808080")
+
+    def test_manifest_resolution_and_failure_reason_in_all_three_sections(self):
+        ctx = self.fixture()
+        self.json(self.work.synth("other") / "manifest.json", {"scenes": []})
+        with patch.object(html, "synth_directory", return_value=self.work.synth("fixture")) as resolve:
+            html.cmd_report(ctx)
+        resolve.assert_called_once_with(ctx, "report")
+        text = (ctx.run_dir / "report.html").read_text(encoding="utf-8")
+        self.assertIn("test/synth-0", text)
+        with patch.object(html, "synth_directory", side_effect=SegmodelError("report", "Node unavailable", "install Node")):
+            html.cmd_report(ctx)
+        text = (ctx.run_dir / "report.html").read_text(encoding="utf-8")
+        self.assertGreaterEqual(text.count("synthetic dataset not identified: 2 data/synth folders"), 3)
+        self.assertIn("Node unavailable", text)
+
+    def test_real_set_gating_matches_scoring_and_numbers(self):
+        ctx = self.fixture()
+        name, image_id = "cas12a-targeting", "cas"
+        ctx.cfg["data"]["test_sets"].append(name)
+        lab = np.zeros((32, 32), np.uint16)
+        lab[1:3, 1:6] = 1
+        lab[10:20, 10:20] = 2
+        image = np.arange(1024, dtype=np.float32).reshape(32, 32)
+        meta = {"image_id": image_id, "labels_kind": "algorithm:fiji-watershed-macro", "pixel_size_nm": 119}
+        out = self.work.prepared / name / image_id
+        out.mkdir(parents=True)
+        tifffile.imwrite(out / "image.tif", image)
+        tifffile.imwrite(out / "labels.tif", lab)
+        self.json(out / "meta.json", meta)
+        self.json(self.work.prepared / "splits.json", {"test." + name: [image_id]})
+        method = f"model:{ctx.cfg['model']['id']}-{ctx.cfg['model']['version']}"
+        obj = score_set([(image, lab, meta)], lambda x, m: {"labels": lab, "score": 0., "threshold": 1.}, ctx.cfg, method, name,
+                        ctx.run_dir / "eval" / paths.slug(method) / name)
+        references = []
+        original = html.Images.render
+        def capture(owner, image, reference, prediction, caption):
+            if name in caption:
+                references.append(reference.copy())
+            return original(owner, image, reference, prediction, caption)
+        with patch.object(html.Images, "render", capture):
+            html.cmd_report(ctx)
+        self.assertEqual(len(references), 2)
+        self.assertTrue(all(np.count_nonzero(ref) == 100 for ref in references))
+        text = (ctx.run_dir / "report.html").read_text(encoding="utf-8")
+        self.assertIn("plain area-gated labels", text)
+        self.assertEqual(obj["pooled"]["mAP"], 1.)
+        self.assertIn("<td>1</td>", text)
+
+    def test_fp_fn_colours_and_hostile_header_and_method_are_escaped(self):
+        import base64
+        ref, pred = np.zeros((40, 40), np.uint16), np.zeros((40, 40), np.uint16)
+        ref[2:12, 2:12] = pred[2:12, 2:12] = 1
+        ref[20:30, 2:12] = 2
+        pred[20:30, 20:30] = 2
+        rendered = html.Images().render(np.zeros((40, 40)), ref, pred, '<script>alert("caption")</script>')
+        raw = re.search(r'base64,([^"]+)', rendered).group(1)
+        with Image.open(io.BytesIO(base64.b64decode(raw))) as image:
+            colours = set(map(tuple, np.asarray(image).reshape(-1, 3)))
+        self.assertTrue({(30, 225, 90), (240, 40, 210), (245, 55, 55)} <= colours)
+        self.assertNotIn("<script>", rendered)
+        ctx = self.fixture()
+        path = next((ctx.run_dir / "eval").glob("*/*/metrics.json"))
+        obj = results.read(path)
+        obj["method"] = 'watershed:<script>alert("method")</script>'
+        results.write(path, obj)
+        read = html.read_segmodel
+        def hostile(path):
+            meta, model, tensors = read(path)
+            model["description"] = '<script>alert("header")</script>'
+            return meta, model, tensors
+        with patch.object(html, "read_segmodel", hostile):
+            html.cmd_report(ctx)
+        text = (ctx.run_dir / "report.html").read_text(encoding="utf-8")
+        self.assertNotIn("<script>", text)
+        self.assertIn("&lt;script&gt;", text)
+        self.assertIn("OOD scores and counts", text)
+
+    def test_nonfinite_recorded_artifacts_raise_named_error(self):
+        for file in ("check.json", "downstream/model/cas12a-targeting.json"):
+            with self.subTest(file=file):
+                ctx = self.fixture()
+                self.json(ctx.run_dir / file, {"error": float("nan")})
+                with self.assertRaises(SegmodelError):
+                    html.cmd_report(ctx)
 
 
 if __name__ == "__main__":

@@ -17,6 +17,8 @@ from ..export.reader import read_segmodel
 from ..log import SegmodelError
 from ..prepare import load_set
 from ..train.norm import percentile_linear
+from ..train.data import synth_directory
+from ..bridge import BridgeError
 from . import png, svg
 
 MAX_BYTES = 25 * 1024 * 1024
@@ -44,13 +46,18 @@ def _read(path):
     if not Path(path).is_file():
         return None
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
+        def nonfinite(value):
+            raise ValueError(f"nonfinite JSON value {value}")
+        return json.loads(Path(path).read_text(encoding="utf-8"), parse_constant=nonfinite)
     except (OSError, ValueError) as exc:
         raise SegmodelError("report", f"cannot read {path}: {exc}", "repair the recorded artifact") from None
 
 
 def _pre(value, reason="input missing"):
-    return _missing(reason) if value is None else "<pre>" + _e(json.dumps(value, indent=2, allow_nan=False)) + "</pre>"
+    try:
+        return _missing(reason) if value is None else "<pre>" + _e(json.dumps(value, indent=2, allow_nan=False)) + "</pre>"
+    except (ValueError, TypeError) as exc:
+        raise SegmodelError("report", f"invalid recorded data: {exc}", "repair the recorded artifact") from None
 
 
 def _table(rows, columns):
@@ -65,10 +72,13 @@ def _objects(run):
     return [results.read(path) for location in ("eval", "baseline") for path in sorted((run / location).glob("*/*/metrics.json"))]
 
 
-def _manifest(work):
-    found = sorted((work.root / "data" / "synth").glob("*/manifest.json"))
-    # Never silently choose one of several datasets for a run.
-    return (found[0].parent, _read(found[0])) if len(found) == 1 else (None, None)
+def _manifest(ctx):
+    found = list((ctx.work.root / "data" / "synth").glob("*/manifest.json"))
+    try:
+        directory = synth_directory(ctx, "report")
+        return directory, _read(directory / "manifest.json"), None
+    except (SegmodelError, BridgeError, OSError) as exc:
+        return None, None, f"synthetic dataset not identified: {len(found)} data/synth folders; {exc}"
 
 
 class Images:
@@ -130,7 +140,7 @@ def _document(title, sections):
 
 def cmd_report(ctx):
     run, work = ctx.run_dir, ctx.work
-    directory, manifest = _manifest(work)
+    directory, manifest, manifest_reason = _manifest(ctx)
     objects, tune = _objects(run), _read(run / "tune.json")
     scene_records = _scene_records(work, directory, manifest)
     real_records = {}
@@ -144,7 +154,7 @@ def cmd_report(ctx):
     if summary is not None:
         summary["n_scenes"] = len(manifest["scenes"])
         summary["rejections"] = [scene.get("rejections") for scene in manifest["scenes"] if scene.get("rejections")]
-    body.append(_pre(summary, "synthetic manifest missing or ambiguous") + _pre([
+    body.append(_pre(summary, manifest_reason or "synthetic manifest missing") + _pre([
         {"set": name, "n_images": len(records), "images": [meta for _, _, meta in records]} for name, records in real_records.items()]))
     splits = _read(work.prepared / "splits.json")
     body.append(_table([{"split": key, "n_images": len(value)} for key, value in (splits or {}).items()], ["split", "n_images"])
@@ -158,8 +168,9 @@ def cmd_report(ctx):
     for name, records in real_records.items():
         for image, lab, meta in records:
             if lab is not None:
-                samples += images.render(image, lab, None, name + ": reference labels")
-    body.append('<div class="grid">' + samples + '</div>' if samples else _missing("prepared samples unavailable"))
+                lab = metrics.area_gate(lab) if name.startswith("cas12a-") else lab
+                samples += images.render(image, lab, None, name + ": plain area-gated labels" if name.startswith("cas12a-") else name + ": reference labels")
+    body.append((_missing(manifest_reason) if manifest_reason else "") + ('<div class="grid">' + samples + '</div>' if samples else _missing("prepared samples unavailable")))
     train = _train(run)
     curves = ""
     for keys, label in ((["loss", "fg", "dist"], "loss"), (["lr"], "learning rate"), (["val_mAP"], "synthetic-val mAP")):
@@ -202,7 +213,12 @@ def cmd_report(ctx):
                 if record is None:
                     continue
                 image, reference, _ = record
-            predictions += images.render(image, reference, np.load(mask, allow_pickle=False), obj["set"] + ": " + row["id"])
+            if obj["set"].startswith("cas12a-"):
+                reference = metrics.area_gate(reference)
+            caption = obj["set"] + ": " + row["id"] + (" (plain area-gated labels)" if obj["set"].startswith("cas12a-") else "")
+            predictions += images.render(image, reference, np.load(mask, allow_pickle=False), caption)
+    if manifest_reason:
+        predictions += _missing(manifest_reason)
     if images.count == before_predictions:
         predictions += _missing("model masks or source images missing")
     body.append('<div class="grid">' + predictions + '</div>')
@@ -244,7 +260,7 @@ def cmd_report(ctx):
 
 def compare(work, run_ids):
     rows = []
-    for run_id in run_ids:
+    for run_id in dict.fromkeys(run_ids):
         run = work.run(paths.safe_component(run_id))
         cfg = config.load([run / "config.toml"])
         scientific = copy.deepcopy(cfg)
@@ -254,10 +270,14 @@ def compare(work, run_ids):
         digest = hashlib.sha256(json.dumps(scientific, sort_keys=True).encode()).hexdigest()
         train, objects = _train(run), _objects(run)
         vals = [row["val_mAP"] for row in train if row.get("val_mAP") is not None]
+        tune = _read(run / "tune.json") or {}
+        cells = tune.get("post", {}).get("grid", [])
+        best = max(cells, key=lambda cell: cell[2]) if cells else None
         defaults = config.load([])
         overlays = {section: {key: value for key, value in keys.items() if value != defaults[section][key]} for section, keys in cfg.items()}
         row = {"run": run_id, "config_hash_except_train_seed": digest, "overlays": {s: v for s, v in overlays.items() if v},
-               "train_seed": cfg["run"]["seed"], "steps": cfg["train"]["steps"], "synthetic_val_mAP": vals[-1] if vals else None,
+               "train_seed": cfg["run"]["seed"], "steps": cfg["train"]["steps"], "train_log_last_val_mAP": vals[-1] if vals else None,
+               "tune_best_val_mAP": best[2] if best else None, "tune_best_fg_threshold": best[0] if best else None, "tune_best_h_min": best[1] if best else None,
                "synth_test_mAP": None, "synth_test_F1_50": None, "synth_test_merges_splits_per_100": None}
         for obj in objects:
             if not obj["method"].startswith("model:"):
@@ -285,7 +305,16 @@ def compare(work, run_ids):
         groups.append({"config_hash": digest, "n": len(members), "runs": [row["run"] for row in members], "metrics": summary})
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M")
     target = work.runs / ("compare-" + stamp)
+    index = 2
+    while target.with_suffix(".json").exists() or target.with_suffix(".html").exists():
+        target = work.runs / (f"compare-{stamp}-{index}")
+        index += 1
     paths.atomic_write(target.with_suffix(".json"), json.dumps({"runs": rows, "groups": groups}, indent=2, allow_nan=False) + "\n")
     columns = list(dict.fromkeys(key for row in rows for key in row if key not in ("config_hash_except_train_seed", "overlays")))
-    document = _document("Run comparison", [("Runs", _table(rows, columns)), ("Config overlays (resolved differences)", _pre([{row["run"]: row["overlays"]} for row in rows])), ("Training seed groups: mean ± sd", _pre(groups))])
+    overlays = [{"run": row["run"], "key": section + "." + key, "value": json.dumps(value)}
+                for row in rows for section, keys in row["overlays"].items() for key, value in keys.items()]
+    summaries = [{"runs": ", ".join(group["runs"]), "metric": metric,
+                  "mean ± sd (n)": f"{value['mean']:.5g} ± {value['sd']:.5g} ({value['n']})" if value["sd"] is not None else f"{value['mean']:.5g} ± — ({value['n']})"}
+                 for group in groups for metric, value in group["metrics"].items()]
+    document = _document("Run comparison", [("Runs", _table(rows, columns)), ("Config overlays (resolved differences)", _table(overlays, ["run", "key", "value"])), ("Training seed groups: mean ± sd", _table(summaries, ["runs", "metric", "mean ± sd (n)"]))])
     paths.atomic_write(target.with_suffix(".html"), document)
