@@ -900,9 +900,19 @@ settings-JSON code).
   `tests/gpu/test-segmodel-gpu.mjs` (prints SKIP without WebGPU), `tests/livestream/test-segmodel-livestream.mjs`,
   the latency bench `tests/gpu/bench-segmodel.mjs` (needs `python tools/segmodel/segmodel.py fixtures --bench`
   first; `--full` adds 2048×2048 runs and takes about 20 minutes) and the kit's own tests
-  (`python tools/segmodel/segmodel.py test`, in the training venv). `tests/fixtures/segmodel/` is generated:
-  `python tools/segmodel/segmodel.py fixtures --out tests/fixtures/segmodel` (regenerating gives the same
-  bytes; the hashes pin them). Log texts in these tests are read unwrapped from `logHistory`, never from the
+  (`python tools/segmodel/segmodel.py test`, in the training venv, about five minutes: the files of
+  `tools/segmodel/tests/` are `test_baselines`, `test_bridge`, `test_check`, `test_cli`, `test_config`,
+  `test_dist_targets`, `test_download`, `test_downstream`, `test_env`, `test_eval`, `test_export`,
+  `test_metrics`, `test_model`, `test_norm`, `test_overlays`, `test_paths`, `test_prepare`, `test_registry`,
+  `test_report`, `test_results`, `test_seeds`, `test_smoke`, `test_synth`, `test_targets`, `test_train` and
+  `test_tune`). That run includes `test_smoke`, the end-to-end `all --config config/smoke.toml --from download
+  --offline --no-baseline`; `WEBSMLM_SEGMODEL_SKIP_SMOKE=1` skips it (set it for a review run). The kit's bridge
+  also runs inSiliScope's viewer module (`node/isc-bridge.mjs`; `download` fetches the module into
+  `temp/segmodel/vendor/`, it is never committed, and `bridge.contract_check` pins its ABI and one scene's hash).
+  `tests/fixtures/segmodel/` holds trained fixtures, generated with
+  `python tools/segmodel/segmodel.py fixtures --trained --out tests/fixtures/segmodel` (two runs give the same
+  bytes; it needs Node and that module; no browser test pins a file hash, the UI test pins the citation line).
+  Log texts in these tests are read unwrapped from `logHistory`, never from the
   80-column `#logText` (`readLogLines()` in `tests/lib/segmodel-fixture.mjs`); `launchPage({highPerfGpu:true})`
   or `WEBSMLM_HIGH_PERF_GPU=1` picks the discrete GPU on a machine with two.
 - `tests/{gpu,cpu,io,livestream,harness,validation}/*.mjs` (Node + Playwright, installed via `tools/`; see `tests/README.md`): correctness
@@ -973,8 +983,8 @@ gitignored; distribute jars via a GitHub Release asset.
 - `experimental_data/` — sample stacks (large files gitignored) with sources and camera parameters.
 - `tools/` — `webSMLM-cli.mjs` (headless, recommended), `browser_sweep.py`/`browser-sweep.sh`
   (parameter sweeps in a visible browser), `sync_hints.mjs`, `sync_cellfield.mjs`, the livestream
-  bridge, and `segmodel/` (the learned-segmentation training kit: Phase 1 has `segmodel.py fixtures`
-  and `segmodel.py test`; its `README.md` is the owner's guide).
+  bridge, and `segmodel/` (the learned-segmentation training kit: every spec §13.1 command, from `setup` to
+  `report`, and `all` for the whole chain; its `README.md` is the owner's guide).
 - `docs/design/` — design memos written while building the simulator (PSF sampling, the Zernike
   implementation brief, a demoCam parity snapshot). Historical; not kept in sync with the code.
   (`docs/CELLFIELD_SYNC.md`, the CellField sync procedure, is current.) The exception is

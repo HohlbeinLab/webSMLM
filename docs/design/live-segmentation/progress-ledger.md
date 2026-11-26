@@ -167,3 +167,149 @@ Found while building and ruled by the controller:
 36. The bench ends its timer in a page-side `requestAnimationFrame` loop rather than polling then one more frame (numbers are biased low by about a poll plus up to a frame; the GPU verdict is unchanged). The CPU 244x242 timings vary 1.5-3.3 s between runs on this CPU.
 37. The default Chrome adapter on this machine is the integrated GPU; `launchPage({highPerfGpu:true})` / `WEBSMLM_HIGH_PERF_GPU=1` selects the discrete one and the parity test's `--adapter` and the bench use it.
 38. Known failing regression test `tests/cpu/test-watershed-ui.mjs` (see the table above): pre-existing, not caused by this work.
+
+## Phase 2 checkpoint (2026-11-26)
+
+Phase 2 (the training kit `tools/segmodel`, spec §13, the kit tests of §14) is complete on `feat/live-segmentation`, with **one acceptance still open**: the CPU smoke run (`segmodel.py all --config config/smoke.toml --from download --offline --no-baseline`, target ≤ 10 minutes) does not pass unpatched, because the BN-fold check of `tune` measures float32 rounding and stops a trained model (details below). Every other check passes. No gate blocks anything by itself: the numbers are below and the owner decides. Machine as in the Phase 1 checkpoint (Windows 11, 24 logical cores, 63.5 GiB, RTX 4500 Ada 24 GB, Node 24.21.0, Playwright 1.62.1; both venvs Python 3.12.15, torch 2.15.0+cu132). The owner stopped the local language-model server during the work, so the GPU was free: 24,193 MiB of 24,570 MiB were free before every GPU block, nothing ran contended and nothing was inconclusive. The numbers come from the task reports of the controller's workspace (`.superpowers/sdd/live-segmentation-phase2/`, not committed), named in brackets. `webSMLM.html` changed once in this phase (Task 1: refusal R13c, build 2026-11-24c).
+
+### Tests run
+
+| Test | Result |
+|---|---|
+| kit, `tools/segmodel/tests`, `WEBSMLM_SEGMODEL_SKIP_SMOKE=1` (Task 15 fix round, c7cd6ae) | 492 tests OK, 1 skipped (`test_smoke`), 285 s |
+| kit with the smoke test on (Task 15, 488 tests at 54980cf) | **1 failure**: `test_smoke` stops at `tune` with `BN fold relative error 4.64902e-05 exceeds 1e-5` (`eval/tune.py`, the training track's code); no other failure |
+| gate 1, the metric unit tests (this checkpoint, CPU only) | `tests.test_metrics` 17 OK, `tests.test_eval` 14 OK |
+| browser tests on the trained fixtures (Task 15, default adapter `intel / xe-lpg`) | `test-segmodel-format` 82 ok; `-cpu` 125 ok; `-gpu` 33 ok; `-headless` 35 ok; `test-segmodel-livestream` 15 ok; `-parity` in fixture mode 16 rows ok (8 CPU, 8 GPU); `-ui` 79 ok after its one citation string changed |
+| `test-segmodel-parity.mjs --adapter both` (Task 15 fix round) | 24 rows ok (8 CPU, 8 GPU intel, 8 GPU nvidia / lovelace); `--no-gpu` in fixture mode 8 rows, all CPU |
+| `tests/cpu/test-watershed-ui.mjs` | known failing before this branch, not run |
+| `python docs/readthedocs/build_docs.py` | ran (10 pages); Sphinx is not installed on this machine, so `python -m sphinx -W` was not run |
+| `node tools/sync_hints.mjs --check` | not run: no hint block was touched by the Phase 2 documentation commits |
+
+### Smoke chain, per step (Task 15)
+
+The chain stops at `tune` after 28 s unpatched. The times below come from a run with a **scratch float64 BN-fold check** (never committed; with it the fold's relative error reads 3.26e-6, while the float32 check reads 3.6e-5 to 4.6e-5 on the same kind of model), so they are not the kit's passing result. The unpatched wall time is **to be measured after the fold-check fix**. CPU, `[run] device = "cpu"`, `[check] gpu = "off"`, headless.
+
+| Step | Time |
+|---|---|
+| download (offline verify, generator module only) | about 1 s |
+| prepare (synth-test only) | 0.4 s |
+| synth (24 scenes of 128 px, 8 workers) | 3.2 s |
+| baseline | skipped (`--no-baseline`) |
+| train (50 steps, batch 4, crop 128, 2 evaluations) | 23.4 s |
+| tune (with the float64 check) | 3.3 s |
+| eval | 14.5 s |
+| downstream | both Cas12a sets "not configured": no marker, under 1 s |
+| export (5 parity cases) | about 3.9 s |
+| check (contract and 5 CPU rows, headless) | 12.7 s |
+| report | 0.4 s |
+| **total of the steps** | **about 63 s** |
+
+The smoke model is a chain check, not a model (loss 1.326 to 1.235, validation mAP 0.0029). `check --run` on it passed: bridge contract ok (ABI 20, empty-field deviation 2.4e-7, pinned scene sha256, pcg4d parity), 5 CPU rows ok (foreground and distance up to 1.7e-6, labels 72/72, 63/63, 80/80, 7/7, 755/755). The parity command run headed with GPU rows on both adapters (19 s): 5 CPU, 5 GPU intel and 5 GPU nvidia rows ok (GPU maps up to 2.6e-6, OOD score up to 1.7e-7 relative); through the kit (`check --run … --set check.headless=false --set check.gpu=on`): 10 rows ok in 11 s.
+
+### Rates (this PC, 8 worker processes)
+
+| Quantity | Value | Source |
+|---|---|---|
+| synthetic scenes, 128 px (smoke settings) | 8.68 scenes/s (8.93 inside `test_smoke`) | Task 15 |
+| synthetic scenes, 512 px, current generator | 0.85 scenes/s (48 scenes) and 0.91 scenes/s (36 scenes); the default 6,600 scenes take about 2 h (calculated); 2.6 MB per scene, about 17 GB | Tasks 15 and 8, Task 7 |
+| synthetic scenes, 512 px, before the Task 8 generator changes | 1.68 scenes/s (40 scenes in 23.8 s) | Task 7 |
+| GPU training, default config (batch 32, crop 256, default mixed precision), 300 steps on a 32-scene set | **9.5 steps/s** (mean step 0.105 s over steps 11 to 300, about 304 images/s); peak **2,644 MiB** of GPU memory; mean loss 1.338 (steps 1 to 20), 1.060 (141 to 160), 0.929 (281 to 300); validation mAP 0.135 at step 300 on 8 scenes; 55 s wall for the train step | Task 15 (Task 10 step 3) |
+| `fixtures --trained` | 24 s and 25 s; the two runs are byte-identical (192,452 bytes; sha256 prefixes: A model c8afb02c, A cases 8a508b3d, B model 78e3882f, B cases f6dac3fa) | Task 15 |
+
+Latency bench with the seeded v1-topology file (not contended, 244×242 field; one tile, so four workers do not beat one): high-performance GPU 22.4 ms (target 60), CPU 4 workers 2,936 ms (4,000), CPU 1 worker 2,154 ms (4,000), main thread 2,251 ms (info), integrated GPU 50.5 ms (150); no target missed. The smoke model's file gave the same picture (23.5 ms, 2,154 ms, 2,164 ms, 2,239 ms, 54.2 ms). The 2048×2048 rows were not re-run in Phase 2; the Phase 1 CPU 4-worker miss (single cold runs) stands, and the optional pull queue (Task 17) was not done.
+
+### Generator controls (Task 8, after its fix round)
+
+Whole-field cell coverage of 200 drawn geometries (default `[synth]`, camera field), next to the real fields' Otsu coverage (Targeting 0.311, Scrambled 0.607):
+
+| coverage | 0-0.1 | 0.1-0.2 | 0.2-0.3 | 0.3-0.4 | 0.4-0.5 | 0.5-0.6 | 0.6-0.7 | 0.7-0.8 | 0.8-0.9 | 0.9-1.0 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| all 200 | 58 | 48 | 49 | 19 | 0 | 5 | 8 | 5 | 5 | 3 |
+| confluent (26 of 77 colonies) | 0 | 0 | 0 | 0 | 0 | 5 | 8 | 5 | 5 | 3 |
+
+Confluent colonies (10 seeds, 50 µm field): fill 0.894 to 0.914 of the mask, 1 of 5,372 cells dropped; median 0.11 s per geometry (95th percentile 11.9 s, maximum 29.9 s). Optics-prior envelope (`measure_real --envelope 60`, 8-bit export at 119 nm; real field Targeting, Scrambled where it has the statistic):
+
+| statistic | real | synthetic P5 to P95 (n) | verdict |
+|---|---|---|---|
+| peak of the isolated edge profile | 0.751 | 0.488 to 0.866 (58) | IN |
+| minimum of that profile | 0.253 | 0.153 to 0.459 (58) | IN |
+| FWHM above background (px) | 3.0 | 2.65 to 24.2 (47) | IN |
+| dark-halo width (px) | 12.0 | 0.0 to 11.5 (47) | **OUT** (above by 0.5 px), **censored**: the dip reaches the 12 px window end, and the generator's own halo is censored in 17 of 47 scenes |
+| noise σ / range | 0.017 (T), 0.019 (S) | 0.010 to 0.102 (60) | IN, IN |
+| (P99 − P1) / 255 | 0.663 (T), 0.745 (S) | 0.623 to 0.856 (60) | IN, IN |
+
+Nothing was widened. The default synth hash is `c891c42a731c85564dcc7433bfa8698f921c353a060e184479b5caf73f56541a` (generator 2.0.0); a dataset made at the earlier commit e6bafa6 shares it but differs in its confluent scenes. The real fields' priors, measured before any prediction: Targeting 175 cells (median width 8.602 px) and Scrambled 328 cells (8.485 px) against the prior 7.143 px at 119 nm, so the convention k is 1 on both.
+
+### Data facts
+
+- The real Cas12a downstream self-comparison (tracker and input/output check only): 327,383 localisations, 175 cells matched, assignment agreement 1.0, relative D error 0.
+- `data/prepared/leakage.json` currently holds zero synthetic-versus-real checks: it must not be read as verified separation from generated scenes until the real dataset exists.
+- Licences accepted so far: the inSiliScope generator module (2026-11-25), recorded in `data/licences_accepted.json`. The offline verification of the other six sources needed no acceptance. Nothing is committed from `temp/`.
+- No full synthetic dataset, no full training run, no real-data baselines and no real N1 to N3 scoring have been run: they are Phase 3.
+
+### Gates after Phase 2
+
+| Gate | State |
+|---|---|
+| 1 metric unit tests | 31 tests OK (17 + 14) |
+| 2, 3 | unchanged from Phase 1 on the fixtures; now also on the trained fixtures (parity 16 rows, 24 rows with both adapters) |
+| 4, 5, 6, 7 | Phase 3 (7 measured here only on seeded and smoke files) |
+| smoke run, ≤ 10 min on the CPU | **open** until the fold check is fixed |
+
+### The plan's rulings, as deviations from the spec or the plan text (one line each)
+
+1. Method names are `model:<id>-<version>`, `watershed:default|tuned`, `omnipose:default|tuned`, `fiji-watershed`; `slug()` maps `:` to `__` (§13.1 and §13.13 disagreed).
+2. `prepare` enforces the split rules; the image-level leakage check runs at the end of `synth` and in `prepare` once synthetic data exist (§13.8 needs scenes, §13.1 runs `prepare` first).
+3. P2-4 and P2-2 are config switches, default on, whose off value reproduces the earlier scenes; the raised cluster is a lifted colony domain with disjoint footprints.
+4. The P2-3 envelope check may only widen a prior, never narrow or centre it, in a commit of its own "informed by a test field".
+5. P2-1: k = max(0, round((w_ref − w_prior)/2)) px per set, expansion on every method alike, plain mAP stays the headline.
+6. A confluent-colony mode was added (P2-4): spec colonies cover at most 0.36 of a 512² field and the Scrambled field is a confluent monolayer.
+7. `fixtures --trained` trains A and B for 300 CPU steps on 64² generator scenes and applies `make_fixture`'s post-training rules unchanged.
+8. `--config FILE` overlays and `--set SECTION.KEY=VALUE` (§13.1 had no syntax).
+9. `report --compare` writes the ablation and seed tables (mean ± sd).
+10. `setup` keeps a matching venv; `--recreate` rebuilds.
+11. inSiliScope is pinned at a3088e84d7ad (2026-11-20), module sha256 2187b88e…c2a5, C ABI 20.
+12. The EPFL movies carry an unverified licence and `ood-negative` use only.
+13. `downstream` tracks each CSV part separately, pools tracks per cell and joins rows on (frame, x, y).
+14. Run-independent markers live in `<work>/steps/<step>-<reads hash>.json`, run markers in `runs/<id>/steps/`.
+15. `synth/capsule.py`, `train/slice_train.py` and `eval/slice_eval.py` were removed once their code moved.
+16. Omnipose runs exactly as §13.3 says, not with Phase 0's grid.
+17. `watershed:tuned` is chosen on synthetic validation, not on Cas12a.
+18. The controller accepts licences only for the generator module, the Omnipose weights and the test and OOD-negative sets, never for a `train` source.
+19. The v1 model file is never committed or embedded.
+20. `bench-segmodel.mjs --model <file>` measures the shipped file.
+21. R13c sums cin·cout·k²·4^(−level) over convs, cap 1e6, after R7 to R9 and before R13m.
+22. R6's control-character set is not widened (owner decision).
+23. The pull queue (Task 17) is optional and last; it was not run.
+24. Validation during training runs the eval path on folded weights.
+25. Arm A1 restricts focus to U(0, 1) µm.
+26. The shipped model is the finalist with the highest synthetic-validation mAP (best `tune.json` cell), with mean ± sd over its three seeds.
+27. "Still rises at 30 k" means the best validation lies in the last 5 k steps and beats the 25 k value by 0.005; then `--resume` to 60 k.
+28. Generator arms G0, G1 and A1 are reported on their own validation sets as diagnostics; nothing is decided automatically.
+29. OOD reference candidates come from a seeded subset of train scenes giving at least 4 × `n_reference` windows, then seeded farthest-point sampling.
+30. The native-CLI route R4 is not built; beyond 4 h the knobs are `node_workers`, then `bf_quality` 2.
+31. `[synth] focus_offset_um` became a key.
+32. Screening compares the best cell of each run's `tune.json` grid.
+33. Finalists run `--no-baseline`; baselines run once, on the shipped run.
+34. `test_smoke.py` runs in `segmodel.py test` by default; `WEBSMLM_SEGMODEL_SKIP_SMOKE=1` skips it.
+
+### Rulings made during the work (selected, one line each)
+
+- A run stores its resolved configuration; a changed section a finished step has read is refused (except `train --resume --set train.steps=N`); a step removes its marker before it runs; execution-only keys (`[run] device`, `[train] num_workers`, `[synth] node_workers`, `[check] headless`, `[check] gpu`) and `[run] name` are outside every hash.
+- `download` fetches only what the configuration needs, never asks under `--offline`, and `download --only` or a failure under `--allow-missing` leaves no marker; the Cas12a hashes are pins of the local files (trust on first use); `--no-baseline` is not recorded in the download marker, so `baseline` itself names a missing weights file.
+- `all` runs `setup` in the launching interpreter and then re-executes in the venv; `all --from download` works in a fresh work dir (only `setup` is exempt).
+- Python discovery resolves each candidate with `shutil.which` (this PC finds uv's `python3.12` shim; `py -3.12` fails).
+- The bridge: the empty-field check |T − 1| ≤ 1e-6 holds to two slices only; the engine's upscale is derived by rule and checked; the child runs in its own process group on Windows.
+- Geometry: colony relaxation as built (50 rounds over 5 growth steps, half-penetration push, a settle of at most 5,000 rounds), contact distance 0.281 at any alignment (0.2 only at pixel-aligned contacts), centroid tolerance as a mean and a maximum, debris as spheres on the coverslip.
+- Optics: Noll 5 to 11 are mapped to OSA `zern.3, 5, 7, 8, 6, 9, 12`; the taper is measured from the canvas edge; the module is hashed as raw bytes; images are stored float32; the engine's off-centre condenser sources (up to 0.15 px) are accepted and bounded in a test.
+- The confluent colony is an orientation-domain lattice relaxed with rotation, not the planned division growth (which jammed at 0.55 to 0.75 of the mask against the required 0.85); `GENERATOR_VERSION` stays 2.0.0 through the freeze.
+- Training: crop randomness is keyed by seed and sample index; checkpoints hold the configuration snapshot; an extended schedule continues with a cosine from the saved learning rate; intensity magnitudes the spec leaves open are fixed (brightness ±0.2, contrast 0.7 to 1.3, percentile endpoints 0 to 5 and 95 to 100, five-knot warp ±0.1); SmoothL1 uses beta 0.1; label scaling is nearest-exact.
+- Tuning, export, evaluation: the training-data digest is LF-terminated; tune reads `[export]`; the quantisation delta is deployed minus unfolded; `labels_kind` is the prepared key and `labels` the result key; k uses Python's round (ties to even) and applies to Cas12a sets only; N2 uses the generator's camera; per-track D comes from `spt_tracks.ndjson`, null when the reference D ≤ 0; comparisons group runs without `run.seed` and `run.name`.
+- `smoke.toml` has four keys beyond the plan (`node_workers` 8, `[ood] window_px` 64 and `n_reference` 16, `[check] gpu` "off"); `check` failures exit 1; `[check] headless` and `[check] gpu` are execution-only; `--no-gpu` is real (no WebGPU probe, Use GPU unticked, fails if WebGPU opened anyway).
+- Two writers worked in parallel on disjoint files (the training, evaluation and report code on one side, the rest of the kit on the other), serialised by a git lock; the stray `docs/DOCUMENTATION.md` hunk was never staged.
+
+### Open items
+
+- **Smoke acceptance (open).** Fix the BN-fold check of `tune` (compare in float64, tolerance unchanged, a test on a model with a small running variance), then re-run `tests.test_smoke` and record the wall time. Any model trained past initialisation hits it, so a full run stops at `tune` until then.
+- **Owner decisions**: the condenser-source asymmetry (spec §16.3 Q3); the Noll to OSA mapping, to confirm once (Q5); the R6 control-character set (Q6); a real out-of-range reference (Q4, so gate 6 stays at risk); blind human annotations (gate 4); the final gate 5 and gate 6 targets (Q2); any widening of the halo prior, in a separate commit (the real halo is censored by the 12 px window); the generator's speed (0.85 to 0.91 scenes/s, about 2 h for 6,600 scenes; the native-CLI route R4 only beyond 4 h); float32 images (about 17 GB per dataset; every generator arm adds one).
+- **Process**: the weights half of the Phase 1 items I-3 and M-10 (process documents in the pull request); the training track's deferred minors (T12 M6 tight metrics computed twice, M8 eager synth-test load, M9 raw errors in `thresholds_for`, M10 no device or TF32 test and `expand` not pinned against scikit-image, M11 misleading "no configured prepared images" text, N2's clip redraw) wait for a pass by their author; nothing is pushed, merged or tagged; a pull request into `webSMLM_local` is opened only when the owner says so.

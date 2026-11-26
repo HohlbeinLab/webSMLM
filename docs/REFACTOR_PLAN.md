@@ -559,15 +559,17 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
   needs two.
 - **Learned segmentation models, next steps** (the runtime and its documentation are in 0.13.5-dev; the binding
   design is `docs/design/live-segmentation.md`, the training kit's guide `tools/segmodel/README.md`):
-  - *The model itself.* webSMLM ships no model file. The training kit still needs its remaining commands
-    (setup, data preparation, the synthetic generator with inSiliScope's brightfield optics, training, tuning,
-    export, evaluation, report and the browser check), then the first v1 model with its report and the gates
-    measured on it (parity on the real file, the out-of-range rates, latency with trained maps).
+  - *The model itself.* webSMLM ships no model file. The training kit has every command (`segmodel.py all`, from
+    setup to report); what is left is the first full run: the v1 model with its report and the gates measured on
+    it (parity on the real file, the out-of-range rates, latency with trained maps), the ablation arms of §13.10
+    of the design, and the owner decisions listed below. The BN-fold check of `tune` compares in float32 and
+    stops a trained model (4.6e-5 against its 1e-5 tolerance; the fold itself is 2e-6 off in float64): it must
+    compare in float64 before a full run, and the CPU short run's acceptance (≤ 10 min) is measured after that.
   - *Memory and limits.* Idle segmentation workers keep the previous model and a tile arena (up to 192 MiB each)
     that the memory figures do not count: a `segDrop` message on eviction or selection change, and freeing the
     arena after a run, would make them hold only the selected model. The load-time self-test of a hostile model
-    has no CPU-time bound (seconds to minutes on the main-thread fallback): it needs a limit and a refusal text;
-    an open question. The cached maps and the Data projection they keep alive are not in the Mem readout.
+    is bounded by R13c (1 M multiply-accumulates per pixel, about 19× the v1 topology, one constant,
+    `SEG_MAX_MAC_PER_PX`); no model near the cap has been built or timed. The cached maps and the Data projection they keep alive are not in the Mem readout.
   - *Other models and post-processing.* Omnipose-style flows: a `flow-euler` post-processing id and a 3-channel
     head, no new ops. Cell-TRACTR: contract 2 with matmul, softmax, layer norm, GELU and attention, plus a
     multi-frame input. DINOSim: contract 2 ViT ops, a patch embedding and a prompt-similarity post-processing.
@@ -579,6 +581,19 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
     file); a defocus series for the kit's `calibrate`. Public test sets (DeepBacs E. coli brightfield, microbeSEG)
     once their licences are verified. Curated self-training on real images (accept/reject only, never redrawn
     boundaries).
+  - *Generator speed and optics.* The default 6,600 synthetic scenes take about 2 h (0.85–0.91 scenes/s at 512 px
+    with 8 workers). If a full dataset would take more than 4 h, the knobs are `node_workers`, then `bf_quality` 2;
+    beyond that, the native inSiliScope command-line route (identical physics, no WASM; research-e's route R4) is
+    the fallback and is not built. The pinned engine's condenser sources are not centrosymmetric (a phase cell's
+    image sits up to 0.15 px off its outline along +y): a symmetric set belongs upstream and changes the module
+    hash and every dataset. The generator's Noll-to-OSA aberration mapping (`zern.3, 5, 7, 8, 6, 9, 12`) awaits the
+    owner's confirmation. The real Cas12a halo (12.0 px, cut off by the 12 px profile window) lies above the
+    synthetic 5th–95th percentile (0–11.5 px, also cut off in 17 of 47 scenes); a prior may be widened only in a
+    commit of its own, informed by a test field.
+  - *Owner decisions.* R6 refuses control characters U+0000–U+001F and U+007F only: U+0085, U+2028/2029 and
+    bidirectional controls can reach a log line (a visual effect); widen the set or not (design §16.3). The final
+    gate 5 and gate 6 targets. The real out-of-range reference and the blind human annotations are under *Owner
+    data*.
   - *Delivery and persistence.* Brightfield images from the Micro-Manager plugin to `pushSourceImage()` (a
     WebSocket protocol addition and Java work); persisting loaded models across reloads (IndexedDB).
   - *GPU.* The virtual-concat arena, int8 weights on the GPU, and `requiredLimits` above the WebGPU defaults
