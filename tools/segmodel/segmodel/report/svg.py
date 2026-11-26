@@ -27,7 +27,9 @@ def line(series, x_label, y_label):
     for index, (name, values) in enumerate(series.items()):
         colour = ("#149f79", "#dd7b26", "#9c70dc", "#258ac9")[index % 4]
         coords = " ".join(f"{sx(x):.2f},{sy(y):.2f}" for x, y in values)
-        body += f'<polyline points="{coords}" fill="none" stroke="{colour}" stroke-width="2"/>' + _text(65 + index * 140, 35, name, colour)
+        legend_x = 65 + index * 140
+        body += f'<polyline points="{coords}" fill="none" stroke="{colour}" stroke-width="2"/>'
+        body += f'<rect x="{legend_x}" y="25" width="12" height="12" fill="{colour}"/>' + _text(legend_x + 18, 35, name)
     for i in range(5):
         x, y = xmin + (xmax - xmin) * i / 4, ymin + (ymax - ymin) * i / 4
         body += _text(round(sx(x)), 228, f"{x:.3g}") + _text(0, round(sy(y)), f"{y:.3g}")

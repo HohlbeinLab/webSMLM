@@ -187,7 +187,9 @@ class TestReport(unittest.TestCase):
         ns = {"s": "http://www.w3.org/2000/svg"}
         legend = [node for node in doc.findall("s:text", ns) if node.text in ("loss", "fg") and node.attrib.get("y") == "35"]
         self.assertEqual(len(legend), 2)
-        self.assertNotEqual(legend[0].attrib.get("style"), legend[1].attrib.get("style"))
+        self.assertTrue(all("style" not in node.attrib for node in legend))
+        swatches = doc.findall("s:rect", ns)
+        self.assertEqual([node.attrib["fill"] for node in swatches], [node.attrib["stroke"] for node in doc.findall("s:polyline", ns)])
 
     def test_heatmap_cell_text_contrast_and_neutral_missing(self):
         doc = ElementTree.fromstring(svg.heatmap([[.3, .7, .9, None]], [1, 2, 3, 4], [0]))
