@@ -326,17 +326,16 @@ class TestEval(unittest.TestCase):
                 lambda x, m: {"labels": ref, "score": 0., "threshold": 1.}, self.cfg, "model:tiny", "cas12a-targeting")
         self.assertEqual(measured.call_count, 3)  # plain, convention-matched and tight reference
 
-    def test_evaluation_accepts_metrics_cached_by_an_already_running_training_process(self):
+    def test_cas_scores_hand_the_tight_row_to_c5_and_keep_its_numbers(self):
         image, ref, meta = records()[0]
         scene = [(image, ref, {**meta, "labels_kind": "algorithm:fiji-watershed-macro"})]
         predictor = lambda x, m: {"labels": ref, "score": 0., "threshold": 1.}
-        expected = evaluate.score_set(scene, predictor, self.cfg, "model:tiny", "cas12a-targeting")
-        current = metrics.cas12a_diagnostics
-        def cached(ref, pred, tight, thresholds=metrics.THRESHOLDS, foreground=None):
-            return current(ref, pred, tight, thresholds, foreground=foreground)
-        with patch.object(metrics, "cas12a_diagnostics", new=cached):
-            actual = evaluate.score_set(scene, predictor, self.cfg, "model:tiny", "cas12a-targeting")
-        self.assertEqual(actual, expected)
+        with patch.object(metrics, "cas12a_diagnostics", wraps=metrics.cas12a_diagnostics) as c5:
+            obj = evaluate.score_set(scene, predictor, self.cfg, "model:tiny", "cas12a-targeting")
+        args, kwargs = c5.call_args
+        self.assertIn("tight_row", kwargs)
+        recomputed = metrics.cas12a_diagnostics(*args, foreground=kwargs["foreground"])  # without the reused row
+        self.assertEqual(obj["images"][0]["diagnostic"], recomputed)
 
     def test_feature_without_expected_relu_has_named_error(self):
         model = torch.nn.Sequential(torch.nn.Conv2d(1, 1, 3))

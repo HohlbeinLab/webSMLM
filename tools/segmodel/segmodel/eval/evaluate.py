@@ -1,6 +1,5 @@
 """Deployed evaluation, prior-only agreement and gate-6 OOD classes (spec 13.13, 11.2.6)."""
 import io
-import inspect
 import json
 import math
 import shutil
@@ -90,9 +89,7 @@ def score_set(records, predictor, cfg, method, set_name, out_dir=None):
         if cas12a:
             tight = tight_reference(image, reference)
             tight_row = metrics.image_metrics(tight, pred, thresholds, px_nm=pixel_size_nm(meta))
-            # A running all process may have imported metrics before the optional row-reuse update.
-            reuse = {"tight_row": tight_row} if "tight_row" in inspect.signature(metrics.cas12a_diagnostics).parameters else {}
-            diagnostic = metrics.cas12a_diagnostics(reference, pred, tight, thresholds, foreground=raw, **reuse)
+            diagnostic = metrics.cas12a_diagnostics(reference, pred, tight, thresholds, foreground=raw, tight_row=tight_row)
             diagnostics.append(diagnostic)
             tight_rows.append(tight_row)
             item["diagnostic"] = diagnostic
