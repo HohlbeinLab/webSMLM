@@ -185,7 +185,7 @@ def summarise(per_image, px_nm=None, thresholds=THRESHOLDS):
 
     Headline = pooled: TP, FP and FN summed over the images per threshold, then AP = TP/(TP+FP+FN).
     The per-image mean is reported beside it.
-    Convert pair measurements with their image pitch before pooling; px_nm is the legacy fallback.
+    Convert pair measurements with their image pitch before pooling; px_nm applies to rows without pixel_size_nm.
     """
     T = len(thresholds)
     i50 = list(thresholds).index(0.5)

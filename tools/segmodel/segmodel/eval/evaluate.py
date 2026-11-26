@@ -178,7 +178,7 @@ def score_ood(records, predictor):
 
 
 def render_n2(ctx, ib, wb):
-    from ..synth.generate import draw_camera, render_camera
+    from ..synth.generate import CAMERA_REDRAWS, draw_camera, render_camera
     from ..synth.illum import draw as draw_illumination
     records = []
     for i in range(8):
@@ -187,9 +187,16 @@ def render_n2(ctx, ib, wb):
         spec = {**CONTRACT_SPEC, "size": ctx.cfg["synth"]["size_px"], "pixel-nm": pitch, "seed": seed,
                 "bf-quality": ctx.cfg["synth"]["bf_quality"], "bf-upscale": ctx.cfg["synth"]["bf_upscale"]}
         transmission = ib.bf_world(spec)
-        meta = {"camera": draw_camera(ctx.cfg["synth"]["test_seed"], i, 0, ctx.cfg),
-                "illumination": draw_illumination(ctx.cfg["synth"]["test_seed"], i)}
-        image, clipped = render_camera(transmission, meta, wb)
+        meta = {"illumination": draw_illumination(ctx.cfg["synth"]["test_seed"], i)}
+        for a_cam in range(CAMERA_REDRAWS + 1):
+            meta["camera"] = draw_camera(ctx.cfg["synth"]["test_seed"], i, a_cam, ctx.cfg)
+            image, clipped = render_camera(transmission, meta, wb)
+            if clipped <= ctx.cfg["synth"]["max_clip_frac"]:
+                break
+        else:
+            raise log.SegmodelError("eval", f"N2 scene {i} still clips after {CAMERA_REDRAWS} camera redraws",
+                                   "inspect the camera priors before scoring N2")
+        meta["attempts"] = {"camera": a_cam}
         records.append((image, None, {**meta, "image_id": f"N2-{i}", "pixel_size_nm": pitch,
                                      "labels_kind": "none", "seed": seed, "result": {"clipped_frac": clipped}}))
     return records

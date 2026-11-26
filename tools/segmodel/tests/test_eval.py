@@ -240,11 +240,11 @@ class TestEval(unittest.TestCase):
         def predictor(image, meta):
             return {"labels": scenes[0][1], "score": 0., "threshold": 1.}
         evaluate.score_set(scenes, predictor, self.cfg, "model:tiny", "synth-test", out)
-        fresh = [(scenes[0][0], scenes[0][1], {**scenes[0][2], "image_id": "fresh"})]
+        fresh = [(image, lab, {**meta, "image_id": f"fresh-{i}"}) for i, (image, lab, meta) in enumerate(scenes)]
         paths.atomic_write(out / "masks" / "old" / "orphan.npy", b"stale")
         evaluate.score_set(fresh, predictor, self.cfg, "model:tiny", "synth-test", out)
-        self.assertEqual([p.name for p in (out / "masks").iterdir()], ["fresh.npy"])
-        self.assertEqual(results.read(out / "metrics.json")["images"][0]["id"], "fresh")
+        self.assertEqual({p.name for p in (out / "masks").iterdir()}, {"fresh-0.npy", "fresh-1.npy"})
+        self.assertEqual([row["id"] for row in results.read(out / "metrics.json")["images"]], ["fresh-0", "fresh-1"])
 
     def test_n2_matches_generator_camera_meta_and_pixel_output(self):
         from segmodel.synth import generate, illum
@@ -282,6 +282,34 @@ class TestEval(unittest.TestCase):
                 with self.assertRaises(ModuleNotFoundError):
                     evaluate.cmd_eval(ctx)
                 runner.assert_not_called()
+
+    def test_n2_redraws_clipped_cameras_and_keeps_illumination(self):
+        from segmodel.synth import generate
+        work = paths.Work(self.root)
+        ctx = cli.Ctx(self.cfg, argparse.Namespace(), work, "tiny", work.run("tiny"), cli.REPO, cli.KIT)
+        class Isc:
+            def bf_world(self, spec):
+                return np.ones((8, 8), np.float32)
+        calls = []
+        def camera(D, i, a, cfg):
+            return {"attempt": a, "scene": i}
+        def render(transmission, meta, wb):
+            calls.append((meta["camera"].copy(), meta["illumination"].copy()))
+            a = meta["camera"]["attempt"]
+            return np.full(transmission.shape, a, np.float32), .1 if a == 0 else self.cfg["synth"]["max_clip_frac"]
+        with patch.object(generate, "draw_camera", side_effect=camera), patch.object(generate, "render_camera", side_effect=render):
+            rendered = evaluate.render_n2(ctx, Isc(), None)
+        self.assertEqual(len(calls), 16)
+        for i, (image, _, meta) in enumerate(rendered):
+            self.assertEqual(meta["attempts"]["camera"], 1)
+            self.assertEqual(meta["camera"]["scene"], i)
+            self.assertEqual(calls[2 * i][1], calls[2 * i + 1][1])
+            np.testing.assert_array_equal(image, np.ones((8, 8), np.float32))
+        with patch.object(generate, "draw_camera", side_effect=camera), \
+                patch.object(generate, "render_camera", return_value=(np.ones((8, 8), np.float32), .1)) as render:
+            with self.assertRaisesRegex(evaluate.log.SegmodelError, "N2.*clip"):
+                evaluate.render_n2(ctx, Isc(), None)
+        self.assertEqual(render.call_count, generate.CAMERA_REDRAWS + 1)
 
 
 if __name__ == "__main__":
