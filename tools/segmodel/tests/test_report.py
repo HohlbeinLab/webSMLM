@@ -80,7 +80,7 @@ class TestReport(unittest.TestCase):
         shutil.copyfile(cli.REPO / "tests" / "fixtures" / "segmodel" / "tiny-d2-bilinear-f16-1.0.0.safetensors", export / "fixture.safetensors")
         return SimpleNamespace(cfg=cfg, work=self.work, run_dir=run, run_id=run_id, args=SimpleNamespace(), repo=cli.REPO, kit=cli.KIT)
 
-    def test_all_twelve_sections_in_order_and_self_contained(self):
+    def test_all_sections_in_order_and_self_contained(self):
         ctx = self.fixture()
         self.assertIsNone(html.cmd_report(ctx))
         text = (ctx.run_dir / "report.html").read_text(encoding="utf-8")
@@ -113,7 +113,7 @@ class TestReport(unittest.TestCase):
         text = (ctx.run_dir / "report.html").read_text(encoding="utf-8")
         self.assertIn("not run: --no-baseline", text)
         self.assertIn("not run: train_log.jsonl missing", text)
-        self.assertEqual(len(re.findall(r'<h2', text)), 12)
+        self.assertEqual(len(re.findall(r'<h2', text)), 13)
 
     def test_png_roundtrip_and_svg_valid_xml(self):
         rgb = np.arange(12 * 19 * 3, dtype=np.uint8).reshape(12, 19, 3)
@@ -314,6 +314,30 @@ class TestReport(unittest.TestCase):
         result = subprocess.run([sys.executable, "-c", code, str(self.work.root)], cwd=cli.KIT,
                                 capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_throughput_section_tolerates_old_log_and_compare_adds_only_keys(self):
+        ctx = self.fixture()
+        html.cmd_report(ctx)
+        text = (ctx.run_dir / "report.html").read_text(encoding="utf-8")
+        self.assertIn("Training throughput", text)
+        section = text.split("<h2>Training throughput</h2>", 1)[1].split("</section>", 1)[0]
+        self.assertIn("n/a", section)
+        html.compare(self.work, [ctx.run_id])
+        data = json.loads(next(self.work.runs.glob("compare-*.json")).read_text(encoding="utf-8"))
+        self.assertIsNone(data["runs"][0]["throughput_steps_per_s"])
+        self.assertEqual(data["runs"][0]["train_log_last_val_mAP"], .73)
+
+    def test_throughput_compare_counts_other_runs_from_val_timestamps(self):
+        ctx = self.fixture()
+        self.fixture("other")
+        from tests.test_throughput import rows
+        for name in ("one", "other"):
+            paths.atomic_write(self.work.run(name) / "train_log.jsonl",
+                               "".join(json.dumps(row) + "\n" for row in rows()))
+        html.compare(self.work, ["one"])
+        data = json.loads(next(self.work.runs.glob("compare-*.json")).read_text(encoding="utf-8"))
+        self.assertEqual(data["runs"][0]["throughput_concurrent_runs"], 1)
+        self.assertAlmostEqual(data["runs"][0]["throughput_steps_per_s"], 2 / 7)
 
     def test_manifest_config_and_path_errors_become_named_notes(self):
         ctx = self.fixture()

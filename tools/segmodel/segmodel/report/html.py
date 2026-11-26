@@ -18,11 +18,11 @@ from ..log import SegmodelError
 from ..prepare import load_set
 from ..train.norm import percentile_linear
 from ..bridge import BridgeError
-from . import png, svg
+from . import png, svg, throughput
 
 MAX_BYTES = 25 * 1024 * 1024
 SECTIONS = ("Run config and environment", "Data", "Splits and leakage", "Sample grids", "Training curves",
-            "Metrics", "Per-image predictions", "OOD", "Post-processing grid", "Gate 5 (downstream)",
+            "Training throughput", "Metrics", "Per-image predictions", "OOD", "Post-processing grid", "Gate 5 (downstream)",
             "Check (parity)", "Exported header")
 STYLE = """body{font:16px system-ui;max-width:1200px;margin:2em auto;padding:0 1em;background:#fafafa;color:#18212c}
 section{border-top:1px solid #8995a4;padding:1em 0}table{border-collapse:collapse;width:100%;font-size:.9em}
@@ -135,6 +135,18 @@ def _train(run):
         raise SegmodelError("report", f"invalid training log: {exc}", "repair train_log.jsonl") from None
 
 
+def _throughput(work, run, train):
+    peers = []
+    for other in sorted(work.runs.iterdir()):
+        if other.is_dir() and other != run and (other / "train_log.jsonl").is_file():
+            try:
+                peers.append(throughput.interval(_train(other)))
+            except SegmodelError:
+                # An unreadable peer cannot establish whether its interval overlaps this run.
+                peers.append(None)
+    return throughput.summarise(train, peers)
+
+
 def _document(title, sections):
     return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>' + _e(title) + '</title><style>' + STYLE + '</style><body><h1>' + _e(title) + '</h1>' + "".join(
         "<section><h2>" + _e(name) + "</h2>" + body + "</section>" for name, body in sections) + "</body></html>"
@@ -179,6 +191,12 @@ def cmd_report(ctx):
         series = {key: [(row["step"], row[key]) for row in train if key in row] for key in keys}
         curves += svg.line(series, "step", label)
     body.append(curves if train else _missing("train_log.jsonl missing"))
+    timing = _throughput(work, run, train)
+    body.append(_table([{"Measurement": label, "Value": timing[key] if timing[key] is not None else "n/a"}
+                        for key, label in throughput.LABELS.items()], ["Measurement", "Value"])
+                + "<p>Wall steps/s uses run wall minus recorded validation and checkpoint time. "
+                  "Overlapping async durations can leave this rate unavailable. Concurrent runs use "
+                  "the first and last validation timestamps; a peer without timestamps makes the count n/a.</p>")
     tables = ""
     for kind, title in (("accuracy", "Accuracy (synth-test)"), ("agreement", "Agreement with Fiji watershed")):
         tables += "<h3>" + title + "</h3>"
@@ -281,6 +299,7 @@ def compare(work, run_ids):
                "train_seed": cfg["run"]["seed"], "steps": cfg["train"]["steps"], "train_log_last_val_mAP": vals[-1] if vals else None,
                "tune_best_val_mAP": best[2] if best else None, "tune_best_fg_threshold": best[0] if best else None, "tune_best_h_min": best[1] if best else None,
                "synth_test_mAP": None, "synth_test_F1_50": None, "synth_test_merges_splits_per_100": None}
+        row.update(_throughput(work, run, train))
         for obj in objects:
             if not obj["method"].startswith("model:"):
                 continue
