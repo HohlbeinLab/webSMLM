@@ -94,11 +94,13 @@ def compare(reference_mask, method_mask, reference_csvs, method_csvs, set_name="
                       "d_ref": d_ref, "d_method": d_method, "d_rel_err": error})
     return {"set": set_name, "method": method, "reference": "fiji-watershed", "n_locs": n_locs,
             "assignment_agreement": agree / n_locs if n_locs else None, "n_cells_matched": len(pairs),
+            "n_cells_d_compared": len(errors),
+            "n_cells_d_undefined": sum(cell["d_ref"] is not None and cell["d_ref"] <= 0 for cell in cells),
             "d_rel_err_median": float(np.median(errors)) if errors else None, "per_cell": cells}
 
 
 def run_mask(ctx, set_name, method, mask, csv_parts):
-    """Track each part independently. The caller takes the GPU lock before launching Chromium."""
+    """Track each part independently. Operators acquire the GPU lock before launching this command."""
     location = ctx.run_dir / "baseline" / "tracking" if method.startswith("omnipose:") else ctx.run_dir / "downstream"
     output = paths.check_len(location / paths.slug(method) / paths.safe_component(set_name))
     array = np.asarray(mask)
@@ -111,36 +113,52 @@ def run_mask(ctx, set_name, method, mask, csv_parts):
     csvs = []
     for part, source in enumerate(csv_parts, 1):
         directory = output / f"part-{part}"
-        subprocess.run(cli_command(source, mask_path, directory), cwd=ctx.repo, check=True)
+        try:
+            subprocess.run(cli_command(source, mask_path, directory), cwd=ctx.repo, check=True)
+        except FileNotFoundError:
+            raise SegmodelError("downstream", f"part {part}: Node.js is unavailable", "install Node.js 20+ and rerun downstream") from None
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise SegmodelError("downstream", f"part {part}: CLI failed: {exc}", 'run "npm --prefix tools ci", then rerun downstream') from None
         csvs.append(directory / "result.csv")
     return csvs
 
 
 def cmd_downstream(ctx):
     sources = registry.load()
+    summary = {"sets": {}, "completed": []}
+    def skipped(name, reason, method=None):
+        entry = summary["sets"].setdefault(name, {"methods": {}})
+        if method is None:
+            entry["skipped"] = reason
+        else:
+            entry["methods"][method] = {"skipped": reason}
+        skip("downstream", f"{name}: {method + ': ' if method else ''}{reason}")
     for name in ("cas12a-targeting", "cas12a-scrambled"):
         if name not in ctx.cfg["data"]["test_sets"]:
-            skip("downstream", f"{name}: not configured")
+            skipped(name, "not configured")
             continue
         records = load_set(ctx.work, name)
         if not records:
-            skip("downstream", f"{name}: no prepared images")
+            skipped(name, "no prepared images")
             continue
         parts = [p for p in sources[name].expect_paths(ctx.repo) if p.suffix.lower() == ".csv" and "localisations_part" in p.name]
         if not parts or any(not p.is_file() for p in parts):
-            skip("downstream", f"{name}: localisation CSVs absent; run download")
+            skipped(name, "localisation CSVs absent; run download")
             continue
+        entry = summary["sets"].setdefault(name, {"methods": {}})
         for _, reference, meta in records:
             reference = metrics.area_gate(reference)
             ref_csvs = run_mask(ctx, name, "fiji-watershed", reference, parts)
             methods = [(f"model:{ctx.cfg['model']['id']}-{ctx.cfg['model']['version']}", "eval")]
             if not getattr(ctx.args, "no_baseline", False):
                 methods.append(("omnipose:tuned", "baseline"))
+            else:
+                skipped(name, "--no-baseline", "omnipose:tuned")
             for method, location in methods:
                 mask = ctx.run_dir / location / paths.slug(method) / name / "masks" / (meta["image_id"] + ".npy")
                 if not mask.is_file():
                     if location == "baseline":
-                        skip("downstream", f"{name}: omnipose:tuned not present")
+                        skipped(name, "not present", "omnipose:tuned")
                         continue
                     raise SegmodelError("downstream", f"{name}: model mask is missing", "run eval first")
                 prediction = metrics.area_gate(np.load(mask, allow_pickle=False))
@@ -148,6 +166,12 @@ def cmd_downstream(ctx):
                 obj = compare(reference, prediction, ref_csvs, method_csvs, name, method)
                 target = ctx.run_dir / "downstream" / paths.slug(method) / (name + ".json")
                 paths.atomic_write(target, json.dumps(obj, indent=2, allow_nan=False) + "\n")
+                entry["methods"][method] = {"status": "complete"}
             obj = compare(reference, reference, ref_csvs, ref_csvs, name, "fiji-watershed")
             paths.atomic_write(ctx.run_dir / "downstream" / "fiji-watershed" / (name + ".json"),
                                json.dumps(obj, indent=2, allow_nan=False) + "\n")
+            entry["methods"]["fiji-watershed"] = {"status": "complete"}
+        summary["completed"].append(name)
+    paths.atomic_write(ctx.run_dir / "downstream" / "summary.json", json.dumps(summary, indent=2, allow_nan=False) + "\n")
+    if not summary["completed"]:
+        return False

@@ -9,7 +9,7 @@ import numpy as np
 
 from .. import env, paths
 from ..bridge import KIT, Bridge
-from ..log import SegmodelError, skip
+from ..log import SegmodelError, skip, warn
 from ..prepare import load_set
 from ..train.norm import percentile_linear
 from .metrics import area_gate
@@ -31,7 +31,7 @@ def load_sets(data_dir=DATA):
     for name, stem in SETS.items():
         image, labels = Path(data_dir) / f"{stem}_procBrightfield.tif", Path(data_dir) / f"{stem}_procBrightfield_segm.tif"
         if not image.is_file() or not labels.is_file():
-            raise SegmodelError("baseline", f"{name} is missing", "run download for the local source")
+            raise SegmodelError("download", f"{name} is missing", f'run "python tools/segmodel/segmodel.py download --only {name}"')
         out[name] = (tifffile.imread(image).astype(np.float32), tifffile.imread(labels).astype(np.int32))
     return out
 
@@ -78,15 +78,21 @@ def pick_val(settings, val_records, predict, cfg, method):
 
 def run_omnipose(work, sets, baseline_python, gpu, job_dir=None, settings=None):
     """Numpy-only isolated job. Every image may have its own physical pixel size."""
-    root = work.root if isinstance(work, paths.Work) else Path(work)
+    root = (work.root if isinstance(work, paths.Work) else Path(work)).resolve()
+    if job_dir is None:
+        raise SegmodelError("baseline", "a run baseline job directory is required", "choose runs/<id>/baseline/omnipose-job")
+    jobdir = Path(job_dir).resolve()
+    try:
+        parts = jobdir.relative_to(root).parts
+        if len(parts) < 3 or parts[0] != "runs" or parts[2] != "baseline":
+            raise ValueError("outside run baseline")
+    except ValueError:
+        raise SegmodelError("baseline", "Omnipose job must stay under runs/<id>/baseline/", "choose this run's baseline directory") from None
     model_dir = root / "data" / "baseline-models"
     weights = model_dir / "bact_phase_omnitorch_0"
     if not weights.is_file():
-        raise SegmodelError("baseline", f"Omnipose weights missing at {weights}", "run the authorised download step")
+        raise SegmodelError("baseline", f"Omnipose weights missing at {weights}", 'run "python tools/segmodel/segmodel.py download --only omnipose-bact-phase"')
     digest = hashlib.sha256(weights.read_bytes()).hexdigest()
-    jobdir = Path(job_dir) if job_dir is not None else root / "runs" / "phase0-baseline" / "baseline" / "omnipose-job"
-    if "baseline" not in jobdir.relative_to(root).parts:
-        raise SegmodelError("baseline", "Omnipose job must stay under runs/<id>/baseline/", "choose this run's baseline directory")
     jobdir.mkdir(parents=True, exist_ok=True)
     images = []
     for key, record in sets.items():
@@ -127,14 +133,12 @@ def _score(ctx, name, setting, predict, datasets, extra=None):
 def _use_gpu(cfg):
     if cfg["run"]["device"] == "cpu":
         return False
-    try:
-        query = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader"],
-                               capture_output=True, text=True, check=True)
-        free = float(query.stdout.splitlines()[0].split()[0])
-    except (OSError, ValueError, IndexError, subprocess.CalledProcessError):
-        free = 0
+    free = env.query_gpu()["free_mib"]
+    if free is None:
+        warn("baseline", "Omnipose CPU fallback: NVIDIA memory reading is unavailable")
+        return False
     if free < 4096:
-        skip("baseline", f"Omnipose CUDA: {free:g} MiB free is below 4 GB; using CPU")
+        warn("baseline", f"Omnipose CPU fallback: {free:g} MiB free is below 4 GB")
         return False
     return True
 
@@ -169,7 +173,8 @@ def cmd_baseline(ctx):
         for label, setting in (("default", settings[0]), ("tuned", best)):
             _score(ctx, "omnipose:" + label, setting, predict, datasets, {"note": note, "weights_sha256": digest})
     except (SegmodelError, OSError, subprocess.CalledProcessError) as exc:
-        reason = getattr(exc, "what", str(exc))
-        print("segmodel baseline: Omnipose skipped — " + reason, file=sys.stderr)
-        summary["omnipose"] = {"skipped": reason}
+        reason = getattr(exc, "what", str(exc)).removeprefix("Omnipose skipped — ")
+        todo = getattr(exc, "todo", "check the baseline environment and rerun baseline")
+        print(f"segmodel baseline: Omnipose skipped — {reason} — {todo}", file=sys.stderr)
+        summary["omnipose"] = {"skipped": reason, "todo": todo}
     paths.atomic_write(ctx.run_dir / "baseline" / "summary.json", json.dumps(summary, indent=2, allow_nan=False) + "\n")

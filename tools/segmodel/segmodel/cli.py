@@ -39,7 +39,7 @@ COMMANDS = {
                  "synth.n_test"], ["download"]),
     # The vendor module's sha256 reaches synth through its hook, not through download's marker (ruling F-12).
     "synth": ("segmodel.synth.generate:cmd_synth", ["synth", "hook:synth"], []),
-    "baseline": ("segmodel.eval.baselines:cmd_baseline", ["data", "tune", "eval", "synth.width_um"], ["prepare", "synth"]),
+    "baseline": ("segmodel.eval.baselines:cmd_baseline", ["data", "eval", "synth.width_um"], ["prepare", "synth"]),
     "train": ("segmodel.train.loop:cmd_train", ["run", "model", "input", "train", "augment", "tune.min_area_um2"], ["synth"]),
     "tune": ("segmodel.eval.tune:cmd_tune", ["tune", "ood", "eval", "export"], ["train"]),
     "eval": ("segmodel.eval.evaluate:cmd_eval", ["data", "eval", "synth.width_um"], ["tune", "prepare"]),

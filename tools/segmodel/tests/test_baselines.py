@@ -5,6 +5,8 @@ import json
 import argparse
 import importlib.util
 import types
+import contextlib
+import io
 from pathlib import Path
 from unittest.mock import patch
 
@@ -87,13 +89,77 @@ class TestBaselines(unittest.TestCase):
             ctx = cli.Ctx(cfg, argparse.Namespace(setup=True), work, "one", work.run("one"), cli.REPO, cli.KIT)
             record = (np.zeros((8, 8), np.float32), np.zeros((8, 8), np.int32),
                       {"image_id": "scene", "labels_kind": "synthetic", "pixel_size_nm": 100})
-            with patch.object(B, "synthetic_records", return_value=[record]), patch.object(B, "Bridge"), \
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr), patch.object(B, "synthetic_records", return_value=[record]), patch.object(B, "Bridge"), \
                     patch.object(B, "watershed", return_value=record[1]), \
-                    patch.object(B.env, "ensure_baseline", side_effect=SegmodelError("baseline", "test setup failure", "retry")):
+                    patch.object(B.env, "ensure_baseline", side_effect=SegmodelError("baseline", "Omnipose skipped — test setup failure", "retry baseline --setup")):
                 self.assertIsNone(B.cmd_baseline(ctx))
+            self.assertEqual(stderr.getvalue(), "segmodel baseline: Omnipose skipped — test setup failure — retry baseline --setup\n")
             for method in ("watershed:default", "watershed:tuned"):
                 self.assertTrue((ctx.run_dir / "baseline" / paths.slug(method) / "synth-test" / "metrics.json").is_file())
             self.assertIn("test setup failure", json.loads((ctx.run_dir / "baseline" / "summary.json").read_text())["omnipose"]["skipped"])
+
+    def test_missing_weights_prints_exact_download_remedy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cfg = config.load([], ["run.device=cpu", "data.test_sets=['synth-test']"])
+            work = paths.Work(directory)
+            ctx = cli.Ctx(cfg, argparse.Namespace(setup=False), work, "one", work.run("one"), cli.REPO, cli.KIT)
+            python = work.root / "baseline-python"
+            python.write_bytes(b"local test interpreter")
+            record = (np.zeros((8, 8), np.float32), np.zeros((8, 8), np.int32),
+                      {"image_id": "scene", "labels_kind": "synthetic:true-footprint", "pixel_size_nm": 100})
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr), patch.object(B, "synthetic_records", return_value=[record]), \
+                    patch.object(B, "Bridge"), patch.object(B, "watershed", return_value=record[1]), \
+                    patch.object(B.env, "venv_python", return_value=python):
+                B.cmd_baseline(ctx)
+            weights = work.root / "data" / "baseline-models" / "bact_phase_omnitorch_0"
+            todo = 'run "python tools/segmodel/segmodel.py download --only omnipose-bact-phase"'
+            self.assertEqual(stderr.getvalue(), f"segmodel baseline: Omnipose skipped — Omnipose weights missing at {weights} — {todo}\n")
+            self.assertEqual(json.loads((ctx.run_dir / "baseline" / "summary.json").read_text(encoding="utf-8"))["omnipose"]["todo"], todo)
+
+    def test_gpu_memory_fallback_uses_shared_query_and_warns(self):
+        cfg = config.load([], ["run.device=cuda"])
+        stdout = io.StringIO()
+        with patch.object(B.env, "query_gpu", return_value={"free_mib": 1378}) as query, contextlib.redirect_stdout(stdout):
+            self.assertFalse(B._use_gpu(cfg))
+        query.assert_called_once_with()
+        self.assertIn("baseline: warning — Omnipose CPU fallback", stdout.getvalue())
+        self.assertIn("1378", stdout.getvalue())
+        self.assertNotIn("skipped", stdout.getvalue())
+        cfg["run"]["device"] = "cpu"
+        with patch.object(B.env, "query_gpu") as query:
+            self.assertFalse(B._use_gpu(cfg))
+        query.assert_not_called()
+
+    def test_job_path_is_resolved_inside_run_baseline_and_has_no_phase0_default(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            weights = root / "data" / "baseline-models" / "bact_phase_omnitorch_0"
+            weights.parent.mkdir(parents=True)
+            weights.write_bytes(b"local weights")
+            bad_paths = [root.parent / "outside", root / "baseline", root / "runs" / "one" / "not-baseline",
+                         root / "runs" / "one" / "baseline" / ".." / ".." / "outside"]
+            with patch.object(B.subprocess, "run") as run:
+                for bad in bad_paths:
+                    with self.subTest(path=bad), self.assertRaises(SegmodelError):
+                        B.run_omnipose(root, {}, "python", False, job_dir=bad)
+                with self.assertRaises(SegmodelError):
+                    B.run_omnipose(root, {}, "python", False)
+            run.assert_not_called()
+
+    def test_baseline_marker_ignores_tune_and_missing_source_names_download(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cfg = config.load([])
+            work = paths.Work(directory)
+            ctx = cli.Ctx(cfg, argparse.Namespace(), work, "one", work.run("one"), cli.REPO, cli.KIT)
+            before = cli.reads_sha256(ctx, "baseline")
+            cfg["tune"]["min_area_um2"] *= 2
+            self.assertEqual(cli.reads_sha256(ctx, "baseline"), before)
+            with self.assertRaises(SegmodelError) as caught:
+                B.load_sets(work.root)
+            self.assertEqual(caught.exception.step, "download")
+            self.assertIn("download --only cas12a-targeting", caught.exception.todo)
 
     def test_standalone_runner_uses_exact_omnipose_call_and_per_image_pitch(self):
         with tempfile.TemporaryDirectory() as directory:
