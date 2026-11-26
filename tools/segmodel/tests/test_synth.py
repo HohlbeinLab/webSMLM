@@ -812,6 +812,98 @@ class TestScenes(unittest.TestCase):
             self.scene(2, override={"pixle_nm": 65.0})
 
 
+class TestEdgeProfileFit(unittest.TestCase):
+    OFFS = None
+
+    @classmethod
+    def setUpClass(cls):
+        from segmodel.synth import measure_real
+        cls.mr = measure_real
+        cls.offs = measure_real.OFFS[measure_real.OFFS >= -2]
+
+    def test_the_fit_recovers_a_known_core_and_halo_within_10_percent_and_on_no_bound(self):
+        for c, s1, h, s2 in ((0.9, 1.6, 0.35, 4.0), (0.5, 1.2, 0.2, 3.0), (1.4, 2.0, 0.6, 5.0), (1.0, 1.5, 0.5, 3.5)):
+            rel = self.mr.profile_model(self.offs, c, s1, h, s2, 7.14)
+            f = self.mr.fit_edge_profile(self.offs, rel, 7.14)
+            self.assertAlmostEqual(f["c"] / c, 1.0, delta=0.1, msg=(c, h, f))
+            self.assertAlmostEqual(f["h"] / h, 1.0, delta=0.1, msg=(c, h, f))
+            self.assertEqual(f["on_bound"], [], (c, h, f))
+
+    def test_a_runaway_core_and_halo_is_held_by_the_bounds_and_reported(self):
+        # a profile that only a huge core cancelled by a huge halo can follow: flat 0.2 plateau, no structure
+        f = self.mr.fit_edge_profile(self.offs, np.full(len(self.offs), 0.2), 7.14)
+        self.assertLessEqual(max(f["c"], f["h"]), 3.0)
+
+    def test_halo_width_and_edge_statistics_of_a_hand_made_profile(self):
+        o = self.mr.OFFS
+        p = 0.4 + 0.4 * np.exp(-(o / 1.5) ** 2) - 0.2 * np.exp(-((np.abs(o) - 4.0) / 1.0) ** 2) * (o > 0)
+        st = self.mr.edge_stats(p, 0.4)
+        self.assertAlmostEqual(st["peak_n"], 0.8, places=2)
+        self.assertAlmostEqual(st["min_n"], float(p[o >= -2].min()))
+        self.assertAlmostEqual(st["fwhm_px"], 2 * 1.5 * np.sqrt(np.log(2)) * 1.0, delta=0.6)
+        self.assertGreater(st["halo_px"], 1.0)
+        self.assertLess(st["halo_px"], 6.0)
+        dark = self.mr.edge_stats(0.4 - 0.2 * np.exp(-(o / 1.5) ** 2), 0.4)
+        self.assertNotIn("fwhm_px", dark)                       # a dark cell has no bright peak to measure
+
+    def test_the_envelope_table_says_in_or_out_with_the_side(self):
+        stats = [{"peak_n": v, "noise_frac": 0.02} for v in np.linspace(0.5, 0.9, 41)]
+        t = self.mr.envelope_table({"f": {"peak_n": 0.7, "noise_frac": 0.5}, "g": {"peak_n": 0.1}}, stats)
+        self.assertEqual(t["peak_n"]["verdict"], {"f": "IN", "g": "OUT (below)"})
+        self.assertEqual(t["noise_frac"]["verdict"], {"f": "OUT (above)"})
+        self.assertAlmostEqual(t["peak_n"]["p5_p95"][0], 0.52, places=6)
+        self.assertEqual(t["halo_px"]["n"], 0)                  # no scene measured it: no verdict, no crash
+        self.assertNotIn("verdict", t["halo_px"])
+
+    def test_the_isolated_edge_profile_fit_of_the_real_targeting_field_is_off_its_bounds(self):
+        try:
+            sets = self.mr.load_sets()
+        except SegmodelError as e:
+            self.skipTest(f"{e}")
+        img, fiji = sets["cas12a-targeting"]
+        m, _, iso, _ = self.mr.field_measures(img.astype(np.float64), fiji.astype(np.int32))
+        med = np.median(iso, 0)
+        rel = (med * (m["P99"] - m["P1"]) + m["P1"]) / m["bg_B_adu"] - 1
+        f = self.mr.fit_edge_profile(self.mr.OFFS[self.mr.OFFS >= -2], rel[self.mr.OFFS >= -2], 0.85 / self.mr.PX_UM)
+        self.assertEqual(f["on_bound"], [], f)
+
+
+@unittest.skipUnless(HAVE_NODE and MODULE.is_file(), NEEDS)
+class TestEnvelope(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from segmodel.synth import measure_real
+        cls.mr = measure_real
+        cls.cfg = config.load([])
+        _bridges(cls)
+
+    def test_every_statistic_of_a_generator_rendered_field_is_inside_the_envelope(self):
+        env = self.mr.envelope_scenes(24, self.cfg, self.wb, self.ib, size_px=192)
+        held = self.mr.envelope_scenes(9, self.cfg, self.wb, self.ib, first=self.mr.ENVELOPE_FIRST_INDEX + 500, size_px=192)
+        real = {"held-out": {k: float(np.median([d[k] for d in held if k in d]))
+                             for k in self.mr.STATS if any(k in d for d in held)}}
+        t = self.mr.envelope_table(real, env)
+        for k, row in t.items():
+            if k in real["held-out"]:
+                self.assertEqual(row["verdict"]["held-out"], "IN", (k, row))
+        self.assertIn("peak_n", real["held-out"])               # the held-out scenes did have isolated cells
+
+    def test_the_command_writes_envelope_json_outside_the_runs_folder(self):
+        tmp = tempfile.mkdtemp(prefix="segmodel-env-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        (Path(tmp) / "vendor").mkdir()
+        shutil.copy(MODULE, Path(tmp) / SRC.dest)
+        ctx = cli.context(cli._parser().parse_args(["synth", "--work-dir", tmp]))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.mr.envelope(ctx, 2, real={"fake": {"noise_frac": 0.02, "span_frac": 0.7}}, size_px=128)
+        f = Path(tmp) / "envelope" / "envelope.json"
+        d = json.loads(f.read_text(encoding="utf-8"))
+        self.assertEqual((d["n_scenes"], d["pixel_nm"], set(d["statistics"])), (2, 119.0, set(self.mr.STATS)))
+        self.assertIn("noise_frac", out.getvalue())
+        self.assertFalse((Path(tmp) / "runs").exists())
+
+
 class TestSynthHash(unittest.TestCase):
     ALT = {"seed": 1, "test_seed": 2, "n_train": 7, "n_val": 3, "n_test": 4, "size_px": 65, "margin_px": 17,
            "bf_quality": 2, "bf_upscale": 3, "slice_um": 0.3, "width_um": [0.9, 0.08], "length_um": [2.4, 0.3],

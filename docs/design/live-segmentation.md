@@ -1661,6 +1661,12 @@ one single-threaded process per script per Python worker):
    - λ ~ U(500, 650) nm; NA_o ~ U(1.25, 1.49); NA_c ~ U(0.15, 0.55); n_m ~ U(1.33, 1.34);
    - focus Z (focal-plane height above the coverslip) = the median cell's mid-height (r + z) + U(−1.0, 1.0) µm;
    - Zernike j = 5–11 each ~ N(0, `zernike_sigma_waves` = 0.03) waves.
+   - **Envelope check** (`python -m segmodel.synth.measure_real --envelope N`, writes
+     `<work>/envelope/envelope.json`): N scenes drawn from these priors at 119 nm with the 8-bit export are measured like
+     the real Cas12a fields (peak and minimum of the normalised isolated-edge profile, its FWHM and dark-halo width,
+     noise σ and P1–P99 span as fractions of the range) and the table prints, per statistic, the real value, the
+     scenes' P5–P95 and IN/OUT. It only reports: a real value outside the envelope may widen a prior (never narrow it
+     or centre it on the real value), in a commit of its own.
 5. **Illumination.** Expected signal λ_e = T·(1 + a·g + b·ramp)·B: g is a low-pass random field
    (Gaussian σ = 0.3·size, max |g| = 1), a ~ U(0, 0.25); the ramp is linear in a random
    direction, b ~ U(0, 0.15). The background level fills a fraction of the camera's range:
