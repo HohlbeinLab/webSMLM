@@ -132,6 +132,14 @@ class TestBaselines(unittest.TestCase):
             self.assertFalse(B._use_gpu(cfg))
         query.assert_not_called()
 
+    def test_missing_gpu_memory_reading_falls_back_without_claiming_zero_vram(self):
+        cfg = config.load([], ["run.device=auto"])
+        stdout = io.StringIO()
+        with patch.object(B.env, "query_gpu", return_value={"free_mib": None}), contextlib.redirect_stdout(stdout):
+            self.assertFalse(B._use_gpu(cfg))
+        self.assertIn("NVIDIA memory reading is unavailable", stdout.getvalue())
+        self.assertNotIn("0 MiB", stdout.getvalue())
+
     def test_job_path_is_resolved_inside_run_baseline_and_has_no_phase0_default(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
