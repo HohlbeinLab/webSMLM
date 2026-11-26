@@ -93,7 +93,7 @@ try {
   record('log: the loadSegModel command', (await cmds()).includes(`loadSegModel("${FILE_A}")`), json(await cmds()));
   const loadLine = /^Segmentation model loaded: Tiny A 1\.0\.0 \([0-9a-f]{12}\), 0\.01 M parameters, F16, trained at 65–160 nm\/px for brightfield; self-test passed on CPU \(max difference [0-9.e+-]+\)\.$/;
   record('log: the load line, and the citation line', L3.some(s => loadLine.test(s))
-    && L3.includes('Segmentation model Tiny A 1.0.0 cites: webSMLM test fixture (seeded initialisation).'), json(L3));
+    && L3.includes('Segmentation model Tiny A 1.0.0 cites: webSMLM test fixture (trained on synthetic scenes).'), json(L3));
   record('log: no metrics line when the set list is empty, no nominal line without a nominal', !L3.some(s => /first metrics set|nominal pixel size/.test(s)), json(L3));
   record('Load model never ticks Apply or clears the movie (the stack is still the loaded one)', await page.evaluate(() => stack.w === 33 && !$('applySegmentation').checked));
 
