@@ -1,8 +1,9 @@
 # The CPU smoke run (spec §14): every step on 24 scenes of 128 x 128 px in a few minutes, to prove the chain, not
 # the model. segmodel.py all --config config/smoke.toml --from download --offline --no-baseline
 # The [ood] keys follow the small scenes: four 64 px windows per scene, so 16 training scenes give the
-# 4 x n_reference windows tune needs. [check] gpu = "off": the smoke run uses no GPU (start it with
-# --set check.gpu=auto for the GPU rows; a finished check keeps its stored [check] keys).
+# 4 x n_reference windows tune needs. [check] gpu = "off": the browser check opens no WebGPU device and runs CPU rows
+# only, so the smoke run uses no GPU; check --run <id> --set check.gpu=auto --set check.headless=false re-checks
+# with GPU rows in a visible browser.
 
 [run]
 device = "cpu"

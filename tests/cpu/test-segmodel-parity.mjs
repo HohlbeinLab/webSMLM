@@ -13,7 +13,7 @@
 // Without --model it runs fixtures A and B. --adapter picks the WebGPU adapter of the GPU rows: `default` is Chrome's
 // own choice (the integrated GPU on a laptop with two), `high` adds --force_high_performance_gpu (the discrete GPU),
 // `both` runs the GPU rows on each in turn (the CPU rows once). The table records the adapter name and limits.
-// --no-gpu runs the CPU rows only (the kit's `check` with [check] gpu = "off").
+// --no-gpu runs the CPU rows only and the page opens no WebGPU device (the kit's `check` with [check] gpu = "off").
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { launchPage, checkGpu } from '../lib/launch.mjs';
@@ -95,14 +95,18 @@ async function runModel(page, pair, paths, env) {
 async function runAdapter(selection, withCpu) {
   const { browser, page } = await launchPage({ headless, highPerfGpu: selection === 'high' });
   try {
-    const gpu = await checkGpu(page);
+    // --no-gpu never probes the adapter and unticks Use GPU before Load model, so the load-time GPU self-test does not
+    // run either: the page opens no WebGPU device (checked at the end through the engine singleton).
+    const gpu = noGpu ? { available: false, limits: null } : await checkGpu(page);
+    if (noGpu) await page.evaluate(() => { $('useGpu').checked = false; $('useGpu').dispatchEvent(new Event('change')); });
     const name = gpu.available ? await page.evaluate(async () => { const i = (await getGpuEngine()).adapterInfo || {}; return [i.vendor, i.architecture, i.device, i.description].filter(Boolean).join(' / ') || '(not reported)'; }) : null;
     adapters.push({ selection, name, limits: gpu.limits });
-    if (noGpu) console.log('SKIP: GPU rows (--no-gpu)');
+    if (noGpu) console.log('SKIP: GPU rows (--no-gpu: no WebGPU device opened)');
     else if (!gpu.available) console.log(`SKIP: GPU rows on the ${selection} adapter (${await page.evaluate(() => navigator.gpu ? 'no adapter or device' : 'navigator.gpu is undefined')})`);
     else console.log(`adapter ${selection}: ${name}; limits ${JSON.stringify(gpu.limits)}`);
     const paths = [...(withCpu ? ['cpu'] : []), ...(gpu.available && !noGpu ? ['gpu'] : [])];
     for (const pair of pairs) await runModel(page, pair, paths, { selection, name, limits: gpu.limits });
+    if (noGpu && await page.evaluate(() => _gpuEngine !== undefined)) throw new Error('--no-gpu: the page probed WebGPU anyway');
   } finally { await browser.close(); }
 }
 

@@ -107,13 +107,13 @@ class TestAll(CliCase):
             self.assertIn(f"{s}: up to date", out)
 
     def test_a_changed_section_reruns_its_step_and_every_consumer(self):
-        self.set_rows(setup=([], []), download=(["check"], []), prepare=([], ["download"]), synth=([], ["prepare"]))
+        self.set_rows(setup=([], []), download=(["eval"], []), prepare=([], ["download"]), synth=([], ["prepare"]))
         self.ok("all", "--to", "synth")
         self.calls.clear()
-        self.ok("all", "--to", "synth", "--set", "check.headless=true")
+        self.ok("all", "--to", "synth", "--set", "eval.disable_tf32=false")
         self.assertEqual(self.calls, ["download", "prepare", "synth"])
         self.calls.clear()
-        self.ok("all", "--to", "synth", "--set", "check.headless=true")
+        self.ok("all", "--to", "synth", "--set", "eval.disable_tf32=false")
         self.assertEqual(self.calls, [])
         # Back to the default: download's own marker still exists, but prepare consumed the other one.
         self.ok("all", "--to", "synth")
@@ -358,6 +358,20 @@ class TestRunConfiguration(CliCase):
         self.calls.clear()
         self.ok("all", "--run", RUN, "--to", "train", "--no-baseline")
         self.assertEqual(self.calls, [])
+
+    def test_the_check_keys_change_on_a_finished_check(self):
+        self.ok("all", "--run", RUN, "--no-baseline")
+        self.calls.clear()
+        self.ok("check", "--run", RUN, "--set", "check.headless=false", "--set", "check.gpu=on", "--force", "check")
+        self.assertEqual(self.calls, ["check"])
+        self.assertEqual(self.seen["check"].cfg["check"], {"headless": False, "gpu": "on"})
+        self.assertEqual(self.stored_cfg()["check"], {"headless": False, "gpu": "on"})
+        self.calls.clear()
+        self.ok("all", "--run", RUN, "--no-baseline")
+        self.assertEqual(self.calls, ["report"])   # the new check.json reaches the report
+        self.calls.clear()
+        self.ok("all", "--run", RUN, "--no-baseline", "--set", "check.gpu=off")
+        self.assertEqual(self.calls, [])   # execution-only: nothing goes out of date
 
     def test_the_run_id_is_one_name(self):
         err = self.fails("tune", "--run", f"../runs/{RUN}")

@@ -46,8 +46,14 @@ class TestCheck(unittest.TestCase):
         self.order.append("node")
         self.argv, self.kw = argv, kw
         out = Path(argv[argv.index("--json") + 1])
-        out.write_text(json.dumps({"pass": self.code == 0, "rows": self.rows}), encoding="utf-8")
+        if self.rows is not None:
+            out.write_text(json.dumps({"pass": self.code == 0, "rows": self.rows}), encoding="utf-8")
         return subprocess.CompletedProcess(argv, self.code)
+
+    def old_table(self):
+        p = self.run_dir / "check.json"
+        p.write_text(json.dumps({"pass": True, "rows": [{"path": "cpu", "pass": True, "old": True}]}), encoding="utf-8")
+        return p
 
     def ctx(self, *sets, headless=False):
         cfg = config.load([], list(sets))
@@ -86,12 +92,33 @@ class TestCheck(unittest.TestCase):
         self.assertTrue(err.startswith("segmodel check: the bridge contract failed: scene_sha256"), err)
         self.assertEqual(self.order, ["contract"])
 
+    def test_a_failed_contract_replaces_an_older_table(self):
+        p = self.old_table()
+        self.contract = dict(GOOD, abi=19, failed=["abi"], ok=False)
+        self.fails(self.ctx())
+        self.assertEqual(json.loads(p.read_text(encoding="utf-8")), {"pass": False, "contract": self.contract, "rows": []})
+
     def test_a_bridge_that_cannot_start_is_a_contract_failure(self):
+        p = self.old_table()
         self.contract = BridgeError("websmlm-bridge.mjs stopped unexpectedly (exit code 1): segPercentile() not found")
         err = self.fails(self.ctx())
         self.assertIn("bridge contract", err)
         self.assertIn("segPercentile()", err)
         self.assertEqual(self.order, ["contract"])
+        self.assertFalse(p.exists())
+
+    def test_a_parity_test_that_writes_no_table(self):
+        p = self.old_table()
+        self.rows = None
+        err = self.fails(self.ctx())
+        self.assertIn("the parity test wrote no table (exit code 0)", err)
+        self.assertFalse(p.exists())
+
+    def test_a_missing_export_leaves_no_older_table(self):
+        p = self.old_table()
+        (self.export / "parity-cases.safetensors").unlink()
+        self.fails(self.ctx())
+        self.assertFalse(p.exists())
 
     def test_a_failing_parity_test_fails_check_and_keeps_check_json(self):
         self.code, self.rows = 1, [{"path": "cpu", "pass": False}, {"path": "cpu", "pass": True}]

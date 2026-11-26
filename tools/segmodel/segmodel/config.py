@@ -96,9 +96,10 @@ SCHEMA = {
 }
 ORDERED_KEYS = [("model", "pixel_size_min_nm", "pixel_size_max_nm"), ("input", "norm_lo_pct", "norm_hi_pct")]
 # Left out of every section hash, so changing one never re-runs a step and is accepted on a finished run (F-1): they
-# name a run, a place, or how a step executes (device, worker counts), not what it computes.
+# name a run, a place, or how a step executes (device, worker counts, a headed browser, the check's GPU rows), not
+# what it computes. A re-check with other [check] keys is `check --run <id> --set ...` (or `all --force check`).
 HASH_EXCLUDED = {("run", "name"), ("run", "work_dir"), ("run", "device"), ("train", "num_workers"),
-                 ("synth", "node_workers")}
+                 ("synth", "node_workers"), ("check", "headless"), ("check", "gpu")}
 
 
 def _thresholds_ok(v):

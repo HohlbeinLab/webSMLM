@@ -133,6 +133,11 @@ class TestConfig(unittest.TestCase):
         ts = config.sections_sha256(cfg, ["train", "synth"])
         workers = config.load([], ["train.num_workers=2", "synth.node_workers=4"])
         self.assertEqual(config.sections_sha256(workers, ["train", "synth"]), ts)
+        # How the browser check runs (headed, GPU rows) is not what it checks.
+        cm = config.sections_sha256(cfg, ["check", "model"])
+        how = config.load([], ["check.headless=true", "check.gpu=off"])
+        self.assertEqual(config.sections_sha256(how, ["check", "model"]), cm)
+        self.assertNotEqual(config.sections_sha256(config.load([], ["model.levels=3"]), ["check", "model"]), cm)
 
     def test_section_text_of_one_key(self):
         cfg = config.load([], [])

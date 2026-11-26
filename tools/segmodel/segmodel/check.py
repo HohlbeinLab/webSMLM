@@ -1,7 +1,10 @@
 """`check` (spec §13.15): the bridge contract test (§13.9.1) first, then the browser parity test on the run's exported
 model and its parity cases, run from the repository root. runs/<id>/check.json holds the parity test's per-case
-table plus the contract result under "contract". [check] headless (or --headless) runs the browser headless;
-[check] gpu "auto" lets the test add GPU rows when WebGPU exists, "on" also requires one, "off" runs CPU rows only."""
+table plus the contract result under "contract" (a failed contract writes only itself, with no rows). [check]
+headless (or --headless) runs the browser headless; [check] gpu "auto" lets the test add GPU rows when WebGPU
+exists, "on" also requires one, "off" passes --no-gpu: the page never opens a WebGPU device (no adapter probe, Use
+GPU unticked before Load model, so no GPU self-test) and only CPU rows run. Both keys are execution-only
+(config.HASH_EXCLUDED)."""
 import json
 import shutil
 import subprocess
@@ -12,13 +15,14 @@ from .log import SegmodelError
 PARITY = ("tests", "cpu", "test-segmodel-parity.mjs")
 
 
-def _contract(ctx):
+def _contract(ctx, out):
     try:
         r = bridge.contract_check(ctx.work, registry.load(ctx.kit / "datasets.toml"))
     except bridge.BridgeError as e:
         raise SegmodelError("check", f"the bridge contract test could not run: {e}",
                             "run download (the pinned module), check Node, then rerun check") from None
     if r["failed"]:
+        paths.atomic_write(out, json.dumps({"pass": False, "contract": r, "rows": []}, indent=2) + "\n")
         raise SegmodelError("check", f"the bridge contract failed: {', '.join(r['failed'])} "
                             f"({json.dumps({k: r[k] for k in r['failed']})})",
                             "the inSiliScope module, the camera chain or webSMLM.html changed: see spec §13.9.1")
@@ -26,6 +30,8 @@ def _contract(ctx):
 
 
 def cmd_check(ctx):
+    out = ctx.run_dir / "check.json"
+    out.unlink(missing_ok=True)   # whatever stops this check, the report must not show an older table
     if not shutil.which("node"):
         raise SegmodelError("check", "needs Node.js 20+", "install it from nodejs.org, then rerun.")
     if not (ctx.repo / "tools" / "node_modules" / "playwright").is_dir():
@@ -36,10 +42,8 @@ def cmd_check(ctx):
     for f in (model, cases):
         if not f.is_file():
             raise SegmodelError("check", f"{f.name} is missing in {f.parent}", "run export first")
-    contract = _contract(ctx)
-    out = ctx.run_dir / "check.json"
-    out.unlink(missing_ok=True)   # a crashed test must not leave an older table behind
-    argv = ["node", str(ctx.repo.joinpath(*PARITY)), "--model", str(model.resolve()), "--cases", str(cases.resolve()),
+    contract = _contract(ctx, out)
+    argv =["node", str(ctx.repo.joinpath(*PARITY)), "--model", str(model.resolve()), "--cases", str(cases.resolve()),
             "--json", str(out.resolve())]
     if ctx.cfg["check"]["headless"] or getattr(ctx.args, "headless", False):
         argv.append("--headless")
