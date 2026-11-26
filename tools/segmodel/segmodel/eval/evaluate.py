@@ -1,6 +1,8 @@
 """Deployed evaluation, prior-only agreement and gate-6 OOD classes (spec 13.13, 11.2.6)."""
 import io
 import json
+import shutil
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -40,41 +42,50 @@ def score_set(records, predictor, cfg, method, set_name, out_dir=None):
     if not records or any(labels is None for _, labels, _ in records):
         raise log.SegmodelError("eval", f"{set_name} has no annotated images", "run prepare for this set")
     thresholds = thresholds_for(cfg)
-    labels_kind = {"agreement" if meta["labels_kind"].startswith("algorithm:") else "accuracy" for _, _, meta in records}
+    label_names = [str(meta.get("labels_kind") or "unknown") for _, _, meta in records]
+    labels_kind = {"accuracy" if name.startswith(("human:", "synthetic:")) else "agreement" for name in label_names}
     if len(labels_kind) != 1:
         raise log.SegmodelError("eval", f"{set_name} mixes accuracy and agreement labels", "prepare distinct sets")
     kind = labels_kind.pop()
     cas12a = set_name.startswith("cas12a-")
     references = [metrics.area_gate(lab) if cas12a else lab for _, lab, _ in records]
     pitches = [pixel_size_nm(meta) for _, _, meta in records]
-    if kind == "agreement" and any(p != pitches[0] for p in pitches):
+    if cas12a and any(p != pitches[0] for p in pitches):
         raise log.SegmodelError("eval", f"{set_name} has multiple pixel sizes for one prior convention", "group agreement sets by pixel size")
-    k = metrics.convention_k(references, pitches[0], cfg["synth"]["width_um"][0]) if kind == "agreement" else None
+    k = metrics.convention_k(references, pitches[0], cfg["synth"]["width_um"][0]) if cas12a and kind == "agreement" else None
     if k is not None:
         log.info("eval", f"{set_name}: a-priori convention k={k} px (reference and width prior only)")
+    if out_dir is not None:
+        out_dir = Path(out_dir)
+        masks = paths.check_len(out_dir / "masks")
+        if masks.resolve() != out_dir.resolve() / "masks":
+            raise log.SegmodelError("eval", "masks folder resolves outside its result directory", "use a local masks directory")
+        if masks.exists():
+            shutil.rmtree(masks)
+        masks.mkdir(parents=True, exist_ok=True)
     rows, matched, images, scores, flags, diagnostics, tight_rows = [], [], [], [], [], [], []
     for (image, _, meta), reference in zip(records, references):
         image_id = paths.safe_component(str(meta["image_id"]))
         result = predictor(image, meta)
         raw = np.asarray(result["labels"], np.int32)
         pred = metrics.area_gate(raw) if cas12a else raw
-        row = metrics.image_metrics(reference, pred, thresholds)
+        row = metrics.image_metrics(reference, pred, thresholds, px_nm=pixel_size_nm(meta))
         rows.append(row)
         item = _image_summary(row, image_id, thresholds)
         scores.append(float(result["score"]))
         flags.append(bool(result["score"] > result["threshold"]))
         item["ood"] = {"score": scores[-1], "threshold": float(result["threshold"]), "flagged": flags[-1]}
-        if kind == "agreement":
+        if k is not None:
             expanded = metrics.expand(raw, k)
             expanded = metrics.area_gate(expanded) if cas12a else expanded
-            match = metrics.image_metrics(reference, expanded, thresholds)
+            match = metrics.image_metrics(reference, expanded, thresholds, px_nm=pixel_size_nm(meta))
             matched.append(match)
             item["agreement_matched"] = {"k": k, **_image_summary(match, image_id, thresholds)}
         if cas12a:
             tight = tight_reference(image, reference)
-            diagnostic = metrics.cas12a_diagnostics(reference, pred, tight, thresholds)
+            diagnostic = metrics.cas12a_diagnostics(reference, pred, tight, thresholds, foreground=raw)
             diagnostics.append(diagnostic)
-            tight_rows.append(metrics.image_metrics(tight, pred, thresholds))
+            tight_rows.append(metrics.image_metrics(tight, pred, thresholds, px_nm=pixel_size_nm(meta)))
             item["diagnostic"] = diagnostic
         images.append(item)
         if out_dir is not None:
@@ -84,9 +95,9 @@ def score_set(records, predictor, cfg, method, set_name, out_dir=None):
     pitch = pitches[0] if all(p == pitches[0] for p in pitches) else None
     summary = metrics.summarise(rows, pitch, thresholds)
     obj = {"method": method, "set": set_name, "kind": kind,
-           "labels": ";".join(sorted({meta["labels_kind"] for _, _, meta in records})),
+           "labels": ";".join(sorted(set(label_names))),
            **summary, "ood": {"flag_rate": sum(flags) / len(flags), "scores": scores}, "images": images}
-    if kind == "agreement":
+    if k is not None:
         obj["agreement_matched"] = {"k": k, **metrics.summarise(matched, pitch, thresholds)}
     if diagnostics:
         n = sum(d["n_ref"] for d in diagnostics)
@@ -167,6 +178,8 @@ def score_ood(records, predictor):
 
 
 def render_n2(ctx, ib, wb):
+    from ..synth.generate import draw_camera, render_camera
+    from ..synth.illum import draw as draw_illumination
     records = []
     for i in range(8):
         pitch = (65., 100., 130., 160.)[i % 4]
@@ -174,13 +187,11 @@ def render_n2(ctx, ib, wb):
         spec = {**CONTRACT_SPEC, "size": ctx.cfg["synth"]["size_px"], "pixel-nm": pitch, "seed": seed,
                 "bf-quality": ctx.cfg["synth"]["bf_quality"], "bf-upscale": ctx.cfg["synth"]["bf_upscale"]}
         transmission = ib.bf_world(spec)
-        lam = np.maximum(transmission, 0.).astype(np.float32).ravel() * np.float32(4000)
-        offset = np.full(lam.size, 100., np.float32)
-        camera_seed = seeds.stage_seed(ctx.cfg["synth"]["test_seed"], i, "camera")
-        _, adu = wb.call("applySimCameraNoise", lam, offset, 1., 1.5, camera_seed, 0,
-                         {"type": "scmos", "bitDepth": 16}, out=(0,))
-        records.append((adu.astype(np.float32).reshape(transmission.shape), None,
-                        {"image_id": f"N2-{i}", "pixel_size_nm": pitch, "labels_kind": "none", "seed": seed}))
+        meta = {"camera": draw_camera(ctx.cfg["synth"]["test_seed"], i, 0, ctx.cfg),
+                "illumination": draw_illumination(ctx.cfg["synth"]["test_seed"], i)}
+        image, clipped = render_camera(transmission, meta, wb)
+        records.append((image, None, {**meta, "image_id": f"N2-{i}", "pixel_size_nm": pitch,
+                                     "labels_kind": "none", "seed": seed, "result": {"clipped_frac": clipped}}))
     return records
 
 
@@ -265,8 +276,5 @@ def cmd_eval(ctx):
     module = ctx.work.root / source.dest
     with Bridge() as wb, IscBridge(module, source.sha256) as ib:
         negatives["N2"] = render_n2(ctx, ib, wb)
-        try:
-            negatives["N3"] = render_n3(ctx, wb, ib)
-        except ModuleNotFoundError:
-            negatives["N3"] = None
+        negatives["N3"] = render_n3(ctx, wb, ib)
     return run_eval(ctx, datasets, negatives)

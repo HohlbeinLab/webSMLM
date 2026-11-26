@@ -8,6 +8,25 @@ from segmodel.eval import metrics as M
 
 
 class TestAgreementMetrics(unittest.TestCase):
+    def test_convention_half_ties_use_python_even_rounding(self):
+        ref = np.ones((10, 10), np.int32)
+        for width, expected in ((11., 2), (13., 4)):
+            with self.subTest(width=width), patch.object(M, "width", return_value=width):
+                self.assertEqual(M.convention_k(ref, 100., .6), expected)
+
+    def test_nm_pooling_scales_pair_values_before_aggregation(self):
+        blank = np.zeros((2, 2), np.int32)
+        first = {**M.image_metrics(blank, blank), "hd95_px": [1., 3.], "width_err_px": [-3., 1.], "pixel_size_nm": 65.}
+        second = {**M.image_metrics(blank, blank), "hd95_px": [2.], "width_err_px": [2.], "pixel_size_nm": 160.}
+        for global_pitch in (None, 999.):
+            obj = M.summarise([first, second], px_nm=global_pitch)
+            self.assertEqual(obj["boundary"]["hd95_nm_median"], 195.)
+            self.assertAlmostEqual(obj["boundary"]["hd95_nm_mean"], 580 / 3)
+            self.assertEqual(obj["width"]["err_nm_median"], 65.)
+            self.assertEqual(obj["width"]["abs_err_nm_median"], 195.)
+        second.pop("pixel_size_nm")
+        self.assertIsNone(M.summarise([first, second])["boundary"]["hd95_nm_median"])
+
     def test_prior_convention_known_answers_uses_only_reference(self):
         ref = np.zeros((20, 20), np.int32)
         ref[3:13, 3:13] = 1

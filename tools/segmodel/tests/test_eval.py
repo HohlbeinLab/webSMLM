@@ -102,11 +102,8 @@ class TestEval(unittest.TestCase):
                 return np.linspace(.9, 1.1, 32 * 32).astype(np.float32).reshape(32, 32)
 
         class Web:
-            def call(self, name, lam, offset, *args, **kwargs):
-                self_name = name
-                if self_name != "applySimCameraNoise":
-                    raise AssertionError(name)
-                return {}, lam + offset
+            def camera(self, lam, offset, offset_std, prnu, gain, read_noise, seed, cam):
+                return (lam / gain + offset).astype(np.float32)
 
         rendered = evaluate.render_n2(ctx, Isc(), Web())
         self.assertEqual(len(rendered), 8)
@@ -194,6 +191,97 @@ class TestEval(unittest.TestCase):
         before = cli.reads_sha256(ctx, "eval")
         self.cfg["synth"]["width_um"][0] += .1
         self.assertNotEqual(before, cli.reads_sha256(ctx, "eval"))
+
+    def test_mixed_pitch_nm_metrics_are_converted_per_image_and_pair(self):
+        ref = np.zeros((40, 40), np.int32)
+        ref[10:20, 5:35] = 1
+        predictions, scenes = {}, []
+        for i, (pitch, extra) in enumerate(((65., 1), (160., 3))):
+            pred = np.zeros_like(ref)
+            pred[10:20 + extra, 5:35] = 1
+            predictions[str(i)] = pred
+            scenes.append((np.zeros(ref.shape, np.float32), ref.copy(),
+                           {"image_id": str(i), "pixel_size_nm": pitch, "labels_kind": "synthetic:true-footprint"}))
+        out = self.root / "mixed"
+        obj = evaluate.score_set(scenes, lambda x, m: {"labels": predictions[m["image_id"]], "score": 0., "threshold": 1.},
+                                 self.cfg, "model:tiny", "synth-test", out)
+        self.assertEqual(obj["boundary"]["hd95_px_median"], 2.)
+        self.assertEqual(obj["boundary"]["hd95_nm_median"], 272.5)
+        self.assertEqual(obj["boundary"]["hd95_nm_mean"], 272.5)
+        self.assertEqual(obj["width"]["err_nm_median"], 272.5)
+        self.assertEqual(obj["width"]["abs_err_nm_median"], 272.5)
+        self.assertEqual(results.read(out / "metrics.json"), obj)
+
+    def test_accuracy_label_allow_list_and_cas_only_convention(self):
+        image, ref, meta = records()[0]
+        for label, kind in (("human:blind", "accuracy"), ("synthetic:true-footprint", "accuracy"),
+                            ("algorithm:other", "agreement"), ("unknown", "agreement"), ("human", "agreement"), (None, "agreement")):
+            with self.subTest(label=label), patch.object(metrics, "convention_k") as prior, patch.object(metrics, "expand") as expansion:
+                obj = evaluate.score_set([(image, ref, {**meta, "labels_kind": label})],
+                    lambda x, m: {"labels": ref, "score": 0., "threshold": 1.}, self.cfg, "model:tiny", "other-test")
+                self.assertEqual(obj["kind"], kind)
+                self.assertNotIn("agreement_matched", obj)
+                prior.assert_not_called()
+                expansion.assert_not_called()
+
+    def test_merged_foreground_is_lit_even_when_area_gate_removes_it(self):
+        image, ref, meta = records()[0]
+        raw = np.ones(ref.shape, np.int32)
+        obj = evaluate.score_set([(image, ref, {**meta, "labels_kind": "algorithm:fiji-watershed-macro"})],
+            lambda x, m: {"labels": raw, "score": 0., "threshold": 1.}, self.cfg, "model:tiny", "cas12a-targeting", self.root / "cas")
+        self.assertEqual(obj["pooled"]["recall_50"], 0.)
+        self.assertEqual(obj["diagnostic"]["unlit_ref_share"], 0.)
+        self.assertEqual(obj["diagnostic"]["c5_tight_mAP"], 0.)
+        self.assertEqual(results.read(self.root / "cas" / "metrics.json"), obj)
+
+    def test_repeated_scoring_clears_stale_masks_once(self):
+        scenes = records()
+        out = self.root / "score"
+        def predictor(image, meta):
+            return {"labels": scenes[0][1], "score": 0., "threshold": 1.}
+        evaluate.score_set(scenes, predictor, self.cfg, "model:tiny", "synth-test", out)
+        fresh = [(scenes[0][0], scenes[0][1], {**scenes[0][2], "image_id": "fresh"})]
+        paths.atomic_write(out / "masks" / "old" / "orphan.npy", b"stale")
+        evaluate.score_set(fresh, predictor, self.cfg, "model:tiny", "synth-test", out)
+        self.assertEqual([p.name for p in (out / "masks").iterdir()], ["fresh.npy"])
+        self.assertEqual(results.read(out / "metrics.json")["images"][0]["id"], "fresh")
+
+    def test_n2_matches_generator_camera_meta_and_pixel_output(self):
+        from segmodel.synth import generate, illum
+        work = paths.Work(self.root)
+        ctx = cli.Ctx(self.cfg, argparse.Namespace(), work, "tiny", work.run("tiny"), cli.REPO, cli.KIT)
+        transmission = np.linspace(.8, 1.2, 64, dtype=np.float32).reshape(8, 8)
+        class Isc:
+            def bf_world(self, spec):
+                return transmission.copy()
+        class Web:
+            def camera(self, lam, offset, offset_std, prnu, gain, read_noise, seed, cam):
+                return (lam / gain + offset).astype(np.float32)
+            def call(self, name, lam, offset, *args, **kwargs):
+                return {}, lam + offset
+        with patch.object(generate, "draw_camera", wraps=generate.draw_camera) as drawn:
+            rendered = evaluate.render_n2(ctx, Isc(), Web())
+            self.assertEqual(drawn.call_count, 8)
+        for i, (image, _, meta) in enumerate(rendered):
+            dataset_seed = self.cfg["synth"]["test_seed"]
+            expected = {"camera": generate.draw_camera(dataset_seed, i, 0, self.cfg), "illumination": illum.draw(dataset_seed, i)}
+            self.assertEqual(meta["camera"], expected["camera"])
+            self.assertEqual(meta["illumination"], expected["illumination"])
+            np.testing.assert_array_equal(image, generate.render_camera(transmission, expected, Web())[0])
+
+    def test_n3_missing_modules_fail_instead_of_becoming_deferred(self):
+        self.cfg["data"]["ood_negatives"] = []
+        work = paths.Work(self.root)
+        ctx = cli.Ctx(self.cfg, argparse.Namespace(), work, "tiny", work.run("tiny"), cli.REPO, cli.KIT)
+        for name in ("segmodel.synth.generate", "missing_generator_dependency"):
+            with self.subTest(name=name), patch.object(evaluate, "synthetic_records", return_value=records()), \
+                    patch.object(evaluate, "Bridge"), patch.object(evaluate, "IscBridge"), \
+                    patch.object(evaluate, "render_n2", return_value=[]), \
+                    patch.object(evaluate, "render_n3", side_effect=ModuleNotFoundError("missing dependency", name=name)), \
+                    patch.object(evaluate, "run_eval") as runner:
+                with self.assertRaises(ModuleNotFoundError):
+                    evaluate.cmd_eval(ctx)
+                runner.assert_not_called()
 
 
 if __name__ == "__main__":

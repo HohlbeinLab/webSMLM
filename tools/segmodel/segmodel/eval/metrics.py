@@ -42,11 +42,12 @@ def expand(lab, k):
     return result
 
 
-def cas12a_diagnostics(ref, pred, tight, thresholds=THRESHOLDS):
-    """Report-only C5 tight-reference score and cells with <10% predicted foreground."""
+def cas12a_diagnostics(ref, pred, tight, thresholds=THRESHOLDS, foreground=None):
+    """C5 uses the scored mask; unlit counts use the supplied ungated foreground."""
     ids = np.unique(ref)
     ids = ids[ids > 0]
-    unlit = sum(np.count_nonzero((ref == label) & (pred > 0)) < .1 * np.count_nonzero(ref == label) for label in ids)
+    foreground = pred if foreground is None else foreground
+    unlit = sum(np.count_nonzero((ref == label) & (foreground > 0)) < .1 * np.count_nonzero(ref == label) for label in ids)
     return {"c5_tight_mAP": summarise([image_metrics(tight, pred, thresholds)], thresholds=thresholds)["pooled"]["mAP"],
             "unlit_ref_share": int(unlit) / len(ids) if len(ids) else None,
             "n_ref": len(ids), "n_unlit": int(unlit)}
@@ -130,8 +131,8 @@ def width(mask):
     return float(ndimage.distance_transform_edt(fine).max())
 
 
-def image_metrics(gt, pred, thresholds=THRESHOLDS):
-    """Per-image counts and per-pair measurements. Both images are relabelled first."""
+def image_metrics(gt, pred, thresholds=THRESHOLDS, px_nm=None):
+    """Per-image counts and per-pair measurements, with optional image pitch for nm pooling."""
     gt, pred = np.asarray(gt), np.asarray(pred)
     if gt.shape != pred.shape:
         raise ValueError(f"shape mismatch {gt.shape} vs {pred.shape}")
@@ -151,7 +152,7 @@ def image_metrics(gt, pred, thresholds=THRESHOLDS):
         hd.append(hd95(ma, mb))
         dw.append(width(mb) - width(ma))
     fg_u = np.count_nonzero((g > 0) | (p > 0))
-    return {
+    row = {
         "n_gt": ng, "n_pred": npr, "tp": tp,
         "fp": [npr - x for x in tp], "fn": [ng - x for x in tp],
         "merges": int(np.count_nonzero(mp >= 2)), "merged_gt": int(mp[mp >= 2].sum()),
@@ -160,6 +161,9 @@ def image_metrics(gt, pred, thresholds=THRESHOLDS):
         "foreground_iou": 1.0 if fg_u == 0 else np.count_nonzero((g > 0) & (p > 0)) / fg_u,
         "count_error": None if ng == 0 else (npr - ng) / ng,
     }
+    if px_nm is not None:
+        row["pixel_size_nm"] = float(px_nm)
+    return row
 
 
 def _ap(tp, fp, fn):
@@ -181,6 +185,7 @@ def summarise(per_image, px_nm=None, thresholds=THRESHOLDS):
 
     Headline = pooled: TP, FP and FN summed over the images per threshold, then AP = TP/(TP+FP+FN).
     The per-image mean is reported beside it.
+    Convert pair measurements with their image pitch before pooling; px_nm is the legacy fallback.
     """
     T = len(thresholds)
     i50 = list(thresholds).index(0.5)
@@ -194,7 +199,17 @@ def summarise(per_image, px_nm=None, thresholds=THRESHOLDS):
     dw = [x for m in per_image for x in m["width_err_px"]]
     merges = sum(m["merges"] for m in per_image)
     splits = sum(m["splits"] for m in per_image)
-    to_nm = (lambda v: None if v is None or px_nm is None else v * px_nm)
+    def nm_values(key):
+        values = []
+        for row in per_image:
+            if not row[key]:
+                continue
+            pitch = row.get("pixel_size_nm", px_nm)
+            if pitch is None:
+                return []
+            values.extend(value * pitch for value in row[key])
+        return values
+    hd_nm, dw_nm = nm_values("hd95_px"), nm_values("width_err_px")
     counts = [m["count_error"] for m in per_image if m["count_error"] is not None]
     return {
         "thresholds": list(thresholds),
@@ -212,9 +227,11 @@ def summarise(per_image, px_nm=None, thresholds=THRESHOLDS):
                         "merges_per_100": None if n_gt == 0 else 100 * merges / n_gt,
                         "splits_per_100": None if n_gt == 0 else 100 * splits / n_gt},
         "boundary": {"hd95_px_median": _median(hd), "hd95_px_mean": float(np.mean(hd)) if hd else None,
-                     "hd95_nm_median": to_nm(_median(hd)), "n_pairs": len(hd)},
+                     "hd95_nm_median": _median(hd_nm), "hd95_nm_mean": float(np.mean(hd_nm)) if hd_nm else None,
+                     "n_pairs": len(hd)},
         "width": {"err_px_median": _median(dw), "abs_err_px_median": _median([abs(x) for x in dw]),
-                  "err_nm_median": to_nm(_median(dw)), "n_pairs": len(dw)},
+                  "err_nm_median": _median(dw_nm), "abs_err_nm_median": _median([abs(x) for x in dw_nm]),
+                  "n_pairs": len(dw)},
         "foreground_iou": float(np.mean([m["foreground_iou"] for m in per_image])) if per_image else None,
         "count_error": float(np.mean(counts)) if counts else None,
         "n_images": len(per_image), "n_gt": n_gt,
