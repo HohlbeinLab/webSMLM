@@ -1699,11 +1699,12 @@ one single-threaded process per script per Python worker):
      σ_log 0.30) clipped [1.0, 8.0].
    - **Scattered** packing (p 0.6): sequential random insertion at area fraction ~ U(0.02, 0.35).
      A capsule is rejected if its segment distance to any placed capsule is < r1 + r2 + gap, with
-     gap ~ U(0, 0.1) µm. At most 20·n attempts.
+     gap ~ U(0, 0.1) µm. At most 20·n attempts, where n is the target count from the expected cell area (2.067 µm²).
    - **Colony** packing (p 0.4): 1–4 founders in the inner half of the canvas. Cells grow and divide at
      2·L_median·N(1, 0.1), clipped to [2, 8] µm; daughters (the parent's width, half its division length)
      are placed end to end with ±5° jitter; in the last generation only the missing number of cells
-     divide, so the count is exactly the drawn U(20, 200). Relaxation: 50 push-apart rounds per
+     divide (the others keep their division length, so lengths are bimodal), so the count is exactly the drawn
+     U(20, 200). Relaxation: 50 push-apart rounds per
      generation, split over 5 growth steps (each cell of an overlapping pair moves by half the
      penetration; a crossed pair is pushed along the line between the centres), then a final settle of at
      most 5000 rounds that stops at 1e-3 µm. A colony whose largest overlap stays above 0.02 µm is
