@@ -437,8 +437,10 @@ the message text. `loadSegModel()` logs it.
 R13c: `SEG_MAX_MAC_PER_PX` = 1,000,000 multiply-accumulates per input pixel, the sum over convs of
 cin·cout·k²·4^(−level) (v1 ≈ 0.053 M, about 19× headroom); `<n>` is that sum in millions with two
 decimals and `<cap>` is 1. `segCompileGraph` computes it (`macPerPx`) and `parseSegModel` raises R13c
-after the graph compile and the finiteness check (R12), before R13m and R14, so no arena is sized and
-no tile is allocated. It bounds the self-test at 256² to about 6.6·10¹⁰ MACs.
+after the graph compile and the finiteness check (R12), before R13's working-memory check (R13m) and weights
+check (R13w) and before R14, so no arena is sized and no tile is allocated. The table lists R13c after R13, but R13's
+parameter-count message fires before any weights are decoded, and its two memory messages after R13c. It bounds the
+self-test at 256² to about 6.6·10¹⁰ MACs.
 
 R13: `SEG_MAX_PARAMS` = 33,554,432 (128 MiB as f32). The working-memory check is arena(2h + 2^D)
 on the CPU (§4.5); a hostile header with a huge `cout` at a low parameter count fails here. The
@@ -676,7 +678,7 @@ the output maps back (only if resampled) → OOD → post-processing on the nati
 | Output name | Activation | Training target |
 |---|---|---|
 | `foreground` | sigmoid | 1 inside any cell, 0 elsewhere. A camera pixel belongs to a cell when the cell covers ≥ 50 % of its sub-pixel lattice (§13.9.3). |
-| `distance` | sigmoid | t = per-instance max-normalised Euclidean distance to the nearest point not in the instance; other instances count as "not in k". The kit computes it on the generator's sub-pixel lattice from the true cell footprint and block-averages it to camera pixels (SyMBac's ground truth, research-f1 §4). Contact pixels between touching 8–10-px-wide rods have t ≤ 0.2. Background: t = 0. |
+| `distance` | sigmoid | t = per-instance max-normalised Euclidean distance to the nearest point not in the instance; other instances count as "not in k". The kit computes it on the generator's sub-pixel lattice from the true cell footprint and block-averages it to camera pixels (SyMBac's ground truth, research-f1 §4). Contact pixels between touching 8–10-px-wide rods have t ≤ 0.2 when the contact lies on a pixel edge; at any sub-pixel alignment the worst case is 0.281 (an 8 px rod, side by side). Background: t = 0. |
 
 The post-processing requires outputs named exactly `foreground` and `distance`; others are
 computed and ignored.
@@ -830,7 +832,9 @@ worker gotcha in CLAUDE.md.
   - `{segTile:1, seq, key, tile, EW, EH, coreRect}`, with `tile` transferred →
     `{seq, out, feat}`, both transferred, or `{seq, err}`. A key other than the held one returns
     `{seq, err:'model not loaded'}`, and the main thread re-initialises that worker.
-  - `{segSelfTest:1, seq, key}` → `{seq, maxDiff}` (R14).
+  - The load-time self-test (R14) has no message of its own: `segWorkerSelfTest()` sends the model's self-test
+    input to worker 0 as one `segTile`, compares the maps with `selftest.output` (keeping the feature map in
+    `selftest.feat`), then sends `{segFree:1}`.
   - `{segFree:1}` (no reply): the worker drops its tile arena and keeps its weights. Sent to every
     pool worker after each CPU network run and to the worker that ran the load self-test, so an idle
     worker holds no arena.
@@ -1223,7 +1227,7 @@ that (gate 6 class N3).
    | In-domain real | `cas12a-targeting`, `cas12a-scrambled` (2 fields) | score, threshold, flagged | report only |
    | In-domain synthetic | `synth-test` | flag rate | ≤ 1 % |
    | N1 SMLM projections | mean projections of the `epfl-as-ld`, `epfl-as-hd` and `epfl-dh` movies (`tests/lib/datasets.mjs`, fetched by its downloader), each used whole when it is smaller than 256 px on either axis (the three cached movies are 64×64 at 100 nm, so n = 3 images; ids `<set>__<source_sha8>`), otherwise up to four 256-px crops (ids `<set>__<source_sha8>-c<k>`, source digest kept) | flag rate | 100 % |
-   | N2 eukaryotic brightfield | inSiliScope's own CellField world rendered in brightfield through the bridge (`bf-world`): 8 seeded scenes at 65, 100, 130 and 160 nm | flag rate | 100 % |
+   | N2 eukaryotic brightfield | inSiliScope's own CellField world rendered in brightfield through the bridge (`bf-world`): 8 seeded scenes, two at each of 65, 100, 130 and 160 nm, followed by the generator's camera and illumination | flag rate | 100 % |
    | N3 mis-declared scale | 8 synth-test scenes: 4 rendered at 65 nm and declared as 520 nm (resampled ×3.25, cells about twice as wide as the widest training cell), 4 rendered at 160 nm and declared as 20 nm (×0.31, cells about half as wide as the narrowest) | flag rate | 100 % |
 
    The targets are provisional; the owner sets the final ones (§16.3).
@@ -1268,46 +1272,70 @@ numbers, not silently relaxed.
 
 ### 13.1 One command, one subcommand per step
 
-`python tools/segmodel/segmodel.py <command> [--config FILE] [--run ID] [options]`. On Windows
-use `py -3.12 tools\segmodel\segmodel.py …`; after setup, any Python ≥ 3.11 (`tomllib`) can
-launch it. Every command except `setup` re-executes itself inside the training venv (subprocess,
-exit code propagated).
+`python tools/segmodel/segmodel.py <command> [--config FILE]… [--set SECTION.KEY=VALUE]… [--run ID] [--work-dir DIR] [--force STEP]… [options]`.
+Any Python ≥ 3.11 (`tomllib`) can launch it. Every command except `setup` re-executes itself inside
+the training venv (subprocess, exit code propagated); `all` is the one other exception. When its range
+includes `setup`, the launcher runs the `setup` part in the launching interpreter (on a clean machine the
+venv does not exist yet, and `setup` must not run inside a venv it may rebuild) and then re-executes
+`all --from download …` in the venv. `setup --recreate` refuses to run inside the venv it manages: start
+it with another Python.
 
 | Command | Input | Output |
 |---|---|---|
-| `setup` | Python 3.12 | training venv, `env.json` (Python, torch, CUDA, GPU, VRAM, Node, Playwright status) |
-| `download [--accept-licences] [--only NAME] [--allow-missing NAME]` | `datasets.toml` | `data/raw/<name>/…` (verified), `vendor/insiliscope_module.js`, `data/licences_accepted.json` |
+| `setup [--torch TAG] [--recreate]` | Python 3.12 | training venv, `env.json` (Python, torch, CUDA, GPU, VRAM, Node, Playwright status) |
+| `download [--accept-licences] [--only NAME] [--allow-missing NAME] [--offline] [--ca-bundle FILE] [--no-baseline]` | `datasets.toml` | `data/raw/<name>/…` (verified), `vendor/insiliscope_module.js`, `data/licences_accepted.json` |
 | `prepare` | `data/raw` | `data/prepared/<set>/<image_id>/`, `data/prepared/splits.json`, leakage report |
 | `synth [--verify N]` | config `[synth]` | `data/synth/<synth-hash>/{manifest.json, <split>/<i>/{image.tif, labels.tif, dist.tif, meta.json}}` (shared by runs with the same synth hash) |
 | `baseline [--setup]` | baseline env, prepared test sets, synthetic val | `runs/<id>/baseline/<method-slug>/<set>/…` (same schema as eval) |
 | `train [--resume]` | synthetic train and val | `runs/<id>/checkpoints/{step-NNNNNN.pt,last.pt,best.pt}`, `train_log.jsonl` |
 | `tune` | `best.pt`, synthetic train and val | `runs/<id>/deployed.pt`, `runs/<id>/tune.json` (post-processing defaults, OOD reference and threshold) |
 | `eval` | `deployed.pt`, `tune.json`, test sets, OOD negatives | `runs/<id>/eval/<method-slug>/<set>/{metrics.json, masks/*.npy}` |
-| `downstream` | Cas12a CSVs; model, Omnipose and Fiji masks | `runs/<id>/downstream/<method-slug>/<set>.json` (gate 5) |
+| `downstream [--no-baseline]` | Cas12a CSVs; model, Omnipose and Fiji masks | `runs/<id>/downstream/<method-slug>/<set>.json` (gate 5), `downstream/summary.json` |
 | `export` | `deployed.pt`, `tune.json`, eval results | `runs/<id>/export/<id>-<version>.safetensors`, `parity-cases.safetensors` |
 | `check [--headless]` | exported file and cases | `runs/<id>/check.json` (from the Node parity test) |
-| `report` | everything in the run | `runs/<id>/report.html` |
-| `all [--from STEP] [--to STEP] [--no-baseline] [--offline] [--accept-licences] [--allow-missing NAME]` | — | setup → download → prepare → synth → baseline → train → tune → eval → downstream → export → check → report |
-| `fixtures --out DIR [--trained] [--bench]` | — | the browser test fixtures (§14) |
+| `report [--compare RUN …]` | everything in the run | `runs/<id>/report.html`; with `--compare` (finished runs, no `--run`): `runs/compare-<yyyymmdd-hhmm>.{json,html}` |
+| `all [--from STEP] [--to STEP] [--no-baseline] [--offline] [--accept-licences] [--allow-missing NAME] [--ca-bundle FILE]` | — | setup → download → prepare → synth → baseline → train → tune → eval → downstream → export → check → report |
+| `fixtures --out DIR [--trained] [--bench] [--work-dir DIR]` | — | the browser test fixtures (§14) |
 | `test` | — | the kit's unit tests (`unittest` discovery over `tools/segmodel/tests`) |
 
-- **`all`.** It forwards `--accept-licences` and `--allow-missing` to `download`; on a first run
+- **`all`.** It forwards `--accept-licences`, `--allow-missing`, `--offline`, `--ca-bundle` and
+  `--no-baseline` to `download` (`--no-baseline` also to `downstream`); on a first run
   without `--accept-licences` it shows each licence and asks once (a non-interactive run fails,
   §13.6). It runs `baseline --setup` itself. If the baseline env cannot be installed it logs
   `segmodel baseline: Omnipose skipped — <reason>` and continues; the watershed baselines need no
   baseline env and still run. `--no-baseline` skips the step, and `downstream` then compares the
   model with the Fiji masks only. `--offline` makes `download` verify only what is present.
-- **Up-to-date checks.** Each step writes `runs/<id>/steps/<step>.json` with the SHA-256 of the
-  config sections it reads, the markers of the steps it consumed and its finish time; data are
-  never hashed for this. `all` skips steps that are up to date and logs `<step>: up to date`;
-  `--force STEP` re-runs one.
+- **`all --from STEP`.** Every earlier step must have a marker for this configuration (a run step
+  also needs `--run ID`); only `setup` is exempt, because its product is the venv the process runs in.
+  Without `--run`, `all` starts a new run when its range reaches a run step (`baseline` onwards), prints
+  `new run <id> (later commands on it take --run <id>)` and stores the resolved configuration in
+  `runs/<id>/config.toml`.
+- **Configuration.** `--config FILE` (repeatable, in order; a name that is not a path from the
+  current folder is looked up in the kit, `--config config/smoke.toml`) overlays `config/default.toml`
+  key by key, and `--set SECTION.KEY=VALUE` (repeatable, applied last, VALUE a TOML value) sets one
+  key. The ablation arms of §13.10 are overlays. Every command with `--run ID` reads the run's stored
+  `config.toml` and refuses an overlay or `--set` that changes a section a finished step of the run has
+  read; the one exception is `train --resume --set train.steps=N`, which extends training. Keys outside
+  every hash (the execution-only keys) are listed in §13.5.
+- **Up-to-date checks.** Each step writes a marker with the SHA-256 of the config sections it
+  reads, the markers of the steps it consumed and its finish time; data are never hashed for this.
+  `setup`, `download`, `prepare` and `synth` do not depend on a run: their markers are
+  `<work>/steps/<step>-<hash of what they read>.json`, so an ablation arm and the default share them;
+  the other steps write `runs/<id>/steps/<step>.json`. A step removes its marker before it runs, so
+  an interrupted re-run is never marked up to date. A target that returns False (`synth --verify`,
+  `download --only`, `download` after an `--allow-missing` failure, `downstream` with everything
+  skipped) leaves the marker alone. A logged skip writes `runs/<id>/steps/<step>.json` with
+  `{"skipped": "<reason>"}` unless the step already has a finished marker. `all` skips steps that are up to date and logs `<step>: up to date`;
+  `all --force STEP` re-runs one.
 - **Errors.** A failure exits non-zero with `segmodel <step>: <what failed> — <what to do>`.
 - **No silent skips.** Every skip is logged with its reason: `--no-baseline`, a failed baseline
   env, a source skipped with `--allow-missing`. Node is required by `synth`, `baseline`, `train`
   (validation), `tune`, `eval`, `downstream`, `export` and `check`, which fail without it.
-- **Method names and paths.** A method name may contain `:` (`model:rod-bf-unet16-1.0.0`) inside
-  JSON only. Directories use `paths.slug()`: `model__rod-bf-unet16-1.0.0`, `watershed__default`,
-  `watershed__tuned`, `omnipose__default`, `omnipose__tuned`, `fiji-watershed`.
+- **Method names and paths.** In JSON a method is named `model:<id>-<version>` (for example
+  `model:rod-bf-unet16-1.0.0`), `watershed:default`, `watershed:tuned`, `omnipose:default`,
+  `omnipose:tuned` or `fiji-watershed`. Directories use `paths.slug()`, which maps `:` to `__`:
+  `model__rod-bf-unet16-1.0.0`, `watershed__default`, `watershed__tuned`, `omnipose__default`,
+  `omnipose__tuned`, `fiji-watershed`.
 
 ### 13.2 Package layout
 
@@ -1332,6 +1360,7 @@ tools/segmodel/
     bridge.py                 # client of both Node bridges (one process each per worker)
     seeds.py                  # pcg4d mirror, stage seeds
     synth/  geometry.py  raster.py  screens.py  illum.py  generate.py  manifest.py
+            measure_real.py  measure_coverage.py   # real-field statistics, the optics-prior envelope check, the coverage histogram
     train/  model.py  targets.py  losses.py  augment.py  norm.py  data.py  loop.py
     export/ fold.py  graph.py  writer.py  reader.py  ood.py  proxy32.py  selftest.py  cases.py
     eval/   metrics.py        # pure numpy/scipy metric definitions (§13.13); no torch import
@@ -1347,10 +1376,8 @@ tools/segmodel/
 normalisation, needed because the loader normalises after intensity augmentation. They are
 pinned to the JS by parity tests through the bridge. Everything else that the runtime also does
 (resampling, post-processing, OOD windows and scores, the camera) runs as the JS original through
-the bridge. `node/websmlm-bridge.mjs`, `segmodel/bridge.py`, `eval/metrics.py`,
-`eval/baselines.py`, `eval/omnipose_runner.py` and `download.py` exist from Task 0.4; the rest is
-Phase 2 (or the Phase 1 minimum kit, §14). `eval/metrics.py` follows the definitions in §13.13
-and imports only numpy and scipy, so the training env can use it.
+the bridge. `eval/metrics.py` follows the definitions in §13.13 and imports only numpy and scipy,
+so the training env can use it.
 
 ### 13.3 Environments
 
@@ -1371,7 +1398,9 @@ Rules for the baseline env:
 - Weights are pre-downloaded by `download` (source `omnipose-bact-phase`, allowed use
   `baseline`). `CELLPOSE_LOCAL_MODELS_PATH` points at `data/baseline-models/`, so the runner never
   fetches.
-- `baseline --setup` creates the env; `all` implies it.
+- `baseline --setup` creates or repairs the env (`setup` only reports on it); `all` implies it. When the
+  weights file is missing the skip line names `download --only omnipose-bact-phase`. Every Omnipose
+  result carries the note that `bact_phase_omni` is a phase-contrast model run on brightfield.
 - Omnipose is NC-licensed. Its outputs are written only under `runs/<id>/baseline/`, and `prepare`
   and `train` refuse any path under a `baseline/` directory.
 
@@ -1395,7 +1424,10 @@ Rules for the baseline env:
   refuses with less than 20 GB free, warns when `LongPathsEnabled` is 0 in the registry (pip's
   torch install writes long paths), and warns when the work dir lies in a OneDrive folder.
 - **Python discovery.** In order: the current interpreter if it is 3.12; `py -3.12`;
-  `python3.12`; `uv python find 3.12`. Otherwise:
+  `python3.12`; `uv python find 3.12`. Each launcher is resolved with `shutil.which` and started by the
+  resolved path (Windows cannot start a bare `python3.12`, but can start its `.exe` shim); one that
+  cannot start, or does not report 3.12, counts as absent. On this PC `py -3.12` fails and `python3.12`
+  is uv's shim in `~/.local/bin`. Otherwise:
   `segmodel setup: Python 3.12 not found — install it from python.org (Windows: tick "py launcher") or run "uv python install 3.12", then rerun.`
 - **PyTorch selection.**
   - Parse `CUDA Version: X.Y` from plain `nvidia-smi`, and the GPU name, driver and memory from
@@ -1411,6 +1443,11 @@ Rules for the baseline env:
     `segmodel setup: installing <file> replaced the <tag> build of torch — report the requirement that pulls torch.`
   - It verifies `torch.cuda.is_available()` and a 64×64 conv on the device. On failure:
     `segmodel setup: the CUDA build of torch cannot use the GPU (<error>) — update the NVIDIA driver, or rerun with --torch cpu.`
+- **Reuse and `--recreate`.** `setup` keeps a venv whose Python is 3.12, whose torch and CUDA build are
+  the selected tag and whose `pip freeze`, without `torch`, `torchvision`, `torchaudio`, `triton` and
+  `nvidia-*`, equals the requirement file (`setup: venv-train up to date`), and repairs one that
+  differs; a venv of another Python is refused with `--recreate` advice, and `--recreate` rebuilds it from
+  scratch. The baseline venv is only reported on by `setup`.
 - **Node.** Setup reports Node ≥ 20 and `tools/node_modules/playwright` (with its browser) as
   present or missing. Steps that need the bridge fail without Node:
   `segmodel <step>: needs Node.js 20+ — install it from nodejs.org, then rerun.` `check` also
@@ -1420,7 +1457,7 @@ Rules for the baseline env:
 ### 13.5 Config file (`config/default.toml`; TOML, read with stdlib `tomllib`)
 
 ```toml
-[run]      name = "default"; seed = 1234; work_dir = ""          # training seed only; "" = <repo>/temp/segmodel
+[run]      name = "default"; seed = 1234; work_dir = ""; device = "auto"   # training seed only; "" = <repo>/temp/segmodel; device: auto (CUDA when available) | cpu | cuda, for train and eval
 [model]    id = "rod-bf-unet16"; name = "Rod bacteria BF U-Net"; version = "1.0.0"
            levels = 4; base_channels = 16; convs_per_level = 2; upsample = "bilinear"; batchnorm = true
            pixel_size_min_nm = 65.0; pixel_size_max_nm = 160.0; modalities = ["brightfield"]
@@ -1432,13 +1469,15 @@ Rules for the baseline env:
            node_workers = -1                                              # -1 = cpu_count - 1
            width_um = [0.85, 0.08]; length_um = [2.5, 0.30]               # normal (mean, sd); log-normal (median, sigma_log)
            fill = [0.15, 0.6]; max_clip_frac = 0.001; prnu_pct = [0.0, 1.0]; zernike_sigma_waves = 0.03
+           focus_offset_um = [-1.0, 1.0]                                  # focus = the median cell's mid-height + U(low, high) µm
            confluent_p = 0.3; confluent_cover = [0.5, 1.0]                # share of colony scenes that are confluent; share of the field their mask covers
            height_field_um = [0.0, 1.0]; raised_p = 0.3; raised_dz_um = [1.0, 3.0]   # focus varying over the field; raised cluster
 [train]    steps = 30000; batch = 32; crop_px = 256; lr = 1.0e-3; lr_min = 1.0e-5; warmup = 1000
            weight_decay = 1.0e-4; grad_clip = 1.0; amp = "auto"            # bf16 if supported, else fp16+GradScaler; CPU: off
            eval_every = 1000; eval_subset = 64; keep_last = 3; num_workers = -1   # -1 = min(8, cpu_count - 1)
-           w_gap = 10.0; dist_weight = 1.0; dist_bg_weight = 0.1; fg_crop_share = 0.9; oom_fallback = true
-[augment]  scale = [0.85, 1.18]; scale_p = 0.5; rot90_flip = true
+           w_gap = 10.0; dist_loss = "bce"; dist_weight = 1.0; dist_bg_weight = 0.1   # dist_loss: "bce" | "smoothl1" (beta 0.1, on the sigmoid)
+           fg_crop_share = 0.9; oom_fallback = true
+[augment]  preset = "full"; scale = [0.85, 1.18]; scale_p = 0.5; rot90_flip = true   # preset: "full" | "flips" (flips and rot90 only)
            gamma_p = 0.5; gamma = [0.67, 1.5]; brightness_p = 0.3; contrast_p = 0.3; pct_jitter_p = 0.5
            illum_p = 0.5; illum_amp = [0.0, 0.3]; hist_warp_p = 0.3; blur_p = 0.3; blur_sigma_px = [0.0, 1.0]
            noise_p = 0.5; noise_sigma = [0.0, 0.02]; requant_p = 0.3; requant_bits = [8, 10, 12]
@@ -1447,11 +1486,14 @@ Rules for the baseline env:
 [export]   dtype = "F16"; selftest_px = 64; parity_atol = 1e-4; parity_rtol = 1e-3
 [ood]      feature = "bott.conv1"; window_px = 256; k = 5; n_reference = 400; margin = 1.1
 [eval]     thresholds = "0.50:0.05:0.95"; disable_tf32 = true
-[check]    headless = false; gpu = "auto"                                  # auto = test the GPU if WebGPU is available
+[check]    headless = false; gpu = "auto"                                  # gpu: auto = test the GPU if WebGPU is available | on = also fail when no GPU row ran | off = CPU rows only
 ```
 
 In the file, each key sits on its own line; the block above is condensed. Unknown keys are an
-error naming the key, and every value is range-checked.
+error naming the key, and every value is range-checked. Five keys describe how a step executes, not what
+it computes, and are outside every section hash: `[run] device`, `[train] num_workers`,
+`[synth] node_workers`, `[check] headless` and `[check] gpu`; `[run] name` and `[run] work_dir` name a run and a
+place and are outside the hashes too.
 
 ### 13.6 Source registry and licences (`datasets.toml`)
 
@@ -1468,7 +1510,9 @@ citation = "Cutler et al., Omnipose, Nat. Methods 19:1438 (2022)"; doi = "10.103
 
 - **v1 sources.**
   - `insiliscope-viewer-module` (`file`): `web/insiliscope_module.js` from
-    `raw.githubusercontent.com/kjamartens/insiliscope/<pinned commit>/`, with its sha256; licence
+    `raw.githubusercontent.com/kjamartens/insiliscope/a3088e84d7ad170df08068bcde8d890aa11b299e/`
+    (2026-11-20; 3,351,627 bytes, sha256 `2187b88e841cf9eb9e9f5536d7ea6a844e315ca032372dba4e60ffbec255c2a5`,
+    C ABI 20); licence
     "BSD-3-Clause; embeds FPbase data CC BY-SA 4.0"; allowed use `generator`; saved to
     `<work>/vendor/`. It is fetched, never committed (research-e §5).
   - `omnipose-bact-phase` (`file`, above).
@@ -1490,30 +1534,48 @@ citation = "Cutler et al., Omnipose, Nat. Methods 19:1438 (2022)"; doi = "10.103
     [50, 500] px before scoring (§13.13), and gate 5 tracks with **Min./Max. cell area** = 50/500 px
     for every mask.
   - `epfl-as-ld`, `epfl-as-hd`, `epfl-dh` (`websmlm-dataset`): allowed use `ood-negative` only
-    (gate 6 class N1); never trained on, never shipped.
+    (gate 6 class N1); never trained on, never shipped. Their `licence_verified` is false.
 - **Not in v1.** DeepBacs E. coli brightfield and microbeSEG: real data in v1 are the two Cas12a
   fields only (A4), and microbeSEG is phase contrast (A1); both are later candidates once their
   Zenodo licences are verified (§15). The Omnipose test sets and SC-MAPS (named in the master
   plan): licence unverified, and SC-MAPS has no masks (research-b). With no Zenodo source left,
-  every v1 entry has a known sha256, so there is no trust-on-first-use (`--pin`) path.
+  every v1 entry but one carries a sha256 (`epfl-dh`: existence only, logged), and the two Cas12a pins are
+  hashes of the local copies taken once (their sizes equal the JS registry's and their URLs are
+  revision-pinned); there is no `--pin` path.
 - **Enforcement.** `allowed_use = "train"` requires `licence_verified = true` and a licence in
   {MIT, BSD-2-Clause, BSD-3-Clause, Apache-2.0, CC0-1.0, CC-BY-4.0}; v1 has no train source.
   Anything with `labels = "algorithm:*"` is scored as **agreement**, never accuracy. `prepare`
   refuses any real set in a train or val split.
+- **What `download` fetches.** The generator module always; the Omnipose weights unless
+  `--no-baseline`; and each source named in `[data] test_sets` and `ood_negatives` (checked against its
+  allowed use, `test` or `ood-negative`); `synth-test` is made by `synth`. `--only NAME` (repeatable)
+  replaces the selection. A source outside the selection is neither fetched nor verified. `--no-baseline`
+  belongs to the download invocation: the marker does not record it, so a later `all` without it does not
+  verify the weights, and `baseline` names the missing file itself.
 - **Licence acceptance.**
   - `download` prints, per source: name, licence, URL, allowed use, citation and size.
   - It requires `--accept-licences` or a typed `yes`, once per source and licence.
   - Acceptance is recorded in `data/licences_accepted.json` as `{name, licence, sha256, accepted_at}`.
-  - A changed licence or sha256 asks again; a non-interactive run without the flag fails.
+  - A changed licence or sha256 asks again; a non-interactive run without the flag fails, after printing
+    every pending licence.
+  - Acceptance governs fetching only: it is asked for a source that has to be fetched, `--offline` never
+    asks, and `--accept-licences` also records sources already on disk. For a `websmlm-dataset` source the
+    record's sha256 is the sha256 of the sorted `<sha256>  <path>` lines of its registered checksums
+    (empty for `epfl-dh`, which the prompt says).
 - **Download behaviour.**
   - `file` sources: HTTP Range resume into `<file>.part`, 3 retries with backoff; honours
     `HTTPS_PROXY` and `--ca-bundle`. Size and sha256 are verified before renaming; a mismatch moves
     the file to `<file>.bad` and fails. The kit downloads no archives in v1.
-  - `websmlm-dataset` sources: the kit runs the JS downloader and then checks that the expected
-    files exist.
+  - `websmlm-dataset` sources: files already present are reused without Node and checked against their
+    registered size and sha256; otherwise the kit runs the JS downloader and checks the expected files
+    again. `--ca-bundle` is not handed to Node (set `NODE_EXTRA_CA_CERTS` for it).
   - Every source ends in a summary table: downloaded, verified, failed with reason. Any failure
     exits non-zero; `all` continues past a failed source only with `--allow-missing NAME`
-    (never for `insiliscope-viewer-module`, which `synth` needs).
+    (never for `insiliscope-viewer-module`, which `synth` needs). `--offline` verifies what is present
+    and lists what is missing, with no network, Node or acceptance. A `--only` run, and a run in which an
+    allowed source failed, leave no marker (the step stays out of date and the next `all` tries again);
+    `data/download_summary.json` records every source's status, and `prepare` skips a set only when its
+    source is allowed missing and its files are absent.
 
 ### 13.7 Owner data (later)
 
@@ -1534,13 +1596,20 @@ reference and style matching; and a defocus series for `calibrate`. v1 keeps no 
 - **Common format** (real test sets). Per image: `prepared/<set>/<image_id>/image.tif`
   (float32, original values), `labels.tif` (uint16, or uint32 above 65,535) and `meta.json` =
   `{set, image_id, source_file, source_sha256, pixel_size_nm, modality, organism, labels_kind, licence, allowed_use, split}`.
-  `image_id` = `<set>__<first 8 hex of source_sha256>`.
+  `image_id` = `<set>__<first 8 hex of source_sha256>`. `organism` is null where the registry gives none;
+  `labels_kind` starts with `human:`, `synthetic:` or `algorithm:` (§13.13). A field of at least 256 px on
+  both axes is cut into up to four 256-px crops with ids `…-c<k>` (k-th crop, row-major); `meta.source_sha256` stays
+  the digest of the original and `meta.crop` = `{index, y0, x0, h, w}`.
 - **Splits** (`splits.json`). Synthetic train and val are scene-index ranges of the `[synth]
   seed` dataset (train [0, n_train), val [n_train, n_train + n_val)); synthetic test is its own
   dataset from `test_seed`. Splits never shuffle files. Real sets go wholly to `test.<set>`.
-- **Leakage check** (fails on any hit): a real set in train or val; `test_seed` equal to `seed`;
-  a real image whose sha256, or whose 64×64 area-resampled, z-scored thumbnail (Pearson
-  r > 0.98), matches a synthetic train or val scene.
+- **Leakage check** (fails on any hit; the report is `data/prepared/leakage.json`). `prepare` checks
+  the split rules (a real set in train or val; `test_seed` equal to `seed`) and, for every synthetic
+  dataset already in `data/synth/`, the image level: a real test image whose sha256, or whose 64×64
+  area-resampled, z-scored thumbnail (Pearson r > 0.98), matches a synthetic train or val scene. `synth`
+  runs the same image-level check against the prepared real sets when it finishes, so whichever of the two
+  runs second does the comparison. With no prepared real set the check logs a named skip and records
+  `compared: false`, never "clean". The OOD negatives are checked for split placement only.
 
 ### 13.9 Synthetic generator (geometry after SyMBac, own code; brightfield optics from inSiliScope; camera from webSMLM)
 
@@ -1553,28 +1622,37 @@ one single-threaded process per script per Python worker):
 - **Protocol** (stdin → stdout, one request at a time, both directions framed alike): u32 LE n,
   n bytes of UTF-8 JSON header, then for every `header.arrays[k]` a u32 LE byte length and the raw
   little-endian bytes; a typed array inside the arguments or the result is written as
-  `{"$a": k}`. Replies are `{ok, result}` or `{ok:false, error}`.
+  `{"$a": k}`. Replies are `{ok, result}` or `{ok:false, error}`. A reply with another id, or an exception
+  in mid-request, stops the child and every later request raises `BridgeError` (with the child's stderr);
+  on Windows the child starts in its own process group, so Ctrl+C reaches only Python.
 - **`node/websmlm-bridge.mjs`** (exists). Requests are `{op:"ping"}`, which returns the
   `webSMLM.html` sha256, its build string and the loaded function names, and
   `{op:"call", fn, args, out}`. It slices allow-listed top-level functions out of `webSMLM.html`
   by name: from a column-0 `function NAME(` line to the first column-0 `}` at which the slice
-  parses. The allow-list (`APP_FUNCTIONS`) is the contract: today `hWatershedLabels`, `pcg4dInto`,
-  `makeSimNoiseRng`, `simNoiseGauss`, `simNoisePoisson`, `simNoiseGamma` and
-  `applySimCameraNoise`; Phase 1 adds `segPercentile`, `segNormalise`, `segResample`,
-  `segOodWindows`, `segOodScore` and `segPostDistanceWatershed` (and any helper they call). A name
-  that stops resolving fails at start-up. The camera step's offset and PRNU maps are composed in
+  parses. The allow-list (`APP_FUNCTIONS`) is the contract: `hWatershedLabels`; the camera chain
+  (`pcg4dInto`, `makeSimNoiseRng`, `simNoiseGauss`, `simNoisePoisson`, `simNoiseGamma`,
+  `applySimCameraNoise`); and the runtime's segmentation functions (`segSelect`, `segPercentile`,
+  `segNormalise`, `segResampleTaps`, `segResample`, `segPadReflect`, `segSizePlan`, `segMinAreaPx`,
+  `segPostDistanceWatershed`, `segOodWindows`, `segOodScore`), with the constant `SEG_DW_SCALE`. A name
+  that stops resolving fails at start-up. The slices are cut from the file with CRLF read as LF, so a CRLF
+  and an LF checkout give the same slices. The camera step's offset and PRNU maps are composed in
   the script from the sliced `makeSimNoiseRng` and `simNoiseGauss`.
-- **`node/isc-bridge.mjs`** (Phase 2). It loads `<work>/vendor/insiliscope_module.js` after
+- **`node/isc-bridge.mjs`**. It loads `<work>/vendor/insiliscope_module.js` after
   checking its sha256 against `datasets.toml`. Ops: `ping` (module sha256, `isc_abi_version()`);
   `pcg4d`; `grid` (`isc_bf_begin` with `specimen=Slide` and `isc_bf_info` → Nx, Ny and the slice
-  rule); `bf` (`isc_bf_begin_phase`, then `isc_bf_source_image` for every source, averaged in
+  rule; it requires `bf-margin-um`, checks the engine's grid against FastSize(w·up + 2·margin cells) on both
+  axes and returns the camera field's origin `x0`, `y0`); `bf` (`isc_bf_begin_phase`, then `isc_bf_source_image` for every source, averaged in
   source order → T, float32, empty field = 1); `bf-world` (`isc_bf_begin` on the default
   CellField world, for gate 6 class N2).
 - Only `isc_bf_source_image` is used for images (transmission only, no camera, no QE curve), so no
   FPbase data enters any number.
-- **Contract test** (kit `test` and `check`): the ABI equals the pinned one; empty screens give
-  T ≡ 1; one fixed scene's ADU sha256; pcg4d parity Python = `isc_pcg4d` = `pcg4dInto`; a renamed
-  allow-listed function in `webSMLM.html` fails at start-up.
+- **Contract test** (kit `test` and `check`; `bridge.contract_check`): the ABI equals the pinned one
+  (20); empty screens give |T − 1| ≤ 1e-6 (one or two slices: float32 round-off grows with the slice count,
+  so a check at three or more slices allows about slices × 5e-7, and an empty field cannot reveal a
+  slice-order error at all); one fixed asymmetric 64-px scene's ADU sha256 equals `PINNED_SCENE_SHA256` in
+  `bridge.py` (recorded on Windows 11 with Node 24.21.0; another platform may need its own pin); pcg4d
+  parity Python = `isc_pcg4d` = `pcg4dInto`; a renamed allow-listed function in `webSMLM.html` fails at
+  start-up, with the child's stderr in the error.
 
 #### 13.9.2 Seeds and manifest
 
@@ -1591,7 +1669,7 @@ one single-threaded process per script per Python worker):
 - synth hash = SHA-256 of the resolved `[synth]` text (without `node_workers`, which only sets speed), `[model]`'s
   `pixel_size_min_nm` and `pixel_size_max_nm` (every scene's pixel size is drawn from that range), the generator version, the module sha256 and
   the sha256 of the sliced camera functions (not of the whole `webSMLM.html`, so an unrelated app
-  edit does not regenerate data; `websmlm-bridge.mjs`'s `ping` gains that slice hash in Phase 2).
+  edit does not regenerate data; `websmlm-bridge.mjs`'s `ping` returns that slice hash).
 - `manifest.json`: generator version, kit commit, `seed`, `test_seed`, synth hash; inSiliScope
   `{commit, version, abi, world_version, module_sha256}`; webSMLM `{html_sha256, build,
   sliced_sha256}`; Node and numpy versions; the resolved config text; per scene `{index, split,
@@ -1600,7 +1678,16 @@ one single-threaded process per script per Python worker):
   from `isc_bf_info`, illumination, camera), so a scene re-renders from it alone.
 - `synth --verify N` regenerates N scenes spread over the index range and compares them. Drawn
   values must match exactly; images, labels and dist bit for bit on the platform that wrote the
-  manifest. On another platform a mismatch is reported with its maximum difference, not failed.
+  manifest. On another platform a mismatch is reported with its maximum difference, not failed (each
+  scene's `meta.json` records the platform that wrote it, `written_on`).
+- **Storage and resuming.** `image.tif` is float32 (ADU, or the integers 0–255 of the 8-bit export),
+  `labels.tif` uint16 (uint32 above 65,535 cells), `dist.tif` float32: about 2.6 MB per 512 px scene
+  (1.05 MB, 0.52 MB and 1.05 MB, plus about 11 kB of `meta.json`), so about 17 GB for the default 6,600
+  scenes. Setup's free-space floor is 20 GB, and every ablation arm that changes a `[synth]` key (G0, G1,
+  A1) is a further dataset. A scene is written to `<split>/.tmp-<i>-<pid>/` and renamed when complete, and
+  the scene folders are the record (a missing manifest line is rebuilt from the files), so an interrupted
+  `synth` loses nothing and a rerun continues. `synth` ends with the image-level leakage check of §13.8
+  and stores its rate (`generation`: scenes per second, workers) in the manifest.
 
 #### 13.9.3 Per scene
 
@@ -1613,9 +1700,17 @@ one single-threaded process per script per Python worker):
    - **Scattered** packing (p 0.6): sequential random insertion at area fraction ~ U(0.02, 0.35).
      A capsule is rejected if its segment distance to any placed capsule is < r1 + r2 + gap, with
      gap ~ U(0, 0.1) µm. At most 20·n attempts.
-   - **Colony** packing (p 0.4): 1–4 founders. Cells grow and divide at 2·L_median·N(1, 0.1);
-     daughters are placed end to end with ±5° jitter; 50 push-apart relaxation iterations per
-     generation, until U(20, 200) cells.
+   - **Colony** packing (p 0.4): 1–4 founders in the inner half of the canvas. Cells grow and divide at
+     2·L_median·N(1, 0.1), clipped to [2, 8] µm; daughters (the parent's width, half its division length)
+     are placed end to end with ±5° jitter; in the last generation only the missing number of cells
+     divide, so the count is exactly the drawn U(20, 200). Relaxation: 50 push-apart rounds per
+     generation, split over 5 growth steps (each cell of an overlapping pair moves by half the
+     penetration; a crossed pair is pushed along the line between the centres), then a final settle of at
+     most 5000 rounds that stops at 1e-3 µm. A colony whose largest overlap stays above 0.02 µm is
+     flagged `settled = false` in the scene's geometry meta and the scene is redrawn with the geometry
+     stream's next attempt index (at most 3 redraws, then it fails naming the scene). Over 500 seeds the
+     worst remaining overlap is 0.001 µm and on average 98 % of cells lie within 0.02 µm of a neighbour
+     (worst colony 86 %); the literal 50 rounds after full growth leave overlaps up to 0.9 µm.
    - **Confluent colony** (a colony scene is confluent with p `confluent_p` = 0.3, drawn from the
      `confluent` stream): a smooth mask (Gaussian-filtered noise, σ = 0.15·field, thresholded so its largest blob
      covers a share U(`confluent_cover` = [0.5, 1.0]) of the canvas) is filled with orientation domains
@@ -1624,7 +1719,7 @@ one single-threaded process per script per Python worker):
      steps under push-apart relaxation that also turns them, centres held inside the mask dilated by 1 µm; a pair
      that still overlaps by more than 0.02 µm loses the cell in most such overlaps. A colony that drops more than
      5 % of its cells counts as unsettled and is redrawn like any colony. Measured over ten colonies at a 50 µm
-     field: 0.89–0.91 of the mask covered by cells, 0–0.2 % of cells dropped (Task 8 report). (The spec's
+     field: 0.89–0.91 of the mask covered by cells, 0–0.2 % of cells dropped (`TestConfluent` in `tests/test_synth.py` asserts at least 0.85 and at most 5 % dropped). (The spec's
      20–200-cell division colony cannot cover more than about 0.36 of a 512² field at 160 nm, and
      division-and-push with rigid rods jammed at 0.55–0.75 of the mask, so the confluent colony is seeded as a
      lattice instead.)
@@ -1635,9 +1730,12 @@ one single-threaded process per script per Python worker):
      of its cells nearest a random cell are lifted a further U(`raised_dz_um` = [1, 3]) µm. Only heights change,
      so footprints stay disjoint and labels need no occlusion rule. With both keys off no number is drawn and
      the scene is the one without them.
-   - Dividing cells (p 0.2) get a septum: thickness × (1 − d·exp(−(s/0.15 µm)²)) along the axis
-     coordinate s from mid-cell, with d ~ U(0.2, 0.8); still one cell.
-   - Debris (p 0.5 of scenes): Poisson(8) discs of radius U(0.1, 0.4) µm; labelled background.
+   - Dividing cells (p 0.2, assigned per cell after packing) get a septum: thickness × (1 −
+     d·exp(−(s/0.15 µm)²)) along the axis coordinate s from mid-cell, with d ~ U(0.2, 0.8); still one
+     cell. The septum shapes the optics' volume fractions only; labels and the distance target ignore it.
+   - Debris (p 0.5 of scenes): Poisson(8) discs of radius U(0.1, 0.4) µm (the footprint); in the
+     volume fractions each is a sphere resting on the coverslip, cut at zTop, so it reaches up to 0.8 µm;
+     labelled background.
 2. **Rasterisation** on a lattice of g = 2·up sub-samples per camera pixel (up = `bf_upscale`
    = 2, so g = 4; the optics pitch p/up ≤ 80 nm stays below λ/(4·n_m) for every prior draw).
    - **Labels:** a sub-sample belongs to a capsule if its centre lies within r of the segment. A
@@ -1655,15 +1753,28 @@ one single-threaded process per script per Python worker):
      absorption) ~ U(0, 0.1) µm⁻¹;
    - debris: Δn ~ U(0, 0.1), µ ~ U(0.2, 1.0) µm⁻¹.
 
-   Nx×Ny come from `isc-bridge.mjs`'s `grid` op; objectZ = dz/2. The kit applies the engine's cosine taper to
-   the outer half of the margin, because the phase-screen path does not.
+   Nx×Ny come from `isc-bridge.mjs`'s `grid` op; objectZ = dz/2, and the slice count and z_top from the
+   kit's own rule, never from `grid`. The canvas fills grid cells [0, cy)×[0, cx), the FFT padding lies on
+   the high side (phase 0, amplitude 1) and the camera field starts at cell margin_px·up, which the kit
+   checks against the grid op's `x0`/`y0` and records in `meta.json` (`grid`). The kit applies the engine's
+   cosine taper to the outer half of the margin, measured from the canvas edge, because the phase-screen
+   path does not. Δn and µ are drawn per cell (debris: per scene); the texture is Gaussian-filtered white
+   noise of σ = 0.2 µm, scaled to unit standard deviation.
 4. **Optics** (`isc-bridge.mjs`, op `bf`). The engine spec sets modality BrightField, `pixel-nm` = p, objective
    NA, condenser NA, wavelength, medium index, focus, `bf-quality` = 3 (24 Fibonacci source points),
    `bf-upscale` = 2, the margin, and Zernike aberrations (option names from the pinned module).
    Priors, drawn broad on purpose (domain randomisation, §13.10):
    - λ ~ U(500, 650) nm; NA_o ~ U(1.25, 1.49); NA_c ~ U(0.15, 0.55); n_m ~ U(1.33, 1.34);
-   - focus Z (focal-plane height above the coverslip) = the median cell's mid-height (r + z) + U(−1.0, 1.0) µm;
-   - Zernike j = 5–11 each ~ N(0, `zernike_sigma_waves` = 0.03) waves.
+   - focus Z (focal-plane height above the coverslip) = the median cell's mid-height (r + z) + U(`focus_offset_um`) = U(−1.0, 1.0) µm;
+   - Zernike j = 5–11 each ~ N(0, `zernike_sigma_waves` = 0.03) waves. These are Noll indices
+     (astigmatism ×2, coma ×2, trefoil ×2, primary spherical; defocus is the focus draw). The pinned
+     module's options are `zern.0`…`zern.27` in OSA/ANSI order and in waves, so Noll 5–11 map to
+     `zern.3, 5, 7, 8, 6, 9, 12` (preset `None`, `bf-aberrations=1`; `meta.json` holds both). The owner
+     confirms this mapping once (§16.3).
+   - The engine's condenser source points (a Fibonacci spiral, 24 at `bf_quality` 3) are not
+     centrosymmetric, so a phase cell's in-focus image lies up to 0.15 px off its footprint along +y (0.10,
+     0.07 and 0.15 px at NA_c 0.15, 0.3 and 0.55; at most 0.04 px for an absorbing cell or coherent light).
+     The kit accepts this and bounds it in a test; the fix is upstream (§16.3).
    - **Envelope check** (`python -m segmodel.synth.measure_real --envelope N`, writes
      `<work>/envelope/envelope.json`): N scenes drawn from these priors at 119 nm with the 8-bit export are measured like
      the real Cas12a fields (peak and minimum of the normalised isolated-edge profile, its FWHM and dark-halo width,
@@ -1674,8 +1785,9 @@ one single-threaded process per script per Python worker):
    (Gaussian σ = 0.3·size, max |g| = 1), a ~ U(0, 0.25); the ramp is linear in a random
    direction, b ~ U(0, 0.15). The background level fills a fraction of the camera's range:
    u ~ U(0.15, 0.6) and B = u·(2^bits − 1 − offset)·g_cam. A scene with more than 0.1 % clipped
-   pixels (`max_clip_frac`) is redrawn from the camera stage with a = 1, 2, …; redraws are
-   counted in the manifest. (Drawing B in electrons independently of the camera clipped 16 % of
+   pixels (`max_clip_frac`) is redrawn from the camera stage with a = 1, 2, … (at most 20, then the scene
+   fails naming it; u and every other camera value come from the camera stream, so a redraw can lower the
+   level); redraws are counted in the manifest. (Drawing B in electrons independently of the camera clipped 16 % of
    scenes and saturated the background in 14 %, technical review I20.)
 6. **Camera** (`websmlm-bridge.mjs`: webSMLM's `applySimCameraNoise()`, `webSMLM.html:4834`). With
    the camera seed s: the offset map is offset + offset_std·`simNoiseGauss` from webSMLM's counter
@@ -1692,9 +1804,11 @@ one single-threaded process per script per Python worker):
      rounded (as the owner's `procBrightfield` files), with `percentile_linear()`.
 7. **Write** `image.tif`, `labels.tif`, `dist.tif` and `meta.json`, and the manifest line.
 
-Generation cost is measured in the Phase 2 smoke run and reported. `bf_quality` and
-`node_workers` are the knobs; research-e's route R4 (the native inSiliScope CLI, identical
-physics) is the fallback if a full dataset takes more than 4 h on this PC.
+Generation cost, measured on this PC with 8 workers: 8.7 scenes/s at 128 px (the smoke settings) and
+0.85–0.91 scenes/s at 512 px, which puts the default 6,600 scenes at about 2 h (calculated from that
+rate). `node_workers`, then `bf_quality` = 2 are the knobs. research-e's route R4 (the native
+inSiliScope CLI, identical physics) is the fallback if a full dataset would take more than 4 h; it is not
+built.
 
 ### 13.10 `train`
 
@@ -1709,12 +1823,19 @@ physics) is the fallback if a full dataset takes more than 4 h on this PC.
   of crops contain one. Per crop: intensity augmentation, then normalisation (`train/norm.py`,
   pinned to the JS), then geometry: rot90 and flips, and with p 0.5 a residual scale U(0.85, 1.18)
   (image via `F.interpolate(size=…, mode='bilinear', align_corners=False, antialias=True)`,
-  labels by nearest, `dist` bilinear). Gap weights are computed after augmentation.
+  labels by nearest-exact (pixel-centre aligned like the bilinear image), `dist` bilinear). Gap weights are
+  computed after augmentation. Where this spec gives a probability but no magnitude the kit uses:
+  brightness U(−0.2, 0.2) and contrast U(0.7, 1.3) (both affine, so the percentile normalisation that
+  follows cancels them), percentile endpoints jittered to U(0, 5) and U(95, 100) %, and a histogram warp
+  that is a monotone five-knot map with interior knots displaced by U(−0.1, 0.1) of the range.
+  `[augment] preset = "flips"` keeps only flips and rot90 (arm P3).
 - **Loss.** L = L_fg + `dist_weight`·L_dist.
   - L_fg = Σ w·BCEwithLogits(z_fg, y) / Σ w, with w = 1 + `w_gap`·[background pixel with ≥ 2
     distinct instance labels in its 5×5 neighbourhood].
   - L_dist = Σ v·BCEwithLogits(z_d, t) / Σ v, with v = 1 on foreground and gap pixels,
-    `dist_bg_weight` elsewhere.
+    `dist_bg_weight` elsewhere. With `dist_loss = "smoothl1"` (arm P1) the distance term is SmoothL1 with
+    beta 0.1 between the sigmoid output and t, with the same weights (beta 1 on differences within [0, 1]
+    would be half the squared error).
 - **Optimiser.** AdamW (lr 1e-3, wd 1e-4); 1,000-step linear warm-up, then cosine to 1e-5;
   gradient clip 1.0.
 - **Mixed precision.** On CUDA: bf16 autocast if `torch.cuda.is_bf16_supported()` (the RTX 4500
@@ -1734,10 +1855,23 @@ physics) is the fallback if a full dataset takes more than 4 h on this PC.
   `pin_memory` on CUDA.
 - **Evaluation during training.** Every `eval_every` steps: pooled mAP (§13.13) on a fixed seeded
   subset of `eval_subset` = 64 synthetic val scenes, through the bridge's pre- and
-  post-processing at fg 0.5 and h 0.2. `best.pt` is chosen by that synthetic-val mAP (A4).
+  post-processing at fg 0.5 and h 0.2, on the BN-folded training weights: the eval path, so the
+  validation mAP equals `eval`'s in float32. `best.pt` is chosen by that synthetic-val mAP (A4).
 - **Checkpoints.** Every `eval_every` steps: model, optimiser, scheduler, scaler, every RNG state,
-  step and sampler state. `--resume` continues from `last.pt`. `train_log.jsonl` holds one JSON
-  object per logging step.
+  step and sampler state, and the run's resolved configuration with its hash. `--resume` continues from
+  `last.pt`. `train_log.jsonl` holds one JSON object per logging step (rows beyond the restored checkpoint
+  are dropped on resume).
+- **Resume and interrupts.** A fresh `train` refuses a run that already has checkpoints, naming
+  `--resume` and a new `--set run.name=…`. `--resume` accepts only a configuration whose hash equals the
+  checkpoint's apart from `train.steps` and the execution-only keys (§13.5); a larger `train.steps`
+  continues with a cosine from the saved learning rate to `lr_min` over the remaining steps (no jump).
+  Crop randomness is keyed by (seed, committed sample index), so on CPU a resumed run is bit-identical to an
+  uninterrupted one whatever the worker prefetch. Ctrl+C, also during validation or loader start-up,
+  finishes the current update, writes `last.pt` and exits 130; a validation cut short at a checkpoint
+  boundary is repeated on resume, so an interrupted final step still ends with a `best.pt`. After an
+  out-of-memory error or a non-finite loss the update is rolled back (model, optimiser, scaler, BatchNorm
+  buffers, every RNG) and, for memory, retried with the fallback values. Every scene is checked before
+  step 0, so bad data fails before the first checkpoint. The device is `[run] device`.
 
 **Recipe evidence** (research-f1 §6, research-f2 §1–§6; PMIDs as cited there). "To tune" names
 the ablation arm below that decides it.
@@ -1764,7 +1898,8 @@ the ablation arm below that decides it.
 **Ablation grid** (Phase 3; research-f2 §7 protocol, shortened to fit a day on the 24 GB GPU).
 Each arm is a config overlay in `config/ablations/`, run with `all --from train --to eval`. One
 factor at a time from the default; screening at 15 k steps with one seed; an arm wins if its
-synthetic-val mAP is ≥ 0.02 higher. Cas12a agreement is recorded for every arm but decides
+synthetic-val mAP is ≥ 0.02 higher (the best cell of the run's `tune.json` grid over all synthetic val
+scenes, read with `report --compare`). Cas12a agreement is recorded for every arm but decides
 nothing (it is test data, A4); an augmentation arm that ties on synthetic val is left to the
 owner.
 
@@ -1774,12 +1909,23 @@ owner.
 | P2 | architecture | D 3, c0 24 (1.10 M); D 3, c0 16 (0.49 M) |
 | P3 | augmentation | flips and rot90 only (SyMBac style) |
 | P5 | normalisation | 0.01/99.99 |
+| G0 | generator | the spec-only generator: `confluent_p` 0, no height field, no raised cluster |
+| G1 | generator | confluent colonies only: no height field, no raised cluster |
+| A1 | appearance | focus offset U(0, 1) µm (only at or above the median cell's mid-height) |
 | F | finalists | the best two configurations × 3 seeds × 30 k steps |
 
 That is 7 screening runs (about 15 min each by research-f2's estimate) and 6 finalist runs
 (about 30 min), on one synthetic dataset. research-f1's 17 generator arms and research-f2's P4,
 P6 and P7 are not run in v1: A2 settles pixel-size handling, and the others need real labelled
 data to be decisive.
+
+G0, G1 and A1 change the generator: each is reported on its own synthetic val set and labelled a Cas12a
+diagnostic, and nothing is decided from them automatically (each val set comes from its own generator and
+Cas12a is test data); the generator defaults rest on the physics and the owner's decision. The shipped model is
+the finalist run with the highest synthetic-val mAP (its best `tune.json` cell), with mean ± sd over its
+configuration's three seeds beside it. "Still rises at 30 k" means that the best validation lies in the last
+5 k steps and beats the 25 k value by ≥ 0.005; training then continues with
+`train --resume --set train.steps=60000`.
 
 ### 13.11 `tune` (validation data only)
 
@@ -1804,7 +1950,12 @@ data to be decisive.
 6. OOD reference and threshold (§11.2.5): window features from the deployed model's FEAT through
    `segOodWindows` and scores from `segOodScore`, both called through `websmlm-bridge.mjs`.
 
-All of it goes into `tune.json`.
+All of it goes into `tune.json`; `tune` also writes `deployed.pt` (stored and dequantised weights, config,
+graph) and `ood.npz`. It reads `[tune]`, `[ood]`, `[eval]` and `[export]` (the quantisation and parity
+settings), so changing `export.dtype` makes it and everything after it out of date. The OOD reference is
+drawn from a seeded subset of train scenes that gives at least 4 × `n_reference` candidate windows (`tune`
+refuses fewer), by seeded farthest-point sampling in the standardised space, and is stored F16 for F16
+weights and F32 otherwise. `post.grid` holds the rows `[fg, h, mAP]` that §13.10's screening reads.
 
 ### 13.12 `export`
 
@@ -1813,7 +1964,8 @@ All of it goes into `tune.json`.
 2. Self-test: a seeded synthetic 64² image, normalised; torch CPU f32 output after output
    activations.
 3. `training_data.sha256` = SHA-256 of the sorted lines `<split> <index> <image sha256> <labels sha256>`
-   of every synthetic train and val scene in the manifest, plus a line `synth <synth hash>`.
+   of every synthetic train and val scene in the manifest, plus a line `synth <synth hash>`, each line
+   LF-terminated.
 4. Write the file with the two-pass writer. Re-read it with the kit's pure-Python reader *and*
    `safetensors`, and verify both hashes and the manifest.
 5. `parity-cases.safetensors` holds six cases:
@@ -1827,6 +1979,14 @@ All of it goes into `tune.json`.
    Per case: raw `F32` input, `pxnm` (in the case metadata), expected `fg`/`dist` (native grid),
    `labels` (I32), window features and `ood_score`. The expected values come from the torch CPU f32
    forward (`eval/pipeline.py`) with pre- and post-processing through the bridge.
+
+`export` computes the graph's `macPerPx` in Python with the runtime's formula and refuses a model above
+1e6 (R13c), so the kit never writes a file the runtime refuses. It refuses a `tune` whose dtype differs from
+`[export] dtype` (naming `tune`), and validates every saved result JSON (`eval.results.validate`) before it
+reads a metric. The Cas12a case is made only when `cas12a-targeting` is in `[data] test_sets`, so the smoke run
+has five cases (its large case is 3×2 `size_px`, 384×256 there, 1536×1024 by default). The files land in
+`runs/<id>/export/`. `metrics.quantisation.delta_mAP_synth_test` is the deployed model's synth-test mAP minus
+the unfolded float32 `best.pt`'s, so the sign shows a quantisation loss directly.
 
 ### 13.13 `eval`, `baseline` and `downstream`: exact definitions (`eval/metrics.py`)
 
@@ -1847,11 +2007,13 @@ the pixel size p (nm). Both are relabelled to consecutive ids. Edge-touching cel
 | Width error | width(X) = the maximum inscribed diameter in px: the maximum of `distance_transform_edt` over X's bounding box upsampled 2× by nearest neighbour and padded by one background pixel, read in fine pixels. Exact for straight axis-aligned rods of either parity (w rows give w; the plain 2·max(EDT) − 1 reads even widths 1 px low); within 0.25 px for rods rotated 30°; a capsule's caps do not bias it. Δw = width(P_j) − width(G_i) per pair matched at 0.5. Reported: median Δw, median \|Δw\|, in px and nm. |
 | Foreground IoU | \|G>0 ∩ P>0\| / \|G>0 ∪ P>0\| (1 if both empty). |
 | Count error | (n_P − n_G)/n_G; `null` when n_G = 0. |
-| Kind | `accuracy` iff the labels are human or synthetic true geometry; `agreement` otherwise. The Cas12a masks come from the lab's Fiji watershed macro, so scores against them are "agreement with Fiji watershed" and never appear in accuracy tables. |
+| Kind | `accuracy` iff the labels are human or synthetic true geometry (`labels_kind` starting `human:` or `synthetic:`; an unknown kind is scored as agreement); `agreement` otherwise. The Cas12a masks come from the lab's Fiji watershed macro, so scores against them are "agreement with Fiji watershed" and never appear in accuracy tables. |
 | Cas12a area gate | Before any Cas12a score, G is the Fiji mask restricted to regions of 50–500 px (n_G = 175 targeting, 328 scrambled; §13.6), and every method's P is restricted the same way (instances outside [50, 500] px set to 0). Without the gate, the Fiji mask's labelled background regions (up to 9,487 px) would count as missed cells for every method. |
 | Convention k (P2-1) | Cas12a only. The Fiji masks draw cells wider than the generator's width prior, so the predictions are also scored in the reference's drawing convention: k = max(0, round((w_ref − w_prior)/2)) px, with w_ref the median width (the Width error definition above) of the gated reference instances and w_prior = `[synth] width_um[0]` × 1000 / pixel size (nm); `round` is Python's (ties to even). k is fixed a priori from the reference width and the config prior before any prediction exists and is never tuned on a score. Every method's raw prediction is expanded by k px (each unlabelled pixel within Euclidean distance k takes its nearest instance) and then area-gated; the result is the `agreement_matched` block, which records k. The plain block (no expansion) stays the headline. On the two pinned fields k = 1 (median widths 8.602 and 8.485 px against the prior 7.143 px at 119 nm). |
-| Cas12a diagnostics | Reported beside the Cas12a scores, labelled diagnostics, and never used to select a checkpoint, a method or a default: `c5_tight_mAP` (mAP of the prediction against the tighter, Otsu-bright reference of Task S's C5 control) and `unlit_ref_share` (the share of gated reference cells with less than 10 % of their pixels predicted as foreground; `n_unlit` of `n_ref`). |
+| Cas12a diagnostics | Reported beside the Cas12a scores, labelled diagnostics, and never used to select a checkpoint, a method or a default: `c5_tight_mAP` (mAP of the prediction against the tighter, Otsu-bright reference of Task S's C5 control) and `unlit_ref_share` (the share of gated reference cells with less than 10 % of their pixels predicted as foreground, counted on the ungated raw prediction, before the convention expansion and the area gate; `n_unlit` of `n_ref`). |
 
+- **Mixed pixel sizes.** HD95 and the width error are converted to nm per image with that image's pixel
+  size before pooling (a synthetic set spans 65–160 nm), and the nm means and medians pool those values.
 - **Result JSON** (`results.py`, one file per method × set): `{method, set, kind, labels,
   thresholds, pooled:{tp[],fp[],fn[],ap[],mAP,F1_50,precision_50,recall_50},
   per_image_mean:{ap[],mAP,F1_50}, split_merge:{…}, boundary:{hd95_px_median, hd95_px_mean,
@@ -1862,30 +2024,41 @@ the pixel size p (nm). Both are relabelled to consecutive ids. Edge-touching cel
   synthetic val; nothing is tuned on a test set.
   - `model:<id>-<version>`: the deployed model at the `tune` defaults; torch forward on CUDA with
     TF32 disabled; pre- and post-processing through the bridge. `eval` also scores the unfolded
-    f32 `best.pt` on synth-test for `metrics.quantisation.delta_mAP_synth_test`.
-  - `watershed-default`: `hWatershedLabels` through the bridge on the raw image with webSMLM's
+    f32 `best.pt` (the actual unfolded model with a feature hook, through the same bridge path) on
+    synth-test for `metrics.quantisation.delta_mAP_synth_test`.
+  - `watershed:default`: `hWatershedLabels` through the bridge on the raw image with webSMLM's
     source defaults (H = 5 % of the range, threshold = minimum, flooding 100, invert off).
-  - `watershed-tuned`: a grid on synthetic val: H ∈ {2.5, 5, 10, 20} % of the range; threshold
+  - `watershed:tuned`: a grid on synthetic val: H ∈ {2.5, 5, 10, 20} % of the range; threshold
     ∈ {min, P10, P30}; invert ∈ {off, on}.
-  - `omnipose-default` and `omnipose-tuned`: §13.3.
-- **OOD.** `eval` also scores every gate-6 class of §11.2.6 and writes their flag rates.
+  - `omnipose:default` and `omnipose:tuned`: §13.3. `baseline` writes only under `runs/<id>/baseline/`,
+    Omnipose's tracking artifacts included.
+- **OOD.** `eval` also scores every gate-6 class of §11.2.6 and writes their flag rates to `eval/ood.json`,
+  with an explicit reason for a class it could not score (never an invented rate).
 - **Gate 5 (`downstream`).** For each Cas12a field and each mask source (the model,
-  `omnipose-tuned`, and the Fiji-watershed mask), the webSMLM CLI runs headless `sptTrack` on the
+  `omnipose:tuned`, and the Fiji-watershed mask), the webSMLM CLI runs headless `sptTrack` on the
   field's two localisation CSVs with `--segmentation <mask.tif>` and the tracker parameters
   `SPTPALM_PARAMETERS` of `tests/lib/datasets.mjs` (pxnm 119, frame time 0.01 s, localisation
   error 35 nm, search range 800 nm, memory 0, minimum track length 2) and **Min./Max. cell area**
   (`segAreaMin`/`segAreaMax`, px) = 50/500, sptPALM-Python's cell gate. Only the mask varies. The
   Fiji run is the reference. Per method: cells matched one-to-one at IoU ≥ 0.5 against the gated
   Fiji mask; assignment agreement = the fraction of localisations that fall in a matched pair of cells,
-  or in background in both; per-cell D = the median `D_coeff` of the cell's tracks, compared as
+  or in background in both; per-cell D = the median per-track `D_coeff` of the cell's tracks (read from
+  `spt_tracks.ndjson`, written by the CLI's `--exportTrackData` and joined on `track_id`/`cell_id`:
+  `result.csv` cannot be used, because the CLI drops its whole `D_coeff` column when any localisation has no
+  finite D), compared as
   the median of |D − D_ref|/D_ref over matched cells with ≥ 10 tracks in both. Result
   `{set, method, reference:"fiji-watershed", n_locs, assignment_agreement, n_cells_matched,
-  d_rel_err_median, per_cell:[…]}`. Report-only in v1; the owner sets targets later (§16.3).
+  d_rel_err_median, n_cells_d_compared, n_cells_d_undefined, per_cell:[…]}`. `d_rel_err_median` is null
+  when the reference's median D ≤ 0 (the cell counts in `n_cells_d_undefined`). Each CSV part is tracked
+  separately, the tracks of a cell are pooled and rows are joined on (frame, x, y); the mask is read in its
+  own camera-pixel grid (not stretched to the CSV's bounds), and localisations outside it are background in
+  both runs. A skipped set or method (`--no-baseline`, absent masks) is recorded in `downstream/summary.json`,
+  and a run that skipped everything writes no marker. Report-only in v1; the owner sets targets later (§16.3).
 
 **Provisional v1 targets** (the owner may revise them at the Phase 3 checkpoint):
 - on synth-test: F1@0.5 ≥ 0.90; merges + splits ≤ 3 per 100 cells; median |Δw| ≤ 1 px;
-  mAP ≥ watershed-tuned + 0.10 and ≥ omnipose-tuned − 0.05;
-- on Cas12a: agreement with Fiji watershed reported for the model, watershed-tuned and Omnipose,
+  mAP ≥ `watershed:tuned` + 0.10 and ≥ `omnipose:tuned` − 0.05;
+- on Cas12a: agreement with Fiji watershed reported for the model, `watershed:tuned` and Omnipose,
   with no target (the Fiji masks are not ground truth);
 - gate 4 deferred until blind human annotations exist; gate 5 report-only; gate 6 as in §11.2.6.
 
@@ -1911,6 +2084,19 @@ links. It has inline SVG charts from `report/svg.py` and base64 PNG thumbnails f
 11. Check (parity) results.
 12. The exported file's header summary.
 
+Every section is always written; an input that is missing shows "not run" with the reason. The prediction
+outlines are the model's only (no Omnipose mask is embedded), a run's synthetic data are found by the same
+content hash `eval` uses, and a report above 25 MB fails naming its largest section.
+
+`report --compare RUN …` (several runs, no `--run`) writes `runs/compare-<yyyymmdd-hhmm>.json` and `.html`.
+Per run: the resolved differences from the defaults, training seed and steps, `train_log_last_val_mAP`
+(training's last validation score, on its 64-scene subset), `tune_best_val_mAP` (the best cell of
+`tune.json`'s grid over all synthetic val scenes, the number §13.10's screening decides on), synth-test mAP,
+F1@0.5 and merges plus splits per 100, the Cas12a plain and convention-matched agreement, and every OOD
+class's flag rate. Runs are grouped by the hash of their configuration without `run.seed`, `run.name` and
+the execution-only keys, so training seeds replicate while another synthetic seed or dataset setting is
+another group; each group shows mean ± sd (n) (sample sd, null for one run).
+
 ### 13.15 `check`
 
 Runs `node tests/cpu/test-segmodel-parity.mjs --model <abs> --cases <abs> --json <run>/check.json [--headless]`
@@ -1921,7 +2107,14 @@ available, the GPU (§4.6):
 - gate 2b: the browser's `segPostDistanceWatershed` on the case's own maps equals the case labels;
 - gate 2c: the browser's end-to-end labels against the case labels.
 
-Any failure makes `check` exit non-zero, with the per-case table in `check.json` and the report.
+Any failure makes `check` exit 1 with `N of M parity rows failed (exit code c)` (the Node exit code is in
+the message), with the per-case table in `check.json` and the report. `check.json` is the parity test's table
+plus `contract` (the bridge contract's result); `check` removes the old file first, and a failed contract
+writes `{pass: false, contract, rows: []}`. `[check] headless` (or `--headless`) runs the browser invisibly.
+`[check] gpu` is `auto` (the test decides), `off` (`--no-gpu`: no WebGPU probe or device, Use GPU unticked, CPU
+rows only, and the test fails if the page opened WebGPU anyway) or `on` (also fails when no GPU row ran).
+Both keys are execution-only (§13.5), so `check --run <id> --set check.headless=false --set check.gpu=on`
+re-checks a finished run.
 
 ---------------------------------------------------------------------------------------------------
 
@@ -1952,8 +2145,13 @@ pixels near any threshold); `fg_threshold` is the median of that case's foregrou
 case must give 2–10,000 cells and non-constant maps; and the OOD threshold is set to the
 geometric mean of the two OOD cases' scores, so one lies below it and one above. `fixtures
 --bench` writes a seeded-init file with the v1 topology into `temp/` (not committed) for the
-latency bench. **Phase 2** regenerates A and B with `fixtures --trained` (300 CPU steps on 64²
-synthetic scenes), with the same names and checks.
+latency bench. **Phase 2** regenerated A and B with `fixtures --trained`: eight fixed 64² generator scenes
+(it needs Node and the vendor module), batch 4, 300 CPU updates with a 30-step warm-up and two loader workers,
+then the same post-training rules (centred head scaling, median foreground threshold, geometric-mean OOD
+threshold), names and checks. Two runs give identical bytes (192,452 bytes in total); the headers say "trained
+300 steps on synthetic scenes", and their provenance hashes the generated array bytes (a fixture's scenes have
+no on-disk manifest). The command is `python tools/segmodel/segmodel.py fixtures --trained --out
+tests/fixtures/segmodel`; no browser test pins a file hash, and the UI test pins the citation line.
 
 Each fixture has a `*.cases.safetensors` file: inputs inside the pixel-size range (native) and
 outside it (resampled), maps, labels, window features, OOD scores, and independent reference
@@ -1976,15 +2174,17 @@ values: percentiles from `np.percentile` on float64 and resamples from
 | `…/test_paths.py` | `safe_component` refusals (reserved characters and names, trailing dot or space), `check_len`, `slug`. | exact | kit |
 | `…/test_prepare.py` | Seed-range splits are deterministic; leakage hits (real set in train, equal seeds, equal hash, near-duplicate); real sets never in train or val. | — | kit |
 | `…/test_bridge.py` (exists for `hWatershedLabels` and the camera chain) | The §13.9.1 contract test for both bridges; framing round trip of every dtype; `segPostDistanceWatershed` and `segResample` called through the bridge equal the browser's on the fixture cases. | exact | kit |
-| `…/test_synth.py` | Capsule area = πr² + 2r·(L−2r) ±1 %; a sub-pixel shift moves the centroid; labels disjoint; an isolated cell's contrast centroid lies within 0.1 px of its mask centroid in focus; a pure-phase cell has low contrast in focus and opposite contrast signs at ±z; sCMOS temporal variance on a flat offset map = (λ + σ_r²)/g² + 1/12 (±3 %); EMCCD variance ≈ 2λ/g²; ≤ 0.1 % clipped pixels after the fill rule; 8-bit export; per-scene seeds do not depend on the worker count; `synth --verify 4` passes. | as stated | kit |
-| `…/test_targets.py`, `test_model.py`, `test_export.py` | Distance target max 1 per instance; on touching 8–10-px-wide rods, contact pixels have t ≤ 0.2 and the saddle dynamic between the two maxima is ≥ 0.5; gap weights; parameter count 1,962,354; BN fold ≤ 1e-5; exporter refusals (ConvTranspose2d, align_corners=True); F16 overflow → F32; proxy gate (p99, max); hashes; reader round trip; I8 and F16 dequantisation. | — | kit |
+| `…/test_synth.py` | Capsule area = πr² + 2r·(L−2r) ±1 % at generic angles (1.7 % at exactly 45°); over 40 shifts of ±1 px the centroid error has slope ≤ 0.05, mean ≤ 0.05 px and each ≤ 0.15 px (the camera label is a binary 50 % decision); labels disjoint; an isolated cell's contrast centroid lies within 0.1 px of its mask centroid in focus; a pure-phase cell has low contrast in focus and opposite contrast signs at ±z; sCMOS temporal variance on a flat offset map = (λ + σ_r²)/g² + 1/12 (±3 %); EMCCD variance ≈ 2λ/g²; ≤ 0.1 % clipped pixels after the fill rule; 8-bit export; per-scene seeds do not depend on the worker count; `synth --verify 4` passes. | as stated | kit |
+| `…/test_targets.py`, `test_model.py`, `test_export.py` | Distance target max 1 per instance; on touching 8–10-px-wide rods, contact pixels have t ≤ 0.2 when the contact lies on a pixel edge (≤ 0.3 at any alignment; worst 0.281) and the saddle dynamic between the two maxima is ≥ 0.5; gap weights; parameter count 1,962,354; BN fold ≤ 1e-5; exporter refusals (ConvTranspose2d, align_corners=True); F16 overflow → F32; proxy gate (p99, max); hashes; reader round trip; I8 and F16 dequantisation. | — | kit |
 | `…/test_norm.py` | `percentile_linear` = `np.percentile(x.astype(np.float64))` exactly and = the JS through the bridge; the normalise mirror = the JS bit for bit; a lint test finds no `np.percentile`/`np.quantile` call on images in `segmodel/`. | exact | kit |
 | `…/test_metrics.py` (exists) | Hand cases: identical → mAP 1; both empty → 1; a missed cell; a 2→1 merge counts 1 merge / 2 merged_gt; a 1→2 split; a rod shifted 1 px gives HD95 = 1; axis-aligned rods w = 6..10 give width w exactly, a rod rotated 30° within 0.25 px; the Cas12a area gate on a mask with a labelled background region; pooled vs per-image. | exact | kit |
 | `…/test_downstream.py` | On a tiny synthetic CSV and mask: identical masks → agreement 1 and relative D error 0; a mask with one cell removed → the known agreement. | exact | kit |
-| `…/test_report.py`, `test_smoke.py` | Report self-contained (no external `src`/`href` except citations) and ≤ the size cap. Smoke: `segmodel.py all --config config/smoke.toml --from download --offline --no-baseline` (synth 16 scenes of 128², 50 steps, tune, eval, export, headless check) finishes on CPU in ≤ 10 min. It needs Node and the viewer module in `vendor/`, and it skips with the named reason when either is missing, or skips only `check` when Playwright's browser is missing. | — | kit |
+| `…/test_report.py`, `test_smoke.py` | Report self-contained (no external `src`/`href` except citations) and ≤ the size cap. Smoke: `segmodel.py all --config config/smoke.toml --from download --offline --no-baseline` (synth 24 scenes of 128² (16 train, 4 val, 4 test), 50 steps, tune, eval, export, headless check) finishes on CPU in ≤ 10 min. It needs Node and the viewer module (copied from the default work dir into the temporary one, never linked), and it skips with the named reason when either is missing, or skips only `check` when Playwright's browser is missing. `test_smoke` runs by default in `segmodel.py test`; `WEBSMLM_SEGMODEL_SKIP_SMOKE=1` skips it, and a reviewer who runs the suite sets it. `config/smoke.toml` sets, beyond the sizes above: `[run] device = "cpu"`; `[synth] node_workers = 8` (the default −1 starts 23 processes on a 24-thread PC); `[ood] window_px = 64` and `n_reference = 16` (`tune` needs 4 × `n_reference` OOD windows, and a 128 px scene gives one 256 px window but four 64 px ones); a 2×2 `[tune]` grid; `[data] test_sets = ["synth-test"]` and `ood_negatives = []`; `[check] headless = true` and `gpu = "off"`. | — | kit |
+| `…/test_config.py`, `test_cli.py`, `test_seeds.py`, `test_check.py`, `test_overlays.py` | Config schema, ranges and hashes (the execution-only keys outside them); step markers, `--from`/`--to`, the stored run configuration and its guard, `all`; pcg4d parity and stage seeds; `check`'s texts, exit codes and `check.json`; every ablation overlay equals the defaults plus exactly its keys. | exact | kit |
+| `…/test_train.py`, `test_tune.py`, `test_eval.py`, `test_results.py`, `test_baselines.py`, `test_dist_targets.py` | The trainer (same-seed logs and weights, bit-exact CPU resume, the OOM ladder, interrupt and resume), tune's gates and folds, the eval pipeline and its metric blocks, the result schema, the baselines, and the numpy-only distance target. | — | kit |
 
 The kit's tests run with `python tools/segmodel/segmodel.py test` on any machine, including
-CI-style Linux. The existing `test-watershed.mjs`, `test-watershed-ui.mjs`, `test-foundation.mjs`
+CI-style Linux (492 tests in 285 s on this PC with the smoke test skipped). The existing `test-watershed.mjs`, `test-watershed-ui.mjs`, `test-foundation.mjs`
 and `test-load-clears-state.mjs` are re-run after every change that touches their modules.
 
 ---------------------------------------------------------------------------------------------------
@@ -2118,6 +2318,15 @@ segmentation once per source image (§10); a literature-grounded recipe with a s
    keeps a septum up to 80 % depth as one cell.)
 2. **Gate 5 and gate 6 targets.** Numeric targets for assignment agreement and per-cell D, and the
    final gate-6 rates, once the Phase 3 numbers are in.
-3. **Phase contrast.** Who makes the upstream inSiliScope change, and when?
+3. **Upstream inSiliScope changes.** Phase contrast (an annular condenser and a phase ring), and a
+   centrosymmetric condenser source set (the pinned one puts a phase cell's in-focus image up to 0.15 px off
+   its footprint along +y, §13.9.3 step 4; a fix changes the module's sha256 and so every dataset). Who makes
+   them, and when?
 4. **A real OOD reference.** If unlabelled owner brightfield images become available, may their
    feature vectors ship inside the MIT-licensed model file?
+5. **Aberration indices.** The generator reads the spec's Zernike j = 5–11 as Noll indices and sets
+   OSA/ANSI options `zern.3, 5, 7, 8, 6, 9, 12` (§13.9.3 step 4). Is that the set meant (astigmatism, coma,
+   trefoil, primary spherical)?
+6. **Header-string control characters (R6).** R6 refuses U+0000–U+001F and U+007F in header strings.
+   U+0085, U+2028/2029 and bidirectional controls pass, so a model file can put them in a log line (a visual
+   effect only). Widen the set? It changes which files load.
