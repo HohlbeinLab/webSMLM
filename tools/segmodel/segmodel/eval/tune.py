@@ -1,6 +1,7 @@
 """BN/quantisation/proxy gates and postprocess/OOD tuning on synthetic data only (spec 13.11)."""
 import io
 import json
+import copy
 
 import numpy as np
 import torch
@@ -18,15 +19,17 @@ from . import metrics, pipeline
 
 
 def fold_check(model, cfg, folded):
+    """Check fold algebra in float64, retaining the stored float32 weight rounding."""
+    reference = copy.deepcopy(model).double()
     generator = torch.Generator().manual_seed(cfg["run"]["seed"])
     outputs = [{"from": "head", "channel": i, "act": "none"} for i in range(2)]
-    weights = to_torch(folded)
+    weights = {name: tuple(tensor.double() for tensor in pair) for name, pair in to_torch(folded).items()}
     feature = cfg["ood"]["feature"]
     maximum = 0.
     for _ in range(4):
-        x = torch.randn(1, 1, 256, 256, generator=generator)
+        x = torch.randn(1, 1, 256, 256, generator=generator, dtype=torch.float64)
         with torch.no_grad():
-            ref = model(x)[0]
+            ref = reference(x)[0]
         got, _ = run_graph(model.to_graph(), outputs, weights, x, feature)
         maximum = max(maximum, float((torch.stack(got) - ref).abs().div(1 + ref.abs()).max()))
     if maximum > 1e-5:

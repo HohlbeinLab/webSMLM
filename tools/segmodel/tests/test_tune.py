@@ -120,6 +120,44 @@ class TestTune(unittest.TestCase):
             got, _ = run_graph(graph, outputs, weights, x, "bott.conv1")
             self.assertLessEqual(float((torch.stack(got) - ref).abs().div(1 + ref.abs()).max()), 1e-5)
 
+    def test_fold_check_small_running_variance_uses_double_without_mutating_inputs(self):
+        torch.manual_seed(17)
+        model = SegUNet().eval()
+        with torch.no_grad():
+            for name, conv in model.conv.items():
+                conv.weight.mul_(8. if name == "head" else .25)
+            for bn in model.bn.values():
+                bn.running_var.fill_(.01)
+                bn.running_mean.uniform_(-.1, .1)
+            # Keep logits near zero as well as around magnitude 13, where accumulation error is exposed.
+            model.head.bias.add_(torch.tensor([6.623009204864502, 7.230453014373779]))
+        cfg = config.load([], ["run.device=cpu"])
+        before = {key: value.clone() for key, value in model.state_dict().items()}
+        folded = fold_bn(model)
+        stored = copy.deepcopy(folded)
+        with patch.object(tune, "run_graph", wraps=run_graph) as forward:
+            self.assertLessEqual(tune.fold_check(model, cfg, folded), 1e-5)
+        self.assertEqual(forward.call_count, 4)
+        for call in forward.call_args_list:
+            self.assertEqual(call.args[3].dtype, torch.float64)
+            self.assertTrue(all(tensor.dtype == torch.float64 for pair in call.args[2].values() for tensor in pair))
+        for key, value in model.state_dict().items():
+            self.assertEqual(value.dtype, before[key].dtype)
+            self.assertTrue(torch.equal(value, before[key]))
+        for key in folded:
+            for actual, original in zip(folded[key], stored[key]):
+                np.testing.assert_array_equal(actual, original)
+                self.assertEqual(actual.dtype, np.float32)
+
+    def test_fold_check_still_rejects_incorrect_folded_weights(self):
+        torch.manual_seed(5)
+        model = SegUNet(levels=1, base=4, convs=1).eval()
+        cfg = config.load([], ["run.device=cpu", "ood.feature=bott.conv0"])
+        folded = fold_bn(model)
+        folded["head"][1][:] += .05
+        with self.assertRaisesRegex(SegmodelError, "BN fold relative error"):
+            tune.fold_check(model, cfg, folded)
+
     def test_farthest_point_seeded_and_standardised_over_candidates(self):
         candidates = np.array([[0., 0.], [1., 0.], [3., 0.], [7., 0.], [12., 0.]], np.float64)
         a = ood.reference(candidates, 3, 12, np.float16)
