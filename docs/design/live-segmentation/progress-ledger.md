@@ -480,3 +480,31 @@ PY="$LOCALAPPDATA/webSMLM/segmodel/venv-train/Scripts/python.exe"
 - **Owner**: confirm or change the A8 rules (Q1) before annotators start; two annotators (about 2 to 4 hours each); whether to add fields (each a raw 2D TIFF and its pixel size, `--image FILE --pixel-nm N`): more fields tighten the interval; hand each annotator the handout folder only and keep the key; run `score` on the returned folders; set the gate-4 margin after seeing the intervals.
 - **Macro and step 5 unconfirmed by a Fiji user**: `rois_to_labels.ijm` was never run in Fiji (none on this PC); it ends with a message giving the number of cells it drew, and protocol step 5 compares that number with Analyze > Measure Max of the new image (and reads the bit depth and size under the title bar), which also needs one confirmation (menu paths, the message); the protocol tells each annotator to finish and check the first field before the second, and `score` refuses a label image of the wrong size or type or with fewer than 20 cells.
 - **Process**: `docs/DOCUMENTATION.md` was not read or changed (the stray hunk stays uncommitted).
+
+## Live per-frame segmentation (2026-11-27)
+
+### Ruling and stages
+
+The owner ruled on 2026-11-27 that segmenting the current frame of a loaded movie with the selected model, per frame and cached, is in scope. Spec 1.2 no longer lists "segmenting per frame" as a non-goal for it (decision A8 of spec 16.2, design in spec 8.6). Stages:
+
+- **LIVE-1** (this work): a Segmentation source choice, Current frame (live); a per-frame cache; neighbouring frames prefetched on idle; the mask drawn on the raw panel while the Frame slider moves. The committed mask, the SR overlay and tracking are untouched.
+- **LIVE-2** (proposal, awaiting the owner's approval): a background queue over every frame with the same cache key and engine, progress and Stop, a uint16 label stack export.
+- **LIVE-3** (proposal, awaiting the owner's approval): per-frame masks feed per-cell assignment and cell tracking by overlap linking, divisions and merges open; the dataset's `02_GT/TRA` scores it.
+
+### Measurement: the shipped model on the owner's mother-machine set (2026-11-27)
+
+Data (read-only, the owner's private set, never committed): `bacterial_segmentation_dataset/CTC/CTC/train/02`, 175 per-frame LZW-compressed RGB TIFFs of 39 x 337 px, three identical channels on the five files checked (first three, 88th, last); ground truth `02_GT/SEG` has uint16 labels for all 175 frames. Model: the shipped R_v1 (`rod-bf-unet16`, run `20261127-0410-f-wgap0-s3`). Pixel size (nm) at the app default 100, inside the model's 65 to 160 nm range, so no resampling; 39 x 337 native, one tile; every frame, no other setting changed, nothing tuned to the set.
+
+| quantity | CPU, 4 segmentation workers | GPU (discrete, RTX 4500 Ada, 24193 MiB free) |
+|---|---|---|
+| frames run / errors | 175 / 0 | 175 / 0 |
+| cells per frame (min / median / max) | 4 / 9 / 14 | 4 / 9 / 14 |
+| ground-truth cells per frame (median) | 6 | 6 |
+| F1 at IoU 0.5 over the set (per-frame median; tp / fp / fn summed) | 0.375 (507 / 1011 / 620) | 0.375 (507 / 1011 / 620) |
+| foreground fraction (median): prediction / ground truth | 0.808 / 0.383 | 0.808 / 0.383 |
+| out-of-range warning | 175 of 175 frames (feature distance median 1.131, threshold 1.031) | 175 of 175 frames (median 1.131) |
+| latency per frame (median) | 312 ms | 5.6 ms |
+
+Reading: the app loaded the folder as a 175-frame movie through the multi-file sequence path (LZW decoded; the loader reads the first of the three RGB samples, which here equal the others). Narrow frames ran on both paths without error, and CPU and GPU agree on every count. The model's own out-of-range warning fired on every frame, it over-segments foreground (median fraction 0.808 against 0.383 in the ground truth), and F1 at IoU 0.5 is 0.375. The numbers say the set is outside the model's domain (phase-contrast-like images at an unknown pixel size), which the model's own warning reported; nothing was tuned. Tests that use this set skip with a named reason when it is absent.
+
+F1 here: a predicted cell is a hit when some ground-truth cell overlaps it at IoU >= 0.5 (such a match is unique), and per frame F1 = 2tp/(2tp+fp+fn); the table gives the median over the 175 frames, with tp, fp and fn summed over them. It is not the kit's metric module: it was computed by a throwaway script that is not committed.
