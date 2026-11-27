@@ -22909,7 +22909,7 @@ function segLiveRequest(frame, retry=false){
 // besides the paint (here for a cached frame, inside the core for a demand run; prefetch runs skip it).
 async function segLiveShow(o, entry, stale){
   let r;
-  // Main thread, measured on real maps tiled: 2–21 ms at 244×242, 0.2–0.3 s at 1024², 0.9–2.6 s at 2048², so from 1 MP up each displayed frame blocks the page; upgrade: a segmentation worker.
+  // Main thread; measured on real maps (repeated to the larger sizes), R_v1 / fixture A: 7.7 / 21.2 ms at 244×242, 173 / 334 ms at 1024², 0.9 / 2.6 s at 2048² (R_v1: 1.6 ms at 39×337), so from 1 MP up each displayed frame blocks the page; upgrade: a segmentation worker.
   try{ r=await segmentWithModelCore(o.model, null, entry.w, entry.h, {pxnm:o.pxnm, fgThreshold:o.fgV, hMin:o.hV, maps:entry}); }
   catch(err){ if(o.seq===segLive.seq) segLiveFail(o, err, false); return; }
   if(o.seq!==segLive.seq || !segLiveOn()) return;
