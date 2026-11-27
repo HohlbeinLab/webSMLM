@@ -509,3 +509,26 @@ Data (read-only, the owner's private set, never committed): `bacterial_segmentat
 Reading: the app loaded the folder as a 175-frame movie through the multi-file sequence path (LZW decoded; the loader reads the first of the three RGB samples, which here equal the others). Narrow frames ran on both paths without error, and CPU and GPU agree on every count. The model's own out-of-range warning fired on every frame, it over-segments foreground (median fraction 0.808 against 0.383 in the ground truth), and F1 at IoU 0.5 is 0.375. The numbers say the set is outside the model's domain (phase-contrast-like images at an unknown pixel size), which the model's own warning reported; nothing was tuned. Tests that use this set skip with a named reason when it is absent.
 
 F1 here: a predicted cell is a hit when some ground-truth cell overlaps it at IoU >= 0.5 (such a match is unique), and per frame F1 = 2tp/(2tp+fp+fn); the table gives the median over the 175 frames, with tp, fp and fn summed over them. It is not the kit's metric module: it was computed by a throwaway script that is not committed.
+
+## DeepBacs E. coli bright field data (task D1, 2026-11-27)
+
+Details, the licence evidence and every number: [`deepbacs-data.md`](deepbacs-data.md).
+
+### Ruling
+
+The owner ruled on 2026-11-27 (D1) that the DeepBacs E. coli bright field segmentation dataset (Zenodo 5550935, doi 10.5281/zenodo.5550935, CC BY 4.0, Spahn and Heilemann; paper Spahn et al., Commun. Biol. 5:688 (2022), doi 10.1038/s42003-022-03634-z) may be downloaded and its licence accepted, and that its **training frames** may train a candidate model, a new file `rod-bf-unet16-2.0.0` (R_v1 is never overwritten), while its **15 test frames** and the two Cas12a fields are held out from every training and tuning step and stay the real tests. Spec A4 and 13.6 ("Not in v1", "Enforcement") are amended. The licence text on the record was read on 2026-11-27 14:56 and saved with its hashes; the kit recorded the acceptance at 15:18:55.
+
+### State
+
+- **Registry.** Two sources over one pinned zip (555,573,806 bytes, sha256 `f812a2f8…1c17`, md5 equal to Zenodo's), because a source has one use: `deepbacs-ecoli-bf-train` (train, `licence_verified`) and `deepbacs-ecoli-bf-test` (test). `file` sources may now carry `labels` and `pixel_size_nm`; `registry.attribution()` builds the credit a model file must carry.
+- **Split.** By field, never by frame (`tools/segmodel/deepbacs-ecoli-bf-split.json`): train pos0, pos1, pos8 (15 frames), val pos4 (4), test pos2, pos5, pos7 (15). Test fields were checked disjoint from the training fields by name and by content (illumination-free correlation 0.999 to 1.000 within a field, at most 0.757 across).
+- **The kit's leakage check does not apply to real against real.** Called unchanged it finds no equal sha256 but flags 43 of 285 test x train/val pairs by thumbnail (illumination shared by every field of the microscope; frames of one field are no more similar than frames of different fields). It is a sha256 check only for this use.
+- **Presentations.** `px79` (as given) and `px158` (`[::2, ::2]` of image and mask; no instance lost, area ratio 0.9998). R_v1 prefers `px158`, chosen on the 19 train and val frames (F1@0.5 0.674 against 0.648, merges + splits 14.0 against 21.0 per 100, flagged 21 % against 100 %); the test frames agree.
+- **Baseline on the 15 test frames (human masks: accuracy).** px158 / px79 F1@0.5: R_v1 0.652 / 0.642 (merges + splits 15.0 / 21.5 per 100, out-of-range flagged 4 of 15 / 15 of 15); tuned Omnipose 0.469 / 0.085; tuned watershed 0.000 / 0.000 (the frozen, synthetic-val setting is not inverted and these cells are dark: the whole frame becomes foreground); extra, an inverted watershed chosen on the dev frames 0.444 / 0.450.
+- **CTC mother-machine folder.** Source verified: Zenodo 11237127 (O'Connor, Lugagne, Dunlop, Boston University; CC BY 4.0 on the record; local `CTC.zip` equal in size and md5). Status unchanged: a private local test fixture, never a training source, not registered.
+
+### Open items
+
+- D2 must implement what the board requests: `prepare` for the DeepBacs sets and the train/val rows of a registered train source, no thumbnail leakage check between real frames, the model file's credit and training-data entries from the registry (`export`). R_v1 and its run directory were only read.
+- Whether to register the CTC set as a `test` source is the owner's call.
+- R_v1 is flagged out of range on every `px79` frame (an upscaled look is the untested likely cause) and on 27 % of `px158` test frames.

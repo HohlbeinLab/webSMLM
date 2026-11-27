@@ -524,6 +524,14 @@ what makes GUI and command-line use interchangeable.
     label TIFFs against each method's masks: whole-field `eval.metrics` numbers, paired block-bootstrap intervals, the two-annotator
     ceiling, readings from the intervals only. Protocol: `docs/design/live-segmentation/gate4-annotation-protocol.md` (v1, copied
     into the handout, names no field); tests `test_gate4_*.py`.
+  - **Real-data sources** (`tools/segmodel/datasets.toml`, `segmodel/registry.py`): a source has one use
+    (`train|test|baseline|generator|ood-negative`), `train` needs a verified licence from the allow-list.
+    The only train source is `deepbacs-ecoli-bf-train` (DeepBacs E. coli bright field, CC BY 4.0, for candidate
+    models, never R_v1); the same pinned zip's 15 test frames are the second entry `deepbacs-ecoli-bf-test`
+    and are held out from every training and tuning step, like the two Cas12a fields. Frames are split by field
+    (`tools/segmodel/deepbacs-ecoli-bf-split.json`), never by frame; the credit a model file carries for a
+    source is `registry.attribution()`. Licence evidence, split, presentations and the baseline:
+    `docs/design/live-segmentation/deepbacs-data.md`. Test: `test_registry`, `test_deepbacs_split`.
 
 - **spt** ("(Caution!) Single-particle tracking") — trackpy-inspired linking (`linkTracks()`:
   per-frame bipartite components via union-find, Hungarian assignment, greedy above
@@ -920,7 +928,7 @@ settings-JSON code).
   and without gpu opens no WebGPU device; any other argument exits 2) and the kit's own tests
   (`python tools/segmodel/segmodel.py test`, in the training venv, about five minutes: the files of
   `tools/segmodel/tests/` are `test_baselines`, `test_bridge`, `test_check`, `test_cli`, `test_config`,
-  `test_dist_targets`, `test_download`, `test_downstream`, `test_env`, `test_eval`, `test_export`,
+  `test_deepbacs_split`, `test_dist_targets`, `test_download`, `test_downstream`, `test_env`, `test_eval`, `test_export`,
   `test_gate4_export`, `test_gate4_protocol`, `test_gate4_score`, `test_metrics`, `test_model`, `test_norm`,
   `test_overlays`, `test_paths`, `test_prepare`, `test_registry`, `test_report`, `test_results`, `test_seeds`,
   `test_smoke`, `test_synth`, `test_targets`, `test_throughput`, `test_train`, `test_tune` and

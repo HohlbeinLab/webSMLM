@@ -1693,17 +1693,27 @@ citation = "Cutler et al., Omnipose, Nat. Methods 19:1438 (2022)"; doi = "10.103
     for every mask.
   - `epfl-as-ld`, `epfl-as-hd`, `epfl-dh` (`websmlm-dataset`): allowed use `ood-negative` only
     (gate 6 class N1); never trained on, never shipped. Their `licence_verified` is false.
-- **Not in v1.** DeepBacs E. coli brightfield and microbeSEG: real data in v1 are the two Cas12a
-  fields only (A4), and microbeSEG is phase contrast (A1); both are later candidates once their
-  Zenodo licences are verified (§15). The Omnipose test sets and SC-MAPS (named in the master
-  plan): licence unverified, and SC-MAPS has no masks (research-b). With no Zenodo source left,
-  every v1 entry but one carries a sha256 (`epfl-dh`: existence only, logged), and the two Cas12a pins are
-  hashes of the local copies taken once (their sizes equal the JS registry's and their URLs are
-  revision-pinned); there is no `--pin` path.
+- **Not in v1; DeepBacs registered after it (ruling D1, 2026-11-27).** The shipped model R_v1 uses real
+  data only as the two Cas12a test fields (A4), and microbeSEG is phase contrast (A1), a later candidate
+  once its Zenodo licence is verified (§15). The DeepBacs E. coli bright field segmentation dataset
+  (Zenodo 5550935, CC BY 4.0, licence evidence in `live-segmentation/deepbacs-data.md`) is two sources over
+  one pinned zip, because a source has one use: `deepbacs-ecoli-bf-train` (allowed use `train`: the
+  dataset's training fields pos0, pos1, pos4, pos8, for a candidate model such as
+  `rod-bf-unet16-2.0.0`, never R_v1, which is never overwritten) and `deepbacs-ecoli-bf-test` (allowed
+  use `test`: its 15 test frames, fields pos2, pos5, pos7). Those 15 frames and the two Cas12a fields are
+  held out from every training and tuning step and stay the real tests. The Omnipose test sets and SC-MAPS
+  (named in the master plan): licence unverified, and SC-MAPS has no masks (research-b). Every entry but
+  one carries a sha256 (`epfl-dh`: existence only, logged); the two Cas12a pins and the DeepBacs zip are
+  hashes of the local copies taken once (the zip's md5 is also Zenodo's, and its URL is the record's
+  file link); there is no `--pin` path.
 - **Enforcement.** `allowed_use = "train"` requires `licence_verified = true` and a licence in
-  {MIT, BSD-2-Clause, BSD-3-Clause, Apache-2.0, CC0-1.0, CC-BY-4.0}; v1 has no train source.
-  Anything with `labels = "algorithm:*"` is scored as **agreement**, never accuracy. `prepare`
-  refuses any real set in a train or val split.
+  {MIT, BSD-2-Clause, BSD-3-Clause, Apache-2.0, CC0-1.0, CC-BY-4.0}; R_v1 has no train source and
+  the only one registered is `deepbacs-ecoli-bf-train`. A source has one use, so the test frames of the
+  same zip are a second entry (`deepbacs-ecoli-bf-test`) that can never be a train source. Anything
+  with `labels = "algorithm:*"` is scored as **agreement**, never accuracy; `human:*` and
+  `synthetic:*` labels as accuracy. `prepare` refuses any real set in a train or val split unless
+  its source's allowed use is `train`, and refuses a `test`, `ood-negative` or `baseline` source
+  there whatever its licence. Real train and val frames are split by field, never by frame.
 - **What `download` fetches.** The generator module always; the Omnipose weights unless
   `--no-baseline`; and each source named in `[data] test_sets` and `ood_negatives` (checked against its
   allowed use, `test` or `ood-negative`); `synth-test` is made by `synth`. `--only NAME` (repeatable)
@@ -2517,7 +2527,7 @@ training runs on the owner's PC through one command.
 | A1 | Brightfield only in v1; phase contrast later (upstream inSiliScope annulus and phase ring). microbeSEG is dropped from v1. | §1.2, §13.6, §15 |
 | A2 | The pixel size is dynamic: the model is trained on scenes rendered across LogU(65, 160) nm and used at native resolution inside that range; outside it the image is resampled to the nearer bound (info line), and beyond 4× refused. | §3.5, §5.4, §11.1, §13.9.3 |
 | A3 | Omnipose stays the offline comparator (academic, non-commercial use confirmed), run with its recommended settings, default and tuned. | §13.3 |
-| A4 | Real data are only the two Cas12a fields, test-only ("agreement with Fiji watershed"). All training data are synthetic: own Python geometry, inSiliScope brightfield optics and webSMLM's camera through the Node bridge. Hence no owner labels, `calibrate` or style matching; the OOD reference is synthetic; model selection and tuning use synthetic val; gate 4 is deferred. | §11.2.5, §13.7, §13.10, §13.13 |
+| A4 | Real data are only the two Cas12a fields, test-only ("agreement with Fiji watershed"). All training data are synthetic: own Python geometry, inSiliScope brightfield optics and webSMLM's camera through the Node bridge. Hence no owner labels, `calibrate` or style matching; the OOD reference is synthetic; model selection and tuning use synthetic val; gate 4 is deferred. **Amended 2026-11-27 (ruling D1): this holds for the shipped model R_v1 only.** The DeepBacs E. coli bright field *training* frames (CC BY 4.0, Zenodo 5550935; fields pos0, pos1, pos4, pos8, split into train and val by field) may train a candidate model, a new file `rod-bf-unet16-2.0.0`; R_v1 is never overwritten. Its 15 *test* frames (pos2, pos5, pos7) and the two Cas12a fields are held out from every training and tuning step and stay the real tests. | §11.2.5, §13.6, §13.7, §13.10, §13.13 |
 | A5 | Training, evaluation and the browser check run on this PC (Windows 11, RTX 4500 Ada 24 GB, driver CUDA 13.2, Node 24, Playwright 1.62.1, Python 3.12 via uv). The kit's unit tests and CPU smoke run work on any machine. | §1.4, §13.4, §14 |
 | A6 | Work stays on the local branch `feat/live-segmentation`; a pull request into `webSMLM_local` when the owner says so. | — |
 | A7 | The v1 model file is a GitHub release asset only (not committed, not embedded); loaded models are session-only; the old embedded CellField block is not synced. | §1.4, §7.2 |
