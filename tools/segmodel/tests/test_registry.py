@@ -119,6 +119,13 @@ class TestSchema(RegistryCase):
             text = "\n".join(line for line in FILE_SOURCE.splitlines() if not line.startswith(key + " ="))
             self.refused(text, key)
 
+    def test_a_file_source_may_carry_labels_and_pixel_size(self):
+        f = self.one(FILE_SOURCE + 'labels = "human:masks"\npixel_size_nm = 79\n')
+        self.assertEqual((f.kind, f.labels, f.pixel_size_nm), ("file", "human:masks", 79))
+        self.assertEqual((self.one(FILE_SOURCE).labels, self.one(FILE_SOURCE).pixel_size_nm), ("", None))
+        self.refused(FILE_SOURCE + "pixel_size_nm = -1\n", "pixel_size_nm")
+        self.refused(FILE_SOURCE + 'labels = ""\n', "labels")
+
     def test_a_field_of_the_other_kind_is_refused(self):
         self.refused(DATASET_SOURCE.replace('js_name = "js-a-set"', 'js_name = "js-a-set"\nurl = "https://x.org/a"'),
                      "url", "websmlm-dataset")
@@ -160,14 +167,40 @@ class TestShippedRegistry(unittest.TestCase):
     def setUp(self):
         self.reg = registry.load(KIT / "datasets.toml")
 
-    def test_the_v1_sources(self):
+    def test_the_sources(self):
         self.assertEqual(list(self.reg), ["insiliscope-viewer-module", "omnipose-bact-phase", "cas12a-targeting",
-                                          "cas12a-scrambled", "epfl-as-ld", "epfl-as-hd", "epfl-dh"])
+                                          "cas12a-scrambled", "epfl-as-ld", "epfl-as-hd", "epfl-dh",
+                                          "deepbacs-ecoli-bf-train", "deepbacs-ecoli-bf-test"])
         self.assertEqual({n: s.allowed_use for n, s in self.reg.items()},
                          {"insiliscope-viewer-module": "generator", "omnipose-bact-phase": "baseline",
                           "cas12a-targeting": "test", "cas12a-scrambled": "test", "epfl-as-ld": "ood-negative",
-                          "epfl-as-hd": "ood-negative", "epfl-dh": "ood-negative"})
-        self.assertFalse([n for n, s in self.reg.items() if s.allowed_use == "train"])
+                          "epfl-as-hd": "ood-negative", "epfl-dh": "ood-negative",
+                          "deepbacs-ecoli-bf-train": "train", "deepbacs-ecoli-bf-test": "test"})
+        self.assertEqual([n for n, s in self.reg.items() if s.allowed_use == "train"], ["deepbacs-ecoli-bf-train"])
+
+    def test_deepbacs_is_one_pinned_zip_listed_once_per_use(self):
+        t, s = self.reg["deepbacs-ecoli-bf-train"], self.reg["deepbacs-ecoli-bf-test"]
+        for src in (t, s):
+            self.assertEqual((src.kind, src.licence, src.licence_verified, src.labels, src.pixel_size_nm),
+                             ("file", "CC-BY-4.0", True, "human:manual-instance-masks", 79))
+            self.assertEqual(src.licence_url, "https://creativecommons.org/licenses/by/4.0/legalcode")
+            self.assertEqual(src.doi, "10.1038/s42003-022-03634-z")
+            self.assertIn("Spahn et al.", src.citation)
+            self.assertIn("Commun. Biol. 5:688 (2022)", src.citation)
+            self.assertIn("10.5281/zenodo.5550935", src.citation)
+        self.assertEqual((t.url, t.sha256, t.size_bytes, t.dest), (s.url, s.sha256, s.size_bytes, s.dest))
+        self.assertEqual(t.sha256, "f812a2f814c3875c78fcc1609a2e9b34c916c7a9911abbf8117f423536ef1c17")
+        self.assertEqual(t.size_bytes, 555573806)
+        self.assertEqual(t.dest, "data/raw/deepbacs-ecoli-bf/DeepBacs_Data_Segmentation_E.coli_Brightfield_dataset.zip")
+
+    def test_the_credit_for_the_model_file_comes_from_the_registry(self):
+        a = registry.attribution(self.reg["deepbacs-ecoli-bf-train"])
+        self.assertEqual(a["doi"], "10.1038/s42003-022-03634-z")
+        for part in ("Spahn", "Heilemann", "10.5281/zenodo.5550935", "CC-BY-4.0",
+                     "https://creativecommons.org/licenses/by/4.0/legalcode", "derived"):
+            self.assertIn(part, a["text"])
+        # a test-only source is credited too, but is not described as training data
+        self.assertNotIn("derived", registry.attribution(self.reg["deepbacs-ecoli-bf-test"])["text"])
 
     def test_the_generator_module_is_pinned(self):
         s = self.reg["insiliscope-viewer-module"]
@@ -219,10 +252,17 @@ class TestShippedRegistry(unittest.TestCase):
             self.assertTrue(s.licence_url.startswith("https://"), s.name)
             self.assertTrue(s.citation, s.name)
 
-    def test_nothing_in_v1_is_trainable(self):
-        for s in self.reg.values():
+    def test_only_the_deepbacs_train_source_is_trainable(self):
+        for name, s in self.reg.items():
+            if name == "deepbacs-ecoli-bf-train":
+                self.assertIs(registry.require_use(s, "train"), s)
+                with self.assertRaises(ConfigError):     # one registered use: never as a test set
+                    registry.require_use(s, "test")
+                continue
             with self.assertRaises(ConfigError):
                 registry.require_use(s, "train")
+        with self.assertRaises(ConfigError):             # the held-out frames can never be a train source
+            registry.require_use(self.reg["deepbacs-ecoli-bf-test"], "train")
 
 
 class TestRequireUse(RegistryCase):

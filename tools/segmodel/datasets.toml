@@ -8,9 +8,13 @@
 #                     size_bytes and sha256 where one is registered; a file with neither is only checked for existence)
 #   licence, licence_url, licence_verified (default false: nothing is checked against the source's terms yet),
 #   allowed_use       train | test | baseline | generator | ood-negative; "train" also needs licence_verified = true
-#                     and a licence from the allow-list in registry.py. v1 has no train source.
-#   citation, doi     where one exists
-#   labels, pixel_size_nm   websmlm-dataset only; labels = "algorithm:*" is scored as agreement, never accuracy
+#                     and a licence from the allow-list in registry.py. The shipped model R_v1 has no train source;
+#                     deepbacs-ecoli-bf-train is the one train source (candidate model rod-bf-unet16-2.0.0).
+#                     A source has ONE use: a file that serves two uses is listed twice with the same url, sha256
+#                     and dest (deepbacs-ecoli-bf-train / -test), and each entry has its own licence record.
+#   citation, doi     where one exists (the model file's credit is built from them: registry.attribution())
+#   labels, pixel_size_nm   either kind; pixel_size_nm = the native pixel size of the images as given; labels =
+#                     "human:*" or "synthetic:*" is scored as accuracy, "algorithm:*" as agreement, never accuracy
 
 [[source]]
 name = "insiliscope-viewer-module"
@@ -117,3 +121,35 @@ licence_verified = false
 allowed_use = "ood-negative"
 citation = "Sage et al., Nat. Methods 16:387 (2019)"
 doi = "10.1038/s41592-019-0364-4"
+
+[[source]]
+name = "deepbacs-ecoli-bf-train"
+kind = "file"
+url = "https://zenodo.org/records/5550935/files/DeepBacs_Data_Segmentation_E.coli_Brightfield_dataset.zip?download=1"
+sha256 = "f812a2f814c3875c78fcc1609a2e9b34c916c7a9911abbf8117f423536ef1c17"
+size_bytes = 555573806
+dest = "data/raw/deepbacs-ecoli-bf/DeepBacs_Data_Segmentation_E.coli_Brightfield_dataset.zip"
+labels = "human:manual-instance-masks"
+pixel_size_nm = 79
+licence = "CC-BY-4.0"
+licence_url = "https://creativecommons.org/licenses/by/4.0/legalcode"
+licence_verified = true
+citation = "Spahn et al., DeepBacs for multi-task bacterial image analysis using open-source deep learning approaches, Commun. Biol. 5:688 (2022); dataset: Spahn and Heilemann, DeepBacs - Escherichia coli bright field segmentation dataset (v1, 2021), Zenodo, doi 10.5281/zenodo.5550935"
+doi = "10.1038/s42003-022-03634-z"
+allowed_use = "train"
+
+[[source]]
+name = "deepbacs-ecoli-bf-test"
+kind = "file"
+url = "https://zenodo.org/records/5550935/files/DeepBacs_Data_Segmentation_E.coli_Brightfield_dataset.zip?download=1"
+sha256 = "f812a2f814c3875c78fcc1609a2e9b34c916c7a9911abbf8117f423536ef1c17"
+size_bytes = 555573806
+dest = "data/raw/deepbacs-ecoli-bf/DeepBacs_Data_Segmentation_E.coli_Brightfield_dataset.zip"
+labels = "human:manual-instance-masks"
+pixel_size_nm = 79
+licence = "CC-BY-4.0"
+licence_url = "https://creativecommons.org/licenses/by/4.0/legalcode"
+licence_verified = true
+citation = "Spahn et al., DeepBacs for multi-task bacterial image analysis using open-source deep learning approaches, Commun. Biol. 5:688 (2022); dataset: Spahn and Heilemann, DeepBacs - Escherichia coli bright field segmentation dataset (v1, 2021), Zenodo, doi 10.5281/zenodo.5550935"
+doi = "10.1038/s42003-022-03634-z"
+allowed_use = "test"

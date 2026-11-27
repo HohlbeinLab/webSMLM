@@ -22,9 +22,10 @@ TRAIN_LICENCES = frozenset({"MIT", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0",
 
 _NAME = re.compile(r"[a-z0-9-]{1,32}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
-_COMMON = ("name", "kind", "licence", "licence_url", "allowed_use", "citation", "doi", "licence_verified")
+_COMMON = ("name", "kind", "licence", "licence_url", "allowed_use", "citation", "doi", "licence_verified",
+           "labels", "pixel_size_nm")
 _FILE = ("url", "sha256", "size_bytes", "dest")
-_DATASET = ("js_name", "expect", "labels", "pixel_size_nm")
+_DATASET = ("js_name", "expect")
 _EXPECT = ("path", "size_bytes", "sha256")
 
 
@@ -53,8 +54,8 @@ class Source:
     dest: str = ""
     js_name: str = ""             # kind websmlm-dataset: its name in tests/lib/datasets.mjs, and the files it leaves
     expect: tuple = ()
-    labels: str = ""
-    pixel_size_nm: float | None = None
+    labels: str = ""              # either kind: "human:..." / "synthetic:..." score as accuracy, "algorithm:..." as agreement
+    pixel_size_nm: float | None = None   # either kind: the native pixel size of the images as the source gives them
 
     def expect_paths(self, repo):
         """The expected files as absolute paths under <repo>/temp (where tests/data/download.mjs puts them)."""
@@ -167,9 +168,13 @@ def _source(raw, i):
     verified = raw.get("licence_verified", False)
     if not isinstance(verified, bool):
         _bad(where, "licence_verified", f"is {verified!r}: it must be true or false")
+    px = raw.get("pixel_size_nm")
+    if px is not None and (isinstance(px, bool) or not isinstance(px, (int, float)) or px <= 0):
+        _bad(where, "pixel_size_nm", f"is {px!r}: it must be a positive number")
     common = dict(name=name, kind=kind, allowed_use=use, licence_verified=verified,
                   licence=_text(raw, "licence", where), licence_url=_text(raw, "licence_url", where),
-                  citation=_text(raw, "citation", where, False), doi=_text(raw, "doi", where, False))
+                  citation=_text(raw, "citation", where, False), doi=_text(raw, "doi", where, False),
+                  labels=_text(raw, "labels", where, False), pixel_size_nm=px)
     if kind == "file":
         for k in _FILE:
             if k not in raw:
@@ -179,11 +184,7 @@ def _source(raw, i):
             _bad(where, "url", f"is {url!r}: it must start with https:// (or http://)")
         return Source(**common, url=url, sha256=_sha(raw["sha256"], "sha256", where),
                       size_bytes=_int(raw, "size_bytes", where), dest=_relpath(raw["dest"], "dest", where))
-    px = raw.get("pixel_size_nm")
-    if px is not None and (isinstance(px, bool) or not isinstance(px, (int, float)) or px <= 0):
-        _bad(where, "pixel_size_nm", f"is {px!r}: it must be a positive number")
-    return Source(**common, js_name=_text(raw, "js_name", where), expect=_expect(raw, where),
-                  labels=_text(raw, "labels", where, False), pixel_size_nm=px)
+    return Source(**common, js_name=_text(raw, "js_name", where), expect=_expect(raw, where))
 
 
 def load(path=None):
@@ -224,6 +225,16 @@ def require_use(src, use):
             raise ConfigError(f"source {src.name} cannot be used for training: its licence {src.licence!r} is not "
                               f"one of {', '.join(sorted(TRAIN_LICENCES))}", "choose another source")
     return src
+
+
+def attribution(src):
+    """The `citation` entry {"text", "doi"} that credits `src` in the header of a model file trained on it: the
+    registered citation, its licence with the link, and (for training data) the note that the material was changed,
+    as CC BY 4.0 asks. Built from the registry's own fields so the credit cannot drift from the licence record."""
+    text = f"{src.citation}. Licence: {src.licence} ({src.licence_url})."
+    if src.allowed_use == "train":
+        text += " Used as training data: the images were resampled and the model weights are derived from them."
+    return {"text": text, "doi": src.doi or None}
 
 
 def _accepted(path):
