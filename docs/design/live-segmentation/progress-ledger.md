@@ -436,3 +436,45 @@ Per configuration (mean +- sd over three seeds): default best-cell tune mAP 0.77
 
 - **Owner decisions**: licence records for the testing sources and the Omnipose weights (`download --accept-licences` if wanted); the condenser-source asymmetry (spec 16.3 Q3); the Noll to OSA mapping, to confirm once (Q5); the R6 control-character set (Q6); a real OOD reference (Q4) and final gate 5 and 6 targets (Q2); the blind human annotations for gate 4 (Q1); whether `p1-wgap0` (`w_gap = 0`, +0.0187 on the synthetic scenes and higher Cas12a agreement) becomes the kit default; the `p3-flips` tie; the generator decision (B4 table); the gate 6 miss on N2 and N3 (the model's OOD feature does not separate eukaryotic brightfield images from the training distribution; deeper models also lose N1); the gate 7 CPU miss (2048 x 2048 with 4 workers, 251 s against 180 s); the 60 k rule's margin (noise level on 64 scenes); the model file as a release asset (sha256 above); a clean-clone run on a second Windows machine (G8); one pull request into `webSMLM_local` only when the owner says so.
 - **Process**: the report's "validation share of run wall" shows the busy share of the validation thread (about 0.9 with async validation, overlapped with training), not lost time; the report footnote wording for resumed runs; Codex's deferred minors (T12 M8 eager synth-test load, the telemetry minors m3 and m4) are open; `docs/DOCUMENTATION.md` was not read or changed (the stray hunk stays uncommitted).
+
+## Gate 4 tooling (2026-11-27)
+
+Gate 4 (blind human annotation of real brightfield fields) is still not met: it needs annotators. The tooling for it is built and tested on synthetic stand-in annotators; no annotation exists and none was made. The protocol is `docs/design/live-segmentation/gate4-annotation-protocol.md` (annotation rules version v1).
+
+### What was built (`tools/segmodel/segmodel/gate4/`, not a pipeline step: no entry in `cli.COMMANDS`, no marker)
+
+- `a691f60` the field exporter: the blind handout (raw TIFF and stretched PNG under shuffled neutral ids, protocol and Fiji macro) and a separate key.
+- `cef0202` the exporter's refusals: duplicate fields, an unsafe or used output folder, a protocol that names a field, a bad real-set pixel size.
+- `35f112a` the scorer: pooled whole-field headline, paired block bootstrap, the ceiling from two annotators, readings taken from the intervals only.
+- `3e7725b` the scorer's block rows are an exact decomposition of the whole-field result (ruling A4a), `--pred model` works with `--run`, the markdown is rendered before either report file is replaced.
+- The next two commits (docs): the protocol and its test (`tests/test_gate4_protocol.py`), then this section, the spec sentences (G4 row, 13.7, 16.3 Q1), the kit README section and the CLAUDE.md bullet.
+
+### Rulings A1 to A9 (one line each; the full text is in `task-A-rulings.md` of the work board, which is not committed)
+
+- A1 field: the unit annotated is the whole field, two fields (the two Cas12a fields, about 500 cells together), not tiles; `--image FILE --pixel-nm N` adds the lab's own fields; the interval measures cell-sampling noise inside these fields, not field-to-field variation.
+- A2 annotators: two independent annotators A and B on their own copies; one works too (then no ceiling); no consensus mask: each method is scored against each annotator, the report gives both and their mean, the ceiling is A scored against B.
+- A3 mask format: a label TIFF (uint16, 0 = background, one positive integer per cell, the field's size) named `<blind id>.tif` in a folder per annotator; Fiji users run `rois_to_labels.ijm`; the scorer refuses what is not a label image.
+- A4 and A4a statistic: pooled whole-field mAP (IoU 0.50 to 0.95), F1 at IoU 0.5 and merges + splits per 100 reference cells; interval = paired block bootstrap (4 x 4 blocks per field, 2000 draws, fixed seed, the same draws for every method and the ceiling, 95 % percentile); the block rows decompose the whole-field result exactly, so the identity draw is the headline.
+- A5 blindness: the handout holds only the raw TIFF and an 8-bit PNG (0.5th to 99.5th percentile stretch) under seeded shuffled ids F01, F02, ...; no outlines, no set name, source path or hash; the key is written to another folder.
+- A6 report: per method and annotator the headline with intervals, the paired differences with intervals, the ceiling, and a one-line reading from whether the paired 95 % interval is above zero, contains zero or is below zero; no pass or fail and no margin, the owner sets them.
+- A7 methods: model, Omnipose tuned, Fiji regions and watershed tuned (`--run RUN_DIR`); anything else as `--pred NAME=DIR` (a folder of `<image id>.npy` or `.tif`).
+- A8 protocol v1 defaults for spec 16.3 Q1, to be confirmed by the owner: a dividing cell is two cells once the constriction cuts at least 80 % across the width; border cells are labelled from 30 px visible; debris is not labelled; out-of-focus cells are labelled when the outline can be followed; minimum 30 px (the protocol says 0.42 square micrometres at 119 nm per pixel: 30 px is 0.425, the ruling text said 0.43).
+- A9 placement: `python -m segmodel.gate4 export|score` from `tools/segmodel`; tests `test_gate4_*.py` use a synthetic stand-in annotator and never read `temp/`; real masks come only from the lab; a smoke run with a stand-in prints "SMOKE, NOT AN ANNOTATION" and writes nowhere under `temp/segmodel/gate4/`.
+
+### Commands (Git Bash, from `tools/segmodel`, with the training environment's Python)
+
+```sh
+PY="$LOCALAPPDATA/webSMLM/segmodel/venv-train/Scripts/python.exe"
+"$PY" -m segmodel.gate4 export --out ../../temp/segmodel/gate4
+"$PY" -m segmodel.gate4 score --key ../../temp/segmodel/gate4/key/key.json \
+    --annotator A=<folder of A's F01.tif ...> --annotator B=<folder of B's F01.tif ...> \
+    --run ../../temp/segmodel/runs/20261127-0410-f-wgap0-s3 --out ../../temp/segmodel/gate4/report
+```
+
+`export` makes `handout/` (given to the annotators) and `key/key.json` (kept); `score` writes `gate4_report.json` and `gate4_report.md`.
+
+### Open items
+
+- **Owner**: confirm or change the A8 rules (Q1) before annotators start; two annotators (about 2 to 4 hours each); whether to add fields (each a raw 2D TIFF and its pixel size, `--image FILE --pixel-nm N`): more fields tighten the interval; hand each annotator the handout folder only and keep the key; run `score` on the returned folders; set the gate-4 margin after seeing the intervals.
+- **Macro untested**: `rois_to_labels.ijm` was never run in Fiji (none on this PC); the protocol tells each annotator to finish and check the first field before the second, and `score` refuses a label image of the wrong size or type or with fewer than 20 cells.
+- **Process**: `docs/DOCUMENTATION.md` was not read or changed (the stray hunk stays uncommitted).

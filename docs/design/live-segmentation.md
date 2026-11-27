@@ -53,7 +53,7 @@ models to the **Segmentation method** dropdown.
 | G1 | Load a model file and segment the SPT source image in the browser, offline, CPU or GPU. | §14 UI and parity tests |
 | G2 | Browser output equals the PyTorch reference in three parity gates: (a) maps within tolerance (sigmoid ≤ 1e-4 abs, p99 ≤ 2e-5); (b) identical labels from identical maps; (c) end-to-end masks with the instance count within 1 % and ≥ 99 % of cells matched one-to-one at IoU ≥ 0.95. | gate 2, §4.6 |
 | G3 | A second, different contract-1 file (other depth, width, upsampling, dtype) runs with no code change. | gate 3, fixture B |
-| G4 | Better than the tuned watershed and competitive with Omnipose on blind human annotations of the owner's brightfield. **Deferred** until annotations exist; v1 reports accuracy on synthetic test scenes (true geometry) and agreement with Fiji watershed on Cas12a. | gate 4, §13.13 |
+| G4 | Better than the tuned watershed and competitive with Omnipose on blind human annotations of the owner's brightfield. **Deferred** until annotations exist; v1 reports accuracy on synthetic test scenes (true geometry) and agreement with Fiji watershed on Cas12a. Tooling: `segmodel.gate4` (export of the blind handout, scorer with block-bootstrap intervals), protocol docs/design/live-segmentation/gate4-annotation-protocol.md. | gate 4, §13.13 |
 | G5 | Per-cell D and molecule-to-cell assignment from webSMLM's tracker on Cas12a, with model masks against the same tracker on Fiji-watershed and Omnipose masks (only the mask varies). Report-only in v1. | gate 5, §13.13 |
 | G6 | Never silent outside the model's domain: a `!!!` warning on out-of-distribution images, and an image outside the trained pixel-size range is resampled into it; no warning on in-domain brightfield. | gate 6, §11 |
 | G7 | Interactive latency on a 244×242 field: ≤ 60 ms on a discrete GPU, ≤ 150 ms on an integrated GPU, ≤ 4 s on the CPU fallback. | gate 7, §12 |
@@ -1595,6 +1595,9 @@ They return together when owner data exist (§15): a blind labelled test set for
 written protocol (annotators see no model or Omnipose output; images in random order; rules for
 dividing cells, edge cells, debris and minimum size, §16.3); unlabelled images for a real OOD
 reference and style matching; and a defocus series for `calibrate`. v1 keeps no hook for them.
+The gate-4 tooling now exists (`python -m segmodel.gate4 export|score` from `tools/segmodel`: the blind
+handout with its annotation protocol, and the scorer of the returned label images) and waits only for
+annotators; the owner data folder with its splits, `calibrate` and style matching stay cut.
 
 ### 13.8 `prepare`
 
@@ -2400,7 +2403,9 @@ segmentation once per source image (§10); a literature-grounded recipe with a s
 
 1. **Dividing cells in future human labels.** From what constriction depth does a dividing cell
    count as two? Are edge cells and debris labelled, and is there a minimum size? (The generator
-   keeps a septum up to 80 % depth as one cell.)
+   keeps a septum up to 80 % depth as one cell.) The annotation protocol v1 proposes: two cells at a
+   constriction of at least 80 % of the width, border cells labelled from 30 px visible, debris not
+   labelled, minimum 30 px; the owner confirms or changes these before annotators start.
 2. **Gate 5 and gate 6 targets.** Numeric targets for assignment agreement and per-cell D, and the
    final gate-6 rates (the Phase 3 numbers are in the Phase 3 checkpoint of
    `live-segmentation/progress-ledger.md`).

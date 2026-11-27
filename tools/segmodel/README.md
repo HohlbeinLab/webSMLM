@@ -198,6 +198,50 @@ achieved: wall steps per second, compute step time, loader wait, validation shar
 workers and how many other runs overlapped it. "n/a" means the log lacks an input, for example in a run made before
 these entries existed. A run resumed after a hard stop can show a slightly too high rate.
 
+### Gate 4: blind human annotation
+
+Gate 4 compares the model with people on real brightfield fields. It is not a pipeline step (not in the table
+above, not part of `all`, no marker): it runs from `tools/segmodel` with the Python of the training environment
+(`%LOCALAPPDATA%\webSMLM\segmodel\venv-train\Scripts\python.exe`, the one `setup` makes).
+
+```sh
+cd tools/segmodel
+python -m segmodel.gate4 export --out ../../temp/segmodel/gate4
+python -m segmodel.gate4 score --key ../../temp/segmodel/gate4/key/key.json \
+    --annotator A=<A's folder of label TIFFs> --annotator B=<B's folder> \
+    --run ../../temp/segmodel/runs/<run id> --out ../../temp/segmodel/gate4/report
+```
+
+- **`export`** writes two folders into a new `--out` (never reused: a folder that already holds files is refused).
+  It exports the two Cas12a fields of `temp/segmodel/data/prepared` (run `prepare` first). `--set NAME` (repeatable)
+  replaces them with other prepared sets, `--image FILE` (repeatable, a raw 2D TIFF, all with one `--pixel-nm N`) adds
+  the lab's own fields, `--seed` sets the blind order, `--protocol FILE` another protocol.
+  - `handout/`: `F01.tif` and `F01.png` (the raw image, and the same stretched to 8 bit), `F02.tif`, `F02.png`, ...
+    in a seeded shuffled order, `PROTOCOL.md` (a copy of `docs/design/live-segmentation/gate4-annotation-protocol.md`,
+    rules version v1) and `rois_to_labels.ijm` (Fiji macro: ROI Manager to label image; never run in Fiji so far).
+  - `key/key.json`: per blind id the set, image id, source sha256, pixel size and size, plus the seed and the
+    protocol version. **The key names which image is which: keep it away from the annotators and give each of
+    them a copy of the `handout/` folder only.**
+- **Annotators** (one or two, working alone) return a folder with one label TIFF per field, named like the field
+  (`F01.tif`, ...): 16-bit, 0 = background, one whole number per cell, the field's size.
+- **`score`** reads the key, one or two `--annotator NAME=DIR` folders and the methods: `--run RUN_DIR` supplies
+  `model`, `omnipose_tuned`, `watershed_tuned` and `fiji` (the Fiji regions of the prepared sets), `--pred NAME=DIR`
+  (repeatable) adds or replaces a method with any folder of `<image id>.npy` or `.tif` masks. `--boot` (2000 draws),
+  `--grid` (4 x 4 blocks per field), `--seed` and `--prepared` have defaults. It refuses a label image of the wrong
+  size or type, or with fewer than 20 cells, and warns about a cell in several pieces or below 30 px.
+  It prints the counts, the bootstrap time and the two report paths, and writes `--out/gate4_report.md` and
+  `gate4_report.json`: the fields, the headline per method and annotator and their mean (mAP over IoU 0.50 to 0.95,
+  F1 at IoU 0.5, merges + splits per 100 reference cells, each with its 95 % paired block-bootstrap interval), the
+  ceiling (annotator A scored against B, with two annotators), the paired differences (`model` minus each other
+  method, with a one-line reading taken only from whether the interval is above zero, contains zero or is below
+  zero), the cells per field, the warnings and the limits (the interval measures cell sampling inside these fields,
+  not field to field; no pass or fail is stated, the margin is yours; the protocol version). The JSON keys are
+  `format`, `version`, `protocol_version`, `seed`, `boot`, `grid`, `n_blocks`, `reference_method`, `fields`,
+  `annotators`, `methods`, `ceiling`, `differences`, `warnings` and `limits`.
+
+Its tests are `tests/test_gate4_export.py`, `test_gate4_score.py` and `test_gate4_protocol.py`; they use synthetic
+stand-in fields and annotators and never read `temp/`.
+
 ## How long it takes on this PC
 
 RTX 4500 Ada (24 GB), 24 processor threads. Only measured numbers are given. "B3" is the default run (30,000
@@ -272,7 +316,7 @@ These are known and not fixed.
 - **The out-of-range reference is synthetic.** Real brightfield may fall outside it, so the warning may fire on real
   images; the report says so. A reference from unlabelled real images needs your decision.
 - **No human annotations exist.** Accuracy is measured on synthetic images. On Cas12a, scores are agreement
-  with the Fiji watershed masks, not accuracy. The final targets for downstream tracking (gate 5) and for the
+  with the Fiji watershed masks, not accuracy. The gate 4 tooling (above) waits for annotators. The final targets for downstream tracking (gate 5) and for the
   out-of-range flags (gate 6) are yours to set.
 - **Disk.** Images are stored as 32-bit floats (about 17 GB per default dataset).
 - **Phase 3 results and decisions.** The first full run, its arms and finalists and the gates are in the Phase 3
