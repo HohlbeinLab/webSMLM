@@ -52,6 +52,7 @@ const ROSTER = [
   T('cpu', 'watershed', 'test-watershed.mjs'),
   T('cpu', 'watershed-ui', 'test-watershed-ui.mjs'),
   T('cpu', 'segmodel-cpu', 'test-segmodel-cpu.mjs'),
+  T('cpu', 'segmodel-conv-exact', 'test-segmodel-conv-exact.mjs'),
   T('cpu', 'segmodel-ui', 'test-segmodel-ui.mjs'),
   T('cpu', 'segmodel-headless', 'test-segmodel-headless.mjs'),
   T('cpu', 'segmodel-parity', 'test-segmodel-parity.mjs'),

@@ -14,10 +14,12 @@
 // "integrated GPU" column); the CPU modes run once, on the first page. A measured value above its target is flagged
 // `missed` and reported, never an error (exit 0).
 //
-// Usage: node tests/gpu/bench-segmodel.mjs [--full] [--model <abs>]
+// Usage: node tests/gpu/bench-segmodel.mjs [--full] [--model <abs>] [--only <mode>[,<mode>]]
 //   --full adds one 2048x2048 run per mode (targets: discrete GPU 2 s, CPU 4 workers 3 min, CPU 1 worker informational;
 //   post-processing at 4 MP 2 s). It takes many minutes: the CPU modes run the whole image through the interpreter.
 //   --model <abs> measures that model file instead of BENCH_MODEL.
+//   --only runs just the named modes (gpu, cpu-4, cpu-1, main), so the heavy rows can be run one at a time; without
+//   a gpu mode the page opens no WebGPU device (Use GPU acceleration is unticked before the model loads).
 import os from 'node:os';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -26,8 +28,15 @@ import { encodeSingleFrameTiff16, makeSyntheticFrame } from '../lib/mini-tiff.mj
 import { printTable, writeResults } from '../lib/report.mjs';
 import { BENCH_MODEL, readLogLines } from '../lib/segmodel-fixture.mjs';
 
-const argv = process.argv.slice(2), mi = argv.indexOf('--model');
-if (mi >= 0 && (!argv[mi + 1] || argv[mi + 1].startsWith('--'))) { console.error('--model needs a file\nusage: node tests/gpu/bench-segmodel.mjs [--full] [--model <abs>]'); process.exit(2); }
+const USAGE = 'usage: node tests/gpu/bench-segmodel.mjs [--full] [--model <abs>] [--only <mode>[,<mode>]]';
+const argv = process.argv.slice(2), mi = argv.indexOf('--model'), oi = argv.indexOf('--only');
+if (mi >= 0 && (!argv[mi + 1] || argv[mi + 1].startsWith('--'))) { console.error('--model needs a file\n' + USAGE); process.exit(2); }
+if (oi >= 0 && (!argv[oi + 1] || argv[oi + 1].startsWith('--'))) { console.error('--only needs a mode list\n' + USAGE); process.exit(2); }
+const MODES = [{ id: 'gpu', gpu: true, workers: null, path: 'gpu' }, { id: 'cpu-4', gpu: false, workers: 4, path: 'cpu-workers' },
+  { id: 'cpu-1', gpu: false, workers: 1, path: 'cpu-workers' }, { id: 'main', gpu: false, workers: 0, path: 'cpu-main' }];
+const ONLY = oi >= 0 ? argv[oi + 1].split(',') : null, unknown = ONLY ? ONLY.filter(id => !MODES.some(m => m.id === id)) : [];
+if (unknown.length) { console.error(`--only: unknown mode ${unknown.join(', ')} (modes: ${MODES.map(m => m.id).join(', ')})\n${USAGE}`); process.exit(2); }
+const RUN_MODES = ONLY ? MODES.filter(m => ONLY.includes(m.id)) : MODES, ANY_GPU = RUN_MODES.some(m => m.gpu);
 const MODEL = mi >= 0 ? resolve(argv[mi + 1]) : BENCH_MODEL;
 if (!existsSync(MODEL)) {
   if (mi >= 0) { console.error(`--model ${MODEL} not found`); process.exit(2); }
@@ -39,8 +48,6 @@ const full = argv.includes('--full');
 const PXNM = 119;                                             // the owner's fields: inside v1's range, so native size
 const SIZES = [{ id: '244x242', w: 244, h: 242, timed: 5, warm: 1, timeoutMs: 180000 },
   ...(full ? [{ id: '2048x2048', w: 2048, h: 2048, timed: 1, warm: 0, timeoutMs: 3600000 }] : [])];
-const MODES = [{ id: 'gpu', gpu: true, workers: null, path: 'gpu' }, { id: 'cpu-4', gpu: false, workers: 4, path: 'cpu-workers' },
-  { id: 'cpu-1', gpu: false, workers: 1, path: 'cpu-workers' }, { id: 'main', gpu: false, workers: 0, path: 'cpu-main' }];
 // §12 totals in ms; no entry = informational. gpu is keyed by the adapter selection ('high' = discrete, 'default' = integrated).
 const TARGET = { '244x242': { high: 60, default: 150, 'cpu-4': 4000, 'cpu-1': 4000 }, '2048x2048': { high: 2000, default: 8000, 'cpu-4': 180000 } };
 const POST_4MP_MS = 2000;
@@ -85,12 +92,13 @@ async function timedRun(page, label, buf, timeoutMs) {
 async function measurePage(selection, modes, skipSameAs) {
   const { browser, page } = await launchPage({ http: true, highPerfGpu: selection === 'high' });
   try {
-    const gpu = await checkGpu(page);
+    const gpu = ANY_GPU ? await checkGpu(page) : { available: false, limits: null };
     const info = gpu.available ? await page.evaluate(async () => { const e = await getGpuEngine(), i = e.adapterInfo || {};
       return { vendor: i.vendor, architecture: i.architecture, device: i.device, description: i.description, features: e.features }; }) : null;
     const name = info ? [info.vendor, info.architecture, info.device, info.description].filter(Boolean).join(' / ') || '(not reported)' : null;
     const adapter = { selection, name, limits: gpu.limits, info };
-    console.log(`adapter ${selection}: ${name || 'no WebGPU'}`);
+    console.log(`adapter ${selection}: ${name || (ANY_GPU ? 'no WebGPU' : 'not probed (no gpu mode selected)')}`);
+    if (!ANY_GPU) await page.evaluate(() => { $('useGpu').checked = false; $('useGpu').dispatchEvent(new Event('change')); });   // no GPU warm-up at Load model
     if (skipSameAs && name === skipSameAs) { console.log(`  the ${selection} adapter is the same device as the one measured: not measured separately`); return { adapter, rows: [], skipped: 'same device' }; }
     const hardware = { cpu: os.cpus()[0].model.trim(), logicalCores: os.cpus().length, hardwareConcurrency: await page.evaluate(() => navigator.hardwareConcurrency),
       ramGiB: +(os.totalmem() / 2 ** 30).toFixed(1), os: `${os.type()} ${os.release()}`, chrome: browser.version() };
@@ -134,12 +142,13 @@ async function measurePage(selection, modes, skipSameAs) {
   } finally { await browser.close(); }
 }
 
-const first = await measurePage('high', MODES);
-const second = await measurePage('default', MODES.filter(m => m.gpu), first.adapter.name);
-const rows = [...first.rows, ...second.rows];
+const first = await measurePage('high', RUN_MODES);
+const second = ANY_GPU ? await measurePage('default', RUN_MODES.filter(m => m.gpu), first.adapter.name) : null;
+const rows = [...first.rows, ...(second ? second.rows : [])], adapters = second ? [first.adapter, second.adapter] : [first.adapter];
 
 console.log(`\nHardware: ${first.hardware.cpu}, ${first.hardware.logicalCores} logical cores, ${first.hardware.ramGiB} GiB RAM, ${first.hardware.os}; Chrome ${first.hardware.chrome}; model file ${MODEL}`);
-for (const a of [first.adapter, second.adapter]) console.log(`GPU (${a.selection} adapter): ${a.name || 'none'}${a.limits ? `; storage binding ${(a.limits.maxStorageBufferBindingSize / 2 ** 20).toFixed(0)} MiB` : ''}`);
+if (ONLY) console.log(`Modes: ${RUN_MODES.map(m => m.id).join(', ')} (--only)`);
+for (const a of adapters) console.log(`GPU (${a.selection} adapter): ${a.name || (ANY_GPU ? 'none' : 'not probed')}${a.limits ? `; storage binding ${(a.limits.maxStorageBufferBindingSize / 2 ** 20).toFixed(0)} MiB` : ''}`);
 console.log(`Model: ${first.model.name} ${first.model.version} (${first.model.key}), ${(first.model.parameters / 1e6).toFixed(2)} M parameters, ${first.model.dtypes}; ${PXNM} nm/px; ${first.poolWorkers} segmentation workers in the pool`);
 console.log('The "high" adapter is taken as the discrete GPU of the §12 table and "default" as the integrated one: check the adapter lines above.\n');
 const ms = v => (v == null ? '' : v < 100 ? v.toFixed(1) : v.toFixed(0));
@@ -156,5 +165,5 @@ for (const r of unmeasured) console.log(`SKIP: ${r.adapter} ${r.mode} ${r.size} 
 
 const CAVEAT = (MODEL === BENCH_MODEL ? 'The bench model is seeded, not trained: its maps are near-uniform, so the post-processing times (above all at 4 MP) '
   + 'are not those of a trained model; the network times do not depend on the weights. ' : '') + '2048x2048 rows are single cold runs.';
-writeResults('bench-segmodel', { full, pxnm: PXNM, timing: 'in-page rAF loop', caveat: CAVEAT, hardware: first.hardware, adapters: [first.adapter, second.adapter],
+writeResults('bench-segmodel', { full, only: ONLY, pxnm: PXNM, timing: 'in-page rAF loop', caveat: CAVEAT, hardware: first.hardware, adapters,
   model: { ...first.model, file: MODEL }, targets: TARGET, post4mpTargetMs: POST_4MP_MS, rows });

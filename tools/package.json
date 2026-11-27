@@ -48,6 +48,7 @@
     "cpu:test:smfret-bearing-width": "node ../tests/cpu/test-smfret-bearing-width.mjs",
     "cpu:test:smfret-fit-robustness": "node ../tests/cpu/test-smfret-fit-robustness.mjs",
     "cpu:test:segmodel-cpu": "node ../tests/cpu/test-segmodel-cpu.mjs",
+    "cpu:test:segmodel-conv-exact": "node ../tests/cpu/test-segmodel-conv-exact.mjs",
     "cpu:test:segmodel-ui": "node ../tests/cpu/test-segmodel-ui.mjs",
     "cpu:test:segmodel-headless": "node ../tests/cpu/test-segmodel-headless.mjs",
     "cpu:test:segmodel-parity": "node ../tests/cpu/test-segmodel-parity.mjs",

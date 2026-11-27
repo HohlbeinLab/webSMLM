@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Segmentation model CPU interpreter (webSMLM.html, MODULE: segmodel, spec §4, §5, §6.2, §14): naive and
-// row-streaming conv agree bit for bit, the upsample/maxpool known answers, the tile halo against the
+// register-tiled conv agree bit for bit, the upsample/maxpool known answers, the tile halo against the
 // closed formula and against an independent backward computation, the R9 graph rules 8-11, the T-ref buffer
 // plan, tiled = untiled on both fixtures, the fixtures' self-tests, and the percentile / resample /
 // watershed results the kit stored in the fixtures' .cases.safetensors files. Fixture B goes through the
@@ -28,7 +28,7 @@ try {
   await page.evaluate(src => (0, eval)(src), TREF_SRC);
   await page.evaluate(src => (0, eval)(src), BACK_HALO_SRC);
 
-  // 1. Naive = row-streaming, every element (Object.is), with non-zero offsets and one shared scratch. Each combination
+  // 1. Naive = register-tiled, every element (Object.is), with non-zero offsets and one shared scratch. Each combination
   // runs twice: into Float32Array destinations (the stored values) and into Float64Array ones, where the f64 sums are
   // kept whole, so a different summation order cannot hide behind the f32 rounding.
   const conv = await page.evaluate(() => {
@@ -51,7 +51,7 @@ try {
       }
     return { combos, elems, bad };
   });
-  record(`naive = row-streaming conv, bit-identical into f32 and f64 destinations (${conv.combos} combinations, ${conv.elems} values)`, conv.combos === 108 && conv.bad.length === 0, json(conv.bad.slice(0, 5)));
+  record(`naive = register-tiled conv, bit-identical into f32 and f64 destinations (${conv.combos} combinations, ${conv.elems} values)`, conv.combos === 108 && conv.bad.length === 0, json(conv.bad.slice(0, 5)));
 
   // 2. Upsample known answers (the docstring examples) and 3. maxpool.
   const ups = await page.evaluate(() => {
