@@ -28,6 +28,7 @@ clip = [-1.0, 2.0]
 invert = false
 
 [data]
+train_sets = []
 test_sets = ["synth-test", "cas12a-targeting", "cas12a-scrambled"]
 ood_negatives = ["epfl-as-ld", "epfl-as-hd", "epfl-dh"]
 
@@ -57,6 +58,8 @@ raised_p = 0.3                # share of colony scenes with one raised cluster o
 raised_dz_um = [1.0, 3.0]     # the raised cluster's extra height U(low, high) (um)
 
 [train]
+real_ratio = 0.0
+validation_set = ""
 steps = 30000
 batch = 32
 crop_px = 256
@@ -83,6 +86,7 @@ compile = false
 loader_cap = 8
 
 [augment]
+real_scale = [0.9, 1.1]
 preset = "full"
 scale = [0.85, 1.18]
 scale_p = 0.5

@@ -4,6 +4,7 @@ import json
 import os
 import random
 import signal
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -11,8 +12,22 @@ import torch
 from torch.utils.data import DataLoader, Dataset
 
 from ..log import SegmodelError
-from .augment import geometry, intensity
+from .augment import geometry, intensity, real_crop
 from .norm import normalise_image
+
+
+def real_draw(seed, index, ratio):
+    """Indexed, shuffled exact mixture blocks; resume and worker scheduling cannot change the domain."""
+    if not np.isfinite(ratio) or not 0 <= ratio <= 1 or index < 0:
+        raise ValueError("real ratio must be finite in [0,1] and crop index nonnegative")
+    fraction = Fraction(str(float(ratio))).limit_denominator(10000)
+    if abs(float(fraction) - ratio) > 1e-12:
+        raise ValueError("real ratio needs a denominator no larger than 10000")
+    if fraction.numerator in (0, fraction.denominator):
+        return bool(fraction.numerator)
+    block, offset = divmod(index, fraction.denominator)
+    rng = np.random.default_rng(np.random.SeedSequence([seed, block, 0x5245414c]))
+    return bool(rng.permutation(fraction.denominator)[offset] < fraction.numerator)
 
 
 def pixel_size_nm(meta):
@@ -176,3 +191,41 @@ class SynthCrops(Dataset):
                     torch.from_numpy(target.copy()).float())
         raise SegmodelError("train", "cannot draw a nonflat foreground crop after 10000 attempts",
                             "inspect synthetic scenes and crop size")
+
+
+class MixedCrops(SynthCrops):
+    """Synthetic stream plus indexed real draws; real fields, then their frames, are sampled uniformly."""
+    def __init__(self, records, real_records, cfg, crop_px=None):
+        super().__init__(records, cfg, crop_px)
+        self.ratio = cfg["train"].get("real_ratio", 0.)
+        real_draw(self.seed, 0, self.ratio)
+        self.fields = {}
+        if self.ratio:
+            if not real_records:
+                raise SegmodelError("train", "real_ratio is positive but no real training records exist", "run prepare for a verified training source")
+            for record in real_records:
+                field = record["meta"].get("field_id")
+                if not field:
+                    raise SegmodelError("train", "real training record has no field_id", "prepare field-disjoint records")
+                validate_scene(record)
+                self.fields.setdefault(field, []).append(record)
+        self.field_ids = sorted(self.fields)
+
+    def __getitem__(self, index):
+        if not real_draw(self.seed, index, self.ratio):
+            return super().__getitem__(index)
+        rng = np.random.default_rng(np.random.SeedSequence([self.seed, index, 0x43524f50]))
+        force_fg = rng.random() < self.cfg["train"]["fg_crop_share"]
+        for _ in range(10000):
+            records = self.fields[self.field_ids[int(rng.integers(len(self.field_ids)))]]
+            scene = arrays(records[int(rng.integers(len(records)))])
+            try:
+                image, labels, distance, _ = real_crop(rng, scene["image"], scene["labels"],
+                                                      pixel_size_nm(scene["meta"]), self.cfg, self.crop, scene["dist"])
+            except ValueError as exc:
+                raise SegmodelError("train", f"invalid real crop: {exc}", "inspect real field and augmentation bounds") from None
+            if force_fg and not labels.any():
+                continue
+            return (torch.from_numpy(image[None].copy()).float(), torch.from_numpy(labels.copy()).long(),
+                    torch.from_numpy(distance.copy()).float())
+        raise SegmodelError("train", "cannot draw a foreground real crop after 10000 attempts", "inspect the real masks")

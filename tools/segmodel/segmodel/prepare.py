@@ -173,10 +173,26 @@ def thumbnail(image):
 
 def _split_hits(splits):
     hits = []
+    sources, fields = None, {}
     for split in ("train", "val"):
         for row in splits.get(split, []):
             if not isinstance(row, dict) or row.get("set") != "synth":
-                hits.append({"reason": f"real set in {split}", "entry": row})
+                try:
+                    if sources is None:
+                        sources = registry.load()
+                    src = sources.get(row.get("set")) if isinstance(row, dict) else None
+                    if src is None:
+                        raise ValueError("source is not registered")
+                    registry.require_use(src, "train")
+                    field = row.get("field_id")
+                    if not isinstance(field, str) or not field:
+                        raise ValueError("missing field_id")
+                    key = (src.name, field)
+                    if key in fields and fields[key] != split:
+                        hits.append({"reason": "real field in both train and val", "entry": row})
+                    fields[key] = split
+                except (registry.ConfigError, ValueError, TypeError) as exc:
+                    hits.append({"reason": f"real set in {split}: {exc}", "entry": row})
     seeds = {row["seed"] for split in ("train", "val") for row in splits.get(split, []) if isinstance(row, dict) and "seed" in row}
     if seeds & {row["seed"] for row in splits.get("test.synth", [])}:
         hits.append({"reason": "test_seed equals seed"})

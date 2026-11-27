@@ -2,6 +2,7 @@
 import io
 import json
 import shutil
+import statistics
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +16,37 @@ from ..train.data import pixel_size_nm, synth_directory, split_records, arrays
 from ..train.loop import load_checkpoint
 from ..registry import load as load_registry
 from . import metrics, pipeline, results
+
+
+def validation_decision(rows):
+    """D2's registered three-seed paired rule. Test scores are not an accepted input."""
+    ratios, seeds = (0., .15, .30, .50), (1234, 1235, 1236)
+    values = {}
+    for row in rows:
+        if (set(row) != {"ratio", "seed", "stage", "mAP"} or row["stage"] != "validation"
+                or row["ratio"] not in ratios or row["seed"] not in seeds
+                or isinstance(row["mAP"], bool) or not np.isfinite(row["mAP"]) or not 0 <= row["mAP"] <= 1):
+            raise ValueError("D2 selection accepts only finite, registered validation arm/seed records")
+        key = (row["ratio"], row["seed"])
+        if key in values:
+            raise ValueError("duplicate D2 arm/seed")
+        values[key] = float(row["mAP"])
+    if set(values) != {(r, s) for r in ratios for s in seeds}:
+        raise ValueError("D2 requires all four arms and all three paired seeds")
+    arms = []
+    for ratio in ratios[1:]:
+        differences = [values[ratio, s] - values[0., s] for s in seeds]
+        mean = statistics.mean(differences)
+        lower = mean - 2.919985580355516 * statistics.stdev(differences) / np.sqrt(3)
+        arms.append({"ratio": ratio, "paired_deltas": differences, "mean_delta": mean,
+                     "lower_95_one_sided": float(lower), "qualifies": lower - .020 > 1e-12 and min(differences) >= 0})
+    eligible = [a["ratio"] for a in arms if a["qualifies"]]
+    if not eligible:
+        return {"status": "NO_ADOPTION", "ratio": 0., "seed": None, "arms": arms}
+    ratio = min(eligible)
+    middle = statistics.median(values[ratio, s] for s in seeds)
+    seed = min(s for s in seeds if values[ratio, s] == middle)
+    return {"status": "SELECTED_PENDING_TEST_VETO", "ratio": ratio, "seed": seed, "arms": arms}
 
 
 def thresholds_for(cfg):

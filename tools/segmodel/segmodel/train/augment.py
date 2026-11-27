@@ -5,6 +5,67 @@ import torch.nn.functional as F
 from scipy import ndimage
 
 from .norm import percentile_linear
+from .norm import normalise_image
+from .targets import gap_mask, instance_targets
+
+
+def real_crop(rng, image, labels, pitch, cfg, crop_px=None, dist=None):
+    """Random physical-scale crop, mild photometry and aligned geometry, using only this draw's RNG."""
+    image, labels = np.asarray(image), np.asarray(labels)
+    crop = crop_px or cfg["train"]["crop_px"]
+    low, high = cfg["model"]["pixel_size_min_nm"], cfg["model"]["pixel_size_max_nm"]
+    if (image.ndim != 2 or labels.shape != image.shape or not np.isfinite(image).all()
+            or not np.isfinite(pitch) or not low <= pitch <= high):
+        raise ValueError("real image/mask need one finite 2D grid and a native pitch inside the trained range")
+    scale = cfg["augment"].get("real_scale", [.9, 1.1])
+    n_min = max(2, int(np.ceil(crop / scale[1])), int(np.ceil(crop * low / pitch)))
+    n_max = min(*image.shape, int(np.floor(crop / scale[0])), int(np.floor(crop * high / pitch)))
+    if n_min > n_max:
+        raise ValueError("real field cannot supply a crop within the physical scale bounds")
+    n = int(rng.integers(n_min, n_max + 1))
+    effective_pitch = pitch * n / crop
+    y, x = int(rng.integers(image.shape[0] - n + 1)), int(rng.integers(image.shape[1] - n + 1))
+    box = np.s_[y:y + n, x:x + n]
+    if dist is None:
+        _, dist = instance_targets(labels)
+    elif (np.shape(dist) != labels.shape or not np.isfinite(dist).all()
+          or np.any(dist < 0) or np.any(dist > 1)):
+        raise ValueError("real distance targets must share the finite [0,1] image grid")
+    img, lab, target = image[box], labels[box], np.asarray(dist)[box]
+    if n != crop:
+        def resized(arr, mode, dtype=torch.float32):
+            tensor = torch.as_tensor(np.ascontiguousarray(arr), dtype=dtype)[None, None]
+            opts = {"align_corners": False, "antialias": True} if mode == "bilinear" else {}
+            return F.interpolate(tensor, size=(crop, crop), mode=mode, **opts)[0, 0].numpy()
+        # Keep a narrow existing background separator even when downsampling would miss its centre.
+        gap = torch.as_tensor(gap_mask(lab).astype(np.float32))[None, None]
+        gap = (F.adaptive_max_pool2d(gap, (crop, crop)) if n > crop else
+               F.interpolate(gap, size=(crop, crop), mode="nearest-exact"))[0, 0].numpy() > 0
+        img = resized(img, "bilinear")
+        lab = resized(lab, "nearest-exact", torch.float64).astype(np.int64)
+        lab[gap] = 0
+        target = resized(target, "bilinear")
+        target[lab == 0] = 0
+    inp = cfg["input"]
+    img = normalise_image(img, {"lo": inp["norm_lo_pct"], "hi": inp["norm_hi_pct"],
+                                "clip": inp["clip"], "invert": inp["invert"]})
+    img = .5 + (img - .5) * rng.uniform(.9, 1.1) + rng.uniform(-.05, .05)
+    if rng.random() < .3:
+        img = ndimage.gaussian_filter(img, rng.uniform(0., .5))
+    if rng.random() < .3:
+        img = img + rng.normal(0., rng.uniform(0., .01), img.shape)
+    if inp["clip"] is not None:
+        img = np.clip(img, *inp["clip"])
+    k, horizontal, vertical = int(rng.integers(4)), rng.random() < .5, rng.random() < .5
+    def transform(arr):
+        arr = np.rot90(arr, k)
+        if horizontal:
+            arr = arr[:, ::-1]
+        if vertical:
+            arr = arr[::-1]
+        return np.ascontiguousarray(arr)
+    img, lab, target = map(transform, (img, lab, target))
+    return img.astype(np.float32), lab, target.astype(np.float32), effective_pitch
 
 
 def intensity(rng, x, cfg):
