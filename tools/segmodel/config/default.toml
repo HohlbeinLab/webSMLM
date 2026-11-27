@@ -29,6 +29,7 @@ invert = false
 
 [data]
 train_sets = []
+real_presentation = "px79"
 test_sets = ["synth-test", "cas12a-targeting", "cas12a-scrambled"]
 ood_negatives = ["epfl-as-ld", "epfl-as-hd", "epfl-dh"]
 

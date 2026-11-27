@@ -184,9 +184,10 @@ def cmd_report(ctx):
     objects, tune = _objects(run), _read(run / "tune.json")
     scene_records = _scene_records(work, directory, manifest)
     real_records = {}
+    from ..train import real_data
     for name in ctx.cfg["data"]["test_sets"]:
         if name != "synth-test" and (work.prepared / "splits.json").exists():
-            real_records[name] = load_set(work, name)
+            real_records[name] = real_data.test_records(ctx) if name == real_data.TEST else load_set(work, name)
     images = Images()
     body = []
     body.append('<details><summary>Resolved run configuration</summary>' + _pre(ctx.cfg) + '</details>' + _pre(_read(work.root / "env.json"), "env.json missing"))
@@ -213,7 +214,8 @@ def cmd_report(ctx):
     body.append((_missing(manifest_reason) if manifest_reason else "") + ('<div class="grid">' + samples + '</div>' if samples else _missing("prepared samples unavailable")))
     train = _train(run)
     curves = ""
-    for keys, label in ((["loss", "fg", "dist"], "loss"), (["lr"], "learning rate"), (["val_mAP"], "synthetic-val mAP")):
+    validation_label = (ctx.cfg["train"].get("validation_set") or "synthetic-val") + " mAP"
+    for keys, label in ((["loss", "fg", "dist"], "loss"), (["lr"], "learning rate"), (["val_mAP"], validation_label)):
         series = {key: [(row["step"], row[key]) for row in train if key in row] for key in keys}
         curves += svg.line(series, "step", label)
     body.append(curves if train else _missing("train_log.jsonl missing"))
@@ -229,16 +231,22 @@ def cmd_report(ctx):
                   "Loader wait includes worker startup. Concurrent intervals start at the recorded training start "
                   "(or first validation timestamp) and end at the last validation; peers without timestamps are counted separately.</p>")
     tables = ""
-    for kind, title in (("accuracy", "Accuracy (synth-test)"), ("agreement", "Agreement with Fiji watershed")):
+    accuracy_title = "Accuracy (synthetic and human-labelled sets)" if any(o["kind"] == "accuracy" and o["set"] != "synth-test" for o in objects) else "Accuracy (synth-test)"
+    for kind, title in (("accuracy", accuracy_title), ("agreement", "Agreement with Fiji watershed")):
         tables += "<h3>" + title + "</h3>"
         rows = []
         for obj in objects:
             if obj["kind"] == kind:
-                rows.append({"method": obj["method"], "set": obj["set"], **obj["pooled"], **obj["split_merge"], **obj["boundary"], **obj["width"]})
+                rows.append({"method": obj["method"], "set": obj["set"], **obj["pooled"], **obj["split_merge"], **obj["boundary"], **obj["width"],
+                    "foreground_iou": obj.get("foreground_iou"),
+                    "predicted_foreground": obj.get("foreground_fraction", {}).get("predicted_mean"),
+                    "reference_foreground": obj.get("foreground_fraction", {}).get("reference_mean"),
+                    "over_half_foreground": obj.get("foreground_fraction", {}).get("over_half_rate")})
                 if "agreement_matched" in obj:
                     matched = obj["agreement_matched"]
                     rows.append({"method": obj["method"] + " (convention matched)", "set": obj["set"], **matched["pooled"], **matched["split_merge"], **matched["boundary"], **matched["width"]})
-        tables += _table(rows, ["method", "set", "mAP", "F1_50", "precision_50", "recall_50", "merges_per_100", "splits_per_100", "hd95_px_median", "abs_err_px_median"])
+        tables += _table(rows, ["method", "set", "mAP", "F1_50", "foreground_iou", "predicted_foreground", "reference_foreground",
+                               "over_half_foreground", "precision_50", "recall_50", "merges_per_100", "splits_per_100", "hd95_px_median", "abs_err_px_median"])
     diagnostic_rows = [{"method": obj["method"], "set": obj["set"], **obj["diagnostic"]} for obj in objects if obj.get("diagnostic")]
     if diagnostic_rows:
         tables += "<h3>Diagnostics (report only)</h3>" + _table(diagnostic_rows, ["method", "set", "c5_tight_mAP", "unlit_ref_share"])

@@ -19,7 +19,7 @@ from ..bridge import Bridge
 from ..eval import metrics, pipeline
 from ..export.fold import fold_bn
 from ..export.graph import to_torch
-from .data import SynthCrops, arrays, make_loader, split_records, synth_directory, validate_scene
+from .data import SynthCrops, MixedCrops, arrays, make_loader, split_records, synth_directory, validate_scene, refuse_frozen_run, training_splits
 from .losses import seg_loss
 from .model import SegUNet
 from .targets import gap_mask
@@ -189,8 +189,9 @@ def _resume_config(ck, cfg):
         raise log.SegmodelError("train", "[train] steps precedes the checkpoint step", "increase steps")
 
 
-def run_training(ctx, train_records, val_records):
-    """Train on loaded synthetic scene records; fixtures can supply hand-made arrays."""
+def run_training(ctx, train_records, val_records, real_records=None):
+    """Train a new model on indexed synthetic/authorised real crops and a fixed validation split."""
+    refuse_frozen_run(ctx, "train")
     paths.refuse_baseline(ctx.run_dir, root=ctx.work.root)
     cfg, t = ctx.cfg, ctx.cfg["train"]
     train_started_t = time.time()
@@ -258,7 +259,8 @@ def run_training(ctx, train_records, val_records):
             schedule.start_step, schedule.start_lr, schedule.total = step, effective["lr"], t["steps"]
             log.info("train", f"resume schedule: cosine from lr {effective['lr']:g} at step {step} to lr_min "
                      f"over {t['steps'] - step} remaining steps")
-    dataset = SynthCrops(train_records, cfg, crop_px=effective["crop_px"])
+    dataset = (MixedCrops(train_records, real_records, cfg, crop_px=effective["crop_px"])
+               if t.get("real_ratio", 0.) else SynthCrops(train_records, cfg, crop_px=effective["crop_px"]))
     if not val_records:
         raise log.SegmodelError("train", "no synthetic validation scenes", "run synth first")
     for record in val_records:
@@ -573,5 +575,10 @@ def run_training(ctx, train_records, val_records):
 
 
 def cmd_train(ctx):
+    refuse_frozen_run(ctx, "train")
     directory = synth_directory(ctx, bridge_factory=Bridge)
-    return run_training(ctx, split_records(directory, "train"), split_records(directory, "val"))
+    synthetic, real, validation = training_splits(ctx, directory)
+    if ctx.cfg["data"].get("train_sets"):
+        from .inputs import snapshot
+        snapshot(ctx, directory, real, validation)
+    return run_training(ctx, synthetic, validation, real_records=real)

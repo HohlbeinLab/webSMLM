@@ -19,7 +19,7 @@ from ..export.fold import check_modules, fold_bn, quantise
 from ..export.graph import to_torch, run_graph
 from ..export.selftest import make_selftest
 from ..log import SegmodelError
-from ..train.data import arrays, split_records, synth_directory
+from ..train.data import arrays, split_records, synth_directory, refuse_frozen_run, training_splits
 from ..train.loop import load_checkpoint
 from . import metrics, pipeline
 
@@ -167,9 +167,12 @@ def _merge_grid(cells, parts):
     return grid, scores, best, post
 
 
-def tune_model(ctx, train_records, val_records):
-    """Tune a checkpoint on explicit synthetic records; no real set enters this function."""
+def tune_model(ctx, train_records, val_records, real_records=None, calibration_records=None):
+    """Select postprocessing on the primary validation split; bank inputs are training-only."""
+    refuse_frozen_run(ctx, "tune")
     cfg = ctx.cfg
+    if cfg["train"].get("real_ratio", 0.) and not real_records:
+        raise SegmodelError("tune", "real_ratio needs authorised real training windows", "load the real train split")
     paths.refuse_baseline(ctx.run_dir, root=ctx.work.root)
     checkpoint = ctx.run_dir / "checkpoints" / "best.pt"
     if not checkpoint.is_file():
@@ -207,7 +210,7 @@ def tune_model(ctx, train_records, val_records):
                 actual, _ = proxy32.forward(desc["graph"]["ops"], desc["graph"]["outputs"], deployed, xp, desc["ood"]["feature"])
                 proxy_stats.append(proxy32.check(actual, [v.numpy() for v in expected],
                                                 parity["parity_atol"], parity["parity_rtol"]))
-        candidates = []
+        candidates, candidate_sources = [], []
         order = np.random.default_rng(cfg["run"]["seed"]).permutation(len(train_records))
         for i in order:
             scene = arrays(train_records[i])
@@ -215,13 +218,34 @@ def tune_model(ctx, train_records, val_records):
             fm = pipeline.forward_maps(desc, weights, image, image.shape[1], image.shape[0],
                                        scene["meta"]["pixel_size_nm"], bridge)
             candidates.extend(fm["windows"])
+            candidate_sources.extend({"kind": "synth", "scene": str(i), "window": w, "split": "train"}
+                                     for w in range(len(fm["windows"])))
             if len(candidates) >= 4 * cfg["ood"]["n_reference"]:
                 break
         if len(candidates) < 4 * cfg["ood"]["n_reference"]:
             raise SegmodelError("tune", "training scenes provide fewer than 4 × n_reference OOD windows",
                                 "generate more train scenes or lower [ood] n_reference")
         dtype = np.float16 if cfg["export"]["dtype"] == "F16" else np.float32
-        reference = ood.reference(candidates, cfg["ood"]["n_reference"], cfg["run"]["seed"], dtype)
+        ratio = cfg["train"].get("real_ratio", 0.)
+        selected_sources = []
+        if ratio:
+            count_synth = len(candidates)
+            order = np.random.default_rng(np.random.SeedSequence([cfg["run"]["seed"], 0x4f4f44])).permutation(len(real_records))
+            for i in order:
+                scene = arrays(real_records[i])
+                meta = scene["meta"]
+                if meta.get("split") != "train" or meta.get("source_split") != "train":
+                    raise SegmodelError("tune", "non-training real frame in OOD candidates", "use only the authorised train partition")
+                image = scene["image"]
+                fm = pipeline.forward_maps(desc, weights, image, image.shape[1], image.shape[0], meta["pixel_size_nm"], bridge)
+                candidates.extend(fm["windows"])
+                candidate_sources.extend({"kind": "real", "source": meta["source"], "image_id": meta["image_id"],
+                    "field_id": meta["field_id"], "window": w, "split": "train"} for w in range(len(fm["windows"])))
+            reference, selected = ood.mixed_reference(candidates, ["synth"] * count_synth + ["real"] * (len(candidates) - count_synth),
+                                                       cfg["ood"]["n_reference"], cfg["run"]["seed"], ratio, dtype)
+            selected_sources = [candidate_sources[i] for i in selected]
+        else:
+            reference = ood.reference(candidates, cfg["ood"]["n_reference"], cfg["run"]["seed"], dtype)
         if worker_rows is not None:
             cells = [(fg, h) for fg in cfg["tune"]["post_grid_fg"] for h in cfg["tune"]["post_grid_h"]]
             grid, scores, best, post = _merge_grid(cells, worker_rows(reference, cells))
@@ -242,6 +266,29 @@ def tune_model(ctx, train_records, val_records):
                         scores = image_scores
                     if value > best:
                         best, post = value, {"fg_threshold": fg, "h_min": h}
+        desc["postprocess"]["params"].update(post)
+        for record in calibration_records or []:
+            scene = arrays(record)
+            image, pitch = scene["image"], scene["meta"]["pixel_size_nm"]
+            fm = pipeline.forward_maps(desc, weights, image, image.shape[1], image.shape[0], pitch, bridge)
+            scores.append(pipeline.finish(desc, fm, reference, pitch, bridge)["score"])
+        quality_maps, quality_labels = maps, labels
+        if len(quality_maps) != len(val_records):
+            quality_maps, quality_labels = [], []
+            for record in val_records:
+                scene = arrays(record)
+                image, pitch = scene["image"], scene["meta"]["pixel_size_nm"]
+                quality_maps.append((pipeline.forward_maps(desc, weights, image, image.shape[1], image.shape[0], pitch, bridge), pitch))
+                quality_labels.append(scene["labels"])
+        quality = []
+        for index, ((fm, pitch), label) in enumerate(zip(quality_maps, quality_labels)):
+            prediction = pipeline.finish(desc, fm, reference, pitch, bridge)["labels"] > 0
+            foreground = label > 0
+            union = np.count_nonzero(prediction | foreground)
+            meta = val_records[index]["meta"]
+            quality.append({"image_id": str(meta.get("image_id", index)), "field_id": meta.get("field_id"),
+                "foreground_iou": float(np.count_nonzero(prediction & foreground) / union) if union else 1.,
+                "predicted_fraction": float(np.mean(prediction)), "reference_fraction": float(np.mean(foreground))})
     quantisation = {"dtype": cfg["export"]["dtype"],
                     "proxy_p99_abs": max(x["proxy_p99_abs"] for x in proxy_stats),
                     "proxy_max_abs": max(x["proxy_max_abs"] for x in proxy_stats),
@@ -250,6 +297,16 @@ def tune_model(ctx, train_records, val_records):
     tuned = {"post": {**post, "grid": grid}, "ood": {**cfg["ood"], "n_calibration": len(scores),
              "threshold": ood.threshold(scores, cfg["ood"]["margin"]), "calibration_scores": scores},
              "quantisation": quantisation, "fold_max_rel": fold_max}
+    tuned["validation"] = {"set": cfg["train"].get("validation_set") or "synth-val", "split": "val",
+                           "kind": "accuracy", "n_images": len(val_records), "mAP": best,
+                           "foreground_iou": float(np.mean([r["foreground_iou"] for r in quality])),
+                           "over_half_foreground": float(np.mean([r["predicted_fraction"] > .5 for r in quality])),
+                           "predicted_foreground_fraction": float(np.mean([r["predicted_fraction"] for r in quality])),
+                           "reference_foreground_fraction": float(np.mean([r["reference_fraction"] for r in quality])), "images": quality}
+    if ratio:
+        n_real = sum(r["kind"] == "real" for r in selected_sources)
+        tuned["ood"]["reference_counts"] = {"synth": cfg["ood"]["n_reference"] - n_real, "real": n_real}
+        tuned["ood"]["reference_sources"] = selected_sources
     buffer = io.BytesIO()
     torch.save({"weights": deployed, "stored": stored, "config": cfg, "graph": model.to_graph()}, buffer)
     paths.atomic_write(ctx.run_dir / "deployed.pt", buffer.getvalue())
@@ -260,5 +317,10 @@ def tune_model(ctx, train_records, val_records):
 
 
 def cmd_tune(ctx):
+    refuse_frozen_run(ctx, "tune")
+    from ..train.inputs import check
+    check(ctx)
     directory = synth_directory(ctx, "tune")
-    return tune_model(ctx, split_records(directory, "train"), split_records(directory, "val"))
+    synthetic, real, validation = training_splits(ctx, directory)
+    calibration = split_records(directory, "val") if ctx.cfg["train"].get("validation_set") else None
+    return tune_model(ctx, synthetic, validation, real_records=real, calibration_records=calibration)

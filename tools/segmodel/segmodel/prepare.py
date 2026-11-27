@@ -156,6 +156,25 @@ def load_set(work, set):
     return result
 
 
+def load_training_set(ctx, name, split):
+    """Only verified registered training sources, and only their pre-registered train/val frames."""
+    sources = registry.load()
+    if name not in sources:
+        raise SegmodelError("train", f"{name} is not registered", "register and verify its training licence first")
+    src = registry.require_use(sources[name], "train")
+    splits = _read_json(ctx.work.prepared / "splits.json")
+    hits = _split_hits(splits)
+    if hits:
+        raise SegmodelError("train", "real split leakage: " + "; ".join(h["reason"] for h in hits), "restore field-disjoint splits")
+    if split not in ("train", "val"):
+        raise SegmodelError("train", "real training loader accepts train or val only", "keep test frames out of fitting")
+    from .train import real_data
+    if name != real_data.TRAIN:
+        raise SegmodelError("train", f"no approved real-training adapter for {name}", "use the registered DeepBacs training source")
+    rows = [row for row in splits.get(split, []) if isinstance(row, dict) and row.get("set") == name]
+    return [real_data.load_record(ctx, src, row, split) for row in rows]
+
+
 def thumbnail(image):
     """Exact area integration of piecewise constant pixels, then zero mean and unit norm."""
     image = np.asarray(image, dtype=np.float64)
@@ -184,13 +203,16 @@ def _split_hits(splits):
                     if src is None:
                         raise ValueError("source is not registered")
                     registry.require_use(src, "train")
-                    field = row.get("field_id")
+                    field = row.get("field_id", row.get("field"))
                     if not isinstance(field, str) or not field:
                         raise ValueError("missing field_id")
                     key = (src.name, field)
                     if key in fields and fields[key] != split:
                         hits.append({"reason": "real field in both train and val", "entry": row})
                     fields[key] = split
+                    if src.name == "deepbacs-ecoli-bf-train":
+                        from .train.real_data import training_row
+                        training_row(row, split)
                 except (registry.ConfigError, ValueError, TypeError) as exc:
                     hits.append({"reason": f"real set in {split}: {exc}", "entry": row})
     seeds = {row["seed"] for split in ("train", "val") for row in splits.get(split, []) if isinstance(row, dict) and "seed" in row}
@@ -256,7 +278,17 @@ def cmd_prepare(ctx):
     splits = make_splits(ctx.cfg, {}, {})
     _leakage_report(ctx.work, reset=True, extra_hits=_split_hits(splits))
     sources, missing = registry.load(), allowed_missing(ctx.work)
-    real, negative = {}, {}
+    real, negative, training = {}, {}, {"train": [], "val": []}
+    from .train import real_data
+    for name in ctx.cfg["data"].get("train_sets", []):
+        if name not in sources:
+            raise SegmodelError("prepare", f"{name} is not registered", "register and verify its training licence")
+        src = registry.require_use(sources[name], "train")
+        if name != real_data.TRAIN:
+            raise SegmodelError("prepare", f"no approved training adapter for {name}", "use the DeepBacs training source")
+        prepared = real_data.prepare_source(ctx, src)
+        for split in training:
+            training[split].extend(prepared[split])
     for names, dest, is_negative in ((ctx.cfg["data"]["test_sets"], real, False),
                                       (ctx.cfg["data"]["ood_negatives"], negative, True)):
         for name in names:
@@ -268,7 +300,16 @@ def cmd_prepare(ctx):
                 skip("prepare", f"{name}: allowed missing by download: {missing[name]}")
                 dest[name] = []
                 continue
+            if name == real_data.TEST:
+                prepared = real_data.prepare_source(ctx, sources[name])
+                for presentation in ("px79", "px158"):
+                    dest[real_data.presentation_set(name, presentation)] = [r["id"] for r in prepared["test"]]
+                continue
             dest[name] = _prepare_source(ctx, sources[name], is_negative)
-    _json(ctx.work.prepared / "splits.json", make_splits(ctx.cfg, real, negative))
+    combined = make_splits(ctx.cfg, real, negative)
+    for split in training:
+        combined[split].extend(training[split])
+    _json(ctx.work.prepared / "splits.json", combined)
+    _leakage_report(ctx.work, reset=True, extra_hits=_split_hits(combined))
     for manifest in sorted((ctx.work.root / "data" / "synth").glob("*/manifest.json")):
         image_leakage(ctx.work, manifest.parent)

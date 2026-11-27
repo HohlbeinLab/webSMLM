@@ -18,7 +18,7 @@ from ..eval import results
 from ..eval.pipeline import desc_for
 from ..log import SegmodelError, skip
 from ..registry import load as load_registry
-from ..train.data import arrays, split_records, synth_directory
+from ..train.data import arrays, split_records, synth_directory, refuse_frozen_run
 from ..eval.pipeline import finish, forward_maps
 from ..train.model import SegUNet, randomise_bn
 from ..train.norm import percentile_linear
@@ -335,6 +335,8 @@ def _metric_summary(obj):
     summary.update(hd95_px_median=obj["boundary"].get("hd95_px_median"),
                    width_err_px_median=obj["width"].get("err_px_median"),
                    width_abs_err_px_median=obj["width"].get("abs_err_px_median"))
+    summary.update(foreground_iou=obj.get("foreground_iou"),
+                   over_half_foreground=obj.get("foreground_fraction", {}).get("over_half_rate"))
     return summary
 
 
@@ -388,7 +390,7 @@ def describe_model(cfg, graph, tuned, manifest, evaluation, created=None):
             {"text": "Hardo, Noka, Bakshi. Synthetic micrographs of bacteria (SyMBac)", "doi": "10.1186/s12915-022-01453-6"},
             {"text": "inSiliScope brightfield optics; BCM3D 2.0 distance targets; SC-MAPS kNN OOD reference", "doi": None}],
         "training_data": {"sha256": training_data_sha256(manifest), "sources": [{"name": "synth", "kind": "synthetic",
-            "licence": "MIT", "n_images": sum(s["split"] == "train" for s in manifest["scenes"]),
+            "licence": "MIT", "n_images": sum(s["split"] == "train" and s.get("kind") != "real" for s in manifest["scenes"]),
             "config_sha256": config.sections_sha256(cfg, ["synth"])}],
             "split_rule": "synthetic: dataset seed and scene-index range; real sets: test only",
             "test_only": [name for name in cfg["data"]["test_sets"] if name != "synth-test"]},
@@ -402,6 +404,16 @@ def describe_model(cfg, graph, tuned, manifest, evaluation, created=None):
                     "quantisation": quantisation},
         "parity": {"atol": cfg["export"]["parity_atol"], "rtol": cfg["export"]["parity_rtol"]},
     }
+    if manifest.get("real_sources"):
+        desc["training_data"]["sources"].extend(manifest["real_sources"])
+        desc["citation"].extend(manifest["real_citations"])
+        desc["training_data"]["split_rule"] = "Synthetic seed/index splits; real field-disjoint D1 training/validation; no test frame fits any parameter."
+        desc["training_data"]["test_only"] = sorted(set(cfg["data"]["test_sets"] + ["synth-test", "cas12a-targeting",
+            "cas12a-scrambled", "deepbacs-ecoli-bf-test"] + manifest["real_test_only"]))
+        desc["description"] = ("Rod-shaped bacteria in brightfield; " +
+            ("synthetic and licensed real training, with field-held-out real validation."
+             if any(s["n_images"] for s in manifest["real_sources"]) else
+             "synthetic gradient training with field-held-out real validation."))
     _header_strings(desc)
     return desc
 
@@ -432,6 +444,9 @@ def make_parity_cases(out, desc, weights, ood, inputs, bridge, model_sha256=""):
 
 def export_model(ctx, manifest, evaluation, inputs):
     """Write a deployed model plus parity expectations; evaluation is already complete."""
+    refuse_frozen_run(ctx, "export")
+    from ..train.inputs import provenance_manifest
+    manifest = provenance_manifest(ctx, manifest)
     path_rules.refuse_baseline(ctx.run_dir, root=ctx.work.root)
     try:
         deployed = torch.load(ctx.run_dir / "deployed.pt", weights_only=False, map_location="cpu")
@@ -486,6 +501,7 @@ def _parity_inputs(ctx, directory):
 
 
 def cmd_export(ctx):
+    refuse_frozen_run(ctx, "export")
     method = f"model:{ctx.cfg['model']['id']}-{ctx.cfg['model']['version']}"
     evaluation = [results.read(ctx.run_dir / "eval" / path_rules.slug(method) / name / "metrics.json")
                   for name in ctx.cfg["data"]["test_sets"]]

@@ -21,16 +21,18 @@ from . import metrics, pipeline, results
 def validation_decision(rows):
     """D2's registered three-seed paired rule. Test scores are not an accepted input."""
     ratios, seeds = (0., .15, .30, .50), (1234, 1235, 1236)
-    values = {}
+    values, foreground, over_half = {}, {}, {}
     for row in rows:
-        if (set(row) != {"ratio", "seed", "stage", "mAP"} or row["stage"] != "validation"
+        if (set(row) != {"ratio", "seed", "stage", "mAP", "foreground_iou", "over_half_foreground"} or row["stage"] != "validation"
                 or row["ratio"] not in ratios or row["seed"] not in seeds
-                or isinstance(row["mAP"], bool) or not np.isfinite(row["mAP"]) or not 0 <= row["mAP"] <= 1):
+                or any(isinstance(row[k], bool) or not np.isfinite(row[k]) or not 0 <= row[k] <= 1
+                       for k in ("mAP", "foreground_iou", "over_half_foreground"))):
             raise ValueError("D2 selection accepts only finite, registered validation arm/seed records")
         key = (row["ratio"], row["seed"])
         if key in values:
             raise ValueError("duplicate D2 arm/seed")
         values[key] = float(row["mAP"])
+        foreground[key], over_half[key] = float(row["foreground_iou"]), float(row["over_half_foreground"])
     if set(values) != {(r, s) for r in ratios for s in seeds}:
         raise ValueError("D2 requires all four arms and all three paired seeds")
     arms = []
@@ -38,8 +40,13 @@ def validation_decision(rows):
         differences = [values[ratio, s] - values[0., s] for s in seeds]
         mean = statistics.mean(differences)
         lower = mean - 2.919985580355516 * statistics.stdev(differences) / np.sqrt(3)
+        foreground_deltas = [foreground[ratio, s] - foreground[0., s] for s in seeds]
+        sane = (min(foreground[ratio, s] for s in seeds) >= .50 and min(foreground_deltas) >= -1e-12
+                and max(over_half[ratio, s] for s in seeds) == 0.)
         arms.append({"ratio": ratio, "paired_deltas": differences, "mean_delta": mean,
-                     "lower_95_one_sided": float(lower), "qualifies": lower - .020 > 1e-12 and min(differences) >= 0})
+                     "lower_95_one_sided": float(lower), "foreground_iou_deltas": foreground_deltas,
+                     "foreground_sanity_pass": sane,
+                     "qualifies": lower - .020 > 1e-12 and min(differences) >= 0 and sane})
     eligible = [a["ratio"] for a in arms if a["qualifies"]]
     if not eligible:
         return {"status": "NO_ADOPTION", "ratio": 0., "seed": None, "arms": arms}
@@ -47,6 +54,29 @@ def validation_decision(rows):
     middle = statistics.median(values[ratio, s] for s in seeds)
     seed = min(s for s in seeds if values[ratio, s] == middle)
     return {"status": "SELECTED_PENDING_TEST_VETO", "ratio": ratio, "seed": seed, "arms": arms}
+
+
+def synth_test_veto(choice, rows):
+    """One release veto for the already selected arm; never rank or choose another arm on tests."""
+    ratio, seeds = choice.get("ratio"), (1234, 1235, 1236)
+    if choice.get("status") != "SELECTED_PENDING_TEST_VETO" or ratio not in (.15, .30, .50):
+        raise ValueError("lock a validation-only selection before any synth-test veto")
+    scores = {}
+    for row in rows:
+        if (set(row) != {"ratio", "seed", "stage", "mAP"} or row["stage"] != "synth-test"
+                or row["ratio"] not in (0., ratio) or row["seed"] not in seeds
+                or isinstance(row["mAP"], bool) or not np.isfinite(row["mAP"]) or not 0 <= row["mAP"] <= 1):
+            raise ValueError("the veto accepts only the baseline and selected arm on synth-test")
+        key = (row["ratio"], row["seed"])
+        if key in scores:
+            raise ValueError("duplicate synth-test arm/seed")
+        scores[key] = float(row["mAP"])
+    if set(scores) != {(r, s) for r in (0., ratio) for s in seeds}:
+        raise ValueError("the veto needs all three paired baseline and selected-arm seeds")
+    deltas = [scores[ratio, s] - scores[0., s] for s in seeds]
+    mean = statistics.mean(deltas)
+    return {"passes": mean >= -1e-12 and min(deltas) >= -.010 - 1e-12,
+            "mean_delta": mean, "paired_deltas": deltas, "ratio": ratio}
 
 
 def thresholds_for(cfg):
@@ -77,7 +107,8 @@ def score_set(records, predictor, cfg, method, set_name, out_dir=None):
         raise log.SegmodelError("eval", f"{set_name} has no annotated images", "run prepare for this set")
     thresholds = thresholds_for(cfg)
     label_names = [str(meta.get("labels_kind") or "unknown") for _, _, meta in records]
-    labels_kind = {"accuracy" if name.startswith(("human:", "synthetic:")) else "agreement" for name in label_names}
+    labels_kind = {"accuracy" if not set_name.startswith("cas12a-") and name.startswith(("human:", "synthetic:"))
+                   else "agreement" for name in label_names}
     if len(labels_kind) != 1:
         raise log.SegmodelError("eval", f"{set_name} mixes accuracy and agreement labels", "prepare distinct sets")
     kind = labels_kind.pop()
@@ -106,6 +137,10 @@ def score_set(records, predictor, cfg, method, set_name, out_dir=None):
         row = metrics.image_metrics(reference, pred, thresholds, px_nm=pixel_size_nm(meta))
         rows.append(row)
         item = _image_summary(row, image_id, thresholds)
+        if "field_id" in meta:
+            item["field_id"] = str(meta["field_id"])
+        item["predicted_foreground_fraction"] = float(np.mean(pred > 0))
+        item["reference_foreground_fraction"] = float(np.mean(reference > 0))
         scores.append(float(result["score"]))
         flags.append(bool(result["score"] > result["threshold"]))
         item["ood"] = {"score": scores[-1], "threshold": float(result["threshold"]), "flagged": flags[-1]}
@@ -132,6 +167,9 @@ def score_set(records, predictor, cfg, method, set_name, out_dir=None):
     obj = {"method": method, "set": set_name, "kind": kind,
            "labels": ";".join(sorted(set(label_names))),
            **summary, "ood": {"flag_rate": sum(flags) / len(flags), "scores": scores}, "images": images}
+    obj["foreground_fraction"] = {"predicted_mean": float(np.mean([i["predicted_foreground_fraction"] for i in images])),
+        "reference_mean": float(np.mean([i["reference_foreground_fraction"] for i in images])),
+        "over_half_rate": float(np.mean([i["predicted_foreground_fraction"] > .5 for i in images]))}
     if k is not None:
         obj["agreement_matched"] = {"k": k, **metrics.summarise(matched, pitch, thresholds)}
     if diagnostics:
@@ -279,7 +317,7 @@ def run_eval(ctx, datasets, negative_sets):
             scored["synth-test"]["quantisation"] = {"delta_mAP_synth_test": deployed_map - unfolded_map,
                 "deployed_mAP_synth_test": deployed_map, "unfolded_mAP_synth_test": unfolded_map}
             results.write(root / paths.slug(method) / "synth-test" / "metrics.json", scored["synth-test"])
-        classes = {"in-domain-real": _ood_from_results([obj for name, obj in scored.items() if name.startswith("cas12a-")]),
+        classes = {"in-domain-real": _ood_from_results([obj for name, obj in scored.items() if name != "synth-test"]),
                    "synth-test": _ood_from_results([scored["synth-test"]] if "synth-test" in scored else [])}
         for name in ("N1", "N2", "N3"):
             records = negative_sets.get(name)
@@ -292,7 +330,8 @@ def run_eval(ctx, datasets, negative_sets):
                 if not records:
                     reason = "no configured prepared images" if name == "N1" else "no generated control images"
                     log.skip("eval", f"{name}: {reason}")
-        paths.atomic_write(root / "ood.json", json.dumps({"threshold": predictor.threshold, "classes": classes}, indent=2, allow_nan=False) + "\n")
+        paths.atomic_write(root / "ood.json", json.dumps({"threshold": predictor.threshold, "classes": classes,
+            "per_set": {name: _ood_from_results([obj]) for name, obj in scored.items()}}, indent=2, allow_nan=False) + "\n")
 
 
 def synthetic_records(ctx, split="test"):
@@ -308,13 +347,17 @@ def synthetic_records(ctx, split="test"):
 
 
 def cmd_eval(ctx):
+    from ..train.inputs import check
+    from ..train import real_data
+    check(ctx)
     load_set = None
     if any(name != "synth-test" for name in ctx.cfg["data"]["test_sets"]) or ctx.cfg["data"]["ood_negatives"]:
         try:
             from ..prepare import load_set
         except ModuleNotFoundError:
             raise log.SegmodelError("eval", "prepare interface is not available yet", "run prepare once it is available") from None
-    datasets = {name: synthetic_records(ctx, "test") if name == "synth-test" else load_set(ctx.work, name)
+    datasets = {name: synthetic_records(ctx, "test") if name == "synth-test" else real_data.test_records(ctx)
+                if name == real_data.TEST else load_set(ctx.work, name)
                 for name in ctx.cfg["data"]["test_sets"]}
     negatives = {"N1": [record for name in ctx.cfg["data"]["ood_negatives"] for record in load_set(ctx.work, name)]}
     source = load_registry(ctx.kit / "datasets.toml")["insiliscope-viewer-module"]

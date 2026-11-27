@@ -16,6 +16,16 @@ from .augment import geometry, intensity, real_crop
 from .norm import normalise_image
 
 
+def refuse_frozen_run(ctx, step):
+    """Never let a candidate writer target the shipped run; real-data experiments get a new model version."""
+    if ctx.run_dir is not None and Path(ctx.run_dir).resolve().name.casefold() == "20261127-0410-f-wgap0-s3":
+        raise SegmodelError(step, "R_v1 is frozen; its run cannot be written", "start a new candidate run")
+    real = (ctx.cfg["data"].get("train_sets") or ctx.cfg["train"].get("real_ratio")
+            or ctx.cfg["train"].get("validation_set"))
+    if real and (ctx.cfg["model"]["id"], ctx.cfg["model"]["version"]) != ("rod-bf-unet16", "2.0.0"):
+        raise SegmodelError(step, "real-data fitting requires rod-bf-unet16-2.0.0", "use a new candidate configuration")
+
+
 def real_draw(seed, index, ratio):
     """Indexed, shuffled exact mixture blocks; resume and worker scheduling cannot change the domain."""
     if not np.isfinite(ratio) or not 0 <= ratio <= 1 or index < 0:
@@ -120,6 +130,25 @@ def split_records(directory, split):
     return [scene_record(p) for p in sorted(directories, key=lambda p: int(p.name))]
 
 
+def training_splits(ctx, directory):
+    """Synthetic gradient stream, authorised real gradient stream, and the explicitly chosen validation set."""
+    from ..prepare import load_training_set
+    synthetic = split_records(directory, "train")
+    validation = split_records(directory, "val")
+    names = ctx.cfg["data"].get("train_sets", [])
+    if len(set(names)) != len(names):
+        raise SegmodelError("train", "duplicate real training source", "list each registered source once")
+    if ctx.cfg["train"].get("real_ratio", 0.) and not names:
+        raise SegmodelError("train", "real_ratio needs a registered data.train_sets source", "prepare the verified training source")
+    real = [r for name in names for r in load_training_set(ctx, name, "train")]
+    selected = ctx.cfg["train"].get("validation_set", "")
+    if selected:
+        if selected not in names:
+            raise SegmodelError("train", "validation_set must be a registered training source", "use its field-held-out val split")
+        validation = load_training_set(ctx, selected, "val")
+    return synthetic, real, validation
+
+
 def worker_seed(seed, worker_id, resume_count):
     return int(np.random.SeedSequence([seed, worker_id, resume_count]).generate_state(1)[0])
 
@@ -208,7 +237,7 @@ class MixedCrops(SynthCrops):
                 if not field:
                     raise SegmodelError("train", "real training record has no field_id", "prepare field-disjoint records")
                 validate_scene(record)
-                self.fields.setdefault(field, []).append(record)
+                self.fields.setdefault((record["meta"].get("source", "real"), field), []).append(record)
         self.field_ids = sorted(self.fields)
 
     def __getitem__(self, index):

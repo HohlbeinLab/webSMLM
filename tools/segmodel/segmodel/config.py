@@ -68,7 +68,7 @@ SCHEMA = {
     "input": {"norm_lo_pct": _f(0.0, 50.0), "norm_hi_pct": _f(50.0, 100.0), "clip": _range(-100.0, 100.0),
               "invert": _B},
     "data": {"test_sets": _l(_s(1, 64), 0, 32), "ood_negatives": _l(_s(1, 64), 0, 32),
-             "train_sets": _l(_s(1, 64), 0, 32)},
+             "train_sets": _l(_s(1, 64), 0, 32), "real_presentation": _c("px79", "px158")},
     "synth": {"seed": _SEED, "test_seed": _SEED, "n_train": _i(1, 1_000_000), "n_val": _i(1, 100_000),
               "n_test": _i(1, 100_000), "size_px": _i(32, 4096), "margin_px": _i(0, 1024), "bf_quality": _i(1, 5),
               "bf_upscale": _i(1, 4), "slice_um": _f(0.01, 5.0), "node_workers": _i(-1, 256),
