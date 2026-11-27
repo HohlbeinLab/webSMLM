@@ -85,27 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2783  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3807  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4035  synthetic stack generator ("Simulate movie")
-    validation       7180  ground-truth scoring for simulated data ("Compare to GT")
-    detect           8163  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8419  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           9076  super-resolution accumulation, view, colour maps, plots
-    workers         11146  frame-parallel detect/fit worker pool
-    gpu             11887  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          14542  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15162  astigmatic width-vs-z bead calibration
-    drift           15574  AIM and cross-correlation drift correction
-    locprecision    16605  NeNA and FRC
-    sSMLM           17772  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          18378  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        20486  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             21581  single-particle tracking and diffusion coefficients
-    pipeline        23521  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   24605  Micro-Manager/pycromanager bridge (experimental)
-    table           27832  localizations table, filters, histograms, clustering
-    headless API    28523  window.webSMLM.analyze()/analyzeBatch()
+    params           2787  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3811  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4039  synthetic stack generator ("Simulate movie")
+    validation       7184  ground-truth scoring for simulated data ("Compare to GT")
+    detect           8167  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8423  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           9080  super-resolution accumulation, view, colour maps, plots
+    workers         11156  frame-parallel detect/fit worker pool
+    gpu             11897  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          14552  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15172  astigmatic width-vs-z bead calibration
+    drift           15584  AIM and cross-correlation drift correction
+    locprecision    16615  NeNA and FRC
+    sSMLM           17782  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          18388  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        20496  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             21593  single-particle tracking and diffusion coefficients
+    pipeline        23555  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   24639  Micro-Manager/pycromanager bridge (experimental)
+    table           27867  localizations table, filters, histograms, clustering
+    headless API    28558  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1597,6 +1597,10 @@ X.B(E,Y);return E}return J}())
   /* A disabled select must dim explicitly (color:var(--fg) defeats the
      browser's own dimming). */
   select.sel:disabled{opacity:.45;cursor:not-allowed}
+  /* Segmentation source: as wide as its longest option ("Current frame (live)"), at least the shared 127px; the
+     label stays on one line on a desktop and wraps below 860 px, where the select's 16px text needs the room */
+  #segSource{flex:0 1 auto;min-width:127px}
+  @media (min-width:861px){ #segSourceRow{white-space:nowrap} }
   .hint{color:var(--muted);font-size:11px;margin:6px 0 0;line-height:1.4}
   .canvases{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px}
   /* Very wide/short frames (h/w < 0.5): stack the panels (set in JS from the
@@ -1762,7 +1766,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-11-24f</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-11-24g</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -6247,7 +6251,7 @@ function drawPsfPreviewSlice(zi){
   ctx.putImageData(im,0,0);
   rawPixelData={arr:slice, w:nx, h:ny}; rawSpots=null; rawLocs=null;
   rawSegView=false;   // reclaim from a shown segmentation image too, if one was up
-  rawPsfView=true; setRawPlot(false); $('rawCropBtn').disabled=true;
+  rawPsfView=true; rawShownFrame=null; setRawPlot(false); $('rawCropBtn').disabled=true;
   rawCropMode=false; $('rawCropBtn').classList.remove('on'); rawCropPt0=null;
   setFrameAspect(nx, ny);
   if(!rawView.zoom || rawView._psfFitted!==psfPreviewStack){ fitRawView(); rawView._psfFitted=psfPreviewStack; }
@@ -10872,7 +10876,7 @@ function redrawRawContrast(){
   // not reclaim it.
   if(rawPsfView && !rawIsPlot){ psfContrastAuto=false; drawPsfPreviewSlice(psfPreviewIndex); return; }   // the PSF preview has its own rendering (see drawPsfPreviewSlice())
   if(!rawPixelData || rawSegView || rawIsPlot) return;
-  drawRaw(rawPixelData.arr, rawPixelData.w, rawPixelData.h, rawSpots, rawLocs);
+  drawRaw(rawPixelData.arr, rawPixelData.w, rawPixelData.h, rawSpots, rawLocs, rawShownFrame);   // the same frame again
 }
 // SR-panel Contrast for the averaged composites (Data projection, SOI
 // composite): same fixed-range stretch as the raw panel. srCompositeProj =
@@ -10943,7 +10947,7 @@ function setSrContrastRowVisible(v){
 let rawIsPlot=false, srIsPlot=false, rawPlotName='plot';   // which plot the left panel shows (drift / nena)
 // Sole owner of rawIsPlot and rawCropBtn's enabled state (crop needs a real
 // frame and a stack).
-function setRawPlot(v){ if(v) leavePsfPreviewMode(); rawIsPlot=v; const b=$('rawCropBtn'); if(b) b.disabled = v || !stack;
+function setRawPlot(v){ if(v){ leavePsfPreviewMode(); rawShownFrame=null; } rawIsPlot=v; const b=$('rawCropBtn'); if(b) b.disabled = v || !stack;
   const c=$('raw'); c.classList.remove('plot-tall'); c.style.aspectRatio=''; }   // drawSmfretTrace() re-applies them
 const rawView={zoom:1,cx:0,cy:0,atFit:true};
 // Raw-panel counterparts of fitZoom()/fitView()/clampView() (MODULE: render,
@@ -10959,6 +10963,10 @@ let rawSpots=null, rawLocs=null;                 // overlays for the current fra
 // True while the raw panel shows a segmentation image (a raster through
 // rawFull/rawView, not a plot); rawPixelData then holds cell labels, not ADU.
 let rawSegView=false;
+// The movie frame index the raw panel shows because showFrame() drew it (drawRaw()'s frameIdx); null after any
+// other drawRaw() (a Run or calibration preview, a streamed frame) and whenever a plot, the segmentation image or
+// the PSF preview takes the panel. The live mask is drawn only over this frame (drawSegLiveOverlay()).
+let rawShownFrame=null;
 // Hover readout: pixel x,y, the ADU value, and photons once gain/offset are
 // set (not at the 1/0 defaults).
 function fmtRawPixel(vx,vy){
@@ -11117,7 +11125,9 @@ function rawContrastLUT(mn,mx){
 let _rawImgDataW=0, _rawImgDataH=0, _rawImgData=null;
 // Paints a live camera frame (ADU data, not a plot) into rawFull and
 // reclaims the raw panel from whatever plot/image/FTM view it last showed.
-function drawRaw(frame,w,h,spots,locs){
+// frameIdx: the movie frame index when showFrame() draws it (rawShownFrame), else null.
+function drawRaw(frame,w,h,spots,locs,frameIdx=null){
+  rawShownFrame=frameIdx;
   { const rt=$('rawTitle'); if(rt) rt.textContent='Raw frame'; }   // reclaim the panel from the drift plot — title stays fixed; rawFtmBtn's own label says which view is showing
   hideOtherRawToggleBtns(null);   // no exception — none of the four toggles are relevant to a live frame
   rawSegView=false;   // reclaim the panel from a shown segmentation image too, same "any real frame redraw reclaims the panel" convention as the plot/FTM cases above
@@ -21474,11 +21484,12 @@ async function segNetwork(model, input, Wp, Hp, o={}){
 // throws Error(<refusal>). fgThreshold/hMin 0 = the model's postprocess.params. maps: a cached
 // {fg, dist, ood, info} of an earlier run on the same image, which skips the network and its log line.
 // memBudgetGB/residentBytes: B and R of §4.5, the caller's. useGpu, cpuOnly and stageTimings pick and time
-// the network's path (segNetwork()); limitsOverride and wg2D are GPU test options.
+// the network's path (segNetwork()); limitsOverride and wg2D are GPU test options. postProcess=false (the
+// live prefetch) stops after the OOD score: no distance-watershed, no labels and no run line.
 // → {cancelled:true} | {labels, nCells, maps:{fg, dist}, ood:{score, threshold, flagged, windows, features},
-//    info:{f, pT, W2, H2, resampled, path, tiles, msNetwork, msPost}}
+//    info:{f, pT, W2, H2, resampled, path, tiles, msNetwork, msPost}} (postProcess=false: without labels, nCells)
 async function segmentWithModelCore(model, img, w, h, {pxnm, useGpu=false, fgThreshold=0, hMin=0,
-    shouldStop=()=>false, onLog=()=>{}, onProgress=()=>{}, stageTimings=null, maps=null,
+    shouldStop=()=>false, onLog=()=>{}, onProgress=()=>{}, stageTimings=null, maps=null, postProcess=true,
     limitsOverride, arenaBytes, wg2D, cpuOnly=false, memBudgetGB, residentBytes=0}={}){
   if(shouldStop()) return {cancelled:true};          // stopped before it started: no work, no log line
   const d=model.desc, c=model.compiled, P=1<<c.D, rng=d.input.pixel_size_nm, norm=d.input.normalisation, pp=d.postprocess.params;
@@ -21516,6 +21527,7 @@ async function segmentWithModelCore(model, img, w, h, {pxnm, useGpu=false, fgThr
     if(ood.flagged) onLog(`!!! Segmentation model: this image looks unlike ${model.name}'s training images (feature distance ${ood.score.toFixed(2)}, typical ≤ ${ood.threshold.toFixed(2)}) — check the result, the image type and Pixel size (nm); masks may be wrong.`);
     info={f, pT, W2, H2, resampled:f!==1, path:net.path, tiles:net.tiles, msNetwork, msPost:0};
   }
+  if(!postProcess) return {maps:{fg, dist}, ood, info};
   const t1=performance.now();
   const labels=segPostDistanceWatershed(fg, dist, w, h, {fgThreshold:fgT, hMin:hM, minAreaPx:segMinAreaPx(pp.min_area_um2, pxnm)});
   info.msPost=performance.now()-t1;
@@ -22499,7 +22511,7 @@ let segModelMapCache=null, _segBypassMapCache=false;   // test hook: _segBypassM
 // requested and the slider's direction, the key of the demand compute in flight, the timers, the one network run
 // in flight, and the log lines already written for the current live key.
 let segLive={on:false, seq:0, rev:0, cache:makeSegLiveCache(), shown:null, modelKey:null, frame:-1, dir:1, pendingKey:null,
-  timer:0, idle:null, inflight:Promise.resolve(), logKey:null, logged:new Set()};
+  timer:0, idle:null, running:0, inflight:Promise.resolve(), logKey:null, logged:new Set()};
 let _segLiveBudgetOverride=null;                      // test hook: a byte budget for the live cache instead of segLiveBudget()'s
 let segSourceShowing=false, segImageHeld=false;
 function cachedSegDisplaySource(){
@@ -22840,9 +22852,11 @@ function segLiveOn(){
 // The frame on the Frame slider, which showFrame() draws (0 for a one-frame movie, whose slider is hidden).
 function segLiveCurrentFrame(){ return Math.max(0, Math.min(stack.n-1, +$('scrub').value||0)); }
 // runAutoSegmentation()'s branch for the live source, re-entered on every threshold, Pixel size and model change.
-// A refusal logs one !!! line and ends live mode. Starting (or changing model) logs the commands and the live line
-// and draws the frame shown, which requests its mask; otherwise the frame is requested again. Bumps segJob so a
-// one-shot run still in flight never commits.
+// A refusal logs one !!! line and ends live mode. Starting (or changing model) logs the commands and the live line.
+// The slider frame is then requested; when the raw panel shows a frame showFrame() drew, that frame is redrawn
+// first (showFrame() requests it), otherwise the panel (a plot, the segmentation image, a PSF preview) is left as
+// it is and the mask appears once showFrame() next draws a frame. Bumps segJob so a one-shot run still in flight
+// never commits.
 function segLiveStart(){
   if(!$('applySegmentation').checked){ segLiveStop(); return; }
   const model=segSelectedModel();
@@ -22852,6 +22866,7 @@ function segLiveStart(){
     : liveStreamState && liveStreamState.active ? '!!! Segmentation source: Current frame (live) is not available while live streaming is running — stop the stream first.' : '';
   if(refusal){ segLiveStop(); log(refusal); return; }
   const fresh=!segLive.on || segLive.modelKey!==model.key;
+  if(segPending) setProg(null);                      // a superseded one-shot run clears its bar only while it is the current job
   segJob++; segPending=false;
   segLive.on=true; segLive.modelKey=model.key; segLive.pendingKey=null;
   $('segSourceInfo').textContent=SEG_LIVE_SOURCE_TEXT;
@@ -22860,15 +22875,17 @@ function segLiveStart(){
     logCmd({}, overrideWithFields({segModelFgThreshold:fgV, segModelHMin:hV}, `selectSegMethod('model:${model.key}')`));
     logCmd({}, "selectSegSource('frame')");
     log(`Segmentation: live — the current frame is segmented with ${model.name} ${model.version} as you move the Frame slider (cache up to ${Math.round(segLiveBudget()/1048576)} MB; prefetching neighbouring frames).`);
-    showFrame(segLiveCurrentFrame());
-  } else segLiveRequest(segLiveCurrentFrame());
+  }
+  if(fresh && rawShownFrame!==null) showFrame(segLiveCurrentFrame());
+  else segLiveRequest(segLiveCurrentFrame());
   syncSegModelInfo();
 }
 // The live mask of frame; showFrame() calls it for every frame it drew. A cached frame is shown at once and then
 // prefetch is scheduled. A missing one shows the nearest cached mask of the same model, Pixel size, normalisation
 // and revision as stale, and is computed once the slider has rested SEG_LIVE_DEBOUNCE_MS. Returns at once when live
 // mode is off, when this frame's network run is already in flight, or when it is already shown at these thresholds.
-function segLiveRequest(frame){
+// retry: segLiveResume()'s second attempt after a stop by another action.
+function segLiveRequest(frame, retry=false){
   if(!segLiveOn()) return;
   const model=segSelectedModel(), pxnm=paramValue('pxnm'), fgV=paramValue('segModelFgThreshold'), hV=paramValue('segModelHMin');
   const key=segLiveKey(model, frame, pxnm, segLive.rev), s=segLive.shown;
@@ -22877,20 +22894,21 @@ function segLiveRequest(frame){
   segLiveCancelTimers(); segLive.pendingKey=null;
   if(segLive.frame>=0 && frame!==segLive.frame) segLive.dir=frame>segLive.frame ? 1 : -1;
   segLive.frame=frame;
-  const o={seq, model, frame, key, pxnm, fgV, hV}, hit=segLiveCacheGet(segLive.cache, key);
-  if(hit){ segLiveShow(o, hit, false).then(()=>segLiveSchedulePrefetch(seq)); return; }
+  const o={seq, model, frame, key, pxnm, fgV, hV, retry}, hit=segLiveCacheGet(segLive.cache, key);
+  if(hit){ segLiveShow(o, hit, false); segLiveSchedulePrefetch(seq); return; }   // the idle callback runs after the show
   const near=segLiveCacheNearest(segLive.cache, model, frame, pxnm, segLive.rev, SEG_LIVE_STALE_MAX_FRAMES, stack.n);
   segLive.pendingKey=key;
   if(near) segLiveShow(o, near, true);
   else{ segLive.shown=null; segLiveRedraw(); }
   syncSegModelInfo();
-  segLive.timer=setTimeout(()=>segLiveCompute(o, false), SEG_LIVE_DEBOUNCE_MS);
+  segLive.timer=setTimeout(()=>{ segLive.timer=0; segLiveCompute(o, false); }, SEG_LIVE_DEBOUNCE_MS);
 }
 // Shows a cached entry for o.frame (stale: another frame's entry, while o.frame computes), post-processed through
-// the core's maps path at o's thresholds: the only work on this thread per displayed frame besides the paint.
+// the core's maps path at o's thresholds. Post-processing is the only work on this thread per displayed frame
+// besides the paint (here for a cached frame, inside the core for a demand run; prefetch runs skip it).
 async function segLiveShow(o, entry, stale){
   let r;
-  // Main thread, measured on real maps tiled: 2–21 ms at 244×242, 0.2–0.3 s at 1024², 0.9–2.6 s at 2048² (blocks the page); upgrade: a segmentation worker.
+  // Main thread, measured on real maps tiled: 2–21 ms at 244×242, 0.2–0.3 s at 1024², 0.9–2.6 s at 2048², so from 1 MP up each displayed frame blocks the page; upgrade: a segmentation worker.
   try{ r=await segmentWithModelCore(o.model, null, entry.w, entry.h, {pxnm:o.pxnm, fgThreshold:o.fgV, hMin:o.hV, maps:entry}); }
   catch(err){ if(o.seq===segLive.seq) segLiveFail(o, err, false); return; }
   if(o.seq!==segLive.seq || !segLiveOn()) return;
@@ -22905,12 +22923,14 @@ function segLiveSetShown(o, entry, r, stale){
 // the detect/fit pool), started after the run in flight has ended, so one runs at a time. Stores the maps, then
 // shows the frame (a demand run) or goes on prefetching (a prefetch run stores only what fits without evicting).
 // Superseded by a newer request, a new segJob, new data, a new session epoch or the end of live mode; every await
-// is followed by that check before the cache or the display is touched.
+// is followed by that check before the cache or the display is touched. A run that ends without a result while
+// its request is still current goes to segLiveResume(). A prefetch run skips post-processing (postProcess:false).
 async function segLiveCompute(o, prefetch){
   if(o.seq!==segLive.seq || !segLiveOn()) return;
   const st=stack, job=segJob, myEpoch=_sessionEpoch, lk=segLiveFamily(o.model, o.pxnm, segLive.rev);
   const shouldStop=()=>o.seq!==segLive.seq || job!==segJob || stack!==st || staleEpoch(myEpoch) || !segLiveOn();
-  const prev=segLive.inflight; let done; segLive.inflight=new Promise(r=>{ done=r; });
+  const prev=segLive.inflight; let done; segLive.inflight=new Promise(r=>{ done=r; }); segLive.running++;
+  let ended=false;                                   // a result stored or a failure logged
   try{
     await prev;
     if(shouldStop()) return;
@@ -22919,17 +22939,29 @@ async function segLiveCompute(o, prefetch){
     const img=(await st.getFrames(o.frame, o.frame+1))[0];
     if(shouldStop()) return;
     const r=await segmentWithModelCore(o.model, img, st.w, st.h, {pxnm:o.pxnm, useGpu:paramValue('useGpu'), fgThreshold:o.fgV, hMin:o.hV,
-      shouldStop, onLog:s=>segLiveLog(lk, s), memBudgetGB:paramValue('memBudgetGB'),
+      shouldStop, onLog:s=>segLiveLog(lk, s), memBudgetGB:paramValue('memBudgetGB'), postProcess:!prefetch,
       residentBytes:(st.residentBytes||0)+segModelsResidentBytes()+segLive.cache.bytes});
     if(r.cancelled || shouldStop()) return;
+    ended=true;
     const entry=segLiveEntry(o.frame, o.model.key, st.w, st.h, r);
     const stored=segLiveCachePut(segLive.cache, o.key, entry, segLiveBudget(), prefetch);
     if(prefetch){ syncSegModelInfo(); if(stored) segLiveSchedulePrefetch(o.seq); return; }
     segLive.pendingKey=null;
     segLiveSetShown(o, entry, r, false);
     segLiveSchedulePrefetch(o.seq);
-  }catch(err){ if(!shouldStop()) segLiveFail(o, err, prefetch); }
-  finally{ done(); }
+  }catch(err){ if(!shouldStop()){ ended=true; segLiveFail(o, err, prefetch); } }
+  finally{ segLive.running--; done(); if(!ended) segLiveResume(o, prefetch); }
+}
+// A run that ended without a result while its request is still current and live mode on was stopped by another
+// action (a new segJob or session epoch: a Localize, a drift run, a source load). A demand run is requested again
+// after SEG_LIVE_DEBOUNCE_MS, a prefetch run goes on with the chain; once only: a second stop in a row, with no
+// request in between, ends it (and clears "computing…"; the next request tries again).
+function segLiveResume(o, prefetch){
+  if(o.seq!==segLive.seq || !segLiveOn()) return;
+  if(prefetch){ if(!o.retry) segLiveSchedulePrefetch(o.seq, true); return; }
+  segLive.pendingKey=null; syncSegModelInfo();
+  if(o.retry) return;
+  segLive.timer=setTimeout(()=>{ segLive.timer=0; if(o.seq===segLive.seq) segLiveRequest(o.frame, true); }, SEG_LIVE_DEBOUNCE_MS);
 }
 // A failed run: logged once per distinct message per live key (the core's refusal text when it is one); live mode
 // stays on and the next request tries again.
@@ -22951,21 +22983,22 @@ function segLiveLog(lk, msg){
   if(ood) log('(later frames out of range are flagged in the status line only)');
 }
 // Prefetch from an idle callback (timeout 500 ms; setTimeout 50 ms where requestIdleCallback does not exist).
-function segLiveSchedulePrefetch(seq){
+// retry: the chain resumed after a stop by another action (segLiveResume()).
+function segLiveSchedulePrefetch(seq, retry=false){
   if(seq!==segLive.seq) return;
   segLiveCancelIdle();
-  const run=()=>{ segLive.idle=null; segLivePrefetch(segLive.frame, seq); };
+  const run=()=>{ segLive.idle=null; segLivePrefetch(segLive.frame, seq, retry); };
   segLive.idle=typeof requestIdleCallback==='function' ? {ric:requestIdleCallback(run, {timeout:500})} : {to:setTimeout(run, 50)};
 }
 // Computes the nearest uncached frame within SEG_LIVE_PREFETCH of frame, the slider's last direction first; its run
 // schedules the next. Stops when the next entry would evict, when live mode ends, and when a request bumps seq.
-function segLivePrefetch(frame, seq=segLive.seq){
+function segLivePrefetch(frame, seq=segLive.seq, retry=false){
   if(seq!==segLive.seq || !segLiveOn()) return;
   if(segLive.cache.bytes+8*stack.w*stack.h+SEG_LIVE_ENTRY_OVERHEAD>segLiveBudget()) return;
   const model=segSelectedModel(), pxnm=paramValue('pxnm'), fgV=paramValue('segModelFgThreshold'), hV=paramValue('segModelHMin');
   for(let d=1; d<=SEG_LIVE_PREFETCH; d++) for(const f of [frame+segLive.dir*d, frame-segLive.dir*d]){
     const key=segLiveKey(model, f, pxnm, segLive.rev);
-    if(f>=0 && f<stack.n && !segLive.cache.map.has(key)){ segLiveCompute({seq, model, frame:f, key, pxnm, fgV, hV}, true); return; }
+    if(f>=0 && f<stack.n && !segLive.cache.map.has(key)){ segLiveCompute({seq, model, frame:f, key, pxnm, fgV, hV, retry}, true); return; }
   }
 }
 function segLiveCancelIdle(){
@@ -22992,10 +23025,11 @@ function segLiveReset(){ segLiveStop(false); segLive.rev++; segLiveCacheDrop(seg
 function segLiveOverlayAllowed(){ return !!rawFull && !rawIsPlot && !rawSegView && !rawPsfView; }
 function segLiveRedraw(){ if(segLiveOverlayAllowed()) drawRawView(); }
 // The live mask over the frame (from drawRawOverlays(), so zoom, pan and the PNG export keep it aligned): alpha
-// Segmentation opacity, background transparent, the SR overlay's colours; only over the frame it belongs to.
+// Segmentation opacity, background transparent, the SR overlay's colours; only over the frame it belongs to, the
+// one showFrame() drew (rawShownFrame: never over a Run or calibration preview drawn without the slider).
 function drawSegLiveOverlay(ctx,DW,DH){
   const s=segLive.shown, op=paramValue('segOpacity')/100;
-  if(!s || op<=0 || !segLiveOn() || !segLiveOverlayAllowed() || rawFull.width!==s.w || rawFull.height!==s.h || s.frame!==segLiveCurrentFrame()) return;
+  if(!s || op<=0 || !segLiveOn() || !segLiveOverlayAllowed() || rawFull.width!==s.w || rawFull.height!==s.h || rawShownFrame===null || s.frame!==rawShownFrame) return;
   if(!s.canvas){
     const seen=new Uint8Array(s.nCells+1), ids=[];
     for(const v of s.labels) if(v>0) seen[v]=1;
@@ -23021,7 +23055,7 @@ function segLiveStatus(){
 function segLiveInfo(){
   const s=segLive.shown;
   return {live:segLiveOn(), frame:segLive.frame, cachedFrames:segLive.cache.map.size, bytes:segLive.cache.bytes, budget:segLiveBudget(),
-    seq:segLive.seq, rev:segLive.rev, pending:!!segLive.pendingKey, shown:s ? {frame:s.frame, cells:s.nCells, stale:s.stale, srcFrame:s.srcFrame} : null};
+    seq:segLive.seq, rev:segLive.rev, pending:!!segLive.pendingKey, busy:segLive.running>0 || !!segLive.timer || !!segLive.idle, shown:s ? {frame:s.frame, cells:s.nCells, stale:s.stale, srcFrame:s.srcFrame} : null};
 }
 // segSource change: the rows, then a run of the chosen source when Apply is ticked (live mode, or the one-shot path
 // of §8.2); leaving the live source ends live mode.
@@ -23123,7 +23157,7 @@ function drawSegmentedImage(labelArr,w,h,source='imported'){
   paintSegmentedMask();
   rawPixelData={arr:labelArr,w,h}; rawSpots=null; rawLocs=null;
   leavePsfPreviewMode();   // reclaim from a shown PSF preview too
-  rawSegView=true; setRawPlot(false); $('rawCropBtn').disabled=true;
+  rawSegView=true; rawShownFrame=null; setRawPlot(false); $('rawCropBtn').disabled=true;
   rawCropMode=false; $('rawCropBtn').classList.remove('on'); rawCropPt0=null;
   // The segmentation defines the true FOV shape, so it sets --frame-ar (a CSV
   // load only estimated it from the data).
@@ -23438,7 +23472,7 @@ async function showSegmentationSourceWhileHeld(){
     paintSegSource(source,0);
     $('rawTitle').textContent='Source image'; hideOtherRawToggleBtns(null);
     leavePsfPreviewMode(); rawPixelData={arr:labels.arr,w:labels.w,h:labels.h}; rawSpots=null; rawLocs=null;
-    rawSegView=true; setRawPlot(false); $('rawCropBtn').disabled=true;
+    rawSegView=true; rawShownFrame=null; setRawPlot(false); $('rawCropBtn').disabled=true;
     $('rawInfo').textContent='— original source image';
     clampRawView(); drawRawView(); syncSaveImg();
       if(srFull && srIsRecon) drawView();
@@ -24671,6 +24705,7 @@ function startLiveStreamingSession(){
   const zcal = method==='phasor3d' ? cal3d : null;
   const wcal = (method==='mle3d'||method==='gaussmleEll') && localize3D && cal3dW ? {qx:cal3dW.qx,qy:cal3dW.qy,zmin:cal3dW.zmin,zmax:cal3dW.zmax,px} : null;
   lastResult=null; srFull=null; srIsPlot=false; setRawPlot(false); clearTableState();
+  segLiveStop();   // live per-frame segmentation is off while a session streams; it does not resume by itself
   $('zmin').value=''; $('zmax').value=''; lastDrift=null;
   $('saveBtn').disabled=true; $('tableBtn').disabled=true;
   $('driftBtn').disabled=true; $('driftShowBtn').disabled=true; $('nenaBtn').disabled=true; $('sptLocErrorFromNenaBtn').disabled=true; $('truthBtn').disabled=true; $('frcBtn').disabled=true;
@@ -25724,14 +25759,14 @@ async function showFrame(i){
     if(calFixedPts && calFixedPts.length){
       spots = calFixedPts.map(p=>[Math.round(p.x),Math.round(p.y)]);
       locsF = calFixedPts;
-      drawRaw(img,stack.w,stack.h,spots,locsF);
+      drawRaw(img,stack.w,stack.h,spots,locsF,i);
       $('rawInfo').textContent=`frame ${i+1}/${stack.n} — ${spots.length} fixed bead position(s)`;
     }else if(!runMatchesStack && calib && calib.det){
       spots = calib.fixedXY
         ? (calib.fitsByFrame.get(i)||[]).map(p=>[Math.round(p.x),Math.round(p.y)])
         : detectSpots(img,stack.w,stack.h,calib.det.sigma,calib.det.exactBP,calib.det.mode,calib.det.k,calib.det.border).maxima;
       locsF = calib.fitsByFrame.get(i)||[];
-      drawRaw(img,stack.w,stack.h,spots,locsF);
+      drawRaw(img,stack.w,stack.h,spots,locsF,i);
       $('rawInfo').textContent=`frame ${i+1}/${stack.n} — calibration: ${spots.length} spot(s), ${locsF.length} fit(s)`;
     }else if(paramValue('liveUpdate')){
       // Live preview: re-detect + re-fit THIS frame with the current UI settings —
@@ -25771,7 +25806,7 @@ async function showFrame(i){
         if(!miscal) locsF=locsF.filter(L=>!(L.llr<shapeThr));
         else if(d.decided) setTimeout(untickShapeTestUncalibrated,0);   // after this draw: the change event refits the preview
       }
-      drawRaw(img,stack.w,stack.h,spots,locsF);
+      drawRaw(img,stack.w,stack.h,spots,locsF,i);
       $('rawInfo').textContent=`frame ${i+1}/${stack.n} — ${spots.length} spots`+(inRange?`, ${locsF.length} locs (live preview)`:' (outside analysis range — not fit)');
     }else{
       // Replay the last Run's detection; locsForFrame() is already empty
@@ -25783,7 +25818,7 @@ async function showFrame(i){
         spots=detectSpots(img,stack.w,stack.h,det.sigma,det.exactBP,det.mode,det.k,det.border).maxima;
         locsF=getLocs(i);
       }
-      drawRaw(img,stack.w,stack.h,spots,locsF);
+      drawRaw(img,stack.w,stack.h,spots,locsF,i);
       $('rawInfo').textContent=`frame ${i+1}/${stack.n}`+(locsF?(runInRange?` — ${spots.length} spots, ${locsF.length} locs`:` — ${spots.length} spots (outside analysis range — not fit)`):'');
     }
     drew=true;
@@ -27736,7 +27771,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.5-dev · build 2026-11-24f — learned cell-segmentation models: Segmentation source "Current frame (live)" segments the frame shown as you move the Frame slider.`);
+log(`webSMLM v0.13.5-dev · build 2026-11-24g — live per-frame segmentation: the mask only over the frame the slider shows, retries after other actions, prefetch without post-processing.`);
 
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
 $('themeDarkBtn').addEventListener('click', ()=>applyTheme('dark'));

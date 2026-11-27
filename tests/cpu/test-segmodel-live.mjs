@@ -3,7 +3,8 @@
 // (key, byte-budgeted LRU, nearest entry, budget). Part 2: Segmentation source "Current frame (live)" on a 24-frame
 // movie: the control and its refusals, labels bit-identical to the one-shot path (CPU, and GPU when WebGPU exists),
 // thresholds from the cache, prefetch, cancellation while scrubbing, eviction, the OOD and failure log lines, the
-// raw-panel mask, the Mem readout, new data, and the longest main-thread task during a scrub sweep. The page is
+// raw-panel mask (only over the frame showFrame() drew), retries after a stop by another action, the progress
+// bar, live streaming, the Mem readout, new data, and a smoke check of the longest main-thread task. The page is
 // served over http so the segmentation workers exist. Log texts are read unwrapped from logHistory, never from the
 // 80-column #logText.
 import { readFileSync } from 'node:fs';
@@ -172,6 +173,19 @@ try {
     && ent.len === natA.w * natA.h && ent.frame === 5 && ent.modelKey && ent.w === natA.w && ent.h === natA.h && ent.info, json(ent));
   record('entry: the OOD feature windows of the run are not kept (the core returned them)', ent.hadFeatures && !ent.oodKeys.includes('features'), json(ent));
   record('entry: bytes = 8·w·h + SEG_LIVE_ENTRY_OVERHEAD', ent.bytes === ent.expBytes, json(ent));
+  // The maps-only run prefetch uses: the network's maps, OOD and info, no labels and no post-processing.
+  const mo = await page.evaluate(async ({ px, w, h }) => {
+    const m = segSelectedModel(), img = Float32Array.from(px), orig = segPostDistanceWatershed; let n = 0;
+    window.segPostDistanceWatershed = (...a) => { n++; return orig(...a); };
+    try {
+      const a = await segmentWithModelCore(m, img, w, h, { pxnm: 100, useGpu: false, postProcess: false }); const nA = n;
+      const b = await segmentWithModelCore(m, img, w, h, { pxnm: 100, useGpu: false });
+      return { labels: 'labels' in a, nCells: 'nCells' in a, nA, nB: n - nA, fgEq: a.maps.fg.every((v, i) => v === b.maps.fg[i]), distEq: a.maps.dist.every((v, i) => v === b.maps.dist[i]),
+        ood: a.ood.score === b.ood.score && a.ood.flagged === b.ood.flagged, msPost: a.info.msPost, path: a.info.path };
+    } finally { window.segPostDistanceWatershed = orig; }
+  }, { px: Array.from(A.t('native.input')), w: natA.w, h: natA.h });
+  record('core postProcess:false: the same maps and OOD as a default run, no labels, no post-processing (the default run post-processes once)',
+    !mo.labels && !mo.nCells && mo.nA === 0 && mo.nB === 1 && mo.fgEq && mo.distEq && mo.ood && mo.msPost === 0 && mo.path === 'cpu-workers', json(mo));
 
   // ---- 5. Budget: min(cap, ¼ · max(0, B − R)); the cap is 512 MiB (64 MiB on a memory-constrained device). ----
   const bud = await page.evaluate(() => ({
@@ -194,14 +208,10 @@ try {
   const scrub = f => page.evaluate(f => showFrame(f), f);
   const waitShown = f => page.waitForFunction(f => { const s = segLive.shown; return !!s && s.frame === f && !s.stale && !segLiveInfo().pending; }, f, { timeout: 60000 });
   const waitNotPending = () => page.waitForFunction(() => !segLiveInfo().pending, null, { timeout: 60000 });
-  // Until no network run has finished for 500 ms and nothing is pending (prefetch done or stopped); 30 s at most.
-  const waitIdle = () => page.evaluate(async () => {
-    const t0 = performance.now(); let n = -1, t = t0;
-    while ((performance.now() - t < 500 || segLiveInfo().pending) && performance.now() - t0 < 30000) {
-      if (_segForwardCount !== n) { n = _segForwardCount; t = performance.now(); }
-      await new Promise(r => setTimeout(r, 25));
-    }
-  });
+  // Until the live path has nothing in flight or scheduled (no run, debounce timer or prefetch callback).
+  const waitIdle = () => page.waitForFunction(() => segLiveInfo().busy === false, null, { timeout: 60000 });
+  // A state wait that reports instead of throwing: → true when fn held within ms.
+  const until = (fn, arg, ms = 10000) => page.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
   const shownLabels = () => page.evaluate(() => Array.from(segLive.shown.labels));
   const coreLabels = (f, extra = {}) => page.evaluate(async ({ f, extra }) => {
     const img = (await stack.getFrames(f, f + 1))[0];
@@ -288,6 +298,37 @@ try {
   record('selectSegSource with an unknown value is refused with a !!! line; the selection and live mode stay',
     bad.added.length === 1 && bad.added[0].startsWith('!!! Segmentation source: "bogus"') && bad.r[0] === 'frame' && bad.r[1] === true, json(bad));
 
+  // The mask only over the frame showFrame() drew: another frame drawn without the slider (a Run or calibration
+  // preview) shows none, showFrame() brings it back, a Contrast redraw keeps it; a plot on the panel shows none.
+  await page.evaluate(async () => { const img = (await stack.getFrames(5, 6))[0]; drawRaw(img, stack.w, stack.h, null, null); });
+  const pxOther = await colourPx();
+  await scrub(0); const pxBack0 = await colourPx();
+  await page.evaluate(() => redrawRawContrast()); const pxContrast = await colourPx();
+  record('a frame drawn without showFrame() (Run or calibration preview) shows no live mask; showFrame() brings it back; a Contrast redraw keeps it',
+    pxOther === 0 && pxBack0 > 20 && pxContrast === pxBack0, json({ pxOther, pxBack0, pxContrast }));
+  const offscreen = () => page.evaluate(() => {
+    const cv = document.createElement('canvas'); cv.width = 200; cv.height = 200; const ctx = cv.getContext('2d');
+    drawSegLiveOverlay(ctx, 200, 200);
+    const d = ctx.getImageData(0, 0, 200, 200).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++;
+    return n;
+  });
+  const ovFrame = await offscreen();
+  await page.evaluate(() => { computeHist('test', [1, 2, 3, 4], 'px'); drawHistogram(); });
+  const ovPlot = await offscreen(), plotState = await page.evaluate(() => [rawIsPlot, rawShownFrame]);
+  record('a plot on the raw panel: the live overlay draws nothing (it does over the frame)', ovFrame > 0 && ovPlot === 0 && plotState[0] === true && plotState[1] === null,
+    json({ ovFrame, ovPlot, plotState }));
+  await scrub(0);
+  // The select shows "Current frame (live)" in full and keeps the shared right edge on one line.
+  const sel = await page.evaluate(() => {
+    $('sptBox').open = true;
+    const s = $('segSource'), cs = getComputedStyle(s), ctx = document.createElement('canvas').getContext('2d'); ctx.font = cs.font;
+    const need = ctx.measureText('Current frame (live)').width + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + 16;
+    const r = s.getBoundingClientRect(), rm = $('segMethod').getBoundingClientRect();
+    return { w: Math.round(r.width), need: Math.ceil(need), right: r.right, rightMethod: rm.right, rowH: $('segSourceRow').getBoundingClientRect().height };
+  });
+  record('the Segmentation source select is wide enough for "Current frame (live)", on one line, right edge shared with Segmentation method',
+    sel.w >= sel.need && Math.abs(sel.right - sel.rightMethod) < 1 && sel.rowH <= 30, json(sel));
+
   // ---- 2d. Bit identity (requirement d): live labels = one-shot single-image path = a direct core call. ----
   const oneShot = async (name, f) => {
     await page.evaluate(() => { window.__prevMask = segmentedImageLabels; });
@@ -331,10 +372,17 @@ try {
     await page.evaluate(() => { $('useGpu').checked = false; $('useGpu').dispatchEvent(new Event('change')); });
   }
 
-  // Back to the live frame through the terminal; the cache keeps no GPU maps for the CPU rows below.
+  // Back to the live frame through the terminal, with a plot on the raw panel; the cache keeps no GPU maps for the
+  // CPU rows below.
   await dropCache();
+  await page.evaluate(() => { computeHist('test', [1, 2, 3, 4], 'px'); drawHistogram(); });
   const back2 = await after(async () => { await page.evaluate(() => runTerminalStatement("selectSegSource('frame')")); await waitShown(23); });
   record('terminal: selectSegSource(\'frame\') starts live mode again (the live line once)', back2.added.filter(s => LIVE_LINE.test(s)).length === 1 && (await info()).live, json(back2.added));
+  const keepPlot = await page.evaluate(() => ({ plot: rawIsPlot, title: $('rawTitle').textContent, cached: segLive.cache.map.has(segLiveKey(segSelectedModel(), 23, paramValue('pxnm'), segLive.rev)) }));
+  await scrub(23);
+  const pxAfterScrub = await colourPx();
+  record('starting live mode with a plot on the raw panel leaves the plot, computes the slider frame; the mask appears once showFrame() draws the frame',
+    keepPlot.plot === true && keepPlot.title === 'Histogram: test' && keepPlot.cached && pxAfterScrub > 20, json({ keepPlot, pxAfterScrub }));
 
   // ---- 2e. Thresholds from the cache: no network run, equal to a fresh run at the new value. ----
   await scrub(5); await waitShown(5); await waitIdle();
@@ -362,11 +410,20 @@ try {
 
   // ---- 2g. Prefetch fills the neighbours on idle; a prefetched frame equals the same frame computed on demand. ----
   await dropCache();
+  await page.evaluate(() => { window.__origPost = segPostDistanceWatershed; window.__nPost = 0; window.segPostDistanceWatershed = (...a) => { __nPost++; return __origPost(...a); }; });
   await scrub(12); await waitShown(12); await waitIdle();
+  const nPost = await page.evaluate(() => { window.segPostDistanceWatershed = __origPost; return __nPost; });
   const filled = [];
   for (let f = 6; f <= 18; f++) filled.push(await cacheHas(f));
   record('prefetch: frames 9–17 (±4 around 13) are cached after idle, 7 and 19 are not',
     filled.slice(2, 11).every(Boolean) && !filled[1] && !filled[11], json(filled));
+  const pmaps = await page.evaluate(async () => {
+    const e = segLive.cache.map.get(segLiveKey(segSelectedModel(), 13, paramValue('pxnm'), segLive.rev)), img = (await stack.getFrames(13, 14))[0];
+    const r = await segmentWithModelCore(segSelectedModel(), img, stack.w, stack.h, { pxnm: paramValue('pxnm'), useGpu: paramValue('useGpu') });
+    return { fg: e.fg.every((v, i) => v === r.maps.fg[i]), dist: e.dist.every((v, i) => v === r.maps.dist[i]), ood: e.ood.score === r.ood.score };
+  });
+  record('prefetch runs no post-processing (one watershed: the shown frame\'s); a prefetched entry\'s maps equal an on-demand run\'s',
+    nPost === 1 && pmaps.fg && pmaps.dist && pmaps.ood, json({ nPost, pmaps }));
   await scrub(14); await waitShown(14); await waitIdle();   // its own prefetch (frames 17, 18) ends before the count below
   const pre14 = await shownLabels();
   await page.evaluate(() => segLiveCacheDrop(segLive.cache, e => e.frame === 14));
@@ -388,13 +445,13 @@ try {
       if (s && !s.stale) {
         if (s.srcFrame !== s.frame) __viol.push('not stale but another frame\'s mask');
         const shownF = rawPixelData ? __fp.get(__fpOf(rawPixelData.arr)) : undefined;
-        if (s.frame === +$('scrub').value && shownF !== s.frame) __viol.push(`mask of ${s.frame} over frame ${shownF}`);
+        if (s.frame === rawShownFrame && shownF !== s.frame) __viol.push(`mask of ${s.frame} over frame ${shownF}`);
       }
       if (__samp) requestAnimationFrame(tickS);
     };
     requestAnimationFrame(tickS);
   });
-  await page.evaluate(async () => { for (let f = 2; f <= 10; f++) { $('scrub').value = f; $('scrub').dispatchEvent(new Event('input')); await new Promise(r => setTimeout(r, 10)); } });
+  await page.evaluate(async () => { for (let f = 2; f <= 10; f++) { $('scrub').value = f; await showFrame(f); } });   // each step once its frame is drawn: far inside the debounce
   await waitShown(10); await waitIdle();
   const rapid = await page.evaluate(() => { __samp = false; window.segmentWithModelCore = __origCore; return { calls: __calls, viol: __viol.slice(0, 5), nViol: __viol.length }; });
   record('rapid scrub over frames 3–11: the first network run is frame 11\'s, once; the rest are its prefetch neighbours (7–15)',
@@ -440,6 +497,47 @@ try {
     fl.added.filter(s => s === '!!! Segmentation model failed: test failure').length === 1 && fl.r.live, json(fl));
   await scrub(17); await waitShown(17);
   record('after a failure the next frame is segmented', (await info()).shown.frame === 17);
+
+  // ---- 2k2. A run stopped by another action (a new session epoch, as Localize or drift start one) while its
+  // request is still current is run again; a stop that repeats ends after one retry. ----
+  await waitIdle(); await dropCache();
+  await page.evaluate(() => {
+    window.__origCore = segmentWithModelCore; window.__nGate = 0;
+    let release; window.__gate = new Promise(r => { release = r; }); window.__release = release;
+    window.segmentWithModelCore = async (m, img, w, h, o) => { if (!o.maps) { __nGate++; await __gate; } return __origCore(m, img, w, h, o); };
+  });
+  await scrub(19);
+  await until(() => __nGate >= 1);
+  await page.evaluate(() => { newEpoch(); __release(); });
+  const reDemand = await until(() => segLive.shown && segLive.shown.frame === 19 && !segLive.shown.stale && !segLiveInfo().pending);
+  const stRe = await line2();
+  await page.evaluate(() => { window.segmentWithModelCore = __origCore; });
+  record('a demand run stopped by a new session epoch is run again: the frame gets its own mask, "computing…" ends',
+    reDemand && !stRe.includes('computing'), json({ reDemand, stRe, info: await info() }));
+  await waitIdle(); await dropCache();
+  await page.evaluate(() => {
+    window.__nPre = 0; let release; window.__gate = new Promise(r => { release = r; }); window.__release = release;
+    window.segmentWithModelCore = async (m, img, w, h, o) => { if (!o.maps && ++__nPre === 2) await __gate; return __origCore(m, img, w, h, o); };   // holds the first prefetch run
+  });
+  await scrub(18); await waitShown(18);   // another frame than the one shown, so a demand run starts
+  const held = await until(() => __nPre >= 2);
+  await page.evaluate(() => { newEpoch(); __release(); });
+  await until(() => segLiveInfo().busy === false, null, 30000);
+  const reFilled = [];
+  for (let f = 14; f <= 22; f++) reFilled.push(await cacheHas(f));
+  await page.evaluate(() => { window.segmentWithModelCore = __origCore; });
+  record('a prefetch run stopped by a new session epoch: the chain goes on and caches frames 15–23', held && reFilled.every(Boolean), json({ held, reFilled }));
+  await waitIdle(); await dropCache();
+  await page.evaluate(() => { window.__nStop = 0; window.segmentWithModelCore = async (m, img, w, h, o) => { if (!o.maps) { __nStop++; newEpoch(); } return __origCore(m, img, w, h, o); }; });
+  await scrub(9);
+  const gaveUp = await until(() => !segLiveInfo().pending && segLiveInfo().busy === false);
+  const stStop = await line2(), nStop = await page.evaluate(() => __nStop);
+  await page.evaluate(() => { window.segmentWithModelCore = __origCore; });
+  record('a stop that repeats: one retry, then the frame waits for the next request ("computing…" ends, no loop)',
+    gaveUp && nStop === 2 && !stStop.includes('computing'), json({ gaveUp, nStop, stStop }));
+  await scrub(10); await waitShown(10);
+  record('the next request segments the frame again', (await info()).shown.frame === 10);
+  await scrub(17); await waitShown(17); await waitIdle();   // back to the frame the groups below start from
 
   // ---- 2l. Out of range: the core's line once per live key plus the note once; every flagged frame in the status. ----
   const bOod = variant('Tiny OOD', m => { m.ood.threshold = 1e-9; });
@@ -495,6 +593,18 @@ try {
   const proj = { i: await info(), px: await colourPx() };
   record('selectSegSource(\'projection\'): live mode off, no mask on the frame, the committed mask is the one-shot one',
     !proj.i.live && proj.i.shown === null && proj.px === 0, json(proj));
+  // A one-shot run that has moved the progress bar, superseded by live mode: the bar and segPending are cleared.
+  await page.evaluate(() => {
+    window.__origCore = segmentWithModelCore; let release; window.__gate = new Promise(r => { release = r; }); window.__release = release;
+    window.segmentWithModelCore = async (m, img, w, h, o) => { if (!o.maps && o.onProgress) { o.onProgress(40); await __gate; } return __origCore(m, img, w, h, o); };
+    _segBypassMapCache = true; runAutoSegmentation();
+  });
+  const barMoved = await until(() => parseFloat($('prog').style.width) === 40 && segPending);
+  await page.evaluate(() => selectSegSource('frame'));
+  const bar = await page.evaluate(() => ({ width: $('prog').style.width, segPending }));
+  await page.evaluate(() => { __release(); window.segmentWithModelCore = __origCore; _segBypassMapCache = false; });
+  record('switching to the live frame while a one-shot run has moved the progress bar clears the bar and segPending',
+    barMoved && parseFloat(bar.width) === 0 && bar.segPending === false, json({ barMoved, bar }));
 
   // ---- 2p. Apply unticked and Watershed end live mode. ----
   await page.evaluate(() => selectSegSource('frame')); await waitShown(23);
@@ -506,7 +616,8 @@ try {
   record('Segmentation method Watershed: the refusal, live mode off, no mask', ws.added.includes(TEXT.WS) && !ws.r.i.live && ws.r.i.shown === null && ws.r.px === 0, json(ws));
   await page.evaluate(k => selectSegMethod('model:' + k), keyA); await waitShown(23); await waitIdle();
 
-  // ---- 2q. Longest main-thread task during a 24-frame scrub sweep (120 ms per frame, every frame computed). ----
+  // ---- 2q. Smoke check: the longest main-thread task during a 24-frame scrub sweep (120 ms per frame, every frame
+  // computed). At 33×29 post-processing takes under 1 ms, so this cannot show a blocked page at real frame sizes. ----
   await dropCache();
   const perf = await page.evaluate(async () => {
     const tasks = [], po = new PerformanceObserver(l => { for (const e of l.getEntries()) tasks.push(e.duration); });
@@ -521,8 +632,8 @@ try {
     return { longestTaskMs: Math.round(Math.max(0, ...tasks)), longTasks: tasks.length, framesOver50ms: gaps.filter(g => g > 50).length,
       maxFrameGapMs: Math.round(Math.max(...gaps)), frames: gaps.length };
   });
-  console.log(`  scrub sweep (24 frames, 120 ms each, fixture A 33×29, CPU workers): ${json(perf)}`);
-  record('scrub sweep: the longest main-thread task stays under 150 ms', perf.longestTaskMs < 150, json(perf));
+  console.log(`  scrub sweep smoke check (24 frames, 120 ms each, fixture A 33×29, CPU workers): ${json(perf)}`);
+  record('scrub sweep smoke check (33×29 frames): the longest main-thread task stays under 150 ms', perf.longestTaskMs < 150, json(perf));
 
   // ---- 2r. The detect/fit pool was never created by any of this. ----
   record('the detect/fit worker pool was never requested or created', await page.evaluate(() => window.__getPoolCalls === 0 && _pool === undefined),
@@ -545,6 +656,13 @@ try {
     await page.setInputFiles('#file', { name: 'movie2.tif', mimeType: 'image/tiff', buffer: movieBytes });
     await page.waitForFunction(() => stack?.n === 24 && stack.w === 33 && !$('runBtn').disabled);
   });
+
+  // ---- 2t. Arming a live-streaming session ends live mode (last: the page stays in streaming state). ----
+  await tickApply(true); await waitShown(0);
+  await page.evaluate(() => startLiveStreamingSession());
+  const ls = await page.evaluate(() => ({ on: segLive.on, shown: segLive.shown, src: $('segSourceInfo').textContent, live: segLiveInfo().live }));
+  record('arming a live-streaming session ends live mode: mask cleared, the source line no longer says live',
+    ls.on === false && ls.shown === null && ls.src !== TEXT.SRCINFO && ls.live === false, json(ls));
 
   record('no unhandled promise rejection', json(await page.evaluate(() => window.__unhandled)) === '[]', json(await page.evaluate(() => window.__unhandled)));
 } finally { await browser.close(); }
