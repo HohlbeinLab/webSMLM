@@ -218,7 +218,8 @@ python -m segmodel.gate4 score --key ../../temp/segmodel/gate4/key/key.json \
   the lab's own fields, `--seed` sets the blind order, `--protocol FILE` another protocol.
   - `handout/`: `F01.tif` and `F01.png` (the raw image, and the same stretched to 8 bit), `F02.tif`, `F02.png`, ...
     in a seeded shuffled order, `PROTOCOL.md` (a copy of `docs/design/live-segmentation/gate4-annotation-protocol.md`,
-    rules version v1) and `rois_to_labels.ijm` (Fiji macro: ROI Manager to label image; never run in Fiji so far).
+    rules version v1) and `rois_to_labels.ijm` (Fiji macro: ROI Manager to label image, ends with the number of cells it drew; never run in
+    Fiji so far).
   - `key/key.json`: per blind id the set, image id, source sha256, pixel size and size, plus the seed and the
     protocol version. **The key names which image is which: keep it away from the annotators and give each of
     them a copy of the `handout/` folder only.**
@@ -316,8 +317,8 @@ These are known and not fixed.
 - **The out-of-range reference is synthetic.** Real brightfield may fall outside it, so the warning may fire on real
   images; the report says so. A reference from unlabelled real images needs your decision.
 - **No human annotations exist.** Accuracy is measured on synthetic images. On Cas12a, scores are agreement
-  with the Fiji watershed masks, not accuracy. The gate 4 tooling (above) waits for annotators. The final targets for downstream tracking (gate 5) and for the
-  out-of-range flags (gate 6) are yours to set.
+  with the Fiji watershed masks, not accuracy. The gate 4 tooling (above) waits for annotators. The final targets
+  for downstream tracking (gate 5) and for the out-of-range flags (gate 6) are yours to set.
 - **Disk.** Images are stored as 32-bit floats (about 17 GB per default dataset).
 - **Phase 3 results and decisions.** The first full run, its arms and finalists and the gates are in the Phase 3
   checkpoint of `docs/design/live-segmentation/progress-ledger.md`, with its own list of decisions for you: whether

@@ -20,22 +20,29 @@ number for every cell).
 ## How to do it in Fiji
 
 1. Open `F01.tif` (File > Open) and zoom in until single cells are easy to see.
-2. Draw one cell with the polygon or the freehand selection tool, then press T. The cell is added to the
-   ROI Manager. Repeat for every cell. To redo one, select its entry in the ROI Manager, click Delete and draw
-   it again. Save the ROIs now and then (ROI Manager > More > Save) in case Fiji closes.
+2. Draw one cell with the polygon (double-click to finish it) or the freehand selection tool, then press T.
+   The cell is added to the ROI Manager; tick Show All there to see the finished cells. Repeat for every cell.
+   To redo one, select its entry in the ROI Manager, click Delete and draw it again. Save the ROIs now and then
+   (ROI Manager > More > Save) in case Fiji closes.
 3. With `F01.tif` still the active image, run `rois_to_labels.ijm` (Plugins > Macros > Run, then pick the
-   file). A new 16-bit image appears.
+   file). A new 16-bit image appears and a message tells you how many cells the macro drew. Note that number.
 4. Click the new image, then File > Save As > Tiff and save it as `F01.tif` in your own folder, not in the
    folder you received.
-5. Check before you go on. In the new image choose Analyze > Measure: Max must equal the number of entries in
-   the ROI Manager (tick "Min & max gray value" in Analyze > Set Measurements if Max is missing). Then open the
-   saved file again: its title bar must say 16-bit and the same width and height as `F01.tif`.
-6. Do the first image completely, with the check, before the second. Clear the ROI Manager, then repeat the
-   steps for `F02.tif`.
+5. Check before you go on. With the new image active and nothing selected, choose Analyze > Measure: Max must
+   be the number from the message (tick "Min & max gray value" in Analyze > Set Measurements if Max is
+   missing). The number should also be close to the number of cells you drew; a number far above it means old
+   entries are still in the ROI Manager. If a check fails, do not return the file: remove the cause (old entries
+   in the ROI Manager are the likeliest) and redo from step 3. Then open the saved file again: the line under its title bar (for example "243x248
+   pixels; 16-bit") must say 16-bit and the same width and height as `F01.tif`; Image > Type shows the bit depth.
+6. Do the first image completely, with the check, before the second. Then empty the ROI Manager: click in its
+   list, press Ctrl+A to select all entries, click Delete. Old entries must never reach the second image. Repeat
+   the steps for `F02.tif`.
 
 Any other tool is fine if it produces the same label image.
 
 ## The rules
+
+In these rules 30 px means 30 pixels of area, not of length.
 
 - A dividing cell counts as two cells once the constriction cuts at least 80 % across the cell's width;
   before that it is one cell.
@@ -43,7 +50,7 @@ Any other tool is fine if it produces the same label image.
 - Do not label debris or specks that are not cells.
 - Label out-of-focus cells when you can follow their outline.
 - The smallest object to label is 30 px (0.42 square micrometres at 119 nm per pixel).
-- Where two cells touch, draw the boundary between them, so that every pixel belongs to one cell.
+- Where two cells touch, draw the boundary between them.
 
 ## How to work
 

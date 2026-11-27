@@ -1587,7 +1587,7 @@ citation = "Cutler et al., Omnipose, Nat. Methods 19:1438 (2022)"; doi = "10.103
 v1 has no owner data (A4): no labelled images, no unlabelled real images, no defocus series.
 These are therefore cut from v1, together with the code that would only serve them:
 - the owner data folder and its labelled path (annotators A and B, owner splits by
-  strain/day/slide, the human-agreement ceiling, cell statistics from human labels);
+  strain/day/slide, cell statistics from human labels);
 - `calibrate` (fitting the optics to a defocus series);
 - style matching (it needs non-test real images).
 
@@ -1595,9 +1595,9 @@ They return together when owner data exist (§15): a blind labelled test set for
 written protocol (annotators see no model or Omnipose output; images in random order; rules for
 dividing cells, edge cells, debris and minimum size, §16.3); unlabelled images for a real OOD
 reference and style matching; and a defocus series for `calibrate`. v1 keeps no hook for them.
-The gate-4 tooling now exists (`python -m segmodel.gate4 export|score` from `tools/segmodel`: the blind
-handout with its annotation protocol, and the scorer of the returned label images) and waits only for
-annotators; the owner data folder with its splits, `calibrate` and style matching stay cut.
+The gate-4 tooling now exists (`python -m segmodel.gate4 export|score`) and waits for annotators and for the
+owner's confirmation of the rules (§16.3 Q1); the owner data folder with its splits, cell statistics from
+human labels, `calibrate` and style matching stay cut.
 
 ### 13.8 `prepare`
 

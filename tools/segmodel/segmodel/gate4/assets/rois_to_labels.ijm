@@ -16,3 +16,4 @@ for (i = 0; i < n; i++) {
     fill();
 }
 run("Select None");
+showMessage("Labels done", n + " cells drawn. Check: Analyze > Measure on the new image, Max must be " + n + ".");

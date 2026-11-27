@@ -511,12 +511,11 @@ what makes GUI and command-line use interchangeable.
   - Texts: refusals are thrown with their `!!!` text and logged verbatim, any other failure as
     `!!! Segmentation model failed: <reason>` (`analyze()` strips the marker). Header text is shown with
     `textContent` only. Worker pool, GPU kernels and tests: **workers**, **gpu**, **Validating changes**.
-  - **Gate 4 tooling** (`segmodel/gate4/`, run as `python -m segmodel.gate4 export|score` from `tools/segmodel` with the
-    venv's Python; not a pipeline step): `export` writes the blind handout (raw TIFF + stretched PNG under shuffled ids,
-    `PROTOCOL.md`, `rois_to_labels.ijm`) and a separate `key/key.json`; `score` reads the annotators' label TIFFs against each
-    method's masks: pooled whole-field `eval.metrics` numbers, paired block-bootstrap intervals, the ceiling from two annotators,
-    readings from the intervals only. Protocol: `docs/design/live-segmentation/gate4-annotation-protocol.md` (v1, copied byte for
-    byte, names no field); tests `test_gate4_*.py` (synthetic stand-in annotators, never `temp/`).
+  - **Gate 4 tooling** (`segmodel/gate4/`, `python -m segmodel.gate4 export|score` from `tools/segmodel`; not a pipeline step):
+    `export` writes the blind handout (shuffled ids, protocol, macro) and a separate `key/key.json`; `score` reads the annotators'
+    label TIFFs against each method's masks: whole-field `eval.metrics` numbers, paired block-bootstrap intervals, the two-annotator
+    ceiling, readings from the intervals only. Protocol: `docs/design/live-segmentation/gate4-annotation-protocol.md` (v1, copied
+    into the handout, names no field); tests `test_gate4_*.py`.
 
 - **spt** ("(Caution!) Single-particle tracking") — trackpy-inspired linking (`linkTracks()`:
   per-frame bipartite components via union-find, Hungarian assignment, greedy above
@@ -909,11 +908,12 @@ settings-JSON code).
   (`python tools/segmodel/segmodel.py test`, in the training venv, about five minutes: the files of
   `tools/segmodel/tests/` are `test_baselines`, `test_bridge`, `test_check`, `test_cli`, `test_config`,
   `test_dist_targets`, `test_download`, `test_downstream`, `test_env`, `test_eval`, `test_export`,
-  `test_gate4_export`, `test_gate4_protocol`, `test_gate4_score`, `test_metrics`, `test_model`, `test_norm`, `test_overlays`, `test_paths`, `test_prepare`, `test_registry`,
-  `test_report`, `test_results`, `test_seeds`, `test_smoke`, `test_synth`, `test_targets`, `test_train` and
-  `test_tune`). That run includes `test_smoke`, the end-to-end `all --config config/smoke.toml --from download
-  --offline --no-baseline`; `WEBSMLM_SEGMODEL_SKIP_SMOKE=1` skips it (set it for a review run). The kit's bridge
-  also runs inSiliScope's viewer module (`node/isc-bridge.mjs`; `download` fetches the module into
+  `test_gate4_export`, `test_gate4_protocol`, `test_gate4_score`, `test_metrics`, `test_model`, `test_norm`,
+  `test_overlays`, `test_paths`, `test_prepare`, `test_registry`, `test_report`, `test_results`, `test_seeds`,
+  `test_smoke`, `test_synth`, `test_targets`, `test_throughput`, `test_train`, `test_tune` and
+  `test_tune_parallel`). That run includes `test_smoke`, the end-to-end `all --config config/smoke.toml --from
+  download --offline --no-baseline`; `WEBSMLM_SEGMODEL_SKIP_SMOKE=1` skips it (set it for a review run). The kit's
+  bridge also runs inSiliScope's viewer module (`node/isc-bridge.mjs`; `download` fetches the module into
   `temp/segmodel/vendor/`, it is never committed, and `bridge.contract_check` pins its ABI and one scene's hash).
   `tests/fixtures/segmodel/` holds trained fixtures, generated with
   `python tools/segmodel/segmodel.py fixtures --trained --out tests/fixtures/segmodel` (two runs give the same
