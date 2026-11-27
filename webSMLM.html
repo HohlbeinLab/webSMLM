@@ -21521,6 +21521,57 @@ async function segmentWithModelCore(model, img, w, h, {pxnm, useGpu=false, fgThr
   return {labels, nCells, maps:{fg, dist}, ood, info};
 }
 
+// ---- live per-frame map cache (§8.6): pure; MODULE: spt's segLive* functions schedule and display ----
+
+const SEG_LIVE_CACHE_MAX_BYTES=512*1048576;   // 64 MiB on a memory-constrained device (segLiveCacheBudgetBytes)
+const SEG_LIVE_ENTRY_OVERHEAD=1024;           // bytes counted per entry besides its two maps (ood, info, key): an estimate
+// A frame's key: the model (its checksum), the pixel size the network sees, the model's normalisation and the
+// source revision (bumped on every load, rotation, crop and simulation), then the frame. Thresholds act only in
+// post-processing and the GPU and CPU maps agree within §4.6, so neither is part of it.
+function segLiveFamily(model, pxnm, rev){ return `${model.key}|${pxnm}|${JSON.stringify(model.desc.input.normalisation)}|${rev}`; }
+function segLiveKey(model, frame, pxnm, rev){ return segLiveFamily(model, pxnm, rev)+'|'+frame; }
+// A cache entry from a network run of segmentWithModelCore(): its native-grid Float32 maps, lossless (the labels
+// must equal the one-shot path's), and its OOD result without the feature windows. Labels are not kept: the
+// core's maps path recomputes them at the current thresholds.
+function segLiveEntry(frame, modelKey, w, h, r){
+  const {score, threshold, flagged, windows}=r.ood;
+  return {frame, modelKey, w, h, fg:r.maps.fg, dist:r.maps.dist, ood:{score, threshold, flagged, windows}, info:r.info,
+    bytes:r.maps.fg.byteLength+r.maps.dist.byteLength+SEG_LIVE_ENTRY_OVERHEAD};
+}
+// Byte-budgeted LRU over a Map, whose insertion order is the recency order.
+function makeSegLiveCache(){ return {map:new Map(), bytes:0}; }
+// The entry, refreshed to most recently used; null on a miss.
+function segLiveCacheGet(cache, key){
+  const e=cache.map.get(key); if(!e) return null;
+  cache.map.delete(key); cache.map.set(key, e); return e;
+}
+// Stores the entry (replacing one under the same key), evicting the least recently used until the sum fits budget.
+// An entry larger than budget is not stored; with noEvict (prefetch) nothing is evicted and the entry is stored
+// only while it fits. → whether it was stored.
+function segLiveCachePut(cache, key, entry, budget, noEvict=false){
+  const old=cache.map.get(key); if(old){ cache.map.delete(key); cache.bytes-=old.bytes; }
+  if(entry.bytes>budget || (noEvict && cache.bytes+entry.bytes>budget)) return false;
+  for(const [k, e] of cache.map){ if(cache.bytes+entry.bytes<=budget) break; cache.map.delete(k); cache.bytes-=e.bytes; }
+  cache.map.set(key, entry); cache.bytes+=entry.bytes; return true;
+}
+// Removes every entry for which pred(entry) holds (an evicted model's entries); without pred, all of them.
+function segLiveCacheDrop(cache, pred=()=>true){
+  for(const [k, e] of cache.map) if(pred(e)){ cache.map.delete(k); cache.bytes-=e.bytes; }
+}
+// The cached entry of the same family nearest to frame, at most maxD frames away and inside 0..n−1 (the earlier
+// frame on a tie), without refreshing its recency; null when there is none.
+function segLiveCacheNearest(cache, model, frame, pxnm, rev, maxD, n){
+  for(let d=1; d<=maxD; d++) for(const f of [frame-d, frame+d])
+    if(f>=0 && f<n){ const e=cache.map.get(segLiveKey(model, f, pxnm, rev)); if(e) return e; }
+  return null;
+}
+// The cache's byte budget: a quarter of what the memory budget leaves after residentBytes (the movie's cache and
+// the models), capped at SEG_LIVE_CACHE_MAX_BYTES, or 64 MiB on a memory-constrained device.
+function segLiveCacheBudgetBytes(memBudgetGB, residentBytes){
+  const cap=isMemoryConstrainedDevice() ? 64*1048576 : SEG_LIVE_CACHE_MAX_BYTES;
+  return Math.min(cap, 0.25*Math.max(0, effectiveMemBudgetBytes(memBudgetGB).bytes-residentBytes));
+}
+
 /* ===========================================================================
    MODULE: spt — single-particle tracking: links localizations into tracks and
    computes a per-track diffusion coefficient. trackpy-inspired (same
