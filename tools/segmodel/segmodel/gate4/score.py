@@ -2,11 +2,12 @@
 
 Headline = pooled whole-field `eval.metrics` numbers (`image_metrics` per field, `summarise` over the fields) per
 method and annotator, and their plain mean over the annotators. Interval = a paired block bootstrap: every field is cut
-into grid x grid blocks, a cell belongs to the block of its centroid (in the annotation and in every method alike),
-the blocks are resampled with replacement over all fields, and the pooled numbers are recomputed from the resampled
-block rows. The draws are made once and shared by every method, every annotator and the ceiling, so each paired
-difference gets its own interval from the same draws. The reading of a difference comes from its interval only; no
-pass or fail and no margin is stated (gate 4 gives no number)."""
+into grid x grid blocks and its whole-field result is decomposed exactly over them (ruling A4a: every count goes to the
+block of one cell's centroid, so the rows sum to the whole-field numbers and the identity draw is the headline); the
+blocks are resampled with replacement over all fields and the pooled numbers are recomputed from the resampled rows.
+The draws are made once and shared by every method, every annotator and the ceiling, so each paired difference gets
+its own interval from the same draws. The reading of a difference comes from its interval only; no pass or fail and no
+margin is stated (gate 4 gives no number)."""
 import json
 import math
 import re
@@ -210,22 +211,26 @@ def _flat_source(folder, name, flds):
     return per
 
 
-def _run_sources(run, prepared, flds):
+def _run_sources(run, prepared, flds, replaced=()):
     """The four named methods of a kit run folder (and the Fiji regions of the prepared sets): {method: {blind id:
-    file, or None for an extra-image field, which a run does not hold}}."""
+    file, or None for an extra-image field, which a run does not hold}}. A method in `replaced` (given with --pred) is
+    not looked up (its entry is empty and the caller overwrites it), so `--pred model=DIR` also works for a run with
+    no or several model__* folders."""
     run = Path(run)
     if not run.is_dir():
         _refuse(f"run folder {run} not found", "give a runs/<id> folder of the kit")
-    models = sorted(p for p in (run / "eval").glob("model__*") if p.is_dir()) if (run / "eval").is_dir() else []
-    if len(models) != 1:
-        found = ", ".join(p.name for p in models)
-        _refuse(f"{run / 'eval'} holds {len(models)} model__* folders" + (f" ({found})" if models else "")
-                + " and exactly one is needed", "keep one, or give the model masks with --pred model=DIR")
-    folders = {"model": models[0], "omnipose_tuned": run / "baseline" / "omnipose__tuned",
+    folders = {"model": None, "omnipose_tuned": run / "baseline" / "omnipose__tuned",
                "watershed_tuned": run / "baseline" / "watershed__tuned"}
+    if "model" not in replaced:
+        models = sorted(p for p in (run / "eval").glob("model__*") if p.is_dir()) if (run / "eval").is_dir() else []
+        if len(models) != 1:
+            found = ", ".join(p.name for p in models)
+            _refuse(f"{run / 'eval'} holds {len(models)} model__* folders" + (f" ({found})" if models else "")
+                    + " and exactly one is needed", "keep one, or give the model masks with --pred model=DIR")
+        folders["model"] = models[0]
     out = {name: {f["blind_id"]: None if f["set"] == fields.EXTRA else
                   folder / f["set"] / "masks" / (f["image_id"] + ".npy") for f in flds}
-           for name, folder in folders.items()}
+           if folder is not None else {} for name, folder in folders.items()}
     out["fiji"] = {f["blind_id"]: None if f["set"] == fields.EXTRA else
                    Path(prepared) / f["set"] / f["image_id"] / "labels.tif" for f in flds}
     return out
@@ -271,16 +276,44 @@ def _cell_blocks(lab, grid):
 
 
 def _block_rows(ref, pred, grid):
-    """One `image_metrics` row per block of one field (empty blocks too), each keeping only the cells whose centroid is
-    in that block, in the reference and in the prediction alike. A cell near a block border can pair across blocks and
-    then counts as one miss and one false alarm in these rows; the whole-field headline is exact."""
-    rb, pb = _cell_blocks(ref, grid)[ref], _cell_blocks(pred, grid)[pred]
-    rows = []
-    for b in range(grid * grid):
-        row = M.image_metrics(np.where(rb == b, ref, 0), np.where(pb == b, pred, 0))
-        row["hd95_px"], row["width_err_px"] = [], []   # not used by the interval, and slow in summarise
-        rows.append(row)
-    return rows
+    """One row per block of one field: the whole-field result of `image_metrics` decomposed exactly over the blocks
+    (ruling A4a), so every counted key summed over the rows is the whole-field number. The field is matched once with
+    eval.metrics's own relabel, overlap_table and match (the pairs and tie-breaks `image_metrics` uses, per threshold),
+    then each count goes to the block of one cell's centroid: a true positive, a false negative, a split and its
+    fragments to the block of the reference cell; a false positive, a merge and its merged cells to the block of the
+    prediction. n_gt and n_pred go by each cell's own block. A pair whose centroids lie in different blocks is still one
+    true positive, and a merge or split across a border is still counted. The rows keep summarise()'s keys (the
+    boundary and width lists empty, foreground_iou 1.0, count_error None: summarise's other outputs are not used).
+    The IoU and the majority-overlap (>= 0.5 on the pair's own side) merge and split rules mirror `image_metrics`; the
+    tests pin the equality, so a change there fails loudly."""
+    g, ng = M.relabel(ref)
+    p, npr = M.relabel(pred)
+    gi, pj, inter, area_g, area_p = M.overlap_table(g, p)
+    iou = inter / (area_g[gi] + area_p[pj] - inter) if len(inter) else np.zeros(0)
+    cov_g = inter / area_g[gi] if len(inter) else np.zeros(0)   # share of the reference cell inside the prediction
+    cov_p = inter / area_p[pj] if len(inter) else np.zeros(0)   # share of the prediction inside the reference cell
+    nb = grid * grid
+    bg, bp = _cell_blocks(g, grid)[1:], _cell_blocks(p, grid)[1:]   # block of reference cell k + 1, of prediction k + 1
+    n_gt, n_pred = np.bincount(bg, minlength=nb), np.bincount(bp, minlength=nb)
+    tp, fp, fn = [], [], []
+    for t in M.THRESHOLDS:
+        pairs = M.match(gi, pj, iou, t)
+        hit_g = np.bincount(bg[[a - 1 for a, _ in pairs]], minlength=nb)
+        hit_p = np.bincount(bp[[b - 1 for _, b in pairs]], minlength=nb)
+        tp.append(hit_g)
+        fn.append(n_gt - hit_g)    # reference cells without a partner, in their own block
+        fp.append(n_pred - hit_p)  # predictions without a partner, in their own block
+    swallowed = np.bincount(pj[cov_g >= 0.5], minlength=npr + 1)[1:]   # per prediction: reference cells it covers
+    contained = np.bincount(gi[cov_p >= 0.5], minlength=ng + 1)[1:]    # per reference cell: predictions inside it
+    merged, split = swallowed >= 2, contained >= 2
+    merges = np.bincount(bp[merged], minlength=nb)
+    merged_gt = np.bincount(bp[merged], weights=swallowed[merged], minlength=nb)
+    splits = np.bincount(bg[split], minlength=nb)
+    fragments = np.bincount(bg[split], weights=contained[split], minlength=nb)
+    return [{"n_gt": int(n_gt[b]), "n_pred": int(n_pred[b]), "tp": [int(x[b]) for x in tp],
+             "fp": [int(x[b]) for x in fp], "fn": [int(x[b]) for x in fn], "merges": int(merges[b]),
+             "merged_gt": int(merged_gt[b]), "splits": int(splits[b]), "split_fragments": int(fragments[b]),
+             "hd95_px": [], "width_err_px": [], "foreground_iou": 1.0, "count_error": None} for b in range(nb)]
 
 
 def _numbers(rows):
@@ -334,18 +367,17 @@ def _outside(o):
     return o["value"] is not None and o["lo"] is not None and not o["lo"] - 1e-12 <= o["value"] <= o["hi"] + 1e-12
 
 
-def _border_warnings(report):
-    """A value (the exact whole-field number) outside its own interval (the block rows' number) is shown, never left
-    for the reader to find: the block rows cannot pair cells whose centroids are in different blocks, which is
-    invisible for mAP and F1 on most data but removes the merges and splits that span a block border."""
+def _interval_warnings(report):
+    """Names every value (the exact whole-field number) that lies outside its own interval. The rows decompose the
+    whole field exactly, so this does not happen on ordinary data; a percentile interval of a skewed statistic
+    resampled from very few cells per block (or from blocks that hold no cell) does not have to contain the exact value,
+    and then the reader is told instead of left to notice."""
     heads = [f"{m} / {a} / {k}" for m, per in report["methods"].items() for a in [*report["annotators"], "mean"]
              for k in METRICS if _outside(per[a][k])]
     heads += [f"ceiling / {k}" for k in METRICS if report["ceiling"] and _outside(report["ceiling"][k])]
     diffs = [f"{d['method']} / {d['annotator']} / {d['metric']}" for d in report["differences"] if _outside(d)]
-    note = ("the block rows cannot pair cells whose centroids lie in different blocks, so a merge or split across a "
-            "block border is invisible to the interval (the headline is the exact whole-field value)")
-    return ([f"{len(heads)} headline value(s) lie outside their own interval ({_listed(heads)}): {note}"] if heads else []) + \
-           ([f"{len(diffs)} difference(s) lie outside their own interval ({_listed(diffs)}): {note}"] if diffs else [])
+    note = "the interval comes from so few cells per block that it does not contain the whole-field value; read it as rough"
+    return ([f"{len(heads)} headline value(s) lie outside their own interval ({_listed(heads)}): {note}"] if heads else []) +            ([f"{len(diffs)} difference(s) lie outside their own interval ({_listed(diffs)}): {note}"] if diffs else [])
 
 
 def _reading(reference, method, lo, hi, metric):
@@ -439,7 +471,8 @@ def score(key_path, annotators, out_dir, run_dir=None, preds=None, prepared_root
 
     sources = {}
     if run_dir is not None:
-        sources.update(_run_sources(run_dir, prepared_root or paths.Work(REPO / "temp" / "segmodel").prepared, flds))
+        sources.update(_run_sources(run_dir, prepared_root or paths.Work(REPO / "temp" / "segmodel").prepared, flds,
+                                    replaced=pred_dirs))
     for name, folder in pred_dirs.items():
         sources[name] = _flat_source(folder, name, flds)
     if not sources:
@@ -467,6 +500,8 @@ def score(key_path, annotators, out_dir, run_dir=None, preds=None, prepared_root
         res[(m, "mean")] = (np.mean([p["head"] for p in ps], axis=0), np.mean([p["draws"] for p in ps], axis=0),
                             _mean_count([p["n_gt"] for p in ps]), _mean_count([p["n_pred"] for p in ps]))
     reference = "model" if "model" in meth else next(iter(meth))
+    if reference != "model":
+        log.info(STEP, f"no method is called model: {reference} is the reference of the paired differences")
     differences = []
     for m in meth:
         if m == reference:
@@ -498,9 +533,11 @@ def score(key_path, annotators, out_dir, run_dir=None, preds=None, prepared_root
         "differences": differences, "warnings": warnings,
         "limits": [line.format(protocol_version=key["protocol_version"]) for line in LIMITS],
     }
-    report["warnings"] += _border_warnings(report)
-    jpath = paths.atomic_write(out / "gate4_report.json", json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
-    mpath = paths.atomic_write(out / "gate4_report.md", _markdown(report))
+    report["warnings"] += _interval_warnings(report)
+    text_json = json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+    text_md = _markdown(report)   # both are built before either file is replaced
+    jpath = paths.atomic_write(out / "gate4_report.json", text_json)
+    mpath = paths.atomic_write(out / "gate4_report.md", text_md)
     log.info(STEP, f"report: {jpath}")
     log.info(STEP, f"report: {mpath}")
     log.info(STEP, f"done in {time.perf_counter() - t0:.1f} s")

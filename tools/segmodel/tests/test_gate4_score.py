@@ -7,9 +7,11 @@ import functools
 import hashlib
 import io
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import tifffile
@@ -21,9 +23,11 @@ from segmodel.gate4 import __main__ as gate4_cli
 from segmodel.gate4 import fields
 from segmodel.gate4 import score as G4
 from segmodel.log import SegmodelError
+from segmodel.train.norm import percentile_linear
 
 SIZE, PITCH, HALF, RADIUS = 160, 20, 7.0, 3.0   # field side, lattice pitch, rod half length and radius (px)
 BOOT = 150
+METRIC_NAMES = ("mAP", "F1_50", "merges_splits_per_100")
 CROSS = ndimage.generate_binary_structure(2, 1)
 # image id -> (index of its stand-in field, set); the key lists them in the blind order F01 = beta, F02 = alpha
 FIELDS = {"alpha-set__1a2b3c4d": (0, "alpha-set"), "beta-set__5e6f7a8b": (1, "beta-set")}
@@ -150,8 +154,12 @@ class Fixture(unittest.TestCase):
     def run_score(self, **kw):
         kw = {"key_path": self.key_path, "annotators": self.ann, "preds": self.preds, "out_dir": self.out,
               "boot": self.boot, **kw}
-        with contextlib.redirect_stdout(io.StringIO()):
-            return G4.score(**kw)
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                return G4.score(**kw)
+        finally:
+            self.logged = buf.getvalue()
 
     def refuses(self, *fragments, **kw):
         with self.assertRaises(SegmodelError) as cm:
@@ -229,42 +237,58 @@ class TestComputation(unittest.TestCase):
                                                     self.report["annotators"]["B"]["cells"]["F01"] +
                                                     self.report["annotators"]["B"]["cells"]["F02"]))
 
-    def test_value_lies_inside_its_interval_for_mAP_and_F1(self):
+    def test_value_lies_inside_its_interval_for_all_three_metrics(self):
         for m, per in self.report["methods"].items():
             for a in ("A", "B", "mean"):
-                for name in ("mAP", "F1_50"):
+                for name in METRIC_NAMES:
                     o = per[a][name]
-                    self.assertLessEqual(o["lo"], o["value"] + 1e-12, (m, a, name, o))
-                    self.assertLessEqual(o["value"], o["hi"] + 1e-12, (m, a, name, o))
+                    self.assertTrue(o["lo"] <= o["value"] <= o["hi"], (m, a, name, o))
         c = self.report["ceiling"]
-        for name in ("mAP", "F1_50"):
+        for name in METRIC_NAMES:
             self.assertTrue(c[name]["lo"] <= c[name]["value"] <= c[name]["hi"], (name, c[name]))
+        for d in self.report["differences"]:
+            self.assertTrue(d["lo"] <= d["value"] <= d["hi"], d)
 
-    def test_merges_and_splits_across_a_block_border_are_invisible_and_the_report_says_so(self):
-        # 'merged' joins neighbouring cells that sit in different blocks: the whole-field value counts every merge, the
-        # block rows only those inside one block, so the value can lie above its interval
+    def test_a_merge_across_a_block_border_is_counted_so_nothing_needs_a_warning(self):
+        # 'merged' joins neighbouring cells, many of them in different blocks: the rows keep every merge, so the
+        # whole-field value is inside its interval and the report has nothing to warn about
         o = metric(self.report, "merged", "A", "merges_splits_per_100")
-        self.assertGreater(o["value"], o["hi"])
-        text = "\n".join(self.report["warnings"])
-        self.assertIn("merged / A / merges_splits_per_100", text)
-        self.assertIn("block border", text)
-        self.assertNotIn(" / mAP", text)    # mAP and F1 are not affected on these fields
-        self.assertNotIn(" / F1_50", text)
+        self.assertTrue(o["lo"] < o["value"] < o["hi"], o)
+        self.assertEqual(self.report["warnings"], [])
 
     def test_mean_is_the_plain_mean_of_the_annotators(self):
-        for name in ("mAP", "F1_50", "merges_splits_per_100"):
+        for name in METRIC_NAMES:
             self.assertAlmostEqual(self.value("good", name, "mean"),
                                    (self.value("good", name, "A") + self.value("good", name, "B")) / 2, places=12)
 
-    def test_headline_is_the_whole_field_number_and_blocks_are_close(self):
+    def test_mean_interval_is_the_interval_of_the_per_draw_mean(self):
+        n_blocks = self.report["n_blocks"]
+        idx = np.random.default_rng(self.report["seed"]).integers(0, n_blocks, size=(BOOT, n_blocks))
+        key_fields = make_key()["fields"]
+
+        def draws(annotator):
+            refs = [standins(FIELDS[f["image_id"]][0])[annotator] for f in key_fields]
+            preds = [standins(FIELDS[f["image_id"]][0])["good"] for f in key_fields]
+            return G4._draws(G4._pair(refs, preds, 4)["rows"], idx)
+        da, db = draws("A"), draws("B")
+        differs = False
+        for i, name in enumerate(METRIC_NAMES):
+            lo, hi = percentile_linear((da[:, i] + db[:, i]) / 2, (2.5, 97.5))
+            mean = metric(self.report, "good", "mean", name)
+            self.assertEqual((mean["lo"], mean["hi"]), (float(lo), float(hi)), name)
+            a, b = metric(self.report, "good", "A", name), metric(self.report, "good", "B", name)
+            differs |= ((a["lo"] + b["lo"]) / 2, (a["hi"] + b["hi"]) / 2) != (mean["lo"], mean["hi"])
+        self.assertTrue(differs, "averaging the annotators' interval ends must not give the same numbers")
+
+    def test_headline_is_the_whole_field_number_and_the_identity_draw_reproduces_it(self):
         refs = [standins(k)["A"] for k in (0, 1)]
         preds = [standins(k)["good"] for k in (0, 1)]
         whole = M.summarise([M.image_metrics(r, p) for r, p in zip(refs, preds)])["pooled"]["mAP"]
         block_rows = [row for r, p in zip(refs, preds) for row in G4._block_rows(r, p, 4)]
         self.assertEqual(len(block_rows), 2 * 16)
         blocks = M.summarise(block_rows)["pooled"]["mAP"]
-        self.assertTrue(0 < whole < 1 and 0 < blocks < 1, (whole, blocks))
-        self.assertAlmostEqual(blocks, whole, delta=0.05)   # the documented border effect
+        self.assertTrue(0 < whole < 1, whole)
+        self.assertEqual(blocks, whole)
         self.assertEqual(self.value("good", "mAP"), whole)
 
     def test_fields_cells_and_settings_are_reported(self):
@@ -312,26 +336,145 @@ class TestBootstrap(Fixture):
         self.assertEqual(r["methods"]["good"]["mean"], r["methods"]["good"]["A"])
         self.assertEqual(list(r["annotators"]), ["A"])
 
-    def test_swapping_the_annotators_keeps_the_ceiling_mAP_and_F1(self):
+    def test_swapping_the_annotators_keeps_the_ceiling_mAP_and_F1_values(self):
+        # the whole-field values are symmetric; the block rows are not (a true positive goes to the block of the
+        # reference cell, see test_a_pair_across_a_block_border...), so only the values are compared, not the intervals
         self.lay_out({"A": "A", "B": "B"}, {"good": "good"})
         ab = self.run_score()["ceiling"]
         ba = self.run_score(annotators={"B": self.ann["B"], "A": self.ann["A"]})["ceiling"]
         self.assertEqual((ba["reference"], ba["other"]), ("B", "A"))
         for name in ("mAP", "F1_50"):
-            self.assertEqual(ab[name], ba[name], name)
+            self.assertEqual(ab[name]["value"], ba[name]["value"], name)
         self.assertTrue(0 < ab["mAP"]["value"] < 1)
 
-    def test_a_cell_pair_across_a_block_border_is_a_miss_and_a_false_alarm_in_the_rows(self):
+
+COUNTED = ("n_gt", "n_pred", "tp", "fp", "fn", "merges", "merged_gt", "splits", "split_fragments")
+
+
+def sums(rows):
+    """Every counted key of the rows summed over the blocks (the per-threshold lists element by element)."""
+    return {k: (np.sum([r[k] for r in rows], axis=0).tolist() if isinstance(rows[0][k], list)
+                else int(sum(r[k] for r in rows))) for k in COUNTED}
+
+
+def voronoi(seed, n, size=96, holes=3):
+    """A partition of the field into n cells around random points (ids with gaps) and a few background discs."""
+    rng = np.random.default_rng(seed)
+    pts = rng.uniform(0, size, (n, 2))
+    yy, xx = np.mgrid[:size, :size]
+    d = (yy[..., None] - pts[:, 0]) ** 2 + (xx[..., None] - pts[:, 1]) ** 2
+    lab = (d.argmin(-1) + 1) * 3
+    for cy, cx in rng.uniform(0, size, (holes, 2)):
+        lab[(yy - cy) ** 2 + (xx - cx) ** 2 < 36] = 0
+    return lab.astype(np.uint16)
+
+
+class TestDecomposition(Fixture):
+    """Ruling A4a: the block rows are an exact decomposition of the whole-field result."""
+
+    def check(self, ref, pred, grid=4):
+        rows = G4._block_rows(ref, pred, grid)
+        whole = M.image_metrics(ref, pred)
+        self.assertEqual(len(rows), grid * grid)
+        self.assertEqual(sums(rows), {k: whole[k] for k in COUNTED})
+        return rows, whole
+
+    def test_rows_sum_to_the_whole_field_exactly_and_the_identity_draw_is_the_headline(self):
+        seen = {"merges": 0, "merged_gt": 0, "splits": 0, "split_fragments": 0}
+        # the last two pairs are the ceiling, in both directions
+        pairs = [(a, m) for a in ("A", "B") for m in ("good", "merged", "shifted", "empty")] + [("A", "B"), ("B", "A")]
+        for k in (0, 1):
+            for ref_kind, pred_kind in pairs:
+                ref, pred = standins(k)[ref_kind], standins(k)[pred_kind]
+                for grid in (4, 3, 1, 7):
+                    _, whole = self.check(ref, pred, grid)
+                for key in seen:
+                    seen[key] += whole[key]
+        self.assertTrue(all(v > 0 for v in seen.values()), seen)   # merges and splits are really exercised
+        for ref_kind, pred_kind in pairs:                          # the pooled identity draw over both fields
+            refs = [standins(k)[ref_kind] for k in (0, 1)]
+            preds = [standins(k)[pred_kind] for k in (0, 1)]
+            pair = G4._pair(refs, preds, 4)
+            np.testing.assert_array_equal(G4._numbers(pair["rows"]), pair["head"], str((ref_kind, pred_kind)))
+            whole = M.summarise([M.image_metrics(r, p) for r, p in zip(refs, preds)])
+            self.assertEqual(M.summarise(pair["rows"])["pooled"], whole["pooled"])
+            self.assertEqual(M.summarise(pair["rows"])["split_merge"], whole["split_merge"])
+
+    def test_random_partitions_with_merges_splits_ties_and_holes(self):
+        seen = {"merges": 0, "splits": 0}
+        for seed in range(12):
+            a, b = voronoi(seed, 30), voronoi(100 + seed, 11)
+            for ref, pred in ((a, b), (b, a), (a, a), (a, np.roll(a, 3, axis=1))):
+                _, whole = self.check(ref, pred, 4)
+                seen["merges"] += whole["merges"]
+                seen["splits"] += whole["splits"]
+        self.assertTrue(seen["merges"] > 0 and seen["splits"] > 0, seen)
+
+    def test_rows_keep_the_keys_summarise_reads(self):
+        rows, whole = self.check(standins(0)["A"], standins(0)["merged"])
+        for r in rows:
+            self.assertEqual(set(r), set(whole))
+            self.assertEqual((r["hd95_px"], r["width_err_px"], r["foreground_iou"], r["count_error"]),
+                             ([], [], 1.0, None))
+            self.assertTrue(all(type(r[k]) is int for k in ("n_gt", "n_pred", "merges", "merged_gt", "splits",
+                                                           "split_fragments")))
+            self.assertTrue(all(type(v) is int for k in ("tp", "fp", "fn") for v in r[k]))
+        self.assertEqual(len(rows[0]["tp"]), len(M.THRESHOLDS))
+        M.summarise(rows)   # and summarise accepts them
+
+    def test_a_pair_across_a_block_border_is_one_true_positive_in_the_reference_block(self):
         ref = np.zeros((SIZE, SIZE), np.uint16)
         ref[10:15, 33:46] = 1    # centroid column 39: block 0 of 4
         pred = np.zeros_like(ref)
         pred[10:15, 34:47] = 1   # centroid column 40: block 1
-        rows = G4._block_rows(ref, pred, 4)
-        self.assertEqual(len(rows), 16)
-        self.assertEqual((sum(r["tp"][0] for r in rows), sum(r["fp"][0] for r in rows),
-                          sum(r["fn"][0] for r in rows)), (0, 1, 1))
-        self.assertEqual(M.image_metrics(ref, pred)["tp"][0], 1)   # the whole-field row pairs them
-        self.assertTrue(all(r["hd95_px"] == [] and r["width_err_px"] == [] for r in rows))
+
+        def counts(r):
+            return (r["n_gt"], r["n_pred"], r["tp"][0], r["fp"][0], r["fn"][0])
+        rows, whole = self.check(ref, pred)
+        self.assertEqual(whole["tp"][0], 1)
+        self.assertEqual(counts(rows[0]), (1, 0, 1, 0, 0))
+        self.assertEqual(counts(rows[1]), (0, 1, 0, 0, 0))
+        swapped, _ = self.check(pred, ref)   # roles swapped: the true positive follows the new reference cell
+        self.assertEqual(counts(swapped[0]), (0, 1, 0, 0, 0))
+        self.assertEqual(counts(swapped[1]), (1, 0, 1, 0, 0))
+
+    def test_unmatched_cells_go_to_their_own_blocks(self):
+        ref = np.zeros((SIZE, SIZE), np.uint16)
+        ref[10:15, 10:20] = 1       # block 0
+        pred = np.zeros_like(ref)
+        pred[130:135, 130:140] = 1  # block 15
+        rows, _ = self.check(ref, pred)
+        self.assertEqual((rows[0]["fn"][0], rows[0]["fp"][0], rows[15]["fp"][0], rows[15]["fn"][0]), (1, 0, 1, 0))
+
+    def test_a_merge_and_a_split_across_a_border_are_counted_once_in_one_block(self):
+        two = np.zeros((SIZE, SIZE), np.uint16)
+        two[10:15, 30:37] = 1       # centroid column 33: block 0
+        two[10:15, 44:51] = 2       # centroid column 47: block 1
+        one = np.zeros_like(two)
+        one[10:15, 30:51] = 1       # centroid column 40: block 1
+        rows, whole = self.check(two, one)   # one prediction majority-covers both cells
+        self.assertEqual((whole["merges"], whole["merged_gt"], whole["splits"]), (1, 2, 0))
+        self.assertEqual([(i, r["merges"], r["merged_gt"]) for i, r in enumerate(rows) if r["merges"]], [(1, 1, 2)])
+        rows, whole = self.check(one, two)   # one reference cell majority-contains both predictions
+        self.assertEqual((whole["splits"], whole["split_fragments"], whole["merges"]), (1, 2, 0))
+        self.assertEqual([(i, r["splits"], r["split_fragments"]) for i, r in enumerate(rows) if r["splits"]],
+                         [(1, 1, 2)])
+
+    def test_a_value_outside_its_interval_is_still_named(self):
+        # a percentile interval of a skewed statistic from few cells per block need not contain the exact value, so
+        # the report keeps a neutral guard; it cannot fire on these stand-ins (TestComputation asserts no warnings)
+        inside = {"value": 1.0, "lo": 0.5, "hi": 2.0}
+        outside = {"value": 5.0, "lo": 0.5, "hi": 2.0}
+        good = {k: inside for k in METRIC_NAMES}
+        report = {"annotators": {"A": {}}, "ceiling": None,
+                  "differences": [dict(outside, method="m", annotator="A", metric="mAP")],
+                  "methods": {"x": {"A": {**good, "mAP": outside}, "mean": good}}}
+        text = " ".join(G4._interval_warnings(report))
+        self.assertIn("x / A / mAP", text)
+        self.assertIn("m / A / mAP", text)
+        self.assertNotIn("border", text)
+        self.assertEqual(G4._interval_warnings({**report, "differences": [], "methods": {"x": {"A": good, "mean": good}}}),
+                         [])
 
 
 class TestRefusals(Fixture):
@@ -427,6 +570,20 @@ class TestRefusals(Fixture):
         self.refuses("grid", grid=0)
 
 
+class TestWriteOrder(Fixture):
+    def test_a_failure_while_rendering_leaves_the_previous_report_untouched(self):
+        self.lay_out({"A": "A"}, {"good": "good"})
+        self.run_score()
+        old = {n: (self.out / n).read_bytes() for n in ("gate4_report.json", "gate4_report.md")}
+        with mock.patch.object(G4, "_markdown", side_effect=RuntimeError("render failed")):
+            with self.assertRaises(RuntimeError):
+                self.run_score(seed=99)
+        self.assertEqual({n: (self.out / n).read_bytes() for n in old}, old)
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), sorted(old))   # and no temp file is left behind
+        self.run_score(seed=99)   # a normal run still replaces both
+        self.assertNotEqual((self.out / "gate4_report.json").read_bytes(), old["gate4_report.json"])
+
+
 class TestWarnings(Fixture):
     def free_spot(self, lab, h, w):
         free = ndimage.binary_erosion(lab == 0, np.ones((h + 4, w + 4), bool))
@@ -493,6 +650,32 @@ class TestRunResolution(Fixture):
         # --pred overrides a run method of the same name
         r2 = self.run_score(run_dir=run, prepared_root=prepared, preds={"model": self.preds["extra_method"]})
         self.assertEqual(r2["methods"]["model"]["A"]["mAP"]["value"], 0.0)
+
+    def test_the_remedy_pred_model_works_while_run_is_given(self):
+        self.lay_out({"A": "T"}, {"model": "good"})
+        run, prepared = build_run_tree(self.root)
+        shutil.copytree(run / "eval" / "model__rod-bf-unet16-1.0.0", run / "eval" / "model__second-1.0.0")
+        refusal = self.refuses("model__rod-bf-unet16-1.0.0", "model__second-1.0.0", "--pred model=DIR",
+                               run_dir=run, prepared_root=prepared, preds={})
+        self.assertIn("2 model__* folders", refusal)
+        r = self.run_score(run_dir=run, prepared_root=prepared)   # preds = {"model": good}: the folder lookup is skipped
+        self.assertEqual(list(r["methods"]), ["model", "omnipose_tuned", "watershed_tuned", "fiji"])
+        self.assertEqual(r["methods"]["model"]["cells"], {"F01": 60, "F02": 60})
+        shutil.rmtree(run / "eval")                              # no model folder at all is fine with --pred model
+        self.assertEqual(list(self.run_score(run_dir=run, prepared_root=prepared)["methods"])[0], "model")
+        shutil.rmtree(self.out)
+        self.refuses("model__", run_dir=run, prepared_root=prepared, preds={})
+
+    def test_the_reference_is_model_or_else_the_first_method_and_a_log_line_says_which(self):
+        self.lay_out({"A": "T"}, {"good": "good", "merged": "merged"})
+        r = self.run_score()
+        self.assertEqual(r["reference_method"], "good")
+        self.assertIn("no method is called model", self.logged)
+        self.assertIn("good is the reference", self.logged)
+        run, prepared = build_run_tree(self.root)
+        r = self.run_score(run_dir=run, prepared_root=prepared)
+        self.assertEqual(r["reference_method"], "model")
+        self.assertNotIn("is the reference", self.logged)
 
     def test_a_run_method_missing_a_file_names_method_and_field(self):
         self.lay_out({"A": "T"}, {"keep": "good"})
