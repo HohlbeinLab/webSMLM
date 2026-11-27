@@ -69,6 +69,7 @@
     "io:test:save-loc-formats": "node ../tests/io/test-save-loc-formats.mjs",
     "io:test:resident-bytes": "node ../tests/io/test-resident-bytes.mjs",
     "io:test:segmodel-format": "node ../tests/io/test-segmodel-format.mjs",
+    "io:test:live-mothermachine": "node ../tests/io/test-live-mothermachine.mjs",
     "cpu:test:pixel-convention": "node ../tests/cpu/test-pixel-convention.mjs",
     "io:bench:multifile": "node ../tests/io/bench-multi-file-load.mjs",
     "livestream:all": "node ../tests/run-suite.mjs --livestream",
