@@ -214,7 +214,7 @@ graphics card (`train`) was taken with nothing else on it; the short run's row s
 | `train` | 9.5 steps per second at batch 32 and crop 256, using 2.6 GB of graphics memory (9.36 again on 2026-11-26; 13.7 with `channels_last` and `cudnn_benchmark`, see "Making a run faster on one PC"). Time for 30,000 steps: 83 minutes for the default run B3; 41 to 50 minutes for a finalist with the switches and async validation (12.2 to 12.7 steps per second, `tune` and `eval` running beside it); a 15,000-step arm took 23 to 34 minutes. |
 | `tune` on the default run's model | 109.7 minutes serial (B3); 45.6 minutes with `tune.workers=4` beside a training run; about 10 minutes with 12 workers alone, about 11 times faster than serial (2026-11-26) |
 | `eval`, `downstream`, `export`, `check`, `report` on B3 | 14 minutes, 40 seconds, 1.8 minutes, 4.5 minutes and 35 seconds |
-| `baseline` (Omnipose and watershed, once, on the shipped model's run) | about 39 minutes, of which the Omnipose job about 25 minutes |
+| `baseline` (Omnipose and watershed, once, on the shipped model's run) | about 59 minutes on the PC with nothing else running: the watershed grid about 28 minutes, the Omnipose job (4,214 image-settings) about 26 minutes, scoring the rest |
 | `all` from `train` to `report` on B3, earlier steps done | 3 h 33 min: train 83 min, tune 110 min, eval 14 min, downstream 40 s, export 1.8 min, check 4.5 min, report 35 s |
 | `check` (short-run model, no browser window) | about 13 seconds |
 | `fixtures --trained` | about 25 seconds |
