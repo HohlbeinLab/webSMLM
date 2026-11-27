@@ -560,10 +560,13 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
 - **Learned segmentation models, next steps** (the runtime and its documentation are in 0.13.5-dev; the binding
   design is `docs/design/live-segmentation.md`, the training kit's guide `tools/segmodel/README.md`):
   - *The model itself.* webSMLM ships no model file. The training kit has every command (`segmodel.py all`, from
-    setup to report); what is left is the first full run: the v1 model with its report and the gates measured on
-    it (parity on the real file, the out-of-range rates, latency with trained maps), the ablation arms of §13.10
-    of the design, and the owner decisions listed below. The CPU short run (`tests.test_smoke`) passes in 63 s
-    against its 10-minute limit (measured with a training run on the same PC), and the whole kit's 497 tests pass.
+    setup to report), and Phase 3 ran it on the owner's PC (2026-11-26 to 2026-11-27): the v1 model
+    `rod-bf-unet16-1.0.0` (recipe `p1-wgap0`, seed 1236) with its report, the ablation arms of §13.10 of the
+    design and the gates measured on it. The results are in the Phase 3 checkpoint of
+    `docs/design/live-segmentation/progress-ledger.md`; the model file stays under `temp/segmodel/` for the owner
+    to upload as a release asset, and what is left is the owner decisions listed there and below. The CPU short run
+    (`tests.test_smoke`) passes in 63 s against its 10-minute limit (measured with a training run on the same PC),
+    and the whole kit's 561 tests pass (448 s on a quiet PC).
   - *Memory and limits.* Idle segmentation workers keep the previous model and a tile arena (up to 192 MiB each)
     that the memory figures do not count: a `segDrop` message on eviction or selection change, and freeing the
     arena after a run, would make them hold only the selected model. The load-time self-test of a hostile model
@@ -581,7 +584,7 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
     file); a defocus series for the kit's `calibrate`. Public test sets (DeepBacs E. coli brightfield, microbeSEG)
     once their licences are verified. Curated self-training on real images (accept/reject only, never redrawn
     boundaries).
-  - *Generator speed and optics.* The default 6,600 synthetic scenes take about 2 h (0.85–0.91 scenes/s at 512 px
+  - *Generator speed and optics.* The default 6,600 synthetic scenes took 117 minutes (0.94 scenes/s at 512 px
     with 8 workers). If a full dataset would take more than 4 h, the knobs are `node_workers`, then `bf_quality` 2;
     beyond that, the native inSiliScope command-line route (identical physics, no WASM; research-e's route R4) is
     the fallback and is not built. The pinned engine's condenser sources are not centrosymmetric (a phase cell's
@@ -592,7 +595,7 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
     commit of its own, informed by a test field.
   - *Owner decisions.* R6 refuses control characters U+0000–U+001F and U+007F only: U+0085, U+2028/2029 and
     bidirectional controls can reach a log line (a visual effect); widen the set or not (design §16.3). The final
-    gate 5 and gate 6 targets. The real out-of-range reference and the blind human annotations are under *Owner
+    gate 5 and gate 6 targets, and the decisions Phase 3 raised (Open items of its checkpoint). The real out-of-range reference and the blind human annotations are under *Owner
     data*.
   - *Delivery and persistence.* Brightfield images from the Micro-Manager plugin to `pushSourceImage()` (a
     WebSocket protocol addition and Java work); persisting loaded models across reloads (IndexedDB).

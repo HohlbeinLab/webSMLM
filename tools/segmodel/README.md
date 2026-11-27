@@ -151,8 +151,12 @@ rotations only:
 python tools/segmodel/segmodel.py all --config tools/segmodel/config/ablations/p3-flips.toml --set run.name=p3-flips --from train --to eval --no-baseline
 ```
 
-This needs `setup` and the earlier steps (download, prepare, synth) to have run for the same data, and has not
-yet been run on this PC. `report --compare RUN1 RUN2 ...` then puts the runs side by side.
+This needs `setup` and the earlier steps (download, prepare, synth) to have run for the same data. All nine
+experiments have been run on this PC (2026-11-26 to 2026-11-27: 15,000 steps and one seed each, then six finalist
+runs, two configurations of three seeds each, at 30,000 steps). No recipe arm reached the pre-registered gain of
+0.02 mAP over the default; the shipped model is the `p1-wgap0` finalist of seed 1236 (run
+`20261127-0410-f-wgap0-s3`). The results are in the Phase 3 checkpoint of
+`docs/design/live-segmentation/progress-ledger.md`. `report --compare RUN1 RUN2 ...` puts the runs side by side.
 
 ### Making a run faster on one PC
 
@@ -196,19 +200,22 @@ these entries existed. A run resumed after a hard stop can show a slightly too h
 
 ## How long it takes on this PC
 
-RTX 4500 Ada (24 GB), 24 processor threads. Only measured numbers are given; every other cell is filled
-in when the full run is done ("measured in Phase 3"). The figure that depends on the graphics card (`train`)
-was taken with nothing else on it; the short run's row says what else was running.
+RTX 4500 Ada (24 GB), 24 processor threads. Only measured numbers are given. "B3" is the default run (30,000
+steps, blocking validation, none of the speed switches); the finalists used the switches and async validation of
+"Making a run faster on one PC", with other work running beside the trainer. The figure that depends on the
+graphics card (`train`) was taken with nothing else on it; the short run's row says what else was running.
 
 | Step | Time |
 |---|---|
-| Unit tests (`segmodel.py test` with the short run left out) | about 5 minutes (496 tests in 288 s) |
-| Short run, all steps (`tests.test_smoke`, CPU only, headless) | 63 seconds of step time, 64 s wall (the limit is 10 minutes): download 0 s, prepare 0 s, synth 4 s, train 24 s, tune 4 s, eval 14 s, export 4 s, check 11 s, report 0 s. Measured with a training run on the same PC, so it is an upper bound. |
+| Unit tests (`segmodel.py test`, short run included) | about 7.5 minutes: 561 tests in 448 s on a quiet PC, nothing skipped (the short run inside it took 55 s) |
+| Short run, all steps (`tests.test_smoke`, CPU only, headless) | 63 seconds of step time, 64 s wall (the limit is 10 minutes): download 0 s, prepare 0 s, synth 4 s, train 24 s, tune 4 s, eval 14 s, export 4 s, check 11 s, report 0 s. Measured with a training run on the same PC, so it is an upper bound; the same chain took 55 s inside the last whole-kit run on a quiet PC. |
 | `synth`, 128 px images | 8.7 images per second (8 processes) |
-| `synth`, 512 px images (the default) | 0.85 to 0.91 images per second (8 processes). The default 6,600 images take about 2 hours (calculated). |
-| `train` | 9.5 steps per second at batch 32 and crop 256, using 2.6 GB of graphics memory (9.36 again on 2026-11-26; 13.7 with `channels_last` and `cudnn_benchmark`, see "Making a run faster on one PC"). Time for 30,000 steps: measured in Phase 3. |
-| `tune` on the default run's model | 109.7 minutes serial; 45.6 minutes with `tune.workers=4` under load (2026-11-26) |
-| `baseline`, `eval`, `downstream`, `report` on a real model | measured in Phase 3 |
+| `synth`, 512 px images (the default) | 0.94 images per second with 8 processes: the default 6,600 images took 117 minutes. 1.9 to 2.1 with 14 processes alone; 0.6 to 0.9 beside a training run, which loses about 18 percent of its speed while the synthesis runs. |
+| `train` | 9.5 steps per second at batch 32 and crop 256, using 2.6 GB of graphics memory (9.36 again on 2026-11-26; 13.7 with `channels_last` and `cudnn_benchmark`, see "Making a run faster on one PC"). Time for 30,000 steps: 83 minutes for the default run B3; 41 to 50 minutes for a finalist with the switches and async validation (12.2 to 12.7 steps per second, `tune` and `eval` running beside it); a 15,000-step arm took 23 to 34 minutes. |
+| `tune` on the default run's model | 109.7 minutes serial (B3); 45.6 minutes with `tune.workers=4` beside a training run; about 10 minutes with 12 workers alone, about 11 times faster than serial (2026-11-26) |
+| `eval`, `downstream`, `export`, `check`, `report` on B3 | 14 minutes, 40 seconds, 1.8 minutes, 4.5 minutes and 35 seconds |
+| `baseline` (Omnipose and watershed, once, on the shipped model's run) | about 39 minutes, of which the Omnipose job about 25 minutes |
+| `all` from `train` to `report` on B3, earlier steps done | 3 h 33 min: train 83 min, tune 110 min, eval 14 min, downstream 40 s, export 1.8 min, check 4.5 min, report 35 s |
 | `check` (short-run model, no browser window) | about 13 seconds |
 | `fixtures --trained` | about 25 seconds |
 
@@ -253,7 +260,7 @@ These are known and not fixed.
   outline along +y. It is small and accepted; the fix belongs upstream and changes every dataset.
 - **Aberration indices.** The generator reads "Zernike j = 5 to 11" as Noll indices and sets the module's OSA
   options 3, 5, 7, 8, 6, 9, 12. Please confirm that is the set you meant.
-- **The generator is slower than first planned** (0.85 to 0.91 images per second at 512 px, about 2 hours for the
+- **The generator is slower than first planned** (0.94 images per second at 512 px with 8 processes, 117 minutes for the
   default set) after the confluent colonies and height changes. The native inSiliScope route is not built; it is
   only needed if a full dataset would take more than 4 hours. Then set `--set synth.node_workers=N`, then
   `--set synth.bf_quality=2`.
@@ -268,6 +275,11 @@ These are known and not fixed.
   with the Fiji watershed masks, not accuracy. The final targets for downstream tracking (gate 5) and for the
   out-of-range flags (gate 6) are yours to set.
 - **Disk.** Images are stored as 32-bit floats (about 17 GB per default dataset).
+- **Phase 3 results and decisions.** The first full run, its arms and finalists and the gates are in the Phase 3
+  checkpoint of `docs/design/live-segmentation/progress-ledger.md`, with its own list of decisions for you: whether
+  `p1-wgap0` (`w_gap = 0`) becomes the kit default, the `p3-flips` tie, the generator choice, the gate 6 misses on
+  N2 and N3, the gate 7 CPU miss (2048 x 2048 with 4 workers, 251 s against 180 s), and uploading the model file as
+  a release asset.
 
 ## For developers
 
@@ -277,8 +289,8 @@ The kit's unit tests (including the end-to-end short run):
 python tools/segmodel/segmodel.py test
 ```
 
-`WEBSMLM_SEGMODEL_SKIP_SMOKE=1` leaves the short run out (a reviewer sets it); the rest of the kit's tests take
-about five minutes.
+`WEBSMLM_SEGMODEL_SKIP_SMOKE=1` leaves the short run out (a reviewer sets it). The whole run took 448 s on a quiet
+PC (561 tests, the short run 55 s of it).
 
 The small model files for the browser tests, regenerated (the same bytes every time, under 200 KB in total;
 two models trained for 300 steps on synthetic images, plus their reference cases):

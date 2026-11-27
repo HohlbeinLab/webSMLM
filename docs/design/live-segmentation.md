@@ -1980,6 +1980,10 @@ configuration's three seeds beside it. "Still rises at 30 k" means that the best
 5 k steps and beats the 25 k value by ≥ 0.005; training then continues with
 `train --resume --set train.steps=60000`.
 
+Phase 3 ran the grid on this PC (a 15 k-step arm took 23 to 34 minutes, a 30 k-step finalist 41 to 50 minutes
+with the speed switches). Its results, and the shipped model (the `p1-wgap0` finalist of seed 1236), are in the
+Phase 3 checkpoint of `live-segmentation/progress-ledger.md`.
+
 ### 13.11 `tune` (validation data only)
 
 1. Load `best.pt` in eval mode. Fold every BN into its conv:
@@ -2259,13 +2263,13 @@ values: percentiles from `np.percentile` on float64 and resamples from
 | `…/test_norm.py` | `percentile_linear` = `np.percentile(x.astype(np.float64))` exactly and = the JS through the bridge; the normalise mirror = the JS bit for bit; a lint test finds no `np.percentile`/`np.quantile` call on images in `segmodel/`. | exact | kit |
 | `…/test_metrics.py` (exists) | Hand cases: identical → mAP 1; both empty → 1; a missed cell; a 2→1 merge counts 1 merge / 2 merged_gt; a 1→2 split; a rod shifted 1 px gives HD95 = 1; axis-aligned rods w = 6..10 give width w exactly, a rod rotated 30° within 0.25 px; the Cas12a area gate on a mask with a labelled background region; pooled vs per-image. | exact | kit |
 | `…/test_downstream.py` | On a tiny synthetic CSV and mask: identical masks → agreement 1 and relative D error 0; a mask with one cell removed → the known agreement. | exact | kit |
-| `…/test_report.py`, `test_smoke.py` | Report self-contained (no external `src`/`href` except citations) and ≤ the size cap. Smoke: `segmodel.py all --config config/smoke.toml --from download --offline --no-baseline` (synth 24 scenes of 128² (16 train, 4 val, 4 test), 50 steps, tune, eval, export, headless check) finishes on CPU in ≤ 10 min (63 s on this PC, measured with a training run on the same PC). It needs Node and the viewer module (copied from the default work dir into the temporary one, never linked), and it skips with the named reason when either is missing, or skips only `check` when Playwright's browser is missing. `test_smoke` runs by default in `segmodel.py test`; `WEBSMLM_SEGMODEL_SKIP_SMOKE=1` skips it, and a reviewer who runs the suite sets it. `config/smoke.toml` sets, beyond the scene counts and steps above: `[synth] size_px = 128` and `margin_px = 32`; `[train] batch = 4`, `crop_px = 128`, `eval_every = 25` and `eval_subset = 4`; `[run] device = "cpu"`; `[synth] node_workers = 8` (the default −1 starts 23 processes on a 24-thread PC); `[ood] window_px = 64` and `n_reference = 16` (`tune` needs 4 × `n_reference` OOD windows, and a 128 px scene gives one 256 px window but four 64 px ones); a 2×2 `[tune]` grid; `[data] test_sets = ["synth-test"]` and `ood_negatives = []`; `[check] headless = true` and `gpu = "off"`. | — | kit |
+| `…/test_report.py`, `test_smoke.py` | Report self-contained (no external `src`/`href` except citations) and ≤ the size cap. Smoke: `segmodel.py all --config config/smoke.toml --from download --offline --no-baseline` (synth 24 scenes of 128² (16 train, 4 val, 4 test), 50 steps, tune, eval, export, headless check) finishes on CPU in ≤ 10 min (55 s on a quiet PC; 63 s measured with a training run on the same PC). It needs Node and the viewer module (copied from the default work dir into the temporary one, never linked), and it skips with the named reason when either is missing, or skips only `check` when Playwright's browser is missing. `test_smoke` runs by default in `segmodel.py test`; `WEBSMLM_SEGMODEL_SKIP_SMOKE=1` skips it, and a reviewer who runs the suite sets it. `config/smoke.toml` sets, beyond the scene counts and steps above: `[synth] size_px = 128` and `margin_px = 32`; `[train] batch = 4`, `crop_px = 128`, `eval_every = 25` and `eval_subset = 4`; `[run] device = "cpu"`; `[synth] node_workers = 8` (the default −1 starts 23 processes on a 24-thread PC); `[ood] window_px = 64` and `n_reference = 16` (`tune` needs 4 × `n_reference` OOD windows, and a 128 px scene gives one 256 px window but four 64 px ones); a 2×2 `[tune]` grid; `[data] test_sets = ["synth-test"]` and `ood_negatives = []`; `[check] headless = true` and `gpu = "off"`. | — | kit |
 | `…/test_config.py`, `test_cli.py`, `test_seeds.py`, `test_check.py`, `test_overlays.py` | Config schema, ranges and hashes (the execution-only keys outside them); step markers, `--from`/`--to`, the stored run configuration and its guard, `all`; pcg4d parity and stage seeds; `check`'s texts, exit codes and `check.json`; every ablation overlay equals the defaults plus exactly its keys. | exact | kit |
 | `…/test_train.py`, `test_tune.py`, `test_tune_parallel.py`, `test_throughput.py`, `test_eval.py`, `test_results.py`, `test_baselines.py`, `test_dist_targets.py` | The trainer (same-seed logs and weights, bit-exact CPU resume, the OOM ladder, interrupt and resume, blocking against async validation including a hard stop at each commit window), tune's gates and folds (`workers` > 1 writes the serial bytes), the report's throughput arithmetic, the eval pipeline and its metric blocks, the result schema, the baselines, and the numpy-only distance target. | — | kit |
 
 The kit's tests run with `python tools/segmodel/segmodel.py test` on any machine, including
-CI-style Linux (496 tests in 288 s on this PC with the smoke test skipped; the smoke test itself passes in 63 s,
-measured with a training run on the same PC, so all 497 tests pass). The existing `test-watershed.mjs`, `test-watershed-ui.mjs`, `test-foundation.mjs`
+CI-style Linux (561 tests in 448 s on this PC with the smoke test on and nothing skipped; the smoke chain inside it
+takes 55 s, 63 s when measured with a training run on the same PC). The existing `test-watershed.mjs`, `test-watershed-ui.mjs`, `test-foundation.mjs`
 and `test-load-clears-state.mjs` are re-run after every change that touches their modules.
 
 ---------------------------------------------------------------------------------------------------
@@ -2398,7 +2402,8 @@ segmentation once per source image (§10); a literature-grounded recipe with a s
    count as two? Are edge cells and debris labelled, and is there a minimum size? (The generator
    keeps a septum up to 80 % depth as one cell.)
 2. **Gate 5 and gate 6 targets.** Numeric targets for assignment agreement and per-cell D, and the
-   final gate-6 rates, once the Phase 3 numbers are in.
+   final gate-6 rates (the Phase 3 numbers are in the Phase 3 checkpoint of
+   `live-segmentation/progress-ledger.md`).
 3. **Upstream inSiliScope changes.** Phase contrast (an annular condenser and a phase ring), and a
    centrosymmetric condenser source set (the pinned one puts a phase cell's in-focus image up to 0.15 px off
    its footprint along +y, §13.9.3 step 4; a fix changes the module's sha256 and so every dataset). Who makes
