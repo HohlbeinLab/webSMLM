@@ -102,10 +102,10 @@
     smFRET          18388  sites of interest, time traces, pairing, E(S) (experimental)
     segmodel        20496  learned cell-segmentation models: file contract, graph, CPU/GPU inference
     spt             21593  single-particle tracking and diffusion coefficients
-    pipeline        23555  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   24639  Micro-Manager/pycromanager bridge (experimental)
-    table           27867  localizations table, filters, histograms, clustering
-    headless API    28558  window.webSMLM.analyze()/analyzeBatch()
+    pipeline        23557  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   24641  Micro-Manager/pycromanager bridge (experimental)
+    table           27871  localizations table, filters, histograms, clustering
+    headless API    28562  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1766,7 +1766,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-11-24g</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-11-24h</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -22854,9 +22854,9 @@ function segLiveCurrentFrame(){ return Math.max(0, Math.min(stack.n-1, +$('scrub
 // runAutoSegmentation()'s branch for the live source, re-entered on every threshold, Pixel size and model change.
 // A refusal logs one !!! line and ends live mode. Starting (or changing model) logs the commands and the live line.
 // The slider frame is then requested; when the raw panel shows a frame showFrame() drew, that frame is redrawn
-// first (showFrame() requests it), otherwise the panel (a plot, the segmentation image, a PSF preview) is left as
-// it is and the mask appears once showFrame() next draws a frame. Bumps segJob so a one-shot run still in flight
-// never commits.
+// first (showFrame() requests it). Otherwise live mode never takes the panel: a plot, the committed Segmented
+// image, a PSF preview or a frame drawn by the Run's or the calibration's preview stays, and the mask appears once
+// showFrame() next draws a frame (the slider moves). Bumps segJob so a one-shot run still in flight never commits.
 function segLiveStart(){
   if(!$('applySegmentation').checked){ segLiveStop(); return; }
   const model=segSelectedModel();
@@ -22876,7 +22876,7 @@ function segLiveStart(){
     logCmd({}, "selectSegSource('frame')");
     log(`Segmentation: live — the current frame is segmented with ${model.name} ${model.version} as you move the Frame slider (cache up to ${Math.round(segLiveBudget()/1048576)} MB; prefetching neighbouring frames).`);
   }
-  if(fresh && rawShownFrame!==null) showFrame(segLiveCurrentFrame());
+  if(fresh && rawShownFrame!==null) showFrame(segLiveCurrentFrame());   // null: a plot, Segmented image, PSF or Run/calibration preview
   else segLiveRequest(segLiveCurrentFrame());
   syncSegModelInfo();
 }
@@ -23020,8 +23020,9 @@ function segLiveStop(redraw=true){
 // New data (clearSegmentationForNewData(): every load, rotation, crop and simulation): ends live mode, bumps the
 // revision and empties the cache.
 function segLiveReset(){ segLiveStop(false); segLive.rev++; segLiveCacheDrop(segLive.cache); segLive.frame=-1; }
-// Whether the raw panel shows a movie frame (not a plot, the committed mask or a PSF preview; streamed frames are
-// excluded by segLiveOn(), since live mode is off during a live-streaming session).
+// Whether the raw panel shows a movie frame rather than a plot, the committed Segmented image or a PSF preview
+// (streamed frames: live mode is off during a live-streaming session). The mask also needs rawShownFrame
+// (drawSegLiveOverlay()), so a frame drawn by the Run's or the calibration's preview shows none either.
 function segLiveOverlayAllowed(){ return !!rawFull && !rawIsPlot && !rawSegView && !rawPsfView; }
 function segLiveRedraw(){ if(segLiveOverlayAllowed()) drawRawView(); }
 // The live mask over the frame (from drawRawOverlays(), so zoom, pan and the PNG export keep it aligned): alpha
@@ -23071,12 +23072,13 @@ function selectSegSource(value){
     log(`!!! Segmentation source: "${value}" is not an option — use 'projection' (Data projection / image) or 'frame' (Current frame (live)).`); return; }
   $('segSource').value=value; changeSegSource();
 }
-// A source image or a mask loaded while the source is the live frame: back to the Data projection (the newest
-// source wins), without a run of its own: the load segments what it loaded.
-function segSourceBackToProjection(){
+// The source set back from the live frame to the Data projection without a run of its own, with one line naming
+// why: a source image or mask was loaded (the newest source wins; the load segments what it loaded), or a
+// live-streaming session armed (live mode is not available while it streams).
+function segSourceBackToProjection(reason='a source image or mask was loaded'){
   if(paramValue('segSourceMode')!=='frame') return;
   $('segSource').value='projection'; segLiveStop(); syncSegRows();
-  log('Segmentation source: set to Data projection (a source image or mask was loaded).');
+  log(`Segmentation source: set to Data projection (${reason}).`);
 }
 // Apply segmentation: the buttons and rows, then a run; unticked, live mode, the mask and any run in flight end.
 function changeApplySegmentation(){
@@ -24705,7 +24707,9 @@ function startLiveStreamingSession(){
   const zcal = method==='phasor3d' ? cal3d : null;
   const wcal = (method==='mle3d'||method==='gaussmleEll') && localize3D && cal3dW ? {qx:cal3dW.qx,qy:cal3dW.qy,zmin:cal3dW.zmin,zmax:cal3dW.zmax,px} : null;
   lastResult=null; srFull=null; srIsPlot=false; setRawPlot(false); clearTableState();
-  segLiveStop();   // live per-frame segmentation is off while a session streams; it does not resume by itself
+  // Live per-frame segmentation is off while a session streams: a live source goes back to the Data projection.
+  if(segLive.on) segSourceBackToProjection('live segmentation is not available while live streaming is running');
+  else segLiveStop();
   $('zmin').value=''; $('zmax').value=''; lastDrift=null;
   $('saveBtn').disabled=true; $('tableBtn').disabled=true;
   $('driftBtn').disabled=true; $('driftShowBtn').disabled=true; $('nenaBtn').disabled=true; $('sptLocErrorFromNenaBtn').disabled=true; $('truthBtn').disabled=true; $('frcBtn').disabled=true;
@@ -27771,7 +27775,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.5-dev · build 2026-11-24g — live per-frame segmentation: the mask only over the frame the slider shows, retries after other actions, prefetch without post-processing.`);
+log(`webSMLM v0.13.5-dev · build 2026-11-24h — live per-frame segmentation: starting a live-streaming session sets Segmentation source back to Data projection, with a log line.`);
 
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
 $('themeDarkBtn').addEventListener('click', ()=>applyTheme('dark'));

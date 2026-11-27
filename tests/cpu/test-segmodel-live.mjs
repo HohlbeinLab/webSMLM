@@ -657,12 +657,18 @@ try {
     await page.waitForFunction(() => stack?.n === 24 && stack.w === 33 && !$('runBtn').disabled);
   });
 
-  // ---- 2t. Arming a live-streaming session ends live mode (last: the page stays in streaming state). ----
-  await tickApply(true); await waitShown(0);
-  await page.evaluate(() => startLiveStreamingSession());
-  const ls = await page.evaluate(() => ({ on: segLive.on, shown: segLive.shown, src: $('segSourceInfo').textContent, live: segLiveInfo().live }));
-  record('arming a live-streaming session ends live mode: mask cleared, the source line no longer says live',
-    ls.on === false && ls.shown === null && ls.src !== TEXT.SRCINFO && ls.live === false, json(ls));
+  // ---- 2t. Arming a live-streaming session ends live mode and sets the source back to Data projection, without a
+  // run (last: the page stays in streaming state). ----
+  await tickApply(true); await waitShown(0); await waitIdle();   // its prefetch has ended before the count
+  const nArm = await page.evaluate(() => _segForwardCount);
+  const arm = await after(() => page.evaluate(() => { startLiveStreamingSession();
+    return { on: segLive.on, shown: segLive.shown, src: $('segSourceInfo').textContent, live: segLiveInfo().live, value: $('segSource').value, segPending }; }));
+  const ARM_LINE = 'Segmentation source: set to Data projection (live segmentation is not available while live streaming is running).';
+  record('arming a live-streaming session ends live mode: mask cleared, the source set back to Data projection with one line, no run',
+    arm.r.on === false && arm.r.shown === null && arm.r.live === false && arm.r.value === 'projection' && arm.r.src === 'Source: loaded image/movie (when available)'
+    && arm.added.filter(s => s === ARM_LINE).length === 1 && !arm.r.segPending && await page.evaluate(n => _segForwardCount === n, nArm), json(arm));
+  const again = await after(() => page.evaluate(() => { selectSegSource('frame'); return segLiveInfo().live; }));
+  record('choosing Current frame (live) during the session gives the live-streaming refusal', again.added.includes(TEXT.STREAM) && again.r === false, json(again));
 
   record('no unhandled promise rejection', json(await page.evaluate(() => window.__unhandled)) === '[]', json(await page.evaluate(() => window.__unhandled)));
 } finally { await browser.close(); }
