@@ -1,20 +1,65 @@
 #!/usr/bin/env node
-// Live per-frame segmentation (webSMLM.html, MODULE: segmodel and spt; spec §8.6): the per-frame map cache (key,
-// byte-budgeted LRU, nearest entry, budget). The page is served over http so the segmentation workers exist.
-// Log texts are read unwrapped from logHistory, never from the 80-column #logText.
+// Live per-frame segmentation (webSMLM.html, MODULE: segmodel and spt; spec §8.6). Part 1: the per-frame map cache
+// (key, byte-budgeted LRU, nearest entry, budget). Part 2: Segmentation source "Current frame (live)" on a 24-frame
+// movie: the control and its refusals, labels bit-identical to the one-shot path (CPU, and GPU when WebGPU exists),
+// thresholds from the cache, prefetch, cancellation while scrubbing, eviction, the OOD and failure log lines, the
+// raw-panel mask, the Mem readout, new data, and the longest main-thread task during a scrub sweep. The page is
+// served over http so the segmentation workers exist. Log texts are read unwrapped from logHistory, never from the
+// 80-column #logText.
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { launchPage } from '../lib/launch.mjs';
+import { launchPage, checkGpu } from '../lib/launch.mjs';
+import { encodeMultiFrameTiff16 } from '../lib/mini-tiff.mjs';
 import { writeResults } from '../lib/report.mjs';
-import { FIXTURES, b64, readCases } from '../lib/segmodel-fixture.mjs';
+import { FIXTURES, b64, readCases, readSegModel, writeSegModel, readLogLines } from '../lib/segmodel-fixture.mjs';
 
-const results = [], failures = [];
+const results = [], failures = [], skips = [];
 const record = (id, ok, detail) => { results.push({ id, ok, detail }); if (!ok) failures.push(id); console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${id}${ok ? '' : ' — ' + detail}`); };
+const skip = (id, reason) => { results.push({ id, skipped: true, detail: reason }); skips.push(id); console.log(`  SKIP ${id}: ${reason}`); };
 const json = v => JSON.stringify(v);
 
 const A = readCases(readFileSync(FIXTURES.A.cases)), natA = A.meta.find(c => c.name === 'native');
 const FILE_A = 'tiny-d2-bilinear-f16-1.0.0.safetensors';
 const bA = b64(readFileSync(FIXTURES.A.model));
+const variant = (name, edit = () => {}) => { const p = readSegModel(readFileSync(FIXTURES.A.model)); p.model.name = name; edit(p.model); return b64(writeSegModel(p)); };
+
+// The movie: 24 frames of fixture A's native input (33×29, values 554–1062), each flipped, rolled and given a
+// seeded ±8 noise term, so every frame differs and keeps its contrast.
+const W = natA.w, H = natA.h, NF = 24, nat = Uint16Array.from(A.t('native.input'));
+function frameAt(f) {
+  let s = (Math.imul(f + 1, 2654435761) >>> 0);
+  const rnd = () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296;
+  const out = new Uint16Array(W * H), dx = (3 * f) % W, dy = (2 * f) % H;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let sx = (x + dx) % W, sy = (y + dy) % H;
+    if (f & 1) sx = W - 1 - sx;
+    if (f & 2) sy = H - 1 - sy;
+    out[y * W + x] = Math.max(0, nat[sy * W + sx] + Math.round((rnd() - 0.5) * 16));
+  }
+  return out;
+}
+const FRAMES = Array.from({ length: NF }, (_, f) => frameAt(f));
+const movieBytes = Buffer.from(encodeMultiFrameTiff16(FRAMES, W, H));
+const frameTiff = f => Buffer.from(encodeMultiFrameTiff16([FRAMES[f]], W, H));
+const maskTiff = (() => { const m = new Uint16Array(W * H); m[5 * W + 5] = 1; return Buffer.from(encodeMultiFrameTiff16([m], W, H)); })();
+const firstDiff = (a, b) => {
+  if (a.length !== b.length) return `length ${a.length} vs ${b.length}`;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return `first difference at pixel ${i} (x ${i % W}, y ${Math.floor(i / W)}): ${a[i]} vs ${b[i]}`;
+  return null;
+};
+const cells = a => a.reduce((m, v) => (v > m ? v : m), 0);
+const TEXT = {
+  WS: '!!! Segmentation source: Current frame (live) needs a segmentation model — choose one in Segmentation method, or set Segmentation source to Data projection.',
+  NONE: '!!! Segmentation model: no model selected — click Load model and choose a .safetensors file.',
+  MOVIE: '!!! Segmentation source: Current frame (live) needs a loaded movie — load one, or set Segmentation source to Data projection.',
+  STREAM: '!!! Segmentation source: Current frame (live) is not available while live streaming is running — stop the stream first.',
+  BACK: 'Segmentation source: set to Data projection (a source image or mask was loaded).',
+  NOTE: '(later frames out of range are flagged in the status line only)',
+  SRCINFO: 'Source: current frame (live) — each frame is segmented as you move the Frame slider',
+  OOD: "!!! Segmentation model: this image looks unlike Tiny OOD's training images (feature distance ",
+};
+const LIVE_LINE = /^Segmentation: live — the current frame is segmented with Tiny A 1\.0\.0 as you move the Frame slider \(cache up to \d+ MB; prefetching neighbouring frames\)\.$/;
+const STATUS = /^Live: frame (\d+)\/24 · (\d+) cells · (CPU workers|GPU|main thread) \d+ ms · watershed \d+ ms · cached (\d+) frames \(\d+\.\d MB\)( · out of range — see log)?$/;
 
 const { browser, page } = await launchPage({ headless: true, http: true });
 try {
@@ -138,9 +183,373 @@ try {
     bud.cap === 512 * 1048576 && !bud.constrained && bud.inf === bud.infExp && bud.oneGB === 268435456
     && bud.oneGBres === 134217728 && bud.over === 0 && bud.big === bud.cap, json(bud));
 
+  // ================= Part 2. The control, the scheduler and the raw-panel mask. =================
+  const lines = () => readLogLines(page);
+  const cmds = () => page.evaluate(() => logHistory.filter(e => e.type === 'cmd').map(e => e.jsOverride || jsCommandFor(e.config)));
+  const after = async action => { const before = (await lines()).length; const r = await action(); return { r, added: (await lines()).slice(before) }; };
+  const tickApply = on => page.evaluate(on => { $('applySegmentation').checked = on; $('applySegmentation').dispatchEvent(new Event('change')); }, on);
+  const fire = (id, value, ev = 'change') => page.evaluate(({ id, value, ev }) => { $(id).value = value; $(id).dispatchEvent(new Event(ev)); }, { id, value, ev });
+  const info = () => page.evaluate(() => segLiveInfo());
+  const line2 = () => page.evaluate(() => $('segModelInfo').textContent.split('\n')[1] || '');
+  const scrub = f => page.evaluate(f => showFrame(f), f);
+  const waitShown = f => page.waitForFunction(f => { const s = segLive.shown; return !!s && s.frame === f && !s.stale && !segLiveInfo().pending; }, f, { timeout: 60000 });
+  const waitNotPending = () => page.waitForFunction(() => !segLiveInfo().pending, null, { timeout: 60000 });
+  // Until no network run has finished for 500 ms and nothing is pending (prefetch done or stopped); 30 s at most.
+  const waitIdle = () => page.evaluate(async () => {
+    const t0 = performance.now(); let n = -1, t = t0;
+    while ((performance.now() - t < 500 || segLiveInfo().pending) && performance.now() - t0 < 30000) {
+      if (_segForwardCount !== n) { n = _segForwardCount; t = performance.now(); }
+      await new Promise(r => setTimeout(r, 25));
+    }
+  });
+  const shownLabels = () => page.evaluate(() => Array.from(segLive.shown.labels));
+  const coreLabels = (f, extra = {}) => page.evaluate(async ({ f, extra }) => {
+    const img = (await stack.getFrames(f, f + 1))[0];
+    const r = await segmentWithModelCore(segSelectedModel(), img, stack.w, stack.h, { pxnm: paramValue('pxnm'), useGpu: paramValue('useGpu'),
+      fgThreshold: paramValue('segModelFgThreshold'), hMin: paramValue('segModelHMin'), ...extra });
+    return { labels: Array.from(r.labels), path: r.info.path };
+  }, { f, extra });
+  const colourPx = () => page.evaluate(() => {
+    const cv = $('raw'), d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data; let n = 0;
+    for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - d[i + 1]) > 30 || Math.abs(d[i + 1] - d[i + 2]) > 30) n++;
+    return n;
+  });
+  const cacheHas = f => page.evaluate(f => segLive.cache.map.has(segLiveKey(segSelectedModel(), f, paramValue('pxnm'), segLive.rev)), f);
+  const dropCache = () => page.evaluate(() => segLiveCacheDrop(segLive.cache));
+  const setBudget = v => page.evaluate(v => { _segLiveBudgetOverride = v === 'bytes' ? segLive.cache.bytes : v; }, v);
+  const ENTRY = 8 * W * H + await page.evaluate(() => SEG_LIVE_ENTRY_OVERHEAD);
+
+  await page.evaluate(() => {
+    window.__getPoolCalls = 0;
+    const orig = getPool; window.getPool = (...a) => { window.__getPoolCalls++; return orig(...a); };
+    $('liveUpdate').checked = false; $('liveUpdate').dispatchEvent(new Event('change'));   // no detection boxes: the frame is pure grey
+  });
+
+  // ---- 2a. PARAMS row and markup. ----
+  const ui = await page.evaluate(() => ({
+    param: JSON.stringify(PARAMS.segSourceMode), options: [...$('segSource').options].map(o => [o.value, o.textContent]), value: $('segSource').value,
+    inCommon: SEG_ROWS_COMMON.includes('segSourceRow'), title: $('segSourceRow').title, parent: $('segSourceRow').parentElement.id,
+    afterMethod: $('segSourceRow').previousElementSibling === $('segMethod').closest('label'), hidden: $('segSourceRow').style.display === 'none' }));
+  record('PARAMS.segSourceMode: enum on #segSource, label Segmentation source, default projection',
+    ui.param === json({ type: 'enum', id: 'segSource', label: 'Segmentation source', options: ['projection', 'frame'], default: 'projection' }) && ui.value === 'projection', json(ui));
+  record('markup: the select directly under Segmentation method, a direct child of #sptBox in SEG_ROWS_COMMON, with a title, hidden without Apply',
+    json(ui.options) === json([['projection', 'Data projection / image'], ['frame', 'Current frame (live)']]) && ui.inCommon && ui.title.length > 20
+    && ui.parent === 'sptBox' && ui.afterMethod && ui.hidden, json(ui));
+
+  // ---- 2b. Refusals: no movie, watershed, no model (model A is loaded and selected; no movie yet). ----
+  await page.evaluate(() => selectSegSource('frame'));
+  const ref1 = await after(async () => { await tickApply(true); return info(); });
+  record('refusal: no movie loaded (exact text), no live run', ref1.added.includes(TEXT.MOVIE) && !ref1.r.live && await page.evaluate(() => $('segSourceRow').style.display !== 'none'), json(ref1));
+  const n0 = await page.evaluate(() => _segForwardCount);
+  const ref2 = await after(async () => { await page.evaluate(() => selectSegMethod('watershed')); return info(); });
+  record('refusal: Watershed selected (exact text), no live run', ref2.added.includes(TEXT.WS) && !ref2.r.live, json(ref2));
+  const ref3 = await after(async () => { await page.evaluate(() => { $('segMethod').value = ''; return runAutoSegmentation(); }); return info(); });
+  record('refusal: no model selected (the existing text), no live run', ref3.added.includes(TEXT.NONE) && !ref3.r.live, json(ref3));
+  await page.evaluate(k => selectSegMethod('model:' + k), keyA);
+  record('refusals ran no network', await page.evaluate(n => _segForwardCount === n, n0));
+  await tickApply(false);
+
+  // The movie.
+  await page.setInputFiles('#file', { name: 'movie.tif', mimeType: 'image/tiff', buffer: movieBytes });
+  await page.waitForFunction(() => stack?.n === 24 && stack.w === 33 && !$('runBtn').disabled);
+  assert.equal(await page.evaluate(() => paramValue('pxnm')), natA.pxnm, 'the movie assumes Pixel size = fixture A native');
+  await page.evaluate(() => { window.__fp = new Map(); window.__fpOf = a => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * (i % 97 + 1); return s; }; });
+  await page.evaluate(async () => { for (let f = 0; f < stack.n; f++) __fp.set(__fpOf((await stack.getFrames(f, f + 1))[0]), f); });
+  record('fixture: 24 distinct frames', await page.evaluate(() => __fp.size) === 24);
+
+  const ref4 = await after(async () => {
+    await page.evaluate(() => { liveStreamState = { active: true, rawFrames: [], w: 33, h: 29 }; });
+    await tickApply(true);
+    const r = await info();
+    await page.evaluate(() => { liveStreamState = null; });
+    return r;
+  });
+  record('refusal: a live-streaming session is active (exact text), no live run', ref4.added.includes(TEXT.STREAM) && !ref4.r.live, json(ref4));
+  await tickApply(false);
+
+  // ---- 2c. Live starts: commands, the live line, the source line, the status line, the mask on the raw panel. ----
+  const st = await after(async () => { await tickApply(true); await waitShown(0); });
+  const c = await cmds();
+  record('start: the two runnable commands (thresholds, selectSegMethod) and selectSegSource(\'frame\')',
+    c.at(-2) === `$('segModelFgThreshold').value=0; $('segModelHMin').value=0;\nselectSegMethod('model:${keyA}')` && c.at(-1) === "selectSegSource('frame')", json(c.slice(-2)));
+  record('start: the live line once, the source line, no per-frame info line and no committed mask',
+    st.added.filter(s => LIVE_LINE.test(s)).length === 1 && await page.evaluate(() => $('segSourceInfo').textContent) === TEXT.SRCINFO
+    && !st.added.some(s => s.startsWith('Segmentation model Tiny A 1.0.0:') || s.startsWith('Segmented image:'))
+    && await page.evaluate(() => segmentedImageLabels === null && !rawSegView && $('rawTitle').textContent === 'Raw frame'), json(st.added));
+  const s0 = await line2(), i0 = await info();
+  record('status line 2: Live: frame 1/24 · <k> cells · CPU workers <ms> ms · watershed <ms> ms · cached <c> frames (<MB> MB)',
+    STATUS.test(s0) && s0.startsWith('Live: frame 1/24 ') && s0.includes(' CPU workers ') && i0.live && i0.shown.frame === 0 && !i0.shown.stale, json({ s0, i0 }));
+  record('the mask is drawn over the frame on the raw panel', await colourPx() > 20, String(await colourPx()));
+  const term = await page.evaluate(() => runTerminalStatement('segLiveInfo()'));
+  record('terminal: segLiveInfo() answers {live, frame, cachedFrames, bytes, budget, seq, rev, shown}',
+    term.live === true && term.frame === 0 && term.cachedFrames >= 1 && term.bytes >= ENTRY && term.budget > 0 && Number.isInteger(term.seq) && Number.isInteger(term.rev)
+    && term.shown.frame === 0 && term.shown.cells === cells(await shownLabels()) && term.shown.stale === false, json(term));
+  const bad = await after(() => page.evaluate(() => { selectSegSource('bogus'); return [$('segSource').value, segLiveInfo().live]; }));
+  record('selectSegSource with an unknown value is refused with a !!! line; the selection and live mode stay',
+    bad.added.length === 1 && bad.added[0].startsWith('!!! Segmentation source: "bogus"') && bad.r[0] === 'frame' && bad.r[1] === true, json(bad));
+
+  // ---- 2d. Bit identity (requirement d): live labels = one-shot single-image path = a direct core call. ----
+  const oneShot = async (name, f) => {
+    await page.evaluate(() => { window.__prevMask = segmentedImageLabels; });
+    await page.setInputFiles('#segSourceFile', { name, mimeType: 'image/tiff', buffer: frameTiff(f) });
+    await page.waitForFunction(n => segSourceImage?.name === n && !segPending && segmentedImageLabels && segmentedImageLabels !== window.__prevMask
+      && segmentedImageLabels.source === 'model', name, { timeout: 60000 });
+    return page.evaluate(() => ({ labels: Array.from(segmentedImageLabels.arr), lastRun: segSelectedModel().lastRun }));
+  };
+  const bitIdentity = async tag => {
+    const live = {}, core = {}, one = {}, livePath = {};
+    for (const f of [0, 11, 23]) { await scrub(f); await waitShown(f); live[f] = await shownLabels(); livePath[f] = await page.evaluate(() => segLive.shown.path); }
+    for (const f of [0, 11, 23]) core[f] = await coreLabels(f);
+    const back = await after(async () => { for (const f of [0, 11, 23]) one[f] = await oneShot(`${tag}-frame${f}.tif`, f); });
+    return { live, core, one, livePath, back };
+  };
+  const cpu = await bitIdentity('cpu');
+  for (const f of [0, 11, 23]) {
+    const d1 = firstDiff(cpu.live[f], cpu.one[f].labels), d2 = firstDiff(cpu.live[f], cpu.core[f].labels);
+    record(`bit identity CPU, frame ${f + 1}: live labels = Load source image of the frame (one-shot) = segmentWithModelCore() (${cells(cpu.live[f])} cells)`,
+      !d1 && !d2 && cpu.livePath[f] === 'cpu-workers' && cpu.core[f].path === 'cpu-workers', json({ oneShot: d1, core: d2, live: cpu.livePath[f], core: cpu.core[f].path }));
+  }
+  record('the test frames have cells (the identity is not of empty masks)', [0, 11, 23].every(f => cells(cpu.live[f]) > 0), json([0, 11, 23].map(f => cells(cpu.live[f]))));
+  const srcNow = await page.evaluate(() => [$('segSource').value, segLiveInfo().live, segLiveInfo().shown]);
+  record('Load source image while the source is the live frame: back to Data projection with one info line, live mode off',
+    cpu.back.added.filter(s => s === TEXT.BACK).length === 1 && srcNow[0] === 'projection' && srcNow[1] === false && srcNow[2] === null, json({ srcNow, added: cpu.back.added.filter(s => s.startsWith('Segmentation source')) }));
+
+  // GPU rows (the gpu lock is taken by whoever runs this test).
+  const gpu = await checkGpu(page);
+  if (!gpu.available) skip('bit identity GPU (frames 1, 12, 24)', await page.evaluate(() => navigator.gpu ? 'no WebGPU adapter or device' : 'navigator.gpu is undefined'));
+  else {
+    await page.evaluate(() => { $('useGpu').checked = true; $('useGpu').dispatchEvent(new Event('change')); segLiveCacheDrop(segLive.cache); });
+    await page.evaluate(() => runTerminalStatement("selectSegSource('frame')"));
+    await waitShown(23);
+    const g = await bitIdentity('gpu');
+    if (![0, 11, 23].every(f => g.livePath[f] === 'gpu')) skip('bit identity GPU (frames 1, 12, 24)', `the GPU path was not taken (paths ${json(g.livePath)}; the model's GPU self-test or limits refused it)`);
+    else for (const f of [0, 11, 23]) {
+      const d1 = firstDiff(g.live[f], g.one[f].labels), d2 = firstDiff(g.live[f], g.core[f].labels);
+      record(`bit identity GPU, frame ${f + 1}: live labels = one-shot = segmentWithModelCore() (${cells(g.live[f])} cells)`,
+        !d1 && !d2 && g.core[f].path === 'gpu' && / GPU \d+ ms/.test(g.one[f].lastRun), json({ oneShot: d1, core: d2, core: g.core[f].path, lastRun: g.one[f].lastRun }));
+    }
+    await page.evaluate(() => { $('useGpu').checked = false; $('useGpu').dispatchEvent(new Event('change')); });
+  }
+
+  // Back to the live frame through the terminal; the cache keeps no GPU maps for the CPU rows below.
+  await dropCache();
+  const back2 = await after(async () => { await page.evaluate(() => runTerminalStatement("selectSegSource('frame')")); await waitShown(23); });
+  record('terminal: selectSegSource(\'frame\') starts live mode again (the live line once)', back2.added.filter(s => LIVE_LINE.test(s)).length === 1 && (await info()).live, json(back2.added));
+
+  // ---- 2e. Thresholds from the cache: no network run, equal to a fresh run at the new value. ----
+  await scrub(5); await waitShown(5); await waitIdle();
+  const base5 = await shownLabels();
+  for (const [id, v, what] of [['segModelFgThreshold', '0.6', 'Foreground threshold 0.6'], ['segModelHMin', '0.05', 'Seed dynamics 0.05']]) {
+    const nA = await page.evaluate(() => _segForwardCount);
+    await fire(id, v);
+    await page.waitForFunction(({ id, v }) => segLive.shown && segLive.shown.frame === 5 && !segLive.shown.stale && segLive.shown[id === 'segModelHMin' ? 'hV' : 'fgV'] === +v, { id, v });
+    const nB = await page.evaluate(() => _segForwardCount), got = await shownLabels(), fresh = await coreLabels(5);
+    const d = firstDiff(got, fresh.labels);
+    record(`${what} from the cached maps: no network run, labels = a fresh network run at the new value (the mask ${firstDiff(got, base5) ? 'changed' : 'did not change'})`,
+      nB === nA && !d, json({ ran: nB - nA, diff: d }));
+  }
+  await fire('segModelFgThreshold', ''); await fire('segModelHMin', '');
+  await page.waitForFunction(() => segLive.shown && segLive.shown.fgV === 0 && segLive.shown.hV === 0 && !segLive.shown.stale);
+
+  // ---- 2f. Scrubbing back to a cached frame adds no network run (prefetch held off by a full budget). ----
+  await waitIdle();
+  const has7 = await cacheHas(7);
+  await setBudget('bytes');
+  const nC = await page.evaluate(() => _segForwardCount);
+  await scrub(7); await waitShown(7); await scrub(5); await waitShown(5);
+  record('scrubbing to cached frames 8 and back to 6: no network run', has7 && await page.evaluate(n => _segForwardCount === n, nC), json({ has7, ran: await page.evaluate(n => _segForwardCount - n, nC) }));
+  await setBudget(null);
+
+  // ---- 2g. Prefetch fills the neighbours on idle; a prefetched frame equals the same frame computed on demand. ----
+  await dropCache();
+  await scrub(12); await waitShown(12); await waitIdle();
+  const filled = [];
+  for (let f = 6; f <= 18; f++) filled.push(await cacheHas(f));
+  record('prefetch: frames 9–17 (±4 around 13) are cached after idle, 7 and 19 are not',
+    filled.slice(2, 11).every(Boolean) && !filled[1] && !filled[11], json(filled));
+  await scrub(14); await waitShown(14); await waitIdle();   // its own prefetch (frames 17, 18) ends before the count below
+  const pre14 = await shownLabels();
+  await page.evaluate(() => segLiveCacheDrop(segLive.cache, e => e.frame === 14));
+  await setBudget('bytes');
+  const nD = await page.evaluate(() => _segForwardCount);
+  await scrub(13); await waitShown(13); await scrub(14); await waitShown(14);
+  const dem14 = await shownLabels(), ranD = await page.evaluate(n => _segForwardCount - n, nD);
+  record('a frame computed as prefetch equals the same frame computed on demand', ranD === 1 && !firstDiff(pre14, dem14), json({ ranD, diff: firstDiff(pre14, dem14) }));
+  await setBudget(null);
+
+  // ---- 2h. Rapid scrubbing over uncached frames: one network run (the last frame's) plus prefetch; never a wrong mask. ----
+  await dropCache(); await waitIdle();
+  await page.evaluate(() => {
+    window.__calls = []; window.__viol = []; window.__samp = true;
+    window.__origCore = segmentWithModelCore;
+    window.segmentWithModelCore = (m, img, w, h, o) => { if (!o.maps) __calls.push(__fp.get(__fpOf(img))); return __origCore(m, img, w, h, o); };
+    const tickS = () => {
+      const s = segLive.shown;
+      if (s && !s.stale) {
+        if (s.srcFrame !== s.frame) __viol.push('not stale but another frame\'s mask');
+        const shownF = rawPixelData ? __fp.get(__fpOf(rawPixelData.arr)) : undefined;
+        if (s.frame === +$('scrub').value && shownF !== s.frame) __viol.push(`mask of ${s.frame} over frame ${shownF}`);
+      }
+      if (__samp) requestAnimationFrame(tickS);
+    };
+    requestAnimationFrame(tickS);
+  });
+  await page.evaluate(async () => { for (let f = 2; f <= 10; f++) { $('scrub').value = f; $('scrub').dispatchEvent(new Event('input')); await new Promise(r => setTimeout(r, 10)); } });
+  await waitShown(10); await waitIdle();
+  const rapid = await page.evaluate(() => { __samp = false; window.segmentWithModelCore = __origCore; return { calls: __calls, viol: __viol.slice(0, 5), nViol: __viol.length }; });
+  record('rapid scrub over frames 3–11: the first network run is frame 11\'s, once; the rest are its prefetch neighbours (7–15)',
+    rapid.calls[0] === 10 && rapid.calls.filter(f => f === 10).length === 1 && rapid.calls.every(f => f >= 6 && f <= 14) && rapid.calls.length <= 9, json(rapid));
+  record('rapid scrub: a mask shown as current always belongs to the frame on the raw panel', rapid.nViol === 0, json(rapid));
+
+  // ---- 2i. An evicted frame recomputed equals its first labels; the budget is never exceeded. ----
+  await dropCache(); await setBudget(2 * ENTRY);
+  await scrub(3); await waitShown(3); const first3 = await shownLabels(); await waitIdle();
+  await scrub(20); await waitShown(20); await waitIdle();
+  const evicted = !(await cacheHas(3)), within = await page.evaluate(() => segLive.cache.bytes <= _segLiveBudgetOverride && segLive.cache.map.size <= 2);
+  await scrub(3); await waitShown(3);
+  const again3 = await shownLabels();
+  record('eviction: frame 4 left a two-entry budget, its recomputed labels equal its first labels, the budget held',
+    evicted && within && !firstDiff(first3, again3) && await page.evaluate(() => segLive.cache.bytes <= _segLiveBudgetOverride), json({ evicted, within, diff: firstDiff(first3, again3) }));
+  await setBudget(null);
+
+  // ---- 2j. A stale mask while the frame computes: marked in the status line, replaced by the frame's own. ----
+  await page.evaluate(() => {
+    window.__origCore = segmentWithModelCore; let release; window.__gate = new Promise(r => { release = r; }); window.__release = release;
+    window.segmentWithModelCore = async (m, img, w, h, o) => { if (!o.maps) await __gate; return __origCore(m, img, w, h, o); };
+  });
+  await scrub(5);
+  await page.waitForFunction(() => segLive.shown && segLive.shown.frame === 5 && segLive.shown.stale);
+  const stale = { st: await line2(), i: await info(), px: await colourPx() };
+  await page.evaluate(() => __release());
+  await waitShown(5);
+  const fresh5 = await line2();
+  await page.evaluate(() => { window.segmentWithModelCore = __origCore; });
+  record('stale mask: frame 4\'s mask shown for frame 6 while it computes, status "· computing…" and "· showing frame 4\'s mask"',
+    stale.i.shown.stale && stale.i.shown.srcFrame === 3 && stale.st.includes(' · computing…') && stale.st.includes(" · showing frame 4's mask") && stale.px > 20, json(stale));
+  record('the frame\'s own mask replaces it and the status line drops both notes', STATUS.test(fresh5) && fresh5.startsWith('Live: frame 6/24 '), fresh5);
+
+  // ---- 2k. A failure is logged once per distinct message; live mode stays on. ----
+  await waitIdle(); await dropCache();
+  await page.evaluate(() => {
+    window.__origCore = segmentWithModelCore;
+    window.segmentWithModelCore = async (m, img, w, h, o) => { if (!o.maps) throw new Error('test failure'); return __origCore(m, img, w, h, o); };
+  });
+  const fl = await after(async () => { await scrub(15); await waitNotPending(); await scrub(16); await waitNotPending(); return info(); });
+  await page.evaluate(() => { window.segmentWithModelCore = __origCore; });
+  record('failure: "!!! Segmentation model failed: test failure" once over two frames, live mode stays on',
+    fl.added.filter(s => s === '!!! Segmentation model failed: test failure').length === 1 && fl.r.live, json(fl));
+  await scrub(17); await waitShown(17);
+  record('after a failure the next frame is segmented', (await info()).shown.frame === 17);
+
+  // ---- 2l. Out of range: the core's line once per live key plus the note once; every flagged frame in the status. ----
+  const bOod = variant('Tiny OOD', m => { m.ood.threshold = 1e-9; });
+  const o1 = await after(async () => { await page.evaluate(async b => { await loadSegModel(__mk('tiny-ood.safetensors', b)); }, bOod); await waitShown(17); await waitIdle(); });
+  const so1 = await line2();
+  const o2 = await after(async () => { await scrub(18); await waitShown(18); await scrub(23); await waitShown(23); });
+  const so2 = await line2();
+  record('OOD: the !!! line once and the note once for the live key (frames and their prefetch)',
+    o1.added.filter(s => s.startsWith(TEXT.OOD)).length === 1 && o1.added.filter(s => s === TEXT.NOTE).length === 1 && o1.added.indexOf(TEXT.NOTE) === o1.added.findIndex(s => s.startsWith(TEXT.OOD)) + 1, json(o1.added));
+  record('OOD: later flagged frames add no line; the status line flags each shown frame',
+    !o2.added.some(s => s.startsWith(TEXT.OOD) || s === TEXT.NOTE) && so1.endsWith(' · out of range — see log') && so2.endsWith(' · out of range — see log'), json({ so1, so2, added: o2.added }));
+  const o3 = await after(async () => {
+    await fire('pxnm', '110');
+    await page.waitForFunction(() => segLive.shown && !segLive.shown.stale && segLive.shown.key === segLiveKey(segSelectedModel(), 23, 110, segLive.rev));
+  });
+  record('OOD: a new live key (Pixel size 110 nm) logs the line and the note again, once',
+    o3.added.filter(s => s.startsWith(TEXT.OOD)).length === 1 && o3.added.filter(s => s === TEXT.NOTE).length === 1, json(o3.added));
+  await fire('pxnm', '100');
+  const oodKey = await page.evaluate(() => segSelectedModel().key);
+
+  // ---- 2m. Model eviction drops the evicted model's entries. ----
+  await page.evaluate(k => selectSegMethod('model:' + k), keyA);
+  await waitShown(23); await waitIdle();
+  const beforeEv = await page.evaluate(k => [...segLive.cache.map.values()].filter(e => e.modelKey === k).length, oodKey);
+  for (const n of ['V1', 'V2', 'V3']) { await page.evaluate(async ({ b, n }) => { await loadSegModel(__mk(n + '.safetensors', b)); }, { b: variant(n), n }); await waitIdle(); }
+  const ev = await page.evaluate(({ k, a }) => ({ loaded: segModels.has(k), ood: [...segLive.cache.map.values()].filter(e => e.modelKey === k).length,
+    a: [...segLive.cache.map.values()].filter(e => e.modelKey === a).length, bytes: segLive.cache.bytes, sum: [...segLive.cache.map.values()].reduce((s, e) => s + e.bytes, 0) }), { k: oodKey, a: keyA });
+  record('eviction of a model drops its cached frames and keeps the others', beforeEv > 0 && !ev.loaded && ev.ood === 0 && ev.a > 0 && ev.bytes === ev.sum, json({ beforeEv, ev }));
+  await page.evaluate(k => selectSegMethod('model:' + k), keyA);
+  await waitShown(23); await waitIdle();
+
+  // ---- 2n. Opacity repaints the mask; the Mem readout counts the cache. ----
+  const pxOn = await colourPx();
+  await fire('segOpacity', '0', 'input'); const pxOff = await colourPx();
+  await fire('segOpacity', '50', 'input'); const pxBack = await colourPx();
+  record('Segmentation opacity repaints the live mask (0 % hides it)', pxOn > 20 && pxOff === 0 && pxBack === pxOn, json({ pxOn, pxOff, pxBack }));
+  const mem = await page.evaluate(() => { updateMemReadout(); return { title: $('memReadout').title, bytes: segLive.cache.bytes, fmt: fmtBytes(segLive.cache.bytes) }; });
+  record('Mem readout: the estimate includes the live cache', mem.bytes > 0 && mem.title.includes(`~${mem.fmt} (live segmentation cache)`), json(mem));
+
+  // ---- 2o. Load segm. image switches the source back; Data projection removes the live mask. ----
+  const mk = await after(async () => {
+    await page.setInputFiles('#segFile', { name: 'mask.tif', mimeType: 'image/tiff', buffer: maskTiff });
+    await page.waitForFunction(() => segmentedImageLabels?.source === 'imported' && !segPending);
+    return page.evaluate(() => [$('segSource').value, segLiveInfo().live]);
+  });
+  record('Load segm. image while the source is the live frame: back to Data projection with one info line, live mode off',
+    mk.added.filter(s => s === TEXT.BACK).length === 1 && mk.r[0] === 'projection' && mk.r[1] === false, json(mk));
+  await page.evaluate(() => selectSegSource('frame')); await waitShown(23);
+  record('live again over the imported mask (it stays committed)', await page.evaluate(() => segLiveInfo().live && segmentedImageLabels.source === 'imported'));
+  await page.evaluate(() => selectSegSource('projection'));
+  await page.waitForFunction(() => !segPending && segmentedImageLabels?.source === 'model');
+  await scrub(23);
+  const proj = { i: await info(), px: await colourPx() };
+  record('selectSegSource(\'projection\'): live mode off, no mask on the frame, the committed mask is the one-shot one',
+    !proj.i.live && proj.i.shown === null && proj.px === 0, json(proj));
+
+  // ---- 2p. Apply unticked and Watershed end live mode. ----
+  await page.evaluate(() => selectSegSource('frame')); await waitShown(23);
+  await tickApply(false);
+  const offA = { i: await info(), px: await colourPx() };
+  record('Apply segmentation unticked: live mode off, the mask cleared from the raw panel', !offA.i.live && offA.i.shown === null && offA.px === 0, json(offA));
+  await tickApply(true); await waitShown(23);
+  const ws = await after(async () => { await page.evaluate(() => selectSegMethod('watershed')); return { i: await info(), px: await colourPx() }; });
+  record('Segmentation method Watershed: the refusal, live mode off, no mask', ws.added.includes(TEXT.WS) && !ws.r.i.live && ws.r.i.shown === null && ws.r.px === 0, json(ws));
+  await page.evaluate(k => selectSegMethod('model:' + k), keyA); await waitShown(23); await waitIdle();
+
+  // ---- 2q. Longest main-thread task during a 24-frame scrub sweep (120 ms per frame, every frame computed). ----
+  await dropCache();
+  const perf = await page.evaluate(async () => {
+    const tasks = [], po = new PerformanceObserver(l => { for (const e of l.getEntries()) tasks.push(e.duration); });
+    po.observe({ type: 'longtask' });
+    const gaps = []; let last = performance.now(), on = true;
+    const raf = t => { gaps.push(t - last); last = t; if (on) requestAnimationFrame(raf); };
+    requestAnimationFrame(raf);
+    for (let f = 0; f < 24; f++) { $('scrub').value = f; $('scrub').dispatchEvent(new Event('input')); await new Promise(r => setTimeout(r, 120)); }
+    const t0 = performance.now();
+    while ((segLiveInfo().pending || segLive.shown?.frame !== 23) && performance.now() - t0 < 30000) await new Promise(r => setTimeout(r, 25));
+    on = false; po.disconnect();
+    return { longestTaskMs: Math.round(Math.max(0, ...tasks)), longTasks: tasks.length, framesOver50ms: gaps.filter(g => g > 50).length,
+      maxFrameGapMs: Math.round(Math.max(...gaps)), frames: gaps.length };
+  });
+  console.log(`  scrub sweep (24 frames, 120 ms each, fixture A 33×29, CPU workers): ${json(perf)}`);
+  record('scrub sweep: the longest main-thread task stays under 150 ms', perf.longestTaskMs < 150, json(perf));
+
+  // ---- 2r. The detect/fit pool was never created by any of this. ----
+  record('the detect/fit worker pool was never requested or created', await page.evaluate(() => window.__getPoolCalls === 0 && _pool === undefined),
+    json(await page.evaluate(() => [window.__getPoolCalls, String(_pool)])));
+
+  // ---- 2s. New data (rotation, crop, load) bumps the revision and clears the cache and the shown mask. ----
+  const nd = async (what, action) => {
+    await page.evaluate(() => selectSegSource('frame'));
+    if (!(await page.evaluate(() => $('applySegmentation').checked))) await tickApply(true);
+    await page.waitForFunction(() => segLiveInfo().cachedFrames > 0 && segLive.shown);
+    const r0 = (await info()).rev;
+    await action();
+    const i = await info();
+    record(`${what}: revision +1, cache and shown mask cleared, live mode off`, i.rev === r0 + 1 && i.cachedFrames === 0 && i.bytes === 0 && i.shown === null && !i.live, json({ r0, i }));
+  };
+  await nd('rotation', () => page.evaluate(async () => { $('rotateMovie').value = '90'; await applyMovieRotation(); }));
+  await page.evaluate(async () => { $('rotateMovie').value = '0'; await applyMovieRotation(); });
+  await nd('crop', () => page.evaluate(() => applyCropToRaw(0, 0, 20, 20)));
+  await nd('a new movie load', async () => {
+    await page.setInputFiles('#file', { name: 'movie2.tif', mimeType: 'image/tiff', buffer: movieBytes });
+    await page.waitForFunction(() => stack?.n === 24 && stack.w === 33 && !$('runBtn').disabled);
+  });
+
   record('no unhandled promise rejection', json(await page.evaluate(() => window.__unhandled)) === '[]', json(await page.evaluate(() => window.__unhandled)));
 } finally { await browser.close(); }
 
 writeResults('test-segmodel-live', { results });
+console.log(`  ${results.filter(r => r.ok).length} passed, ${failures.length} failed, ${skips.length} skipped`);
 assert.equal(failures.length, 0, `failed: ${failures.join('; ')}`);
 console.log('Live segmentation checks passed.');
