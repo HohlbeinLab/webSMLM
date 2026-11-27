@@ -448,6 +448,7 @@ A representative sample (module order matches [§2](#2-module-reference)):
 | Load segm. image | `loadSegmentedImage(file)` | |
 | Load model | `loadSegModel(file)` | a learned segmentation model (`.safetensors`, [§2](#segmodel)); it is added to **Segmentation method** and selected; **Load data** routes such a file here too |
 | Segmentation method | `selectSegMethod(value)` | `'watershed'` or `'model:<key>'` of a loaded model (the key is in the option's tooltip and the status line); re-runs the segmentation when **Apply segmentation** is ticked |
+| Segmentation source | `selectSegSource(value)` | `'projection'` (Data projection / image) or `'frame'` (Current frame (live): the selected model segments the frame shown while the Frame slider moves; needs Apply segmentation, a model and a movie). The read-only `segLiveInfo()` returns the live state (frame, cache, pending run, shown mask) and `segLiveStop()` ends live mode |
 | Localize SOI (smFRET) | `locateSmfretSOI()` | |
 | Pair DD + DA (smFRET) | `pairSmfretSites()` | no args — dispatches to `getSmfretPairingFromDonor()` (Via distances and angles) or `alignSmfretChannels()` (Via channel matching), whichever Pairing method selects |
 | Get traces (smFRET) | `getSmfretTimeTraces()` | `getSmfretTimeTraces(true)` (the settings-toggle listeners' own call) keeps showing the current site/zoom instead of resetting to site 1; no standalone "E(S) histogram" button any more — a fresh run shows it automatically once a real DD+DA pairing exists (`showSmfretEHist()` itself still exists, terminal-callable, for re-showing it without recomputing traces) |
@@ -2216,6 +2217,48 @@ sigmoid, runs on the CPU (one info line). A settings file or an autorun
 logs `!!! Segmentation method: "<value>" is not available here — kept
 "<current>". For a segmentation model, click Load model first.`
 
+**Segmentation source** (`segSourceMode`, default **Data projection / image**),
+directly under Segmentation method, chooses what the model or watershed
+segments: **Data projection / image** is everything above, **Current frame
+(live)** (`selectSegSource('frame')`) segments the movie frame shown while you
+move the **Frame** slider, with no source image (a loaded one and the Data
+projection are ignored, not dropped). Live mode runs while **Apply
+segmentation** is ticked, the source is the current frame, a model is selected
+and a movie is loaded. Four cases are refused with a `!!!` line, and no live
+run starts: Watershed is selected (live mode needs a model), no model is
+selected, no movie is loaded, a live-streaming session is running. A
+live-streaming session that starts later, and loading a source image or a mask
+(**Load source image**, **Load segm. image**), set the source back to **Data
+projection / image** with one log line. The live mask is a display layer on the
+raw panel, drawn at **Segmentation opacity** over the frame the slider shows
+and following zoom and pan; a plot, the Segmented image and the Run's or
+calibration's preview frames show none. It is never the mask used for the
+reconstruction overlay, the area histogram or per-cell **Track**: a mask made
+earlier stays as it was, and cells are numbered afresh on every frame, so their
+colours change between frames. Headless `analyze()` has no live mode and
+ignores `segSourceMode`.
+
+Every frame's network output (its maps and out-of-range result) is kept in a
+memory cache of up to 512 MiB, or a quarter of the Total memory budget left
+after the movie and the models, and 64 MiB on a memory-constrained device; its
+bytes are in the Mem readout, and new data (a load, rotation, crop or
+simulation) empties it. A frame already cached is shown at once, so scrubbing
+back to it, or changing **Foreground threshold**, **Seed dynamics (distance)** or
+**Use GPU acceleration**, runs no network again. The four frames on each side of
+the one shown are computed in the background when the browser is idle. A frame
+being computed (after the slider has rested for 80 ms) shows the nearest cached
+mask, up to 10 frames away, until its own arrives; the status line then reads
+`Live: frame <i>/<n> · <k> cells · GPU | CPU workers | main thread <ms> ms ·
+watershed <ms> ms · cached <c> frames (<MB> MB)`, with `· computing…`, `· showing
+frame <j>'s mask` and `· out of range — see log` when they apply. A frame's
+labels equal those of the one-shot run on the same frame, on the same engine. The
+out-of-range check works as for any run: the status line flags every flagged
+frame and the log gets the `!!!` line once. The post-processing that turns a
+frame's maps into labels runs on the main thread: 8 to 21 ms at 244×242 px
+(1.6 ms on 39×337), but 0.2 to 0.3 s at 1024×1024 and 0.9 to 2.6 s at 2048×2048,
+where the page pauses at each displayed frame (measured on the maps of real
+network runs, repeated to the larger sizes).
+
 **Limits.** An image of more than 4096² = 16,777,216 px (also after resampling)
 is refused. The load self-test of a model file (R14) runs a forward pass of the
 file's own test input.
@@ -3879,6 +3922,7 @@ and the temporary `sptFrameTime` back-compat alias.
 | `segAreaMin` | Min. cell area (px) | number (int) | 0 | — | 1 | 50 |
 | `segAreaMax` | Max. cell area (px) | number (int) | 0 | — | 1 | ∞ (blank field) |
 | `segMethod` | Segmentation method | enum (`watershed`, `model:<key>`) | — | — | — | Watershed |
+| `segSourceMode` | Segmentation source | enum (`projection`, `frame`) | — | — | — | Data projection |
 | `segHMin` | Seed dynamics (H) | number | 0 | — | any | 5% of source range on load |
 | `segThreshold` | Intensity threshold | number | — | — | any | Source minimum on load |
 | `segPeakFlooding` | Peak flooding (%) | number | 0 | 100 | 1 | 100 |
@@ -3892,7 +3936,9 @@ and the temporary `sptFrameTime` back-compat alias.
 A settings file or autorun value naming a model that is not loaded keeps the
 current method and logs a `!!!` line. The two model rows are the sidebar's
 **Foreground threshold** and **Seed dynamics (distance)** (the table gives their
-PARAMS labels), shown only while a model is selected.
+PARAMS labels), shown only while a model is selected. `segSourceMode` is
+`projection` (**Data projection / image**) or `frame` (**Current frame
+(live)**, needs a model); it is interactive only, and `analyze()` ignores it.
 
 **In-app "more info…" popup** (`hint-spt` in `webSMLM.html`; synced by
 `tools/sync_hints.mjs` — edit here, then run the script, never edit the
@@ -3901,6 +3947,7 @@ PARAMS labels), shown only while a model is selected.
 <!-- HINT:spt -->
 <p>Load a movie or CSV for localizations. In <b>Single-particle tracking</b>, check <b>Apply segmentation</b> to make a labelled mask with <b>Watershed</b> and enable the two image-loading buttons. By default a single loaded image or the movie's average Data projection supplies the pixels. <b>Load source image</b> uses a separate single image instead, even while localizations come from the movie or CSV; its width and height must match a loaded movie. A separate image always takes priority until loading another dataset, rotating or cropping clears the source and mask.</p>
 <p><b>Segmentation method</b> chooses what makes the mask: <b>Watershed</b> or a learned model. <b>Load model</b> (also <b>Load data</b>) adds a <code>.safetensors</code> model file written by <code>tools/segmodel</code> to the list and selects it, without touching the loaded movie or any result. Models stay for the session only, at most 4 (the least recently selected is unloaded). A model segments the same source image as watershed and gives an ordinary mask that the preview, <b>Show image</b>, the area limits and per-cell <b>Track</b> use as before; its two rows replace the watershed rows. <b>Foreground threshold</b> is the probability from which a pixel belongs to a cell and <b>Seed dynamics (distance)</b> merges (larger) or splits (smaller) touching cells; 0 or blank uses the model's own value, shown as the placeholder, and changing them re-runs only the post-processing. A model is trained across a range of pixel sizes: inside it the image is used as it is, outside it is resampled to the nearer bound of the range (logged), and a <b>Pixel size (nm)</b> more than 4× outside is refused. When the image's features lie far from the model's training images a <code>!!!</code> line warns that the masks may be wrong; the result is never blocked or changed. The line under the buttons shows the model and its last run (cells, GPU / CPU workers / main thread, times).</p>
+<p><b>Segmentation source</b> chooses what is segmented: <b>Data projection / image</b> as above, or <b>Current frame (live)</b>, which segments the movie frame shown with the selected model while you move the <b>Frame</b> slider, with no source image. It needs <b>Apply segmentation</b>, a model and a loaded movie; Watershed, no model, no movie and a running live-streaming session are each refused with a <code>!!!</code> line. A live-streaming session that starts later, and loading a source image or a mask, set the source back to <b>Data projection / image</b>. The live mask is only a display layer on the raw panel, at <b>Segmentation opacity</b>: it is never the mask used for the reconstruction overlay or <b>Track</b>, and a mask made earlier stays as it was. Each frame's network output is cached (up to 512 MiB, 64 MiB on a memory-constrained device; the Mem readout counts it), so going back to a frame or changing the model rows or <b>Use GPU acceleration</b> runs no network again, and the four frames on each side are computed when the browser is idle; a frame still being computed shows the nearest cached mask, named in the status line. Turning each displayed frame's maps into labels runs on the main thread: 8 to 21 ms at 244×242 px, but 0.2 to 2.6 s from 1024×1024 to 2048×2048, where the page pauses. The setting is interactive only: <code>analyze()</code> ignores it.</p>
 <p><b>Seed dynamics (H)</b> suppresses shallow peaks; larger values tend to merge cells. <b>Intensity threshold</b> excludes dim pixels in the source's own units. <b>Peak flooding</b> sets how far peaks grow toward that threshold (100% reaches it). <b>Invert intensity</b> makes dark cells bright peaks. Each source starts with H at 5% of its intensity range, threshold at its minimum, flooding at 100%, and inversion off. At that minimum, watershed may assign visible background to cells; raise the threshold or load a mask with 0-valued background if it should be excluded from Track. Changing a control regenerates the mask without rereading the source.</p>
 <p><b>Load segm. image</b>, beside <b>Load source image</b>, overrides watershed with an integer-labelled mask (0 = background, positive integers = cells). Changing a watershed control generates from the selected source again without changing opacity. Replacing the mask clears earlier Track results; click <b>Track</b> again. <b>Segmentation opacity</b> blends cell colours over the grayscale source and the reconstruction: 0% shows the source or ordinary reconstruction alone; 100% gives opaque cell colours while localization signal remains visible. Hold <b>Show image</b> to see the original source in both panels, with reconstruction localizations over it; release to restore the segmentation at the same opacity and zoom. This display scaling does not change watershed pixel values. An imported mask with no matching source remains an opaque mask; the hold preview needs a matching source. The raw-panel toggle on the segmentation view shows the cell-area histogram. <b>Min./Max. cell area (px)</b> select cells for the next <b>Track</b> run; the preview and histogram show every cell in the full mask. Blank Max. means no upper limit. <b>Track</b> reports an invalid area range or a missing mask.</p>
 <p>Once a segmentation image is loaded, <b>SMLM reconstruction</b>'s panel title gains a <b>Show segm.</b> button — the full mask is blended over the ordinary reconstruction at the same opacity as the raw panel, with sparse localization signal kept visible (click again, now <b>Show recon.</b>, to go back). Both panels use the same image-pixel coordinates, and per-cell tracking reads those mask pixels. For CSV data, <b>Pixel size (nm)</b> converts positions in nm to image pixels; use the acquisition's camera calibration. Changing it moves localizations relative to the fixed image, but does not trim the mask, change cell areas or delete CSV rows. The reconstruction keeps all CSV points visible, including those outside the mask. Their count is reported, and <b>Track</b> stops until the coordinates are calibrated. After changing Pixel size, click <b>Track</b> again to recompute previous per-cell results. Watershed itself needs only image pixels; sparse localization bounds cannot establish the camera pixel size exactly.</p>

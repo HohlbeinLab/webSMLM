@@ -593,6 +593,25 @@ what makes GUI and command-line use interchangeable.
     (`segModelFgThreshold`, `segModelHMin`; 0 or blank = the model's own value) and an in-range Pixel size
     change re-run only the post-processing from `segModelMapCache`; a Pixel size change leaves an imported
     mask alone. A new source (`loadSegmentationSource()`) and `clearSegmentationForNewData()` drop the cache.
+  - **Segmentation source** (`segSourceMode`: `projection` | `frame`; `selectSegSource()`/`changeSegSource()`, read-only
+    `segLiveInfo()`, `segLiveStop()`): `runAutoSegmentation()`'s first line sends `'frame'` to `segLiveStart()`. Live
+    mode (`segLiveOn()`) = Apply + `'frame'` + the model it started with still selected + a movie + no streaming
+    session; the four refusals (watershed, no model, no movie, streaming) end it with a `!!!` line, and a source/mask
+    load (`segSourceBackToProjection()`, no one-shot run) or a streaming session arming sets the select back with a
+    log line. The mask is a **display layer** on the raw panel (`drawSegLiveOverlay()` from `drawRawOverlays()`), never
+    through `acceptSegmentation()`, drawn only over the frame `showFrame()` drew (`rawShownFrame`: null for any other
+    `drawRaw()`; plots, the Segmented image, the source hold and the PSF preview clear it; `segLiveStart()` never takes
+    the panel from them). Cache (MODULE: segmodel, pure): key = model key | `pxnm` | normalisation | `segLive.rev` |
+    frame (thresholds and Use GPU are not in it); entries are the core's lossless `fg`/`dist` + OOD result + info, no
+    labels (the core's `maps` path post-processes at the current thresholds); LRU by bytes within
+    `segLiveCacheBudgetBytes()` = min(512 MiB, 64 constrained; ¼ of what `effectiveMemBudgetBytes()` leaves after the
+    stack and models), added to `residentBytes` and the Mem readout; `segLiveReset()` (new data) bumps `rev`,
+    `segEvictModels()` drops a model's entries. `segLiveRequest()` (end of `showFrame()`): a hit shows at once, a miss
+    shows the nearest stale mask and computes after `SEG_LIVE_DEBOUNCE_MS`; one network run at a time, prefetch
+    ±`SEG_LIVE_PREFETCH` from `requestIdleCallback` with `postProcess:false` (maps only); every run is guarded by
+    `seq`/`segJob`/`stack`/`_sessionEpoch` and retried once when another action stopped it. `segLiveLog()` passes
+    only `!!!` lines, each distinct one once per live key. Post-processing runs on the main thread (0.2–2.6 s per
+    frame from 1 MP). `analyze()` ignores the key.
 
 - **pipeline** — Localize, drift and calibration are each a DOM-free `*Core(config, stack, hooks)`
   plus a thin interactive wrapper; `analyze()` calls the cores directly. New analysis logic belongs
@@ -644,7 +663,8 @@ what makes GUI and command-line use interchangeable.
     calibration, Simulation, sSMLM, smFRET, SPT — reorder it with any section move), Alt+T terminal,
     Alt+P/F/S pixel size, frame time, panel layout (any Shift state).
   - `makeNavigator()` handles pan/zoom; click tools check `wasDrag()` so a pan doesn't plant points.
-  - Mem readout (`updateMemReadout()`, polled): webSMLM's estimate, plus real heap/device RAM where
+  - Mem readout (`updateMemReadout()`, polled): webSMLM's estimate (movie cache, locs, render, PSF kernel,
+    loaded segmentation models, live segmentation cache), plus real heap/device RAM where
     the browser exposes them (not Safari). `maybeShowMemWarning()`: one pop-up per page load on
     constrained devices.
   - Open issue: a zoomed crop view sometimes reverts, cause unknown; `refitCanvases()` logs a temporary
@@ -658,6 +678,7 @@ what makes GUI and command-line use interchangeable.
   source image to `loadSegmentationSource()`: the newest source wins, segmentation runs once per source and
   never per chunk, the size is checked against the streamed frame size (known after the first chunk), and the
   call returns `{name, w, h, cells, accepted}` (`accepted` false = the source was refused, the log says why).
+  Live per-frame segmentation (Segmentation source, **spt**) is refused and ended while a session is armed.
 
 - **table** — "View data/filtering": column-oriented (`tableColumnInfo()`, `tableColumnValue()`,
   `tableRowFromLoc()` only for the ≤ `TABLE_CAP` shown rows; `topKSorted()` instead of full sorts), so
@@ -919,6 +940,10 @@ settings-JSON code).
   model's shapes and tile sizes, and the conv scratch inside the arena; `--model <abs>` reads the shapes from a
   file's header; about 110 s),
   `tests/cpu/test-segmodel-ui.mjs`, `tests/cpu/test-segmodel-headless.mjs` (`analyze()` and the CLI),
+  `tests/cpu/test-segmodel-live.mjs` (the live source: cache units, live labels = one-shot labels bit for bit on CPU and
+  GPU, scheduling, marker rule, retry, refusals, new-data clears, no detect/fit pool; GPU rows SKIP without WebGPU),
+  `tests/io/test-live-mothermachine.mjs` (the owner's private mother-machine set through the file input and live mode;
+  SKIP with a named reason when it or R_v1 is absent; `WEBSMLM_MOTHER_MACHINE_DIR`, `--model <abs>`/`WEBSMLM_SEGMODEL_FILE`),
   `tests/cpu/test-segmodel-parity.mjs` (gate 2 against the kit's reference results, CPU and GPU rows;
   `--adapter default|high|both`; also the kit's `check` mode with `--model`/`--cases`/`--json`),
   `tests/gpu/test-segmodel-gpu.mjs` (prints SKIP without WebGPU), `tests/livestream/test-segmodel-livestream.mjs`,
