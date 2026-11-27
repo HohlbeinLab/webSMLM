@@ -2239,10 +2239,15 @@ colours change between frames. Headless `analyze()` has no live mode and
 ignores `segSourceMode`.
 
 Every frame's network output (its maps and out-of-range result) is kept in a
-memory cache of up to 512 MiB, or a quarter of the Total memory budget left
-after the movie and the models, and 64 MiB on a memory-constrained device; its
-bytes are in the Mem readout, and new data (a load, rotation, crop or
-simulation) empties it. A frame already cached is shown at once, so scrubbing
+memory cache. Its size limit is the smaller of 512 MiB (64 MiB on a
+memory-constrained device) and a quarter of the memory budget left after the
+movie and the loaded models; the memory budget is **Total memory budget** when
+set, else 80% of the browser's reported heap limit where it reports one, else
+no limit. The cache's bytes are in the Mem readout. New data (a load, rotation,
+crop or simulation) ends live mode, empties the cache and unticks **Apply
+segmentation**, as for every segmentation mode; the source choice stays (its
+row is hidden while Apply is unticked), and ticking **Apply segmentation** again
+starts live mode on the new movie. A frame already cached is shown at once, so scrubbing
 back to it, or changing **Foreground threshold**, **Seed dynamics (distance)** or
 **Use GPU acceleration**, runs no network again. The four frames on each side of
 the one shown are computed in the background when the browser is idle. A frame
@@ -3922,7 +3927,7 @@ and the temporary `sptFrameTime` back-compat alias.
 | `segAreaMin` | Min. cell area (px) | number (int) | 0 | — | 1 | 50 |
 | `segAreaMax` | Max. cell area (px) | number (int) | 0 | — | 1 | ∞ (blank field) |
 | `segMethod` | Segmentation method | enum (`watershed`, `model:<key>`) | — | — | — | Watershed |
-| `segSourceMode` | Segmentation source | enum (`projection`, `frame`) | — | — | — | Data projection |
+| `segSourceMode` | Segmentation source | enum (`projection`, `frame`) | — | — | — | Data projection / image |
 | `segHMin` | Seed dynamics (H) | number | 0 | — | any | 5% of source range on load |
 | `segThreshold` | Intensity threshold | number | — | — | any | Source minimum on load |
 | `segPeakFlooding` | Peak flooding (%) | number | 0 | 100 | 1 | 100 |

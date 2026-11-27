@@ -1156,8 +1156,9 @@ the background (§1.2).
 | `segLiveStop()` | () | Apply unticked, the source changed or set back, a refusal, a live-streaming session arming, `segLiveReset()`; the terminal. |
 | `segLiveReset()` | () | `clearSegmentationForNewData()`. |
 | `segLiveInfo()` | () → read-only state | The terminal and the tests: `{live, frame, cachedFrames, bytes, budget, seq, rev, pending, busy, shown:{frame, cells, stale, srcFrame}}`. |
-| `segSourceBackToProjection(reason)` | (text) | `loadSegmentationSource()`, `loadSegmentedImage()` and a live-streaming session arming; see below. |
-| `segLiveKey(model, frame, pxnm, rev)`, `segLiveCacheBudgetBytes(memBudgetGB, residentBytes)` and the cache functions | pure, DOM-free (MODULE: segmodel) | the functions above; a test can drive them with `page.evaluate`. |
+| `segSourceBackToProjection(reason)` | (text) | `loadSegmentationSource()`, `loadSegmentedImage()` and a live-streaming session arming while live mode is on; see below. |
+| `segLiveKey(model, frame, pxnm, rev)` and the cache functions | pure, DOM-free (MODULE: segmodel) | the functions above; a test can drive them with `page.evaluate`. |
+| `segLiveCacheBudgetBytes(memBudgetGB, residentBytes)` | takes its inputs as arguments, but reads the viewport size (`isMemoryConstrainedDevice()`) and, through `effectiveMemBudgetBytes()`, the browser's heap limit (MODULE: segmodel) | `segLiveBudget()`. |
 
 **Refusals.** `segLiveStart()` logs one `!!!` line, ends live mode when it was on, starts no live
 run and leaves the rest of the state unchanged:
@@ -1176,11 +1177,12 @@ segments what it loaded, so a run on the Data projection would be thrown away), 
 `#segSourceInfo` returns to its source text, and one info line is logged:
 `Segmentation source: set to Data projection (a source image or mask was loaded).`
 A refused file leaves the source as it was. The newest source wins, as in §10. A live-streaming
-session arming does the same with another reason, logging
+session arming while live mode is on does the same with another reason, logging
 `Segmentation source: set to Data projection (live segmentation is not available while live streaming is running).`
-Live mode stays off after the session, and choosing Current frame (live) during it gives the
-refusal above. Frame mode ignores `segSourceImage` and the Data projection and drops neither.
-`#segSourceInfo` reads
+Live mode stays off after the session. When live mode is off at arming, only `segLiveStop()` runs:
+the select is left as it is (it can still read Current frame (live)) and nothing is logged; starting
+live mode while the session runs gives the refusal above. Frame mode ignores `segSourceImage` and
+the Data projection and drops neither. `#segSourceInfo` reads
 `Source: current frame (live) — each frame is segmented as you move the Frame slider` while live
 mode is on.
 
@@ -1220,12 +1222,14 @@ mode is on.
   and the labels are not stored. Labels are recomputed from the maps through the core's `maps` path
   at the current thresholds, the only place `segPostDistanceWatershed()` runs for a live frame, so
   a threshold or seed-dynamics edit never runs the network. An entry costs 8·w·h bytes plus 1 KiB
-  (`SEG_LIVE_ENTRY_OVERHEAD`, an estimate for the OOD result, `info` and the key): 472 kB at
-  244×242.
+  (`SEG_LIVE_ENTRY_OVERHEAD`, an estimate for the OOD result, `info` and the key): about 473 kB at
+  244×242 (472,384 B of maps plus 1 KiB).
 - LRU by bytes: `get()` refreshes recency; `put()` evicts the least recently used entries until the
   sum fits the budget; an entry larger than the budget is not stored (the frame is still shown). A
   prefetch never evicts: it stores only while it fits.
-- Budget, `segLiveCacheBudgetBytes(memBudgetGB, residentBytes)` (pure):
+- Budget, `segLiveCacheBudgetBytes(memBudgetGB, residentBytes)` (its inputs arrive as arguments;
+  it reads the viewport size and the browser's heap limit through `isMemoryConstrainedDevice()` and
+  `effectiveMemBudgetBytes()`):
   `min(SEG_LIVE_CACHE_MAX_BYTES, 0.25 · max(0, effectiveMemBudgetBytes(memBudgetGB).bytes − residentBytes))`, with
   `segLiveBudget()` passing `paramValue('memBudgetGB')` and the stack's resident bytes plus
   `segModelsResidentBytes()`. `SEG_LIVE_CACHE_MAX_BYTES` is 512 MiB, 64 MiB when
@@ -1237,6 +1241,10 @@ mode is on.
   `rev` together with `segJob`, ends live mode and clears the cache and the shown mask;
   `segEvictModels()` drops the entries of the evicted model. Frames appended by live streaming
   never alter earlier ones, and live mode is refused while streaming.
+- After new data Apply segmentation is unticked, as for every segmentation mode, and
+  `#segSourceInfo` returns to its source text. The Segmentation source choice and the loaded
+  models stay (the row is hidden while Apply is unticked), and ticking Apply segmentation again
+  starts live mode on the new movie.
 
 **Scheduling.** Constants, each on its own line: `SEG_LIVE_DEBOUNCE_MS` = 80, `SEG_LIVE_PREFETCH`
 = 4 (frames on each side), `SEG_LIVE_STALE_MAX_FRAMES` = 10. One network run at a time.
@@ -1256,10 +1264,12 @@ mode is on.
   `{maps, ood, info}` right after the OOD score, with no watershed, no labels and no run line
   (the default, which every other caller takes, is unchanged), so post-processing runs only for
   the frame shown.
-- Guards: every compute captures `seq = ++segLive.seq`, `job = segJob`, `st = stack` and
-  `myEpoch = _sessionEpoch` (§7.8); `shouldStop` is true when any of them has changed or live mode
-  is off; results are re-checked after every await before they touch the cache or the display, and
-  a `{cancelled:true}` result is dropped. `segLiveStop()` increments `segLive.seq`, clears the
+- Guards: every request takes `seq = ++segLive.seq` once, and its computes (the demand run and the
+  prefetch chain) carry that value, so a newer request cancels them; each compute also captures
+  `job = segJob`, `st = stack` and `myEpoch = _sessionEpoch` (§7.8) when it starts. `shouldStop` is
+  true when `seq` has moved on, any of the others has changed or live mode is off; results are
+  re-checked after every await before they touch the cache or the display, and a
+  `{cancelled:true}` result is dropped. `segLiveStop()` increments `segLive.seq`, clears the
   overlay and the shown mask and redraws the raw panel; the cache stays.
 - Retry after an interrupted computation: a run that ends without a result while its request is
   still current and live mode is on was stopped by another action (a new `segJob` or session epoch:
@@ -2517,8 +2527,8 @@ and `test-load-clears-state.mjs` are re-run after every change that touches thei
     and `--check`.
   - Live per-frame segmentation (§8.6): the `segSourceMode` row of the spt-params table, a
     "Segmentation source" paragraph in the §2 spt prose and in the `hint-spt` block (after the
-    method paragraph), and `selectSegSource(value)` with the read-only `segLiveInfo()` and
-    `segLiveStop()` in the §1 table.
+    method paragraph), and `selectSegSource(value)` with `segLiveInfo()` (read-only) and
+    `segLiveStop()` (ends live mode) in the §1 table.
 - **`CLAUDE.md`**:
   - a new `segmodel` module bullet (file contract, sniff, worker family, GPU kernels sized to the
     WebGPU default limits, map cache, `segJob`, the functions the kit's bridge slices by name);

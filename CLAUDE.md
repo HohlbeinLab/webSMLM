@@ -593,25 +593,25 @@ what makes GUI and command-line use interchangeable.
     (`segModelFgThreshold`, `segModelHMin`; 0 or blank = the model's own value) and an in-range Pixel size
     change re-run only the post-processing from `segModelMapCache`; a Pixel size change leaves an imported
     mask alone. A new source (`loadSegmentationSource()`) and `clearSegmentationForNewData()` drop the cache.
-  - **Segmentation source** (`segSourceMode`: `projection` | `frame`; `selectSegSource()`/`changeSegSource()`, read-only
-    `segLiveInfo()`, `segLiveStop()`): `runAutoSegmentation()`'s first line sends `'frame'` to `segLiveStart()`. Live
-    mode (`segLiveOn()`) = Apply + `'frame'` + the model it started with still selected + a movie + no streaming
-    session; the four refusals (watershed, no model, no movie, streaming) end it with a `!!!` line, and a source/mask
-    load (`segSourceBackToProjection()`, no one-shot run) or a streaming session arming sets the select back with a
-    log line. The mask is a **display layer** on the raw panel (`drawSegLiveOverlay()` from `drawRawOverlays()`), never
-    through `acceptSegmentation()`, drawn only over the frame `showFrame()` drew (`rawShownFrame`: null for any other
-    `drawRaw()`; plots, the Segmented image, the source hold and the PSF preview clear it; `segLiveStart()` never takes
-    the panel from them). Cache (MODULE: segmodel, pure): key = model key | `pxnm` | normalisation | `segLive.rev` |
-    frame (thresholds and Use GPU are not in it); entries are the core's lossless `fg`/`dist` + OOD result + info, no
-    labels (the core's `maps` path post-processes at the current thresholds); LRU by bytes within
-    `segLiveCacheBudgetBytes()` = min(512 MiB, 64 constrained; ¼ of what `effectiveMemBudgetBytes()` leaves after the
-    stack and models), added to `residentBytes` and the Mem readout; `segLiveReset()` (new data) bumps `rev`,
-    `segEvictModels()` drops a model's entries. `segLiveRequest()` (end of `showFrame()`): a hit shows at once, a miss
-    shows the nearest stale mask and computes after `SEG_LIVE_DEBOUNCE_MS`; one network run at a time, prefetch
-    ±`SEG_LIVE_PREFETCH` from `requestIdleCallback` with `postProcess:false` (maps only); every run is guarded by
-    `seq`/`segJob`/`stack`/`_sessionEpoch` and retried once when another action stopped it. `segLiveLog()` passes
-    only `!!!` lines, each distinct one once per live key. Post-processing runs on the main thread (0.2–2.6 s per
-    frame from 1 MP). `analyze()` ignores the key.
+  - **Segmentation source** (`segSourceMode`: `projection` | `frame`; `selectSegSource()`/`changeSegSource()`,
+    `segLiveInfo()` (read-only), `segLiveStop()` (ends live mode)): `runAutoSegmentation()` sends `'frame'` to
+    `segLiveStart()`. Live mode (`segLiveOn()`) = Apply + `'frame'` + its model still selected + a movie + no streaming
+    session; the four refusals (watershed, no model, no movie, streaming) end it with a `!!!` line, and a source/mask load
+    (`segSourceBackToProjection()`, no one-shot run) or a streaming session arming while live mode is on sets the select
+    back with a log line (live off: select unchanged). The mask is a **display layer** on the raw panel
+    (`drawSegLiveOverlay()`), never through `acceptSegmentation()`, drawn only over the frame `showFrame()` drew
+    (`showFrame()` sets `rawShownFrame`; any other `drawRaw()` and the paths taking the panel (plots, Segmented image,
+    source hold, PSF preview) clear it; a zoom, pan or Contrast redraw keeps it; `segLiveStart()` leaves them alone).
+    Cache (MODULE: segmodel; pure except the budget (reads viewport, heap)): key = model key | `pxnm` | normalisation |
+    `segLive.rev` | frame (thresholds, Use GPU not in it); entries: lossless `fg`/`dist`, OOD result, info, no labels; LRU
+    by bytes within `segLiveCacheBudgetBytes()` = min(512 MiB, 64 constrained; ¼ of what `effectiveMemBudgetBytes()`
+    leaves after the stack and models), added to `residentBytes` and the Mem readout; `segLiveReset()` (new data: ends
+    live mode, bumps `rev`; Apply unticked, select stays, ticking Apply restarts), `segEvictModels()` drops a model's
+    entries. `segLiveRequest()` (end of `showFrame()`): a hit shows at once, a miss shows the nearest stale mask and
+    computes after `SEG_LIVE_DEBOUNCE_MS`; one network run at a time, prefetch ±`SEG_LIVE_PREFETCH` from
+    `requestIdleCallback` with `postProcess:false` (maps only); each request takes `seq` once and its runs carry it, with
+    `segJob`/`stack`/`_sessionEpoch` per run; a run stopped by another action is retried once. `segLiveLog()`: `!!!` lines
+    once per live key. Post-processing runs on the main thread (0.2–2.6 s from 1 MP). `analyze()` ignores the key.
 
 - **pipeline** — Localize, drift and calibration are each a DOM-free `*Core(config, stack, hooks)`
   plus a thin interactive wrapper; `analyze()` calls the cores directly. New analysis logic belongs
