@@ -109,6 +109,10 @@ def run_omnipose(work, sets, baseline_python, gpu, job_dir=None, settings=None):
     runner = Path(__file__).with_name("omnipose_runner.py")
     subprocess.run([str(baseline_python), "-I", str(runner), str(jobdir / "job.json")], check=True)
     info = json.loads((jobdir / "masks" / "runner.json").read_text(encoding="utf-8"))
+    if info.get("failures"):
+        counts = ", ".join(f"{name} {c}" for name, c in info["failure_counts"].items() if c)
+        warn("baseline", f"Omnipose crashed (ValueError) on {len(info['failures'])} image-settings ({counts}); "
+                         "they are scored as empty predictions (runner.json failures)")
     preds = {setting["name"]: {key: np.load(jobdir / "masks" / setting["name"] / f"{key}.npy", allow_pickle=False)
                                for key in sets} for setting in settings}
     return settings, preds, info, digest

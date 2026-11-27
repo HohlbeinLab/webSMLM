@@ -194,6 +194,101 @@ class TestBaselines(unittest.TestCase):
                 self.assertEqual({k: call[k] for k in ("channels", "flow_threshold", "cluster", "omni", "resample", "invert")},
                                  {"channels": None, "flow_threshold": 0, "cluster": True, "omni": True, "resample": True, "invert": False})
 
+    def _run_runner(self, root, fail):
+        """Four images im0..im3 (image i has shape (4+i, 6+i) and value i) under settings a (mask_threshold 0)
+        and b (0.3); the fake eval raises fail(i, mask_threshold) when it is an exception, else returns label i+1."""
+        (root / "model").mkdir()
+        (root / "model" / "bact_phase_omnitorch_0").write_bytes(b"weights")
+        images = []
+        for i in range(4):
+            np.save(root / f"im{i}.npy", np.full((4 + i, 6 + i), i, np.float32))
+            images.append({"id": f"im{i}", "npy": str(root / f"im{i}.npy"), "pixel_size_nm": 80})
+        common = {"invert": False, "flow_threshold": 0., "cluster": True, "rescale": None}
+        job = {"model_dir": str(root / "model"), "gpu": False, "out_dir": str(root / "out"), "images": images,
+               "settings": [{"name": "a", "mask_threshold": 0., **common}, {"name": "b", "mask_threshold": .3, **common}]}
+        (root / "job.json").write_text(json.dumps(job))
+        def evaluate(image, **kwargs):
+            i = int(image[0, 0])
+            exc = fail(i, kwargs["mask_threshold"])
+            if exc is not None:
+                raise exc
+            return (np.full(image.shape, i + 1, np.int64),)
+        models = types.SimpleNamespace(CellposeModel=lambda **kwargs: types.SimpleNamespace(eval=evaluate))
+        torch = types.SimpleNamespace(cuda=types.SimpleNamespace(is_available=lambda: False), __version__="test", version=types.SimpleNamespace(cuda=None))
+        spec = importlib.util.spec_from_file_location("standalone_omni", Path(B.__file__).with_name("omnipose_runner.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        stderr = io.StringIO()
+        with patch.dict("sys.modules", {"torch": torch, "cellpose_omni": types.SimpleNamespace(models=models), "omnipose": types.SimpleNamespace(__version__="test")}), \
+                patch.dict("os.environ"), contextlib.redirect_stderr(stderr):
+            runner.main(root / "job.json")
+        return root / "out", stderr.getvalue()
+
+    def test_runner_scores_an_omnipose_value_error_as_an_empty_mask_and_records_it(self):
+        text = "Expected n_neighbors <= n_samples_fit, but n_neighbors = 5, n_samples_fit = 3 " + "x" * 400
+        with tempfile.TemporaryDirectory() as directory:
+            out, stderr = self._run_runner(Path(directory), lambda i, mt: ValueError(text) if (i, mt) == (2, .3) else None)
+            for setting in ("a", "b"):
+                for i in range(4):
+                    mask = np.load(out / setting / f"im{i}.npy")
+                    self.assertEqual((mask.dtype, mask.shape), (np.dtype(np.int32), (4 + i, 6 + i)))
+                    self.assertTrue(np.all(mask == (0 if (setting, i) == ("b", 2) else i + 1)), (setting, i))
+            info = json.loads((out / "runner.json").read_text(encoding="utf-8"))
+            self.assertEqual(info["failures"], [{"setting": "b", "id": "im2", "error": text[:300]}])
+            self.assertEqual(info["failure_counts"], {"a": 0, "b": 1})
+            self.assertEqual(len(info["timings"]), 8)
+            self.assertEqual(stderr.count("\n"), 1)
+            self.assertIn("a 0/4", stderr)
+            self.assertIn("b 1/4", stderr)
+
+    def test_runner_refuses_value_errors_on_more_than_a_quarter_of_one_setting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(RuntimeError, r"setting b .*2 of 4"):
+                self._run_runner(Path(directory), lambda i, mt: ValueError("few points") if mt == .3 and i < 2 else None)
+            self.assertFalse((Path(directory) / "out" / "runner.json").exists())
+
+    def test_runner_does_not_swallow_other_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(RuntimeError, "CUDA out of memory"):
+                self._run_runner(Path(directory), lambda i, mt: RuntimeError("CUDA out of memory") if i == 1 else None)
+
+    def test_baseline_warns_and_keeps_omnipose_value_error_counts_in_summary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cfg = config.load([], ["run.device=cpu", "data.test_sets=['synth-test']"])
+            work = paths.Work(directory)
+            ctx = cli.Ctx(cfg, argparse.Namespace(setup=False), work, "one", work.run("one"), cli.REPO, cli.KIT)
+            python = work.root / "baseline-python"
+            python.write_bytes(b"local test interpreter")
+            weights = work.root / "data" / "baseline-models" / "bact_phase_omnitorch_0"
+            weights.parent.mkdir(parents=True)
+            weights.write_bytes(b"test pinned weights")
+            record = (np.zeros((8, 8), np.float32), np.zeros((8, 8), np.int32),
+                      {"image_id": "scene", "labels_kind": "synthetic:true-footprint", "pixel_size_nm": 100})
+            failures = [{"setting": "default", "id": "val-0", "error": "few points"},
+                        {"setting": "mt0.3-native", "id": "synth-test-0", "error": "few points"}]
+            counts = {s["name"]: 0 for s in B.omnipose_settings()} | {"default": 1, "mt0.3-native": 1}
+            def run(argv, **kwargs):
+                job = json.loads(Path(argv[-1]).read_text())
+                for s in job["settings"]:
+                    for im in job["images"]:
+                        target = Path(job["out_dir"]) / s["name"] / f"{im['id']}.npy"
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        np.save(target, np.zeros((8, 8), np.int32))
+                (Path(job["out_dir"]) / "runner.json").write_text(json.dumps({"failures": failures, "failure_counts": counts}))
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout), patch.object(B, "synthetic_records", return_value=[record]), \
+                    patch.object(B, "Bridge"), patch.object(B, "watershed", return_value=record[1]), \
+                    patch.object(B.env, "venv_python", return_value=python), patch.object(B.subprocess, "run", side_effect=run):
+                self.assertIsNone(B.cmd_baseline(ctx))
+            warnings = [line for line in stdout.getvalue().splitlines() if line.startswith("baseline: warning — Omnipose")]
+            self.assertEqual(len(warnings), 1, stdout.getvalue())
+            self.assertIn("2 image-settings", warnings[0])
+            self.assertIn("scored as empty", warnings[0])
+            summary = json.loads((ctx.run_dir / "baseline" / "summary.json").read_text(encoding="utf-8"))["omnipose"]
+            self.assertEqual(summary["runner"]["failure_counts"], counts)
+            self.assertEqual(summary["runner"]["failures"], failures)
+            self.assertEqual(set(summary), {"best", "grid", "weights_sha256", "runner"})
+
 
 if __name__ == "__main__":
     unittest.main()
