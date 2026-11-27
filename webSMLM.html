@@ -21539,7 +21539,7 @@ async function segmentWithModelCore(model, img, w, h, {pxnm, useGpu=false, fgThr
   return {labels, nCells, maps:{fg, dist}, ood, info};
 }
 
-// ---- live per-frame map cache (§8.6): pure; MODULE: spt's segLive* functions schedule and display ----
+// ---- live per-frame map cache (§8.6): key, entry and LRU functions pure; segLiveCacheBudgetBytes() takes its budget and resident bytes as arguments but reads the viewport and heap limit (isMemoryConstrainedDevice(), effectiveMemBudgetBytes()); MODULE: spt's segLive* functions schedule and display ----
 
 const SEG_LIVE_CACHE_MAX_BYTES=512*1048576;   // 64 MiB on a memory-constrained device (segLiveCacheBudgetBytes)
 const SEG_LIVE_ENTRY_OVERHEAD=1024;           // bytes counted per entry besides its two maps (ood, info, key): an estimate
