@@ -20,6 +20,7 @@
 //   --model <abs> measures that model file instead of BENCH_MODEL.
 //   --only runs just the named modes (gpu, cpu-4, cpu-1, main), so the heavy rows can be run one at a time; without
 //   a gpu mode the page opens no WebGPU device (Use GPU acceleration is unticked before the model loads).
+//   --model and --only also take the --name=value form; any other argument is a usage error (exit 2).
 import os from 'node:os';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -29,22 +30,30 @@ import { printTable, writeResults } from '../lib/report.mjs';
 import { BENCH_MODEL, readLogLines } from '../lib/segmodel-fixture.mjs';
 
 const USAGE = 'usage: node tests/gpu/bench-segmodel.mjs [--full] [--model <abs>] [--only <mode>[,<mode>]]';
-const argv = process.argv.slice(2), mi = argv.indexOf('--model'), oi = argv.indexOf('--only');
-if (mi >= 0 && (!argv[mi + 1] || argv[mi + 1].startsWith('--'))) { console.error('--model needs a file\n' + USAGE); process.exit(2); }
-if (oi >= 0 && (!argv[oi + 1] || argv[oi + 1].startsWith('--'))) { console.error('--only needs a mode list\n' + USAGE); process.exit(2); }
+const usage = msg => { console.error(`${msg}\n${USAGE}`); process.exit(2); };
+const argv = process.argv.slice(2), opt = {};
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i], eq = a.indexOf('='), name = eq > 0 ? a.slice(0, eq) : a;
+  if (a === '--full') opt.full = true;
+  else if (name === '--model' || name === '--only') {
+    const v = eq > 0 ? a.slice(eq + 1) : argv[++i];
+    if (!v || v.startsWith('--')) usage(`${name} needs ${name === '--model' ? 'a file' : 'a mode list'}`);
+    opt[name.slice(2)] = v;
+  } else usage(`unknown argument ${a}`);
+}
 const MODES = [{ id: 'gpu', gpu: true, workers: null, path: 'gpu' }, { id: 'cpu-4', gpu: false, workers: 4, path: 'cpu-workers' },
   { id: 'cpu-1', gpu: false, workers: 1, path: 'cpu-workers' }, { id: 'main', gpu: false, workers: 0, path: 'cpu-main' }];
-const ONLY = oi >= 0 ? argv[oi + 1].split(',') : null, unknown = ONLY ? ONLY.filter(id => !MODES.some(m => m.id === id)) : [];
-if (unknown.length) { console.error(`--only: unknown mode ${unknown.join(', ')} (modes: ${MODES.map(m => m.id).join(', ')})\n${USAGE}`); process.exit(2); }
+const ONLY = opt.only ? opt.only.split(',') : null, unknown = ONLY ? ONLY.filter(id => !MODES.some(m => m.id === id)) : [];
+if (unknown.length) usage(`--only: unknown mode ${unknown.join(', ')} (modes: ${MODES.map(m => m.id).join(', ')})`);
 const RUN_MODES = ONLY ? MODES.filter(m => ONLY.includes(m.id)) : MODES, ANY_GPU = RUN_MODES.some(m => m.gpu);
-const MODEL = mi >= 0 ? resolve(argv[mi + 1]) : BENCH_MODEL;
+const MODEL = opt.model ? resolve(opt.model) : BENCH_MODEL;
 if (!existsSync(MODEL)) {
-  if (mi >= 0) { console.error(`--model ${MODEL} not found`); process.exit(2); }
+  if (opt.model) usage(`--model ${MODEL} not found`);
   console.log('SKIP: ' + BENCH_MODEL + ' not found — run "python tools/segmodel/segmodel.py fixtures --bench" first.');
   process.exit(0);
 }
 
-const full = argv.includes('--full');
+const full = !!opt.full;
 const PXNM = 119;                                             // the owner's fields: inside v1's range, so native size
 const SIZES = [{ id: '244x242', w: 244, h: 242, timed: 5, warm: 1, timeoutMs: 180000 },
   ...(full ? [{ id: '2048x2048', w: 2048, h: 2048, timed: 1, warm: 0, timeoutMs: 3600000 }] : [])];

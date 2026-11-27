@@ -93,19 +93,19 @@
     fit              8415  phasor, LSQ and Poisson-MLE fitters; aperture photometry
     render           9072  super-resolution accumulation, view, colour maps, plots
     workers         11141  frame-parallel detect/fit worker pool
-    gpu             11881  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          14536  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15156  astigmatic width-vs-z bead calibration
-    drift           15568  AIM and cross-correlation drift correction
-    locprecision    16599  NeNA and FRC
-    sSMLM           17766  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          18372  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        20480  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             21511  single-particle tracking and diffusion coefficients
-    pipeline        23204  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   24288  Micro-Manager/pycromanager bridge (experimental)
-    table           27512  localizations table, filters, histograms, clustering
-    headless API    28203  window.webSMLM.analyze()/analyzeBatch()
+    gpu             11882  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          14537  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15157  astigmatic width-vs-z bead calibration
+    drift           15569  AIM and cross-correlation drift correction
+    locprecision    16600  NeNA and FRC
+    sSMLM           17767  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          18373  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        20481  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             21525  single-particle tracking and diffusion coefficients
+    pipeline        23218  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   24302  Micro-Manager/pycromanager bridge (experimental)
+    table           27526  localizations table, filters, histograms, clustering
+    headless API    28217  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1762,7 +1762,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-11-24d</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-11-24e</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -11530,7 +11530,8 @@ function fftWorkerSource(){
 // {segFree} drops it (the weights stay), {segStat, seq} -> {seq, key, arena:[EW, EH] or null}.
 const SEG_WORKER_PRELUDE="let _segNet=null;";
 function segWorkerSource(){
-  const body=[segAct.toString(), segConv2dCHW.toString(), segConvRow3.toString(), segConvRow1.toString(), segMaxPool2.toString(), segUpsample2.toString(),
+  const body=[segAct.toString(), segConvScratchNeed.toString(), segConvScratchLen.toString(), segConv2dCHW.toString(),
+    segConvRow3.toString(), segConvRow1.toString(), segMaxPool2.toString(), segUpsample2.toString(),
     segAllocArena.toString(), segForwardTile.toString(), segRunSync.toString(),
     `onmessage=function(e){
       const d=e.data;
@@ -21125,11 +21126,22 @@ function segTilePlan(N, E, h){
   t.push({b, e:N, x0:b-h, x1:N});
   return t;
 }
-// Bytes of the buffer plan for a tile EW×EH; the CPU adds the conv scratch (§4.5).
+// f64 values one segConv2dCHW() call takes from the conv scratch: its weights packed per output channel pair, then
+// for a 3×3 conv the row band of an input W wide (3 rows of every input channel, with a zero column on each side).
+function segConvScratchNeed(cin, cout, k, W){ return ((cout+1)>>1)*2*cin*k*k+(k===3 ? 3*cin*(W+2) : 0); }
+// f64 values of the CPU conv scratch for a tile EW×EH (§4.5): (EW+2)·(EH+2) + 4·EW·EH, or the largest conv's need at its
+// level when that is more, so the conv never allocates outside the arena. The first term keeps the arena, the tile sizes
+// and R13m that §4.5 gives for models whose convs fit in it (the v1 topology from E 352 on, so E 608 at the 192 MiB cap).
+function segConvScratchLen(c, EW, EH){
+  let n=(EW+2)*(EH+2)+4*EW*EH;
+  for(const o of c.ops) if(o.op==='conv2d') n=Math.max(n, segConvScratchNeed(o.cin, o.ch, o.k, EW>>o.level));
+  return n;
+}
+// Bytes of the buffer plan for a tile EW×EH; the CPU adds the conv scratch.
 function segArenaBytes(c, EW, EH, cpu){
   let s=0;
   for(const b of c.bufs){ let m=0; for(const [ch,lv] of b.uses) m=Math.max(m, ch*(EW>>lv)*(EH>>lv)); s+=4*m; }
-  return cpu ? s+32*EW*EH+8*(EW+2)*(EH+2) : s;
+  return cpu ? s+8*segConvScratchLen(c, EW, EH) : s;
 }
 // Largest tile E (multiple of 2^D) with arena(E) within budget and E ≤ max(Wp, Hp); null when even
 // 2h + 2^D does not fit. maxBuf: the largest single buffer allowed (GPU), else Infinity.
@@ -21162,10 +21174,11 @@ function segConv2dCHWNaive(src, so, cin, W, H, wts, wOff, bOff, cout, k, act, ds
 // Reordering those loops or summing in f32 would change bits. The weights are packed per pair
 // as f64 [pair][ci][tap][channel] (a missing second channel gets zeros). A 3×3 conv reads its input through a
 // row band: per output row, the three input rows of every channel in f64 with a zero column on each side
-// (3·cin·(W+2) values), so the inner loop has no edge cases. Weights and band come from scr.pad when it is
-// large enough (the arena's conv scratch, §4.5), else from a fresh array (a small tile with a wide conv).
+// (3·cin·(W+2) values), so the inner loop has no edge cases. Weights and band come from scr.pad, the arena's conv
+// scratch, which segConvScratchLen() sizes for every conv of the model; a call without one large enough (a direct
+// call with no arena) allocates them.
 function segConv2dCHW(src, so, cin, W, H, wts, wOff, bOff, cout, k, act, dst, dOff, scr){
-  const P=W*H, cs=cin*k*k, nw=2*cs, nwt=((cout+1)>>1)*nw, B=W+2, need=nwt+(k===3 ? 3*cin*B : 0);
+  const P=W*H, cs=cin*k*k, nw=2*cs, nwt=((cout+1)>>1)*nw, B=W+2, need=segConvScratchNeed(cin, cout, k, W);
   const buf=scr && scr.pad.length>=need ? scr.pad : new Float64Array(need), wt=buf.subarray(0,nwt), band=buf.subarray(nwt,need);
   for(let c=0;c<cout;c++){ const o=(c>>1)*nw+(c&1), w=wOff+c*cs; for(let i=0;i<cs;i++) wt[o+2*i]=wts[w+i]; }
   if(cout&1){ const o=(cout>>1)*nw+1; for(let i=0;i<cs;i++) wt[o+2*i]=0; }
@@ -21258,7 +21271,8 @@ function segMaxPool2(src, so, C, W, H, dst, dOff){
 }
 // ×2 upsample of a w×h input (nearest: src = dst >> 1; bilinear: PyTorch align_corners=False, in
 // f64 then stored f32; the weights are 0, 0.25, 0.75 or 1, so the f64 value is exact). The column
-// indices and weights are computed once per call, a row's once per row; the expression is unchanged.
+// indices and weights are computed once per call, a row's once per row, and each value is the per-pixel
+// formula term for term (tests/cpu/test-segmodel-conv-exact.mjs).
 function segUpsample2(src, so, C, w, h, bilinear, dst, dOff){
   const W=2*w, H=2*h;
   if(!bilinear){
@@ -21277,13 +21291,13 @@ function segUpsample2(src, so, C, w, h, bilinear, dst, dOff){
         dst[o+x]=(1-ly)*((1-lx)*src[r0+a]+lx*src[r0+b])+ly*((1-lx)*src[r1+a]+lx*src[r1+b]); }
     } }
 }
-// The buffers of the plan for one tile size, plus the conv scratch: one f64 buffer of segArenaBytes()'s CPU term
-// ((EW+2)·(EH+2) + 4·EW·EH values), where segConv2dCHW() keeps its packed weights and row band. An arena serves
-// any tile no larger than its EW×EH: the element offsets come from the tile's own size and the conv scratch is
-// checked by length.
+// The buffers of the plan for one tile size, plus the conv scratch: one f64 buffer of segConvScratchLen() values (the
+// size segArenaBytes() counts, so the budget covers every conv's packed weights and row band). An arena serves any tile
+// no larger than its EW×EH: the element offsets come from the tile's own size, and a smaller tile's convs need no more
+// scratch.
 function segAllocArena(c, EW, EH){
   const bufs=c.bufs.map(b=>{ let m=0; for(const [ch,lv] of b.uses) m=Math.max(m, ch*(EW>>lv)*(EH>>lv)); return new Float32Array(m); });
-  return {EW, EH, bufs, scr:{pad:new Float64Array((EW+2)*(EH+2)+4*EW*EH)}};
+  return {EW, EH, bufs, scr:{pad:new Float64Array(segConvScratchLen(c, EW, EH))}};
 }
 // Runs the whole graph on one tile (tile: cin×EW×EH), yielding after every op so the main thread
 // can keep painting. Returns {out: the outputs after their activations, n_out×EW×EH; feat: the
@@ -27416,7 +27430,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.5-dev · build 2026-11-24d — learned cell-segmentation models: a register-tiled CPU convolution, the same output bit for bit.`);
+log(`webSMLM v0.13.5-dev · build 2026-11-24e — learned cell-segmentation models: the CPU arena covers the convolution's scratch.`);
 
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
 $('themeDarkBtn').addEventListener('click', ()=>applyTheme('dark'));

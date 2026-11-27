@@ -2,10 +2,14 @@
 // Segmentation model CPU kernels against their oracles, bit for bit (webSMLM.html, MODULE: segmodel; spec §4.6, §7.4):
 // segConv2dCHW (register-tiled) = segConv2dCHWNaive for every conv shape of the model, at the model's own tile sizes
 // (the CPU tile segPickWorkers picks for 4 workers at 2048x2048, and the one tile of a 244x242 field) and at odd sizes
-// that take the remainder and edge paths; every f32 output compared by its bits, and the odd sizes also into f64
-// destinations, where the sums are kept whole. Each conv runs once without scratch and once with a NaN-filled scratch of
-// the tile's arena size, so stale scratch content cannot reach an output, and writes nothing outside its destination.
-// segUpsample2 = the per-pixel reference formula (bilinear and nearest) at the model's upsample shapes and odd sizes.
+// that take the remainder and edge paths; every f32 output compared by its bits, and the 256 tile and the odd sizes also
+// into f64 destinations, where the sums are kept whole. Each conv runs once without scratch and once with a NaN-filled
+// scratch of the tile's arena size (segConvScratchLen), so stale scratch content cannot reach an output, and writes
+// nothing outside its destination. segUpsample2 = the per-pixel reference formula (bilinear and nearest) at the model's
+// upsample shapes and odd sizes. The arena: at the CPU tile the model's conv scratch is the §4.5 formula's
+// ((E+2)^2 + 4 E^2 values, unchanged bytes for the v1 topology at E 608), and a synthetic model whose convs need more
+// gets a larger arena, so segForwardTile allocates no scratch of its own (a counted Float64Array constructor; an arena
+// with the formula's scratch alone is the control, where the conv must allocate).
 // The shapes come from the model file given with --model (its header, through the page's parseSegModel), else from the
 // v1 topology (T-ref with D 4, c0 16, n 2, bilinear: the shipped model's graph). Weights and inputs are seeded random.
 //
@@ -44,7 +48,7 @@ try {
   // destinations as given. Returns the number of values compared and the first mismatches.
   const convCase = (tile, acts, f64, seed) => page.evaluate(({ tile, acts, f64, seed }) => {
     const c = window._exactC, rnd = mulberry32(seed), u = () => 2 * rnd() - 1;
-    const [EW, EH] = tile, scrLen = (EW + 2) * (EH + 2) + 4 * EW * EH;     // segAllocArena's conv scratch for this tile
+    const [EW, EH] = tile, scrLen = segConvScratchLen(c, EW, EH);          // segAllocArena's conv scratch for this tile
     let values = 0; const bad = [];
     for (const o of c.ops) {
       if (o.op !== 'conv2d') continue;
@@ -69,7 +73,7 @@ try {
 
   for (const [label, tile, acts, f64] of [
     [`the CPU tile ${info.E}x${info.E} (2048x2048, 4 workers)`, [info.E, info.E], [], false],
-    ['the one tile of a 244x242 field (256x256)', [256, 256], [], false],
+    ['the one tile of a 244x242 field (256x256), f32 and f64 destinations', [256, 256], [], true],
     ['odd 37x23 (remainder columns), all acts, f32 and f64 destinations', [37, 23], ['none', 'relu', 'sigmoid'], true],
     ['tiny 1x1, 2x3, 5x4 (edges only), all acts, f32 and f64 destinations', null, ['none', 'relu', 'sigmoid'], true]]) {
     const tiles = tile ? [tile] : [[1, 1], [2, 3], [5, 4]];
@@ -117,6 +121,38 @@ try {
     return { values, bad };
   }, info.E);
   record(`upsample = per-pixel reference bit for bit at the model's upsample shapes and odd sizes (${up.values} values)`, up.bad.length === 0, JSON.stringify(up.bad.slice(0, 5)));
+
+  // Arena at the CPU tile: the §4.5 formula's bytes, and the largest conv's scratch need fits in it.
+  const ar = await page.evaluate(E => {
+    const c = window._exactC, gpu = segArenaBytes(c, E, E, false), cpu = segArenaBytes(c, E, E, true);
+    const need = Math.max(...c.ops.filter(o => o.op === 'conv2d').map(o => segConvScratchNeed(o.cin, o.ch, o.k, E >> o.level)));
+    return { E, cpu, formula: gpu + 32 * E * E + 8 * (E + 2) * (E + 2), need, len: segConvScratchLen(c, E, E) };
+  }, info.E);
+  console.log(`  arena at E ${ar.E}: segArenaBytes ${ar.cpu} B, buffers + 32 E^2 + 8 (E+2)^2 = ${ar.formula} B; largest conv need ${ar.need} of ${ar.len} scratch values`);
+  record(`arena at the CPU tile E ${ar.E}: ${ar.cpu} B = the formula (buffers + 32 E^2 + 8 (E+2)^2); the largest conv's need (${ar.need} values) fits in its scratch`,
+    ar.cpu === ar.formula && ar.need <= ar.len, JSON.stringify(ar));
+
+  // A model whose convs need more scratch than the formula gives: the arena grows by exactly that, and a forward pass
+  // on it constructs no scratch array of its own (Float64Array constructions longer than the tile edge are counted;
+  // the control arena has the formula's scratch only, where the conv must allocate). Both give the same maps.
+  const wide = await page.evaluate(() => {
+    const { desc, tensors } = trefModel(1, 128, 1, 'nearest'), rnd = mulberry32(9), E = 32;
+    for (const t of Object.values(tensors)) for (let i = 0; i < t.data.length; i++) t.data[i] = 0.1 * (2 * rnd() - 1);
+    const c = segCompileGraph(desc, tensors), legacy = (E + 2) ** 2 + 4 * E * E, len = segConvScratchLen(c, E, E);
+    const need = Math.max(...c.ops.filter(o => o.op === 'conv2d').map(o => segConvScratchNeed(o.cin, o.ch, o.k, E >> o.level)));
+    const tile = Float32Array.from({ length: c.cin * E * E }, () => rnd());
+    const run = arena => {
+      const Orig = Float64Array; let n = 0;
+      globalThis.Float64Array = new Proxy(Orig, { construct(t, a) { if (typeof a[0] === 'number' && a[0] > E) n++; return Reflect.construct(t, a); } });
+      try { const r = segRunSync(segForwardTile(c, c.wts, tile, E, E, arena)); return { n, r }; } finally { globalThis.Float64Array = Orig; }
+    };
+    const arena = segAllocArena(c, E, E), control = { ...segAllocArena(c, E, E), scr: { pad: new Float64Array(legacy) } };
+    const a = run(arena), b = run(control);
+    return { E, legacy, len, need, grow: segArenaBytes(c, E, E, true) - segArenaBytes(c, E, E, false), scr: arena.scr.pad.length,
+      fresh: a.n, freshControl: b.n, same: a.r.out.every((v, i) => Object.is(v, b.r.out[i])) && a.r.feat.every((v, i) => Object.is(v, b.r.feat[i])) };
+  });
+  record(`a wider model (T-ref D 1, c0 128) at E ${wide.E}: scratch ${wide.len} values = its largest conv's need (the formula gives ${wide.legacy}), counted by segArenaBytes; segForwardTile allocates no scratch (${wide.fresh} arrays; ${wide.freshControl} with the formula's scratch alone), same maps`,
+    wide.len === wide.need && wide.need > wide.legacy && wide.grow === 8 * wide.len && wide.scr === wide.len && wide.fresh === 0 && wide.freshControl > 0 && wide.same, JSON.stringify(wide));
 } finally { await browser.close(); }
 
 writeResults('test-segmodel-conv-exact', { model: MODEL || 'v1 topology (T-ref)', tileE: info && info.E, convs: info && info.convs, upsamples: info && info.ups, results });
