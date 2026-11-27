@@ -11,9 +11,10 @@
 // results JSON, and the script exits 0 (a skip is never a pass). A folder that exists but holds no t###.tif frames
 // (the parent `train`, the ground-truth folder, a file) is a wrong setting, not an absent set: it fails (exit 1), and
 // so does a model file that exists but is not a segmentation model; an explicit `--model` that does not exist exits 2.
-// The page is served over http, so the segmentation workers exist and row 3 and 4 assert the `cpu-workers` path (a
-// harness without workers fails them); log texts are read unwrapped from logHistory. Run the WebGPU part of row 2
-// under the gpu lock.
+// The page is served over http, so the segmentation workers exist and rows 2 (CPU pass), 3 and 4 assert the
+// `cpu-workers` path (a harness without workers fails them, row 2 first); log texts are read unwrapped from
+// logHistory. Run the WebGPU part of row 2 under the gpu lock: a GPU the model refuses is a named skip, a sweep that
+// starts on the GPU and falls back to the CPU is a failure.
 // Usage: node tests/io/test-live-mothermachine.mjs [--model <abs>]
 // Inputs: WEBSMLM_MOTHER_MACHINE_DIR (the set's folder; the default is the owner's usual checkout location under the
 // home folder), --model or WEBSMLM_SEGMODEL_FILE (R_v1; the default is its run export under temp/ in this repo).
@@ -64,6 +65,9 @@ const firstDiff = (a, b) => {
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return `first difference at pixel ${i} (x ${i % W}, y ${Math.floor(i / W)}): ${a[i]} vs ${b[i]}`;
   return null;
 };
+// Row 2's GPU half from the paths the frames took: every frame on the GPU compares with the CPU, none on it means the
+// GPU was refused (a named skip), a mix is a mid-sweep fallback (a GPU fault, not an absent GPU: a failure).
+const gpuVerdict = paths => paths.every(p => p === 'gpu') ? 'compare' : paths.some(p => p === 'gpu') ? 'fail' : 'skip';
 const cellsOf = a => a.reduce((m, v) => (v > m ? v : m), 0);
 const median = a => { const s = [...a].sort((x, y) => x - y), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : null; };
 
@@ -168,7 +172,9 @@ else {
           await tickApply(false); await setGpu(true); await dropCache(); await tickApply(true);
           await waitShown(await page.evaluate(() => +$('scrub').value));
           const g = await sweep('Use GPU ticked', null);
-          if (!FRAMES.every(f => g[f].path === 'gpu')) skip(`${R2}, GPU: labels equal the CPU's frame by frame`, `the GPU path was not taken (paths ${json(FRAMES.map(f => g[f].path))}; the model's GPU self-test or limits refused it)`);
+          const paths = FRAMES.map(f => g[f].path), verdict = gpuVerdict(paths);
+          if (verdict === 'skip') skip(`${R2}, GPU: labels equal the CPU's frame by frame`, `the GPU path was not taken (paths ${json(paths)}; the model's GPU self-test or limits refused it)`);
+          else if (verdict === 'fail') record(`${R2}, Use GPU ticked: every frame stayed on the GPU path`, false, `the live path changed engine mid-sweep (paths ${json(paths)}); the CPU-vs-GPU comparison cannot interpret it`);
           else for (const f of FRAMES) {
             const d = firstDiff(cpu[f].labels, g[f].labels);
             record(`${R2}, frame ${f + 1}: GPU labels = CPU labels element by element`, !d, d || '');

@@ -189,8 +189,11 @@ runs do not prompt. See `experimental_data/README.md` for source datasets and
 scientific acquisition parameters.
 
 The live-segmentation test on the owner's private mother-machine set
-(`tests/io/test-live-mothermachine.mjs`) reads two inputs outside `temp/`, both
-read-only and never copied into the repo:
+(`tests/io/test-live-mothermachine.mjs`) does not use the resolution order above
+or its skip rule: it reads its two inputs through its own variables and
+arguments, and skips when an input is absent but fails when it is present and
+wrong. The set lives outside the repo (never copied into it) and the model's
+default is under `temp/`; both are read-only:
 
 - `WEBSMLM_MOTHER_MACHINE_DIR`: the folder with the 175 frames `t000.tif` …
   `t174.tif` (CTC `train/02`; default `~/projects/bacterial_segmentation_dataset/CTC/CTC/train/02`,
