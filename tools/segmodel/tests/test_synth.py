@@ -22,6 +22,7 @@ from segmodel.bridge import BridgeError
 from segmodel.log import SegmodelError
 from segmodel.synth import geometry as G
 from segmodel.synth import raster as R
+from segmodel.train.instance_targets import normalised_edt
 
 CFG = config.load([], ["synth.confluent_p=0"])   # the Task 7 generator: the geometry tests below describe it
 KIT = Path(__file__).resolve().parents[1]
@@ -1171,6 +1172,127 @@ class TestWriteScene(unittest.TestCase):
                 with self.assertRaisesRegex(gen.SceneError, r"cannot rename .*after 5 tries"):
                     gen.write_scene(d, "train", 1, self.SCENE)
             self.assertEqual(len(calls), 5)
+
+
+def _edt_before_shared_helper(m):
+    """The distance expression rasterise_lattice wrote inline before it used normalised_edt (the reference)."""
+    e = ndimage.distance_transform_edt(m)
+    return (e / e.max()).astype(np.float32)
+
+
+def _rasterise_lattice_before_shared_helper(caps, n_px, p_um, g):
+    """The reference for the whole-function check: rasterise_lattice with its EDT written inline, a verbatim copy of
+    its body from before it used normalised_edt (the docstring dropped)."""
+    ny, nx = R._shape(n_px)
+    s = p_um / g
+    lab = np.zeros((ny * g, nx * g), np.int32)
+    dist = np.zeros((ny * g, nx * g), np.float32)
+    for k, c in enumerate(caps, 1):
+        ax, ay, bx, by, r = float(c["ax"]), float(c["ay"]), float(c["bx"]), float(c["by"]), float(c["r"])
+        x0, x1 = int(np.floor((min(ax, bx) - r) / s)) - 1, int(np.ceil((max(ax, bx) + r) / s)) + 1
+        y0, y1 = int(np.floor((min(ay, by) - r) / s)) - 1, int(np.ceil((max(ay, by) + r) / s)) + 1
+        cx0, cx1, cy0, cy1 = max(x0, 0), min(x1, nx * g), max(y0, 0), min(y1, ny * g)
+        if cx0 >= cx1 or cy0 >= cy1:
+            continue
+        yy, xx = np.mgrid[y0:y1, x0:x1]
+        m = G._pt_seg((xx + 0.5) * s, (yy + 0.5) * s, ax, ay, bx, by) <= r
+        if not m.any():
+            continue
+        e = ndimage.distance_transform_edt(m)
+        e = (e / e.max()).astype(np.float32)
+        sub = np.s_[cy0 - y0:cy1 - y0, cx0 - x0:cx1 - x0]
+        win = np.s_[cy0:cy1, cx0:cx1]
+        put = m[sub] & (lab[win] == 0)
+        lab[win][put] = k
+        dist[win][put] = e[sub][put]
+    return lab, dist
+
+
+class TestRasteriseSharedDistance(unittest.TestCase):
+    """rasterise_lattice takes its instance distance from train.instance_targets.normalised_edt, which pads a mask
+    that touches the grid edge with background. The window mask has one sample of margin on every side, so the
+    padding path is never taken and each value equals the former inline expression bit for bit."""
+
+    @staticmethod
+    def random_capsule(rng, s, ext):
+        """One capsule row (ax, ay, bx, by, r) in um, its centre up to 1 um outside the (ey, ex) um field. Kinds:
+        free orientation; axis-aligned; ends and radius on half-sample steps (s/2) of the lattice; thin, long or
+        point-like."""
+        kind = int(rng.integers(4))
+        W, L, th = rng.uniform(0.5, 1.4), rng.uniform(1.0, 8.0), rng.uniform(0.0, np.pi)
+        if kind == 1:
+            th = float(rng.choice([0.0, np.pi / 2]))
+        if kind == 3:
+            W = rng.uniform(0.02, 0.3)
+            L = float(rng.choice([W, rng.uniform(W, 12.0)]))
+        cx, cy = rng.uniform(-1.0, ext[1] + 1.0), rng.uniform(-1.0, ext[0] + 1.0)
+        h = (max(L, W) - W) / 2
+        row = [cx - h * np.cos(th), cy - h * np.sin(th), cx + h * np.cos(th), cy + h * np.sin(th), W / 2]
+        if kind == 2:
+            row = [round(v / (s / 2)) * (s / 2) for v in row]
+            row[4] = max(row[4], s / 2)
+        return row
+
+    @staticmethod
+    def window_masks(caps, n_px, p_um, g):
+        """The masks rasterise_lattice hands normalised_edt (its real window masks), and its result."""
+        seen, real = [], R.normalised_edt
+
+        def spy(m):
+            seen.append(m)
+            return real(m)
+
+        with mock.patch.object(R, "normalised_edt", spy):
+            out = R.rasterise_lattice(caps, n_px, p_um, g)
+        return seen, out
+
+    def test_window_mask_never_touches_its_border_and_the_helper_is_bit_identical(self):
+        rng, canvas, n_caps, n_masks = np.random.default_rng(20261127), (48, 64), 3000, 0
+        for i in range(n_caps):
+            p = float(rng.choice([0.065, 0.1, 0.16])) if i % 3 == 0 else float(rng.uniform(0.065, 0.16))
+            g = int(rng.choice([2, 4, 6]))
+            row = self.random_capsule(rng, p / g, (canvas[0] * p, canvas[1] * p))
+            for m in self.window_masks(G.capsules([row]), canvas, p, g)[0]:
+                n_masks += 1
+                for side, edge in (("top", m[0]), ("bottom", m[-1]), ("left", m[:, 0]), ("right", m[:, -1])):
+                    self.assertFalse(edge.any(), f"capsule {i} {row} p={p} g={g}: the window mask touches its {side} edge")
+                old, new = _edt_before_shared_helper(m), normalised_edt(m)
+                self.assertEqual((old.dtype, new.dtype), (np.float32, np.float32))
+                self.assertTrue(np.array_equal(old, new), f"capsule {i} {row} p={p} g={g}")
+                self.assertEqual(old.tobytes(), new.tobytes(), f"capsule {i} {row} p={p} g={g}")
+        self.assertGreaterEqual(n_masks, int(0.8 * n_caps))      # most capsules reach the canvas: the check is not vacuous
+
+    def test_the_padding_path_changes_values_for_a_mask_that_touches_the_edge(self):
+        m = np.zeros((9, 9), bool)
+        m[:, :5] = True                                          # touches the top, bottom and left edges
+        self.assertFalse(np.array_equal(_edt_before_shared_helper(m), normalised_edt(m)))
+
+    def test_rasterise_lattice_equals_its_inline_version_on_seeded_lattices(self):
+        cfg, lattices = config.load([], TINY), []
+        mg, sx = cfg["synth"]["margin_px"], cfg["synth"]["size_px"]
+        sy = cfg["synth"].get("size_py", sx)
+        for i in range(60):                                      # drawn scenes: scattered, colonies, confluent, septa
+            p_nm, caps, _, _ = G.draw_geometry(11, i, cfg)
+            lattices.append((caps, (sy + 2 * mg, sx + 2 * mg), p_nm / 1000, (4, 4, 2, 6)[i % 4]))
+        rng = np.random.default_rng(20261128)
+        for i in range(140):                                     # dense random fields: overlaps, cells cut by the edge
+            p, g = float(rng.uniform(0.065, 0.16)), (4, 2, 6, 4)[i % 4]
+            canvas = (int(rng.integers(24, 80)), int(rng.integers(24, 80)))
+            rows = [self.random_capsule(rng, p / g, (canvas[0] * p, canvas[1] * p)) for _ in range(int(rng.integers(5, 40)))]
+            lattices.append((G.capsules(rows), canvas, p, g))
+        cut = overlapping = 0
+        for k, (caps, canvas, p, g) in enumerate(lattices):
+            lab_a, dist_a = _rasterise_lattice_before_shared_helper(caps, canvas, p, g)
+            lab_b, dist_b = R.rasterise_lattice(caps, canvas, p, g)
+            self.assertEqual((lab_a.dtype, dist_a.dtype), (lab_b.dtype, dist_b.dtype))
+            self.assertTrue(np.array_equal(lab_a, lab_b), f"lattice {k}: labels")
+            self.assertTrue(np.array_equal(dist_a, dist_b), f"lattice {k}: dist")
+            self.assertEqual(dist_a.tobytes(), dist_b.tobytes(), f"lattice {k}: dist bytes")
+            cut += bool((np.minimum(caps["ax"], caps["bx"]) - caps["r"] < 0).any())
+            overlapping += bool(len(caps) > 1 and nn_gaps(caps).min() < 0)
+        self.assertGreaterEqual(len(lattices), 200)
+        self.assertGreater(cut, 0)
+        self.assertGreater(overlapping, 0)
 
 
 if __name__ == "__main__":

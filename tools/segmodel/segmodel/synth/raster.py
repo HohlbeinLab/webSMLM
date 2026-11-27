@@ -5,10 +5,10 @@ pixel counts; a plain int means square. The sub-sample lattice has g samples per
 (g = 2 * bf_upscale); a sub-sample belongs to a capsule when its centre lies within r of the segment.
 """
 import numpy as np
-from scipy import ndimage
 
 from segmodel.eval.metrics import relabel
 from segmodel.synth.geometry import _pt_seg, capsules
+from segmodel.train.instance_targets import normalised_edt
 
 SEPTUM_SIGMA_UM = 0.15   # septum profile exp(-(s / 0.15 um)^2)
 
@@ -21,9 +21,10 @@ def rasterise_lattice(caps, n_px, p_um, g):
     """Lattice labels (1..n by capsule row, 0 = background, int32) and the per-instance max-normalised
     Euclidean distance (float32, 0 on background) on the (ny*g, nx*g) sub-sample lattice.
 
-    The distance is the EDT to the nearest sample not in the instance (other instances count as not in it),
-    computed on the capsule's own unclipped box, so a cell cut by the canvas edge keeps its whole-cell
-    normalisation. Where two capsules overlap the lower row id keeps the sample.
+    The distance is the shared `normalised_edt` (the EDT to the nearest sample not in the instance, other
+    instances count as not in it) of the capsule's own unclipped box. The box keeps one sample of margin, so its
+    edge is background and the helper's edge padding never applies; a cell cut by the canvas edge keeps its
+    whole-cell normalisation. Where two capsules overlap the lower row id keeps the sample.
     """
     ny, nx = _shape(n_px)
     s = p_um / g
@@ -40,8 +41,7 @@ def rasterise_lattice(caps, n_px, p_um, g):
         m = _pt_seg((xx + 0.5) * s, (yy + 0.5) * s, ax, ay, bx, by) <= r
         if not m.any():
             continue
-        e = ndimage.distance_transform_edt(m)
-        e = (e / e.max()).astype(np.float32)
+        e = normalised_edt(m)
         sub = np.s_[cy0 - y0:cy1 - y0, cx0 - x0:cx1 - x0]
         win = np.s_[cy0:cy1, cx0:cx1]
         put = m[sub] & (lab[win] == 0)
