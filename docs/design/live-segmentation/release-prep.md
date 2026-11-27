@@ -12,8 +12,9 @@ does not do.
 
 ## 1. Release notes text
 
-Paste everything between the two rulings into the GitHub release page. The model facts in the first table
-were read from the file's own header; the results come from the Phase 3 checkpoint of
+Paste everything between the two rulings into the GitHub release page, after replacing `<VERSION>` and
+`<HASH>` in the "Requires" line (where they come from: checklist (c) item 1). The model facts in the first
+table were read from the file's own header; the results come from the Phase 3 checkpoint of
 `docs/design/live-segmentation/progress-ledger.md` and the files of the run.
 
 ---
@@ -23,9 +24,11 @@ were read from the file's own header; the results come from the Phase 3 checkpoi
 
 `rod-bf-unet16-1.0.0.safetensors` (4,198,632 bytes) is a learned cell-segmentation model for
 **rod-shaped bacteria in brightfield images**, in webSMLM's model format ("contract 1"). Load it in webSMLM
-and it outlines every cell of a brightfield image. It is trained on synthetic scenes only, and it is
-checked here on synthetic scenes and, for agreement only, on two real fields. Read "Limitations" below
-before relying on it.
+and it proposes an outline for each cell it finds in a brightfield image. It is trained on synthetic
+scenes only, and it is checked here on synthetic scenes and, for agreement only, on two real fields. Read
+"Limitations" below before relying on it.
+
+Requires webSMLM <VERSION> or newer (webSMLM.html sha256 <HASH>).
 
 ## What the file is
 
@@ -54,9 +57,13 @@ file.** Everything stays in your browser: nothing is uploaded.
 Every training scene is synthetic: rod-shaped cells drawn as capsules (geometry after SyMBac, own code),
 rendered through inSiliScope's brightfield optics at pixel sizes drawn from 65 to 160 nm, then given
 random illumination and webSMLM's camera-noise model (6,000 training scenes of 512 px, 300 for
-validation, 300 for testing, all from recorded seeds). No real image was used for training, tuning or choosing this
-model; the two real fields below are test-only. The model was chosen among six finished runs by the
-highest validation score on synthetic scenes.
+validation, 300 for testing, all from recorded seeds). No real image was used for training, or for tuning
+the post-processing, the out-of-range reference or the checkpoint. The two real fields below are test
+sets (the file's header lists them as test-only). Development did look at them, though: nine one-seed
+15,000-step experiments (generator, recipe and appearance variants) were compared in tables that list the
+real-field agreement beside the synthetic scores, and the generator settings stayed at their defaults after
+that comparison. This model was chosen among the six 30,000-step finalists (three seeds of each of two
+recipes) by validation score on synthetic scenes.
 
 ## How to use it in webSMLM
 
@@ -104,17 +111,21 @@ neither was built for this input; the gap is not evidence about real images.
 regions are themselves a watershed drawing, so a high or low score here means "agrees with that drawing",
 not "is correct". Cell counts are those of the Fiji regions after a 50 to 500 px area gate; the field is
 119 nm per pixel. "Matched" widens the model's masks by 1 px to the Fiji drawing convention (the Fiji
-regions draw cells wider than the model's training cells); the others are as drawn.
+regions draw cells wider than the model's training cells). Every other number is as drawn (plain, not
+widened): the F1 column is the model's F1 at IoU 0.5, and the watershed and Omnipose columns are plain
+mAP.
 
 | Field (cells in the Fiji regions) | This model, mAP plain / matched | F1 at 0.5 (plain) | Watershed default / tuned (mAP) | Omnipose default / tuned (mAP) |
 |---|---|---|---|---|
 | Cas12a targeting (175) | 0.2597 / 0.3645 | 0.676 | 0.2137 / 0.6768 | 0.000 / 0.000 |
 | Cas12a scrambled control (328) | 0.3813 / 0.4591 | 0.822 | 0.5189 / 0.2598 | 0.000 / 0.000 |
 
-On the targeting field a watershed tuned on synthetic scenes agrees with the Fiji drawing more than the
-model does; on the scrambled field the model agrees more. Omnipose finds 175 cells in the targeting field,
-as many as the Fiji regions, but their median best IoU with the Fiji cells is 0.23 (the model's: 0.69), so
-it scores 0.
+Against the Fiji drawing the tuned watershed agrees more than the model on the targeting field (0.68
+against 0.26 mAP) and less on the scrambled field (0.26 against 0.38); the untuned watershed is the other
+way round (0.21 against 0.26 on targeting, 0.52 against 0.38 on scrambled). Because the reference is
+itself a watershed drawing, neither direction is evidence of accuracy. Omnipose finds 175 cells in the
+targeting field, as many as the Fiji regions, but their median best IoU with the Fiji cells is 0.23 (the
+model's: 0.69), so it scores 0.
 
 **Gates 2 and 3, the same answers in the app as in training.** On this file webSMLM's CPU path, the
 integrated GPU and the discrete GPU reproduce the PyTorch reference in all 18 test rows (6 cases on
@@ -126,8 +137,8 @@ contract-1 test files with no code change.
 | Image class | Images | Flagged as unlike the training images | Provisional target |
 |---|---|---|---|
 | Synthetic test scenes | 300 | 0 | at most 1 percent |
-| Single-molecule localisation projections (N1) | 3 | 3 | all |
-| Eukaryotic cells in brightfield (N2) | 8 | **0** | all (**missed**) |
+| Mean projections of three single-molecule localisation movies from the EPFL challenge (N1) | 3 | 3 | all |
+| Simulated eukaryotic cells in brightfield (N2; inSiliScope's cell world, 8 scenes) | 8 | **0** | all (**missed**) |
 | Synthetic scenes with the pixel size declared 8 times too large or 8 times too small (N3) | 8 | 6 | all (**missed**) |
 | Real Cas12a fields (report only) | 2 | 1 (the scrambled control; score 1.24 against 1.03; the targeting field scored 0.87) | none |
 
@@ -139,11 +150,12 @@ contract-1 test files with no code change.
 | Discrete GPU (RTX 4500 Ada) | 18 ms | 863 ms | 60 ms / 2,000 ms: met |
 | Integrated GPU (Intel Xe-LPG) | 41 ms | 3,492 ms | 150 ms / 8,000 ms: met |
 | CPU, 4 workers | 845 ms | 32,316 ms | 4,000 ms / 180,000 ms: met |
-| CPU, 1 worker | 3,264 ms | 922,119 ms | none; measured before the faster CPU convolution of 2026-11-27, not re-measured |
+| CPU, 1 worker | 3,264 ms | 922,119 ms | 4,000 ms at 244 x 242 (met by this figure), none at 2048 x 2048; measured before the faster CPU convolution of 2026-11-27, not re-measured |
 | CPU, main thread | 2,454 ms | 877,925 ms | none; measured before the faster CPU convolution, not re-measured |
 
 Post-processing of a 4-megapixel image took 471 to 888 ms (target 2,000 ms). The faster CPU convolution
-gives bit-identical output. Other computers will differ.
+gives bit-identical output. CPU rows measured before and after the CPU change of 2026-11-27 are not
+comparable with one another. Other computers will differ.
 
 **Gate 4, accuracy against Omnipose on blind human annotations: NOT measured.** It needs annotators; the
 tooling and the written protocol exist, no annotation has been made. Until it is, there is no measured
@@ -153,9 +165,10 @@ statement of this model's accuracy on real images.
 
 - **Rod-shaped bacteria in brightfield only.** Phase contrast, fluorescence, other shapes and
   eukaryotic cells are outside what it was trained for.
-- **The out-of-range warning does not catch eukaryotic brightfield images** (0 of 8 flagged) and
-  flagged one of the two real in-domain fields. A missing warning is not evidence that the image is
-  suitable, and a warning is not evidence that the masks are wrong.
+- **The out-of-range warning did not catch the simulated eukaryotic brightfield scenes** (0 of 8
+  flagged; no real eukaryotic image was tested) and flagged one of the two real in-domain fields. A
+  missing warning is not evidence that the image is suitable, and a warning is not evidence that the masks
+  are wrong.
 - **Pixel size matters.** Between 65 and 160 nm per pixel the image is used as it is; outside that range it
   is resampled, up to a factor of 4. A wrong **Pixel size (nm)** gives wrongly scaled cells.
 - **No measured accuracy on real images** (gate 4 pending). The real-field numbers above are agreement with
@@ -211,7 +224,18 @@ relative to `temp/segmodel/` (git ignores it; the files exist on the owner's PC 
 | Sliced camera functions of `webSMLM.html` (kit hash of a text slice, not a file hash) | n/a | n/a | `3441dc7cfd3eca24509a282b7bbe970d91a58148d30b284339724a92a4b8ecd8` | Phase 3 checkpoint; the dataset's `manifest.json` | No. Equal in the ledger and the manifest; not recomputed here (it needs the kit's Node bridge) |
 | **`webSMLM.html` at the release** | `webSMLM.html` | at release commit | at release commit | n/a (the file changes until the release commit exists) | Not an asset: it is the app itself; put its hash in the release notes |
 
-How to compute the `webSMLM.html` hash once the release commit or tag exists:
+The rest of R_v1's recorded state is not made of files, so nothing here was recomputed with `sha256sum`
+(each value that appears in two records is equal in both):
+
+| Value | Recorded in |
+|---|---|
+| inSiliScope commit `a3088e84d7ad170df08068bcde8d890aa11b299e` (C ABI 20, world 2026-10-05); the module above is that commit's `web/insiliscope_module.js` | the ledger's Phase 3 checkpoint; the dataset's `manifest.json`; the URL in `datasets.toml` |
+| Kit commit that drew the dataset `c7cd6ae0da931bd02aa9e3abb3545393bd2d7455`; generator version 2.0.0; data seed 20261110; test seed 20261111; `webSMLM.html` build 2026-11-24c | the ledger; the dataset's `manifest.json` |
+| Training seed 1236, 30,000 steps (recipe overlay `p1-wgap0`) | the run's `config.toml`; the ledger |
+| The header's `training_data.sha256` `6571930d1a86d9ecdd949085ce1368378abed12b59e7eae441e174d59d67cc3c` and the synthetic source's `config_sha256` `02a172689ae7ed5a84d9ab4c92c79292983534390ae23ee620ba03b3235ebd90` (hashes the kit computes over the scene manifests and the resolved settings) | the model file's header only |
+
+How to compute the `webSMLM.html` hash once the release commit or tag exists. Run it in Git Bash
+(PowerShell re-encodes piped text and has no `sha256sum`):
 
 ```
 git show <tag-or-commit>:webSMLM.html | sha256sum
@@ -233,22 +257,25 @@ Compare with the table, ignoring case and spaces.
 
 Each item says what it unblocks. None of them was done by this work.
 
-**(a) Licence records.** `temp/segmodel/data/licences_accepted.json` holds one record today: the inSiliScope
-viewer module (BSD-3-Clause; embeds FPbase data CC BY-SA 4.0). The sources of the committed
-`tools/segmodel/datasets.toml` without a record:
+**(a) Licence records.** When this document was prepared, `temp/segmodel/data/licences_accepted.json` held
+one record for the sources of R_v1: the inSiliScope viewer module (BSD-3-Clause; embeds FPbase data
+CC BY-SA 4.0). That file is live and other work can add to it, and the table below reflects
+`tools/segmodel/datasets.toml` as committed at `04d927c` (the last commit that changed it): re-read both
+after any later edit. The sources of that committed `datasets.toml` that had no record:
 
 | Source | Licence as `datasets.toml` states it | Allowed use | Used for in R_v1 |
 |---|---|---|---|
 | `omnipose-bact-phase` | LicenseRef-Omnipose-NonCommercial | baseline (comparison only) | the Omnipose comparator rows; never in the model file |
-| `cas12a-targeting` | CC-BY-4.0 (`licence_verified = True`) | test | the real-field agreement numbers |
-| `cas12a-scrambled` | CC-BY-4.0 (`licence_verified = True`) | test | the real-field agreement numbers |
-| `epfl-as-ld` | LicenseRef-EPFL-SMLM-2016 (terms on the challenge page; not verified) | ood-negative | gate 6 class N1 |
-| `epfl-as-hd` | LicenseRef-EPFL-SMLM-2016 (terms on the challenge page; not verified) | ood-negative | gate 6 class N1 |
-| `epfl-dh` | LicenseRef-EPFL-SMLM-2016 (terms on the challenge page; not verified) | ood-negative | gate 6 class N1 |
+| `cas12a-targeting` | CC-BY-4.0 (`licence_verified = true`) | test | the real-field agreement numbers |
+| `cas12a-scrambled` | CC-BY-4.0 (`licence_verified = true`) | test | the real-field agreement numbers |
+| `epfl-as-ld` | LicenseRef-EPFL-SMLM-2016 (terms on the challenge page; not verified: `licence_verified = false`) | ood-negative | gate 6 class N1 |
+| `epfl-as-hd` | LicenseRef-EPFL-SMLM-2016 (terms on the challenge page; not verified: `licence_verified = false`) | ood-negative | gate 6 class N1 |
+| `epfl-dh` | LicenseRef-EPFL-SMLM-2016 (terms on the challenge page; not verified: `licence_verified = false`) | ood-negative | gate 6 class N1 |
 
 What `python tools/segmodel/segmodel.py download --accept-licences` does (kit README, `download.py`,
-`registry.py`): it prints each selected source with its licence, allowed use, citation and size, and the
-flag answers yes for all of them at once. Without the flag the command asks for a typed `yes` once per
+`registry.py`): it prints each selected source that has no matching record yet (a missing or changed
+record), with its licence, allowed use, citation and size, and the flag answers yes for all of them at
+once. Without the flag the command asks for a typed `yes` once per
 source it is about to fetch and that is not on disk yet (a source already on disk is not asked about and
 gets no record), and with no terminal it stops. With the flag it records every selected source whose record
 is missing or changed, also those already on disk, then fetches what is missing and checks every hash.
@@ -279,6 +306,8 @@ Command line (owner runs this; not run):
 
 ```sh
 # owner runs this; not run
+# --target must already exist on GitHub. The branch feat/live-segmentation exists only on this PC, so a
+# commit of it can be a target only after the owner has pushed it (nothing here pushes).
 gh release create <TAG> --repo HohlbeinLab/webSMLM --draft --title "<TITLE>" --notes-file <notes.md> \
   --target <COMMIT-OR-BRANCH> \
   temp/segmodel/runs/20261127-0410-f-wgap0-s3/export/rod-bf-unet16-1.0.0.safetensors
@@ -300,7 +329,10 @@ webSMLM and load the downloaded copy once with **Load model**.
 1. **The app that can load the file is released with it or before it.** The file loads only in a webSMLM
    build that contains the learned-segmentation runtime, which is on `feat/live-segmentation` and is
    "0.13.5 (unreleased)" in CHANGELOG.md. Unblocks: a model users can actually open. Needs the pull request
-   of item (e) and the project's release workflow.
+   of item (e) and the project's release workflow. The notes' "Requires webSMLM <VERSION> or newer
+   (webSMLM.html sha256 <HASH>)" line is filled from that release: the version is the one in the `.pill` of
+   `<h1>` in `webSMLM.html` at the release commit (also the CHANGELOG.md row and `CITATION.cff`), and the hash
+   is the `git show <tag-or-commit>:webSMLM.html | sha256sum` value of section 2.
 2. **Gate 4 (blind human annotation) is pending.** Two annotators on the exported handout, the owner's
    confirmation of the protocol rules (spec 16.3 Q1: `docs/design/live-segmentation/gate4-annotation-protocol.md`,
    version v1), then `python -m segmodel.gate4 score`, then the owner sets the margin. Unblocks: the only
@@ -308,7 +340,7 @@ webSMLM and load the downloaded copy once with **Load model**.
 3. **Fiji-user confirmation of gate-4 protocol step 5 and the macro.** `rois_to_labels.ijm` was never run in
    Fiji (no Fiji on this PC); the menu paths and the closing message of step 5 are unconfirmed. Unblocks:
    annotators can finish a field with a check.
-4. **The owner's ruling on the gate-6 misses (N2 eukaryotic brightfield 0 of 8, N3 wrong scale 6 of 8)**
+4. **The owner's ruling on the gate-6 misses (N2 simulated eukaryotic brightfield 0 of 8, N3 wrong scale 6 of 8)**
    and on the final gate 5 and 6 targets; whether a real out-of-range reference is acquired (Q4). A design
    for a separate familiar-or-not branch exists as a proposal, not built; it would be a new file
    (version 2.0.0) and R_v1 would stay as it is. Unblocks: either shipping with the limitations stated in
@@ -324,6 +356,12 @@ webSMLM and load the downloaded copy once with **Load model**.
 7. **A clean-clone run on a second Windows machine (G8).** `all` was timed here from an existing setup
    (3 h 33 min, train to report); a clean clone elsewhere has not been run. Unblocks: the claim that the
    kit works "from nothing".
+
+Not on this list, and not release blockers: the other owner decisions in the ledger's Phase 3 open items,
+namely the condenser-source asymmetry (spec 16.3 Q3), the Noll to OSA mapping (Q5), the R6 control-character
+set (Q6) and the 60 k rule's margin. The file and the numbers above do not depend on a ruling on them (a
+ruling that changed the generator would mean new data and a different file). The ledger's "Open items" list
+is the complete one.
 
 **(d) A backup.** The branch `feat/live-segmentation` exists only on this PC: no remote-tracking branch
 and no upstream are set (checked locally). A backup of it, and of the model file and the run folder under
