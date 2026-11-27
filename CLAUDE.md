@@ -499,11 +499,13 @@ what makes GUI and command-line use interchangeable.
   seed-dynamics or in-range Pixel size edit re-runs only `segPostDistanceWatershed()`; `segJob` guards
   every run like the watershed's. `analyze()` keeps its model local to the call.
   - The CPU conv `segConv2dCHW()` is register-tiled (output channel pairs × 4-pixel runs of f64 sums in locals;
-    a 3×3 conv reads a zero-bordered f64 row band; packed weights and band in the arena's conv scratch) and must
-    stay **bit-identical** to the oracle `segConv2dCHWNaive()`: every pixel sums bias, then ci → ky → kx in f64,
-    so a change may tile pixels and channels but never reorder those loops or sum in f32
-    (`tests/cpu/test-segmodel-conv-exact.mjs`). Its row helpers `segConvRow3`/`segConvRow1` are in
-    `segWorkerSource()`'s list.
+    a 3×3 conv reads a zero-bordered f64 row band) and must stay **bit-identical** to the oracle
+    `segConv2dCHWNaive()`: every pixel sums bias, then ci → ky → kx in f64, so a change may tile pixels and
+    channels but never reorder those loops or sum in f32 (`tests/cpu/test-segmodel-conv-exact.mjs`). Its packed
+    weights and band live in the arena's conv scratch, which `segConvScratchLen()` sizes as the larger of spec
+    §4.5's (E+2)² + 4·E² and the largest conv's need (`segConvScratchNeed()`), for both `segAllocArena()` and
+    `segArenaBytes()`: nothing is allocated outside the arena, and E 608 of the v1 topology is unchanged. Its
+    helpers (`segConvRow3`/`segConvRow1`, the two scratch functions) are in `segWorkerSource()`'s list.
   - **Pure functions** that the training kit slices out of `webSMLM.html` by name
     (`tools/segmodel/node/websmlm-bridge.mjs`, `APP_FUNCTIONS`: `hWatershedLabels`, the camera-noise chain,
     `segSelect`, `segPercentile`, `segNormalise`, `segResampleTaps`, `segResample`, `segPadReflect`,
@@ -906,14 +908,16 @@ settings-JSON code).
 - Segmentation models: `tests/io/test-segmodel-format.mjs` (sniff, every refusal R0–R14 and R13c, `macPerPx`),
   `tests/cpu/test-segmodel-cpu.mjs` (interpreter, halo, tiling, the core, the worker pool),
   `tests/cpu/test-segmodel-conv-exact.mjs` (the CPU conv and upsample against their oracles bit for bit at the
-  model's shapes and tile sizes; `--model <abs>` reads the shapes from a file's header),
+  model's shapes and tile sizes, and the conv scratch inside the arena; `--model <abs>` reads the shapes from a
+  file's header; about 110 s),
   `tests/cpu/test-segmodel-ui.mjs`, `tests/cpu/test-segmodel-headless.mjs` (`analyze()` and the CLI),
   `tests/cpu/test-segmodel-parity.mjs` (gate 2 against the kit's reference results, CPU and GPU rows;
   `--adapter default|high|both`; also the kit's `check` mode with `--model`/`--cases`/`--json`),
   `tests/gpu/test-segmodel-gpu.mjs` (prints SKIP without WebGPU), `tests/livestream/test-segmodel-livestream.mjs`,
   the latency bench `tests/gpu/bench-segmodel.mjs` (needs `python tools/segmodel/segmodel.py fixtures --bench`
-  first; `--full` adds 2048×2048 runs and takes about 20 minutes; `--only <mode>[,<mode>]` runs single rows of
-  gpu, cpu-4, cpu-1, main, and without gpu opens no WebGPU device) and the kit's own tests
+  first; `--full` adds 2048×2048 runs, much shorter since the register-tiled CPU conv (the cpu-4 row alone at
+  2048×2048 measured 32 s); `--only <mode>[,<mode>]` (or `--only=`) runs single rows of gpu, cpu-4, cpu-1, main,
+  and without gpu opens no WebGPU device; any other argument exits 2) and the kit's own tests
   (`python tools/segmodel/segmodel.py test`, in the training venv, about five minutes: the files of
   `tools/segmodel/tests/` are `test_baselines`, `test_bridge`, `test_check`, `test_cli`, `test_config`,
   `test_dist_targets`, `test_download`, `test_downstream`, `test_env`, `test_eval`, `test_export`,

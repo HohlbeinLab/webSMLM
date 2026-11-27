@@ -563,9 +563,13 @@ equality.
 | GPU | `SEG_GPU_ARENA_BYTES` = 256 MiB (128 MiB if `isMemoryConstrainedDevice()`); largest buffer ≤ 128 MiB, as the WebGPU default limits require | 720: arena 249.2 MiB, largest buffer (the level-0 concat) 94.9 MiB |
 | CPU, per worker | min(`SEG_CPU_ARENA_BYTES`, (B − R)/workers), with `SEG_CPU_ARENA_BYTES` = 192 MiB (64 MiB constrained), B = `effectiveMemBudgetBytes(memBudgetGB)`, R = `stack.residentBytes` + the loaded models' weights | 608: arena 191.8 MiB including the conv scratch |
 
-The CPU arena includes the conv scratch (§7.4): one f64 buffer of (E+2)² + 4·E² values, which
-holds the conv's packed weights and its row band. For T-ref, arena(E) = 504·E² B of buffers plus
-32·E² + 8·(E+2)² B of scratch on the CPU. When the CPU budget is short, the runtime first reduces the number of seg
+The CPU arena includes the conv scratch (§7.4): one f64 buffer of max((E+2)² + 4·E², the largest
+conv's need) values (`segConvScratchLen`), where a conv's need is its packed weights
+(⌈cout/2⌉·2·cin·k²) plus, for a 3×3 conv, its row band (3·cin·(W+2) at its level). It holds the conv's
+packed weights and row band, so the conv allocates nothing outside the arena and the budget below
+counts all of it. For T-ref, arena(E) = 504·E² B of buffers plus 32·E² + 8·(E+2)² B of scratch on the
+CPU from E = 352 on (so 608 at the cap is unchanged); below 352 the scratch is bott.conv1's need,
+8·(589,824 + 768·(E/16 + 2)) B. When the CPU budget is short, the runtime first reduces the number of seg
 workers, then E; if one worker cannot hold the smallest tile, 2h + 2^D or the padded image when that is smaller
 (`segPickTile`), the run is refused:
 
@@ -809,8 +813,8 @@ pixels, the 2×4 sums held in f64 locals while ci → ky → kx run inside, so n
 go through memory. The weights are packed per pair as f64 [pair][ci][tap][channel]; a 3×3 conv
 reads its input through a row band (per output row, the three input rows of every channel in f64
 with a zero column on each side, 3·cin·(W+2) values), so the inner loop has no edge cases. Both
-come from the arena's conv scratch (§4.5) when it is large enough, else from a fresh array. The
-per-pixel term order is the same as the oracle, so the two are bit-identical
+come from the arena's conv scratch, which §4.5 sizes for every conv of the model; only a direct
+call without an arena allocates them. The per-pixel term order is the same as the oracle, so the two are bit-identical
 (`tests/cpu/test-segmodel-conv-exact.mjs`: every conv shape of the model at its CPU tile sizes).
 On the owner's PC this is 4.8 s per 608×608 tile of the v1 topology in a Chrome worker.
 
@@ -819,7 +823,7 @@ complete the op set. `segForwardTile(compiled, wts, tile, EW, EH, coreRect)` is 
 function (`function*`) that runs all ops on one tile, yields after each op, and returns
 `{out: Float32Array n_out×EW×EH, feat: Float32Array}`, where `feat` is FEAT's core region at
 level D. `segRunSync(gen)` drives it to completion in workers; the main-thread fallback drives
-it with `await tick()` (`webSMLM.html:3699`) between ops. It reads no module state; this is the
+it with `await tick()` (`segRunAsync()`) between ops. It reads no module state; this is the
 worker gotcha in CLAUDE.md.
 
 ### 7.5 Model worker family (`MODULE: workers`)
@@ -827,11 +831,11 @@ worker gotcha in CLAUDE.md.
 - **Own family, not the detect/fit pool.** A worker has one `onmessage`, so it never shares the
   pool used by Localize or live streaming.
 - **`SEG_WORKER_PRELUDE`** = `"let _segNet=null;"` (one model per worker).
-- **`segWorkerSource()`** joins the `.toString()` of `segAct`, `segConv2dCHW` with its row
-  helpers `segConvRow3` and `segConvRow1`, `segMaxPool2`, `segUpsample2`, `segAllocArena`,
-  `segForwardTile` and `segRunSync` with a dispatcher. It ends with the same
-  `_name` guard as `simWorkerSource()` (`webSMLM.html:11616–11619`). No backticks in comments
-  inside the template literal.
+- **`segWorkerSource()`** joins the `.toString()` of `segAct`, `segConvScratchNeed`,
+  `segConvScratchLen`, `segConv2dCHW` with its row helpers `segConvRow3` and `segConvRow1`,
+  `segMaxPool2`, `segUpsample2`, `segAllocArena`, `segForwardTile` and `segRunSync` with a
+  dispatcher. It ends with the same `_name` guard as `simWorkerSource()` (the `missing` check at
+  the end of each function). No backticks in comments inside the template literal.
 - **Messages.**
   - `{ping:1}` → `{pong:1}`, after the worker has run a 3×3 delta conv and the two PyTorch
     bilinear docstring examples.
@@ -2255,7 +2259,7 @@ values: percentiles from `np.percentile` on float64 and resamples from
 | File | Asserts | Tolerance | run-suite |
 |---|---|---|---|
 | `tests/io/test-segmodel-format.mjs` (`io:test:segmodel-format`) | Sniff false on TIFF LE/BE, BigTIFF, ND2, FITS, JSON and CSV bytes. Fixtures A/B parse. Every R0–R14 refusal and R13c: a variant written by `tests/lib/segmodel-fixture.mjs` (Node writer with `node:crypto` SHA-256) yields the exact message prefix; R0 through a test-only size-cap override instead of a 256 MiB Blob. A BF16 tensor is refused (R11). Header strings with a control character or `!!!` are refused (R6). Manifest swap of two same-shape tensors detected. Misaligned tensor read. F16 table equals the `Float16Array` path. I8 decode. | exact | yes |
-| `tests/cpu/test-segmodel-conv-exact.mjs` (`cpu:test:segmodel-conv-exact`) | Register-tiled conv = naive for every conv shape of the model (the v1 topology, or a file's header with `--model`) at the CPU tile `segPickWorkers` picks for 4 workers at 2048², at the 256² tile of a 244×242 field and at odd sizes; once without scratch and once with a NaN-filled scratch; odd sizes also into f64 destinations; odd channel counts. Upsample = its per-pixel formula at the model's shapes and odd sizes, both modes. | bit-exact | yes |
+| `tests/cpu/test-segmodel-conv-exact.mjs` (`cpu:test:segmodel-conv-exact`) | Register-tiled conv = naive for every conv shape of the model (the v1 topology, or a file's header with `--model`) at the CPU tile `segPickWorkers` picks for 4 workers at 2048², at the 256² tile of a 244×242 field and at odd sizes; once without scratch and once with a NaN-filled scratch of the tile's arena size; the 256² tile and odd sizes also into f64 destinations; odd channel counts. Upsample = its per-pixel formula at the model's shapes and odd sizes, both modes. Arena: at the CPU tile the bytes equal the §4.5 formula; a wider model (T-ref D 1, c0 128) gets the larger scratch and its forward pass allocates none (a control with the formula's scratch must allocate). | bit-exact; arena bytes exact | yes |
 | `tests/cpu/test-segmodel-cpu.mjs` (`cpu:test:segmodel-cpu`) | Naive = register-tiled conv. Upsample docstring known answers. Maxpool. `segTileHalo` = the formula for D = 3..5, n = 1..3, both modes, and = the forward dependency propagation for D = 2..5; the v1 topology's feature op gives 64 px. R9 rules 8–11 refuse their violations. Buffer plan for T-ref: 2 scratch slots plus FEAT; arena(E) includes the CPU scratch, and v1 gets E = 608 at 192 MiB. Tiled = untiled with forced small tiles (maps, feature map, window features). Worker = main thread. The worker pool exists (page served over http). Fixture A/B self-tests. Percentiles = the numpy float64 values exactly; resample = torch ≤ 1e-6. Gate 2b: `segPostDistanceWatershed` on the cases' maps = the case labels. Fixture B runs with no code path specific to it. | bit-exact; self-test ≤ 1e-4 | yes |
 | `tests/gpu/test-segmodel-gpu.mjs` (`gpu:test:segmodel-gpu`) | GPU vs CPU maps and window features on fixtures A/B and a 512² input. GPU tiled = untiled. Small-limit run: `limitsOverride {maxStorageBufferBindingSize: 4 MiB, maxBufferSize: 8 MiB}`, `arenaBytes 16 MiB` → ≥ 4 tiles, identical to untiled. `wg2D [8,8]` variant. `shouldStop` mid-run → `{cancelled:true}`. Last, in its own page (the engine stays disabled after it): device loss simulated between tiles (test hook sets `engine.available=false`) → CPU fallback equals CPU. | §4.6 | yes (skips without WebGPU) |
 | `tests/cpu/test-segmodel-ui.mjs` (`cpu:test:segmodel-ui`) | segMethod lists Watershed plus the disabled placeholder, then a named entry after load, with the placeholder gone. Load model is enabled only with Apply. Load data routes a model with the movie and `lastResult` intact. Row visibility per method. `clearSegmentationForNewData` keeps models. Imported mask then a control change regenerates. A threshold change and an in-range Pixel size change do not re-run the network (forward counter). The `loadSegModel("name")` terminal shadow. `logCmd` lines, including the `selectSegMethod(...)` form. A recalled `selectSegMethod('model:<unknown>')`, and a `segMethod` value of `''`, refuse instead of running watershed. After Load model, a recalled `analyze({...})` still loads the movie. A settings JSON with an unknown model key → the §6.4 message and Watershed kept. Pixel size inside the range: no line; outside: the info line and a resampled run; beyond 4×: the refusal. OOD line for the above-threshold case and none for the below one. Show image/opacity unchanged. LRU eviction at 5 models. | exact strings | yes |
