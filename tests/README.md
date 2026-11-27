@@ -188,6 +188,18 @@ If no valid path is available, the test skips instead of failing. Suite and CI
 runs do not prompt. See `experimental_data/README.md` for source datasets and
 scientific acquisition parameters.
 
+The live-segmentation test on the owner's private mother-machine set
+(`tests/io/test-live-mothermachine.mjs`) reads two inputs outside `temp/`, both
+read-only and never copied into the repo:
+
+- `WEBSMLM_MOTHER_MACHINE_DIR`: the folder with the 175 frames `t000.tif` …
+  `t174.tif` (CTC `train/02`; default `~/projects/bacterial_segmentation_dataset/CTC/CTC/train/02`,
+  the owner's usual checkout). A folder that does not exist skips the rows with
+  a named reason; one that exists but holds no frames fails.
+- The shipped segmentation model R_v1: `--model <abs>`, else
+  `WEBSMLM_SEGMODEL_FILE`, else its run export under `temp/segmodel/runs/`. A
+  missing model skips rows 3 and 4; a missing file given with `--model` exits 2.
+
 ## Creating a test
 
 Use `test-*.mjs` for a quick correctness gate and `bench-*.mjs` for timing,

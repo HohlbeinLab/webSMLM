@@ -8,11 +8,17 @@
 // The shipped model is a trained model on a set it was not trained for (unknown Pixel size, phase contrast): nothing
 // here judges cell counts or accuracy, and nothing is tuned to the set.
 // Absent data or model: the affected rows print `SKIP <row>: <reason + remediation>`, are counted as skipped in the
-// results JSON, and the script exits 0 (a skip is never a pass). The page is served over http (segmentation workers
-// exist); log texts are read unwrapped from logHistory. Run the WebGPU part of row 2 under the gpu lock.
+// results JSON, and the script exits 0 (a skip is never a pass). A folder that exists but holds no t###.tif frames
+// (the parent `train`, the ground-truth folder, a file) is a wrong setting, not an absent set: it fails (exit 1), and
+// so does a model file that exists but is not a segmentation model; an explicit `--model` that does not exist exits 2.
+// The page is served over http, so the segmentation workers exist and row 3 and 4 assert the `cpu-workers` path (a
+// harness without workers fails them); log texts are read unwrapped from logHistory. Run the WebGPU part of row 2
+// under the gpu lock.
 // Usage: node tests/io/test-live-mothermachine.mjs [--model <abs>]
-// Inputs: WEBSMLM_MOTHER_MACHINE_DIR (the set's folder), --model or WEBSMLM_SEGMODEL_FILE (R_v1).
+// Inputs: WEBSMLM_MOTHER_MACHINE_DIR (the set's folder; the default is the owner's usual checkout location under the
+// home folder), --model or WEBSMLM_SEGMODEL_FILE (R_v1; the default is its run export under temp/ in this repo).
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
 import { launchPage, checkGpu, repoRoot } from '../lib/launch.mjs';
@@ -24,10 +30,11 @@ const argv = process.argv.slice(2), mi = argv.indexOf('--model');
 if (argv.some((a, i) => a !== '--model' && !(mi >= 0 && i === mi + 1))) { console.error(USAGE); process.exit(2); }
 if (mi >= 0 && (!argv[mi + 1] || argv[mi + 1].startsWith('--'))) { console.error('--model needs a file\n' + USAGE); process.exit(2); }
 
-const DEFAULT_DIR = String.raw`C:\Users\Aun\projects\bacterial_segmentation_dataset\CTC\CTC\train\02`;
+const DEFAULT_DIR = join(homedir(), 'projects', 'bacterial_segmentation_dataset', 'CTC', 'CTC', 'train', '02');
 const DEFAULT_MODEL = join(repoRoot, 'temp', 'segmodel', 'runs', '20261127-0410-f-wgap0-s3', 'export', 'rod-bf-unet16-1.0.0.safetensors');
 const DIR = resolve(process.env.WEBSMLM_MOTHER_MACHINE_DIR || DEFAULT_DIR);
 const MODEL = resolve(mi >= 0 ? argv[mi + 1] : process.env.WEBSMLM_SEGMODEL_FILE || DEFAULT_MODEL);
+if (mi >= 0 && !existsSync(MODEL)) { console.error(`--model ${MODEL} not found\n${USAGE}`); process.exit(2); }
 const N = 175, W = 39, H = 337;
 
 const results = [], failures = [], skips = [], measurements = {};
@@ -38,9 +45,15 @@ const R1 = 'row 1 load', R2 = 'row 2 narrow frames, fixture model', R3 = 'row 3 
 // A row that throws (a wait that never held, a page error) is recorded as a failed row and the next row still runs.
 const guard = async (id, fn) => { try { await fn(); } catch (e) { record(id, false, 'threw: ' + String((e && e.message) || e).split('\n')[0]); } };
 
-const frameFiles = existsSync(DIR) && statSync(DIR).isDirectory() ? readdirSync(DIR).filter(n => /^t\d{3}\.tif$/i.test(n)).sort() : [];
-const setReason = frameFiles.length ? null
-  : `mother-machine set: ${DIR} ${existsSync(DIR) ? 'holds no t###.tif frames' : 'not found'} (set WEBSMLM_MOTHER_MACHINE_DIR to the CTC train/02 folder)`;
+// The set is absent when the folder does not exist (rows skip); a path that exists but is not the folder of frames is
+// a wrong setting (a typo for the parent, the ground-truth folder or a file) and fails.
+const dirExists = existsSync(DIR), isDir = dirExists && statSync(DIR).isDirectory();
+const entries = isDir ? readdirSync(DIR) : [];
+const frameFiles = entries.filter(n => /^t\d{3}\.tif$/i.test(n)).sort();
+const setReason = dirExists ? null : `mother-machine set: ${DIR} not found (set WEBSMLM_MOTHER_MACHINE_DIR to the CTC train/02 folder)`;
+const wrongDir = dirExists && !frameFiles.length
+  ? `${DIR} exists but ${isDir ? `holds no t###.tif frames (found ${entries.length ? entries.slice(0, 5).join(', ') + (entries.length > 5 ? ', …' : '') : 'nothing'})` : 'is not a folder'}; `
+    + 'expected the CTC train/02 folder with t000.tif … t174.tif (set WEBSMLM_MOTHER_MACHINE_DIR)' : null;
 const modelReason = existsSync(MODEL) ? null
   : `shipped model R_v1: ${MODEL} not found (pass --model <abs> or set WEBSMLM_SEGMODEL_FILE to the trained rod-bf-unet16 .safetensors from the training kit's export folder)`;
 const oodPrefix = name => `!!! Segmentation model: this image looks unlike ${name}'s training images (feature distance `;
@@ -55,6 +68,7 @@ const cellsOf = a => a.reduce((m, v) => (v > m ? v : m), 0);
 const median = a => { const s = [...a].sort((x, y) => x - y), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : null; };
 
 if (setReason) for (const r of [R1, R2, R3, R4]) skip(r, setReason);
+else if (wrongDir) record(`${R1}: WEBSMLM_MOTHER_MACHINE_DIR is not the mother-machine set (no row can run)`, false, wrongDir);
 else {
   if (modelReason) for (const r of [R3, R4]) skip(r, modelReason);
   const { browser, page } = await launchPage({ headless: true, http: true });
@@ -132,34 +146,35 @@ else {
       const sweep = async (tag, wantPath) => {
         const out = {};
         for (const f of FRAMES) {
-          const wasCached = await cacheHas(f), before = (await info()).cachedFrames, mark = (await lines()).length;
+          const before = (await info()).cachedFrames, mark = (await lines()).length;
           await scrub(f); await waitShown(f);
           const i = await info(), added = (await lines()).slice(mark), status = await line2(), sh = await shownNow();
           const bad = added.filter(s => s.startsWith('!!!') && !s.startsWith(oodPrefix(nameA)));
-          const grew = i.cachedFrames >= before + (wasCached ? 0 : 1), path = await page.evaluate(() => segLive.shown.path);
+          const stored = await cacheHas(f), path = await page.evaluate(() => segLive.shown.path);   // the frame just shown is in the cache (prefetch may add others; the count is information)
           out[f] = { labels: sh.labels, path };
-          record(`${R2}, ${tag}, frame ${f + 1}: ${sh.w}×${sh.h} labels (${cellsOf(sh.labels)} cells), no unexpected !!! line, cache grew, status line current`,
-            sh.w === W && sh.h === H && sh.labels.length === W * H && bad.length === 0 && grew && status.startsWith(`Live: frame ${f + 1}/${N} `) && (!wantPath || path === wantPath),
-            json({ w: sh.w, h: sh.h, bad, before, after: i.cachedFrames, wasCached, status, path }));
+          record(`${R2}, ${tag}, frame ${f + 1}: ${sh.w}×${sh.h} labels (${cellsOf(sh.labels)} cells), no unexpected !!! line, the frame is cached, status line current`,
+            sh.w === W && sh.h === H && sh.labels.length === W * H && bad.length === 0 && stored && status.startsWith(`Live: frame ${f + 1}/${N} `) && (!wantPath || path === wantPath),
+            json({ w: sh.w, h: sh.h, bad, stored, cachedBefore: before, cachedAfter: i.cachedFrames, status, path }));
         }
         return out;
       };
-      await tickApply(true); await waitShown(await page.evaluate(() => +$('scrub').value));
-      const cpu = await sweep('CPU', 'cpu-workers');
-      measurements.fixtureCpuCells = FRAMES.map(f => cellsOf(cpu[f].labels));
-      const gpu = await checkGpu(page);
-      if (!gpu.available) skip(`${R2}, GPU: labels equal the CPU's frame by frame`, await page.evaluate(() => navigator.gpu ? 'no WebGPU adapter or device' : 'navigator.gpu is undefined'));
-      else {
-        await tickApply(false); await setGpu(true); await dropCache(); await tickApply(true);
-        await waitShown(await page.evaluate(() => +$('scrub').value));
-        const g = await sweep('GPU', 'gpu');
-        if (!FRAMES.every(f => g[f].path === 'gpu')) skip(`${R2}, GPU: labels equal the CPU's frame by frame`, `the GPU path was not taken (paths ${json(FRAMES.map(f => g[f].path))}; the model's GPU self-test or limits refused it)`);
-        else for (const f of FRAMES) {
-          const d = firstDiff(cpu[f].labels, g[f].labels);
-          record(`${R2}, frame ${f + 1}: GPU labels = CPU labels element by element`, !d, d || '');
+      try {
+        await tickApply(true); await waitShown(await page.evaluate(() => +$('scrub').value));
+        const cpu = await sweep('CPU', 'cpu-workers');
+        measurements.fixtureCpuCells = FRAMES.map(f => cellsOf(cpu[f].labels));
+        const gpu = await checkGpu(page);
+        if (!gpu.available) skip(`${R2}, GPU: labels equal the CPU's frame by frame`, await page.evaluate(() => navigator.gpu ? 'no WebGPU adapter or device' : 'navigator.gpu is undefined'));
+        else {
+          await tickApply(false); await setGpu(true); await dropCache(); await tickApply(true);
+          await waitShown(await page.evaluate(() => +$('scrub').value));
+          const g = await sweep('Use GPU ticked', null);
+          if (!FRAMES.every(f => g[f].path === 'gpu')) skip(`${R2}, GPU: labels equal the CPU's frame by frame`, `the GPU path was not taken (paths ${json(FRAMES.map(f => g[f].path))}; the model's GPU self-test or limits refused it)`);
+          else for (const f of FRAMES) {
+            const d = firstDiff(cpu[f].labels, g[f].labels);
+            record(`${R2}, frame ${f + 1}: GPU labels = CPU labels element by element`, !d, d || '');
+          }
         }
-      }
-      await tickApply(false); await setGpu(false);
+      } finally { await tickApply(false); await setGpu(false); }   // rows 3 and 4 start from the same state whatever happened here
     });
 
     // ---- Row 3. The shipped model on the set: a live sweep over every 5th frame (CPU). ----
@@ -185,7 +200,11 @@ else {
         frames.push(await page.evaluate(() => { const s = segLive.shown; return { frame: s.frame, cells: s.nCells, flagged: s.ood.flagged, score: s.ood.score, threshold: s.ood.threshold,
           path: s.path, msNetwork: s.msNetwork, msPost: s.msPost, status: $('segModelInfo').textContent.split('\n')[1] || '' }; }));
       }
-      const longest = await page.evaluate(async () => { await new Promise(r => requestAnimationFrame(() => r())); __po.takeRecords().forEach(e => __lt.push(e.duration)); __po.disconnect(); return Math.round(Math.max(0, ...__lt)); });
+      // Drain over as many frames as the control may need (up to 20), so a long task ending right at the end of the sweep is read.
+      const longest = await page.evaluate(async () => {
+        for (let k = 0; k < 20; k++) { await new Promise(r => requestAnimationFrame(() => r())); __po.takeRecords().forEach(e => __lt.push(e.duration)); }
+        __po.disconnect(); return Math.round(Math.max(0, ...__lt));
+      });
       const added = (await lines()).slice(mark), unhandled = await page.evaluate(() => window.__unhandled);
       const cells = frames.map(r => r.cells), flagged = frames.filter(r => r.flagged), paths = [...new Set(frames.map(r => r.path))];
       const ood = added.filter(s => s.startsWith('!!! Segmentation model: this image looks unlike ')), notes = added.filter(s => s === NOTE);
