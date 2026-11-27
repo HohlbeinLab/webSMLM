@@ -312,3 +312,127 @@ Nothing was widened. The default synth hash is `c891c42a731c85564dcc7433bfa8698f
 
 - **Owner decisions**: licence records for the testing sources and the Omnipose weights (`download --accept-licences` if wanted); the condenser-source asymmetry (spec §16.3 Q3); the Noll to OSA mapping, to confirm once (Q5); the R6 control-character set (Q6); a real out-of-range reference (Q4, so gate 6 stays at risk); blind human annotations (gate 4); the final gate 5 and gate 6 targets (Q2); any widening of the halo prior, in a separate commit (the real halo is censored by the 12 px window); the generator's speed (0.85 to 0.91 scenes/s, about 2 h for 6,600 scenes; the native-CLI route R4 only beyond 4 h); float32 images (about 17 GB per dataset; every generator arm adds one).
 - **Process**: the weights half of the Phase 1 items I-3 and M-10 (process documents in the pull request); the training track's deferred minors (T12 M6 tight metrics computed twice, M8 eager synth-test load, M9 raw errors in `thresholds_for`, M10 no device or TF32 test and `expand` not pinned against scikit-image, M11 misleading "no configured prepared images" text) wait for a pass by their author; nothing is pushed, merged or tagged; a pull request into `webSMLM_local` is opened only when the owner says so.
+
+## Phase 3 checkpoint (2026-11-27)
+
+The default run, the generator and recipe arms, six three-seed finalists, the shipped model's baselines and its browser checks ran on the owner's PC between 2026-11-26 15:57 and 2026-11-27 08:21 (about 16.5 hours of machine time; the plan's estimate was 30 hours). The shipped model is `rod-bf-unet16-1.0.0.safetensors` of run `20261127-0410-f-wgap0-s3`. Gate 4 waits for the owner's blind annotations; gate 6's N2 and N3 targets and gate 7's 2048 x 2048 four-worker CPU target are missed. No threshold was relaxed and no model was tuned on test data.
+
+### Environment
+
+- GPU NVIDIA RTX 4500 Ada Generation, 24,570 MiB, driver 596.71; free VRAM at the start of B3 24,022 MiB (24,193 MiB at the setup check), no other GPU process; Intel Core Ultra 9 285 (24 logical cores), 63.5 GB RAM, Windows 11 (10.0.26200); torch 2.15.0+cu132 (CUDA 13.2, cuDNN 9.26) in the training venv, Python 3.12.15, Node 24.21.0, Playwright 1.62.1, Chrome 158.0.8127.37. Triton is not installed in the training venv, so `train.compile` is unavailable.
+- Integrated GPU intel / xe-lpg and discrete GPU nvidia / lovelace (both WebGPU adapters, 128 MiB storage binding).
+
+### Data and code versions
+
+- Default synthetic dataset `c891c42a731c85564dcc7433bfa8698f921c353a060e184479b5caf73f56541a` (6,000 train, 300 val, 300 test scenes of 512 px, seeds 20261110 and 20261111, generator 2.0.0, made at kit commit c7cd6ae in 7,008.9 s = 0.942 scenes/s with 8 workers). Generator-arm datasets: g0 `7b39b5df`, g1 `cdcb9b64`, a1 `8983798b` (each 6,000 / 300 / 300).
+- inSiliScope commit `a3088e84d7ad170df08068bcde8d890aa11b299e` (C ABI 20, world 2026-10-05), module sha256 `2187b88e841cf9eb9e9f5536d7ea6a844e315ca032372dba4e60ffbec255c2a5`; webSMLM build 2026-11-24c, `webSMLM.html` sha256 `507615e0c4fb511e918937c69fca08cac667443710db91f391e14b6055ec9a70`, sliced camera functions sha256 `3441dc7cfd3eca24509a282b7bbe970d91a58148d30b284339724a92a4b8ecd8`.
+- Seeds: data 20261110, test 20261111, training 1234 (finalists 1234, 1235, 1236).
+
+### The shipped model (R_v1)
+
+- Run `20261127-0410-f-wgap0-s3`: recipe overlay `p1-wgap0` (`[train] w_gap = 0.0`: no extra weight on the one-pixel gaps between touching cells; the default is 10), training seed 1236, 30,000 steps, batch 32, crop 256, bf16, `cudnn_benchmark`, `channels_last`, 6 loader workers, async validation; best checkpoint by validation at step 30,000 (0.7942); tuned post-processing fg_threshold 0.5, h_min 0.4; OOD threshold 1.0306.
+- File `export/rod-bf-unet16-1.0.0.safetensors`, 4,198,632 bytes, 1.96 M parameters, F16, sha256 `26e6dff16d7f71ce2d331f7dbcd76cc82ebdd95a3e1169d923d97748e872905d`; `export/parity-cases.safetensors` sha256 `d5aa329d479b6a4172dd5fc969317ebc2e00a349c8a27269aed1a30612c4a8f1`. The file stays under `temp/segmodel/` and is a release asset for the owner to upload (spec A7); it is not committed.
+
+### Speed (measured on this PC, 2026-11-26; wall steps per second between step 100 and the end of a probe)
+
+| Setting | Result |
+|---|---|
+| one training alone, 4 loader workers | 9.36 steps/s (8 workers 9.37 at 18.0 GB RAM instead of 10.4 GB; 2 workers 6.85, loader-bound) |
+| two / three concurrent trainings | 7.85 / 7.68 steps/s in total (below one alone: rejected) |
+| async validation (2,100 steps containing two validations) | 5.95 -> 9.25 steps/s (1.56 times); the value for a saved checkpoint is identical to the blocking one |
+| `channels_last` / `cudnn_benchmark` / both | 13.09 / 9.82 / 13.68 steps/s (14.30 with 6 loader workers, 14.29 with 8, 14.25 with 12) |
+| paired quality test of the switches (seeds 1234-1236, 5,000 steps) | step-5,000 validation mAP B/S 0.7100/0.7095, 0.6393/0.6386, 0.6693/0.6723; mean paired difference +0.0006; last-500-step loss identical; deployed-path parity identical: adopted for every later arm |
+| `tune` (B3 serial / 4 workers beside training / 12 workers alone) | 109.7 min / 45.6 min / about 10 min (about 11 times) |
+| a 15,000-step arm / a 30,000-step finalist with tune and eval beside the trainer | 23 to 34 minutes (1,387 to 2,053 s) / 41 to 50 minutes (2,487 to 3,006 s), 12.2 to 12.7 steps/s wall; B3 (blocking validation, no switches) took 83 minutes for 30,000 steps |
+| synthesis | 0.94 scenes/s with 8 workers, 1.9 to 2.1 with 14 workers alone, 0.6 to 0.9 beside a training stream; background jobs cost the stream about 18 percent while they run |
+| B3 chain | train 83 min, tune 110 min, eval 14 min, downstream 40 s, export 1.8 min, check 4.5 min, report 35 s (3 h 33 min in all) |
+
+### Results
+
+All best-cell mAP values are pooled over the 300 synthetic validation scenes through the deployed path; synth-test is the 300 synthetic test scenes; Cas12a numbers are agreement with the lab's Fiji regions (plain / matched), not accuracy; OOD columns are flag rates (target for synth-test at most 0.01, for N1, N2, N3 1.0).
+
+**B3, the default run (30,000 steps, blocking validation, no speed switches; the 60 k rule did not trigger: +0.0019):**
+
+| run | best-cell tune mAP | fg/h | synth-test mAP | F1@0.5 | merges+splits per 100 | Cas12a targeting plain / matched | Cas12a scrambled plain / matched | OOD flag rate synth-test / N1 / N2 / N3 |
+|---|---|---|---|---|---|---|---|---|
+| B3 default 30k (blocking validation, no switches) | 0.7715 | 0.3/0.4 | 0.7599 | 0.9523 | 1.76 | 0.2074 / 0.3366 | 0.2718 / 0.4010 | 0.000 / 1.00 / 0.00 / 0.625 |
+
+**B4, generator arms (15,000 steps, seed 1234; each arm on its own synthetic data, so the synthetic columns are not comparable across generators; the Cas12a columns are the comparison):**
+
+| run | best-cell tune mAP | fg/h | synth-test mAP | F1@0.5 | merges+splits per 100 | Cas12a targeting plain / matched | Cas12a scrambled plain / matched | OOD flag rate synth-test / N1 / N2 / N3 |
+|---|---|---|---|---|---|---|---|---|
+| g2-default15k (default generator) | 0.7549 | 0.3/0.4 | 0.7431 | 0.9456 | 2.08 | 0.2153 / 0.3483 | 0.2916 / 0.4204 | 0.000 / 1.00 / 0.00 / 0.625 |
+| g1 (confluent colonies only) | 0.7885 | 0.3/0.4 | 0.7680 | 0.9559 | 1.85 | 0.1999 / 0.3339 | 0.2642 / 0.3944 | 0.000 / 1.00 / 0.00 / 0.625 |
+| g0 (spec-only generator) | 0.7977 | 0.4/0.4 | 0.7924 | 0.9682 | 1.19 | 0.1385 / 0.3055 | 0.0000 / 0.0024 | 0.000 / 1.00 / 0.00 / 0.500 |
+
+**B5, recipe arms (15,000 steps, seed 1234, shared data; an arm wins at best-cell mAP >= reference + 0.02 = 0.7749):**
+
+| run | best-cell tune mAP | fg/h | synth-test mAP | F1@0.5 | merges+splits per 100 | Cas12a targeting plain / matched | Cas12a scrambled plain / matched | OOD flag rate synth-test / N1 / N2 / N3 |
+|---|---|---|---|---|---|---|---|---|
+| g2-default15k (reference) | 0.7549 | 0.3/0.4 | 0.7431 | 0.9456 | 2.08 | 0.2153 / 0.3483 | 0.2916 / 0.4204 | 0.000 / 1.00 / 0.00 / 0.625 |
+| p1-wgap0 | 0.7695 | 0.5/0.4 | 0.7564 | 0.9401 | 2.52 | 0.2565 / 0.3457 | 0.3620 / 0.4252 | 0.003 / 1.00 / 0.00 / 0.750 |
+| p1-smoothl1 | 0.7551 | 0.3/0.4 | 0.7417 | 0.9445 | 2.22 | 0.2073 / 0.3234 | 0.2824 / 0.4074 | 0.000 / 1.00 / 0.00 / 0.500 |
+| p2-d3c24 | 0.7673 | 0.4/0.4 | 0.7574 | 0.9512 | 1.76 | 0.1823 / 0.3092 | 0.2408 / 0.3677 | 0.000 / 0.00 / 0.00 / 0.125 |
+| p2-d3c16 | 0.7462 | 0.3/0.4 | 0.7363 | 0.9425 | 2.15 | 0.2316 / 0.3686 | 0.2809 / 0.4097 | 0.000 / 0.00 / 0.00 / 0.250 |
+| p3-flips | 0.7676 | 0.3/0.4 | 0.7568 | 0.9465 | 2.11 | 0.2136 / 0.3244 | 0.2964 / 0.4305 | 0.003 / 1.00 / 0.00 / 0.750 |
+| p5-pct001 | 0.7556 | 0.3/0.4 | 0.7452 | 0.9466 | 2.05 | 0.2195 / 0.3543 | 0.2818 / 0.3963 | 0.000 / 1.00 / 0.00 / 0.625 |
+
+**B6, appearance arm a1 (report only; own synthetic data):**
+
+| run | best-cell tune mAP | fg/h | synth-test mAP | F1@0.5 | merges+splits per 100 | Cas12a targeting plain / matched | Cas12a scrambled plain / matched | OOD flag rate synth-test / N1 / N2 / N3 |
+|---|---|---|---|---|---|---|---|---|
+| a1 (focus only at or above the median cell mid-height; own data) | 0.7681 | 0.3/0.4 | 0.7794 | 0.9602 | 1.91 | 0.2330 / 0.3668 | 0.2759 / 0.4048 | 0.000 / 1.00 / 0.00 / 0.750 |
+
+**B7, finalists (30,000 steps, seeds 1234 / 1235 / 1236, same switches):**
+
+| run | best-cell tune mAP | fg/h | synth-test mAP | F1@0.5 | merges+splits per 100 | Cas12a targeting plain / matched | Cas12a scrambled plain / matched | OOD flag rate synth-test / N1 / N2 / N3 |
+|---|---|---|---|---|---|---|---|---|
+| default, seed 1234 | 0.7750 | 0.3/0.4 | 0.7641 | 0.9535 | 1.78 | 0.2075 / 0.3385 | 0.2864 / 0.4139 | 0.000 / 1.00 / 0.00 / 0.500 |
+| default, seed 1235 | 0.7730 | 0.3/0.4 | 0.7609 | 0.9527 | 1.82 | 0.2147 / 0.3576 | 0.2620 / 0.3956 | 0.000 / 1.00 / 0.00 / 0.875 |
+| default, seed 1236 | 0.7746 | 0.3/0.4 | 0.7617 | 0.9520 | 1.82 | 0.2182 / 0.3527 | 0.2614 / 0.3759 | 0.000 / 1.00 / 0.00 / 0.375 |
+| p1-wgap0, seed 1234 | 0.7926 | 0.5/0.4 | 0.7803 | 0.9496 | 2.15 | 0.2589 / 0.3637 | 0.3383 / 0.4165 | 0.000 / 1.00 / 0.00 / 0.875 |
+| p1-wgap0, seed 1235 | 0.7911 | 0.5/0.4 | 0.7807 | 0.9499 | 2.12 | 0.2643 / 0.3661 | 0.3540 / 0.4269 | 0.003 / 1.00 / 0.00 / 0.875 |
+| p1-wgap0, seed 1236 (R_v1) | 0.7949 | 0.5/0.4 | 0.7831 | 0.9507 | 2.10 | 0.2597 / 0.3645 | 0.3813 / 0.4591 | 0.000 / 1.00 / 0.00 / 0.750 |
+
+Per configuration (mean +- sd over three seeds): default best-cell tune mAP 0.7742 +- 0.0010, synth-test mAP 0.7622 +- 0.0017, F1@0.5 0.9527 +- 0.0007, merges+splits 1.81 per 100, Cas12a targeting 0.2135 +- 0.0054 / 0.3496 +- 0.0099, scrambled 0.2699 +- 0.0142 / 0.3951 +- 0.0190, OOD N3 0.583 +- 0.260; p1-wgap0 0.7929 +- 0.0019, 0.7813 +- 0.0015, 0.9501 +- 0.0006, 2.13 per 100, Cas12a targeting 0.2610 +- 0.0029 / 0.3647 +- 0.0012, scrambled 0.3579 +- 0.0218 / 0.4342 +- 0.0222, OOD N3 0.833 +- 0.072. The difference of the best-cell means is +0.0187: far outside the seed spread and below the pre-registered +0.02 margin, so `p1-wgap0` is reported to the owner and the kit default is unchanged. The 60 k rule triggered for default seed 1234 and p1-wgap0 seed 1234 (+0.0052 each, noise level) and not for the other four; the extension of p1-wgap0 seed 1234 to 60,000 steps (a copy of the run) moved the best-cell mAP from 0.7926 to 0.7947 and the validation from 0.8043 to 0.8052, i.e. no gain, and R_v1 did not trigger the rule.
+
+### B8: the shipped model's baselines and checks
+
+- Baselines on R_v1 (tuned on the synthetic validation grid only): synth-test mAP / F1@0.5 / merges+splits per 100: model 0.7831 / 0.9507 / 2.10; Omnipose default 0.1368 / 0.3325 / 5.67; Omnipose tuned (setting mt0.3-native) 0.1367 / 0.3301 / 5.44; watershed default 0.0013 / 0.011 / 56.2; watershed tuned 0.0398 / 0.2036 / 15.2. Cas12a plain / matched agreement: model targeting 0.2597 / 0.3645, scrambled 0.3813 / 0.4591; watershed default 0.2137 and 0.5189; watershed tuned 0.6768 and 0.2598 (the reference is a watershed); Omnipose 0.000 on both fields although it finds 175 cells in the targeting field (reference 175) with foreground IoU 0.69 to 0.74: its median best per-cell IoU against the reference is 0.23 (model 0.69), so its instances never reach IoU 0.5: agreement with Fiji, not accuracy.
+- The first Omnipose run died on a degenerate image (a ValueError inside Omnipose's outlier handling); the runner now scores such an image as empty, records it and stops if more than 25 percent of one setting fail (commit 59eafdf); the rerun hit it once in 4,214 image-settings.
+
+### Gates after Phase 3
+
+| Gate | Measured by | Result | Target | Verdict |
+|---|---|---|---|---|
+| 1 Metrics, synth-test | `eval` on the 300 synthetic test scenes | F1@0.5 0.9507, merges+splits 2.10 per 100, median abs width error 0.101 px, mAP 0.7831 against watershed:tuned 0.0398 and omnipose:tuned 0.1367 | provisional (spec 13.13): F1@0.5 >= 0.90, merges+splits <= 3 per 100, median abs width error <= 1 px, mAP >= watershed:tuned + 0.10 and >= omnipose:tuned - 0.05 | PASS (all five) |
+| 1 Metrics, Cas12a | agreement with the Fiji regions | see B8 | none (report only) | reported |
+| 2 Parity | `check.json` (default adapter, 12 rows) and `check-both.json` (18 rows: 6 cases on CPU, the integrated GPU and the discrete GPU) | all rows pass | spec 4.6 (2a maps, 2b labels, 2c) | PASS |
+| 3 Contract | trained fixtures A and B, parity test in fixture mode | passes with no code change | all rows pass | PASS |
+| 4 Accuracy against Omnipose on blind human annotations | not measurable | none exist | none | PENDING the owner |
+| 5 Downstream | `downstream` on both Cas12a fields (model, Fiji watershed, Omnipose tuned) | complete | report only | reported; targets pending the owner |
+| 6 OOD | `eval/ood.json` | synth-test 0.000, N1 1.00, N2 0.00, N3 0.75; in-domain real 0.50 (targeting 0.713 not flagged, scrambled 0.9997 flagged) | synth-test <= 0.01, N1/N2/N3 1.0 (provisional) | synth-test PASS, N1 PASS, N2 MISSED, N3 MISSED; final targets and a real OOD reference pending the owner |
+| 7 Latency | `bench-segmodel --full` on the shipped file, real paints | discrete GPU 244 x 242 18 ms, 2048 x 2048 863 ms; integrated GPU 41 ms and 3,492 ms; CPU 4 workers 2,680 ms and 251,094 ms; 1 worker 3,264 ms and 922,119 ms; main thread 2,454 ms and 877,925 ms; post-processing at 4 MP 471 to 888 ms | spec 12: 60 / 2,000 ms discrete GPU, 150 / 8,000 ms integrated, 4,000 / 180,000 ms CPU 4 workers, 2,000 ms post-processing | all met except CPU 4 workers at 2048 x 2048 (251 s against 180 s): MISSED, as in Phase 1, not relaxed |
+| G8 one command from nothing | `segmodel.py all` from an existing setup | B3: `all` took 3 h 33 min (train to report) with setup, download, prepare and synth already done (the synthesis itself 117 min) | this PC has the venvs already | measured here from an existing setup; a clean clone on a second Windows machine is pending the owner |
+
+### Rulings made in Phase 3 (one line each)
+
+- B3 ran without the speed switches and with blocking validation; the 60 k rule did not trigger (best validation in the last 5 k steps 0.7808 against 0.7789 at 25 k: +0.0019 < 0.005), so B3 stays at 30,000 steps and is a baseline run, never an arm.
+- Concurrent trainings were rejected (0.84 and 0.82 times one run alone); one training at a time, with validation, tune, eval, synthesis and tests on the CPU beside it.
+- Async validation was adopted after an identity check on the saved checkpoint of a real run (the logged value equals a blocking validation to the last digit) and two reviews with mutation checks; the speed switches (`cudnn_benchmark`, `channels_last`, 6 loader workers) after a pre-registered paired test (mean difference >= -0.010, no seed below -0.020, loss within 3 percent) and a deployed-path parity check; every arm and finalist ran under them.
+- `tune.workers` (4 beside a training stream, 12 alone) writes a byte-identical `tune.json`; `async_validation`, `loader_cap` and `tune.workers` are execution-only (outside the section hashes); `channels_last` and `cudnn_benchmark` stay in the hash.
+- Priorities: the arm's training tree ran above normal and its tune and eval below normal; synthesis ran at idle priority and still cost the stream about 18 percent, which was accepted because serial synthesis would have idled the GPU longer.
+- B4: no automatic decision; each generator arm sits on its own data, so its synthetic numbers are not compared; on the real Cas12a fields the default generator is best on both, g1 slightly lower and g0 collapses on the scrambled field (plain mAP 0.000), so the generator defaults stay on and the table goes to the owner.
+- B5: no recipe arm reaches +0.02, so no recipe default changes; `p3-flips` (augmentation, +0.0127) ties and is left to the owner; the finalists were the default and the best other arm, `p1-wgap0` (+0.0146), each with three seeds at 30,000 steps.
+- B7: `p1-wgap0` improves the default by +0.0187 (three seeds each, sd 0.001 to 0.002) but stays below the pre-registered +0.02, so it is reported and not adopted; R_v1 is the finalist with the highest best-cell mAP (`f-wgap0-s3`, 0.7949).
+- 60 k rule: applied as written, not per run: the configuration comparison stays at 30,000 steps for all six; the extension is spent only on the shipped candidate if its own curve triggers the rule (it did not); the extension of another triggered run was done in a copy and gave +0.002, which is the noise level, so the rule's +0.005 margin on 64 validation scenes is below the noise.
+- The resumed-run idle clock uses now minus the later of the checkpoint time and the last committed validation row time; it can slightly overstate a resumed run's rate.
+- The Omnipose runner scores a ValueError on one image as an empty mask (counted, warned, 25 percent guard per setting); everything else still fails loudly.
+- Omnipose's zero on Cas12a is reported as measured with the per-cell IoU diagnostic; the Fiji regions are a watershed drawing, so agreement is not accuracy.
+- A third writer (claude-A, under the repository's take-over protocol after Codex's last board line at 17:59) landed the parallel tune and the post-B3 batch; every commit of both writers was reviewed by a fresh reviewer (opus for the resume and async logic, sonnet for the rest) before any run relied on it; the controller made the config commits and the Omnipose runner fix.
+- Tests: the last whole-kit run (`python tools/segmodel/segmodel.py test` from the repository root, smoke test on, on the quiet PC at HEAD 59eafdf) ran 561 tests in 448 s, OK, nothing skipped (the smoke chain inside it took 55 s); earlier on the busy PC 557 tests with the smoke test skipped took 645 s and the smoke test alone 63 s (unpatched).
+
+### Open items
+
+- **Owner decisions**: licence records for the testing sources and the Omnipose weights (`download --accept-licences` if wanted); the condenser-source asymmetry (spec 16.3 Q3); the Noll to OSA mapping, to confirm once (Q5); the R6 control-character set (Q6); a real OOD reference (Q4) and final gate 5 and 6 targets (Q2); the blind human annotations for gate 4 (Q1); whether `p1-wgap0` (`w_gap = 0`, +0.0187 on the synthetic scenes and higher Cas12a agreement) becomes the kit default; the `p3-flips` tie; the generator decision (B4 table); the gate 6 miss on N2 and N3 (the model's OOD feature does not separate eukaryotic brightfield images from the training distribution; deeper models also lose N1); the gate 7 CPU miss (2048 x 2048 with 4 workers, 251 s against 180 s); the 60 k rule's margin (noise level on 64 scenes); the model file as a release asset (sha256 above); a clean-clone run on a second Windows machine (G8); one pull request into `webSMLM_local` only when the owner says so.
+- **Process**: the report's "validation share of run wall" shows the busy share of the validation thread (about 0.9 with async validation, overlapped with training), not lost time; the report footnote wording for resumed runs; Codex's deferred minors (T12 M8 eager synth-test load, the telemetry minors m3 and m4) are open; `docs/DOCUMENTATION.md` was not read or changed (the stray hunk stays uncommitted).
