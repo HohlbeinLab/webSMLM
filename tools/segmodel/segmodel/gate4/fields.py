@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import math
+import re
 from pathlib import Path
 
 import numpy as np
@@ -53,20 +54,81 @@ def _real_field(prepared_root, name):
         _refuse(f"set {name} has {len(folders)} image folders and exactly one image folder is needed",
                 f"leave one image folder in {set_dir}")
     d = folders[0]
+    meta_path = d / "meta.json"
     try:
-        meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
         sha, pixel = str(meta["source_sha256"]), float(meta["pixel_size_nm"])
     except (OSError, ValueError, KeyError, TypeError):
-        _refuse(f"{d / 'meta.json'} is missing or lacks source_sha256 or pixel_size_nm", "run the prepare step again")
+        _refuse(f"{meta_path} is missing or lacks source_sha256 or pixel_size_nm", "run the prepare step again")
+    if not (math.isfinite(pixel) and pixel > 0):
+        _refuse(f"set {name}: pixel_size_nm in {meta_path} is {pixel:g}, not a finite number above 0",
+                "run the prepare step again")
     label = f"{name}/{d.name}"
+    # The source file name is kept only to check the protocol text against it; meta.json holds the path of the
+    # machine that prepared the set, so it is split on both separators.
     return {"set": name, "image_id": d.name, "source_sha256": sha, "pixel_size_nm": pixel, "label": label,
+            "where": str(d), "source_name": re.split(r"[\\/]", str(meta.get("source_file") or ""))[-1],
             "array": _read_tiff(d / "image.tif", label)}
 
 
 def _extra_field(path, pixel_nm):
     path = Path(path)
     return {"set": EXTRA, "image_id": path.stem, "pixel_size_nm": float(pixel_nm), "label": f"{EXTRA}/{path.name}",
-            "array": _read_tiff(path, path.name), "source_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+            "where": str(path), "source_name": path.name, "array": _read_tiff(path, path.name),
+            "source_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+def _check_distinct(flds):
+    """No two fields may be the same image (same hash) or share an image id: the scorer finds each method's masks
+    by `<image_id>`, so a duplicate would be scored against another field's prediction. Names compare without case
+    because Windows treats `Field.tif` and `field.tif` as one file."""
+    seen = {}
+    for f in flds:
+        for kind, value in (("hash", f["source_sha256"].lower()), ("id", f["image_id"].lower())):
+            first = seen.setdefault((kind, value), f)
+            if first is f:
+                continue
+            if kind == "hash":
+                _refuse(f"{first['where']} and {f['where']} are the same image (sha256 {value})",
+                        "give each field once: it would be annotated twice and counted twice")
+            _refuse(f"{first['where']} and {f['where']} share the image id {f['image_id']}",
+                    "rename one TIFF: the image id is the file name without its extension")
+
+
+def _leaked_name(protocol, flds):
+    """The longest set name, image id, source file name or source hash (either case) of the fields that the
+    protocol bytes contain, else None: the handout must not name where a field came from."""
+    needles = set()
+    for f in flds:
+        sha = f["source_sha256"]
+        needles |= {f["image_id"], f["source_name"], Path(f["source_name"]).stem, sha.lower(), sha.upper()}
+        if f["set"] != EXTRA:
+            needles.add(f["set"])
+    return next((n for n in sorted(needles - {""}, key=len, reverse=True) if n.encode("utf-8") in protocol), None)
+
+
+def _check_out(out):
+    """Refuses an output folder that is a file, lies inside a handout (the key would land in the annotators'
+    folder), already holds anything but empty handout/ and key/ folders, or whose longest file path is too long
+    for the kit's path rule; nothing is written yet."""
+    if out.exists() and not out.is_dir():
+        _refuse(f"{out} is a file", "choose a new output folder")
+    for d in (out, *out.parents):
+        if (d / "PROTOCOL.md").is_file() and (d / "rois_to_labels.ijm").is_file():
+            _refuse(f"{out} is inside a handout ({d}) and the key must never sit in the folder the annotators hold",
+                    "choose a new output folder")
+    for name in ("handout", "key"):
+        p = out / name
+        if p.exists() and (not p.is_dir() or any(p.iterdir())):
+            _refuse(f"{p} already has files in it",
+                    "choose a new output folder: a lost key or a different shuffle would silently invalidate "
+                    "annotations already made")
+    other = sorted(p.name for p in out.iterdir() if p.name not in ("handout", "key")) if out.is_dir() else []
+    if other:
+        _refuse(f"{out} already holds {other[0]}", "choose a new output folder, or an empty one")
+    # rois_to_labels.ijm is the longest name written (F###.tif, PROTOCOL.md and key.json are shorter).
+    paths.check_len(out / "handout" / "rois_to_labels.ijm")
+    paths.check_len(out / "key" / "key.json")
 
 
 def _stretch(a, label):
@@ -99,12 +161,7 @@ def export_fields(out_dir, prepared_root, sets=DEFAULT_SETS, images=(), pixel_nm
     """Writes out_dir/handout/ and out_dir/key/key.json; returns the key. Everything is checked before the first
     byte is written, so a refusal leaves nothing behind."""
     out = Path(out_dir).absolute()
-    for name in ("handout", "key"):
-        p = out / name
-        if p.exists() and (not p.is_dir() or any(p.iterdir())):
-            _refuse(f"{p} already has files in it",
-                    "choose a new output folder: a lost key or a different shuffle would silently invalidate "
-                    "annotations already made")
+    _check_out(out)
     protocol_path = Path(protocol_path)
     if not protocol_path.is_file():
         _refuse(f"protocol file {protocol_path} not found",
@@ -116,8 +173,14 @@ def export_fields(out_dir, prepared_root, sets=DEFAULT_SETS, images=(), pixel_nm
     flds = [_real_field(prepared_root, s) for s in sets] + [_extra_field(p, pixel_nm) for p in images]
     if not flds:
         _refuse("no fields to export", "name a set with --set or a TIFF with --image")
+    _check_distinct(flds)
     for f in flds:
         _validate(f)
+    protocol = protocol_path.read_bytes()
+    leak = _leaked_name(protocol, flds)
+    if leak is not None:
+        _refuse(f"the protocol file {protocol_path} contains {leak!r}, which names where a field came from",
+                "take it out of the protocol (or rename the TIFF, for an --image file)")
 
     flds = [flds[i] for i in np.random.default_rng(seed).permutation(len(flds))]
     digits = max(2, len(str(len(flds))))
@@ -136,7 +199,7 @@ def export_fields(out_dir, prepared_root, sets=DEFAULT_SETS, images=(), pixel_nm
         png = io.BytesIO()
         Image.fromarray(f["png"]).save(png, format="PNG")
         paths.atomic_write(handout / f"{f['blind_id']}.png", png.getvalue())
-    paths.atomic_write(handout / "PROTOCOL.md", protocol_path.read_bytes())
+    paths.atomic_write(handout / "PROTOCOL.md", protocol)
     paths.atomic_write(handout / "rois_to_labels.ijm", MACRO_PATH.read_bytes())
 
     log.info(STEP, f"handout folder: {handout}")

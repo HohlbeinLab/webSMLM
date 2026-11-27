@@ -5,6 +5,7 @@ import contextlib
 import hashlib
 import io
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -58,9 +59,9 @@ class ExportCase(unittest.TestCase):
         (d / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
         self.truth[image_id] = arr
 
-    def extra(self, stem, arr):
+    def extra(self, stem, arr, sub="extras"):
         self.truth[stem] = arr
-        p = self.root / "extras" / f"{stem}.tif"
+        p = self.root / sub / f"{stem}.tif"
         p.parent.mkdir(exist_ok=True)
         tifffile.imwrite(p, arr, photometric="minisblack")  # a 3D array is a stack of planes, not RGB
         return p
@@ -198,9 +199,10 @@ class TestBlindness(ExportCase):
         key = self.export(images=[extra], pixel_nm=100)
         needles = []
         for name, (image_id, src) in SETS.items():
-            needles += [name, image_id, src, Path(src).stem, hashlib.sha256(src.encode()).hexdigest()]
-        needles += ["xfield-secret", extra.name, str(self.root), key["fields"][0]["source_sha256"],
-                    next(f["source_sha256"] for f in key["fields"] if f["image_id"] == "xfield-secret")]
+            sha = hashlib.sha256(src.encode()).hexdigest()
+            needles += [name, image_id, src, Path(src).stem, sha, sha.upper()]
+        sha = next(f["source_sha256"] for f in key["fields"] if f["image_id"] == "xfield-secret")
+        needles += ["xfield-secret", extra.name, str(self.root), sha, sha.upper()]
         files = [p for p in (self.out / "handout").rglob("*") if p.is_file()]
         self.assertEqual(len(files), 8)
         for p in files:
@@ -298,6 +300,92 @@ class TestRefusals(ExportCase):
         missing = self.root / "nope" / "gate4-annotation-protocol.md"
         msg = self.refuses("protocol file", protocol_path=missing)
         self.assertIn(str(missing), msg)
+
+    def test_two_extras_with_the_same_stem(self):
+        a = self.extra("field", field(1), sub="dir-a")
+        b = self.extra("Field", field(2), sub="dir-b")  # a different file, and the same name on Windows
+        msg = self.refuses("share the image id", sets=(), images=[a, b], pixel_nm=100)
+        self.assertIn(str(a), msg)
+        self.assertIn(str(b), msg)
+
+    def test_the_same_file_twice(self):
+        e = self.extra("xfield-1", field(1))
+        msg = self.refuses("the same image", sets=(), images=[e, e], pixel_nm=100)
+        self.assertEqual(msg.count(str(e)), 2)
+        self.refuses("the same image", sets=("alpha-set", "alpha-set"))
+
+    def test_a_copy_under_another_name(self):
+        a = self.extra("xfield-1", field(1))
+        b = self.root / "extras" / "xfield-copy.tif"
+        shutil.copyfile(a, b)
+        msg = self.refuses("the same image", sets=(), images=[a, b], pixel_nm=100)
+        self.assertIn(str(b), msg)
+
+    def test_an_extra_named_like_a_real_image_id(self):
+        e = self.extra("alpha-set__1a2b3c4d", field(9))
+        msg = self.refuses("share the image id", sets=("alpha-set",), images=[e], pixel_nm=100)
+        self.assertIn(str(e), msg)
+        self.assertIn(str(self.prepared / "alpha-set" / "alpha-set__1a2b3c4d"), msg)
+
+    def test_pixel_size_of_a_real_set_is_checked(self):
+        for k, bad in enumerate((0, -3, float("nan"))):
+            self.add_set(f"px{k}-set", f"px{k}-set__00", f"Px{k}.tif", field(20 + k), pixel=bad)
+            msg = self.refuses("pixel_size_nm", sets=(f"px{k}-set",))
+            self.assertIn(f"px{k}-set", msg)
+
+    def test_protocol_that_names_a_field(self):
+        sha = hashlib.sha256(SETS["alpha-set"][1].encode()).hexdigest()
+        extra = self.extra("xfield-secret", field(9))
+        for needle in ("alpha-set", "alpha-set__1a2b3c4d", "Source_Alpha_proc.tif", "Source_Alpha_proc", sha,
+                       sha.upper(), "xfield-secret"):
+            self.protocol.write_text(f"Draw every cell.\n{needle}\nThank you.\n", encoding="utf-8")
+            msg = self.refuses("protocol", images=[extra], pixel_nm=100)
+            self.assertIn(repr(needle), msg)
+
+    def test_out_is_a_file(self):
+        self.out.write_bytes(b"precious")
+        self.refuses("is a file")
+        self.assertEqual(self.out.read_bytes(), b"precious")
+
+    def test_handout_without_a_key_is_used_too(self):
+        (self.out / "handout").mkdir(parents=True)
+        (self.out / "handout" / "F01.png").write_bytes(b"x")
+        with self.assertRaises(SegmodelError) as cm:
+            self.export()
+        self.assertIn("choose a new output folder", str(cm.exception))
+        self.assertFalse((self.out / "key").exists())
+
+    def test_out_inside_an_existing_handout(self):
+        self.export()
+        handout = self.out / "handout"
+        for inside in (handout, handout / "sub"):
+            with self.assertRaises(SegmodelError) as cm:
+                self.export(inside)
+            self.assertIn("inside a handout", str(cm.exception))
+            self.assertIn("choose a new output folder", str(cm.exception))
+        self.assertFalse((handout / "sub").exists())
+        self.assertFalse((handout / "key").exists())
+        self.assertEqual({p.name for p in handout.iterdir()},
+                         {"PROTOCOL.md", "rois_to_labels.ijm", *(f"F0{i}.{e}" for i in (1, 2) for e in ("tif", "png"))})
+
+    def test_out_that_holds_other_files(self):
+        self.out.mkdir()
+        (self.out / "notes.txt").write_text("x")
+        with self.assertRaises(SegmodelError) as cm:
+            self.export()
+        self.assertIn("already holds notes.txt", str(cm.exception))
+        self.assertEqual({p.name for p in self.out.iterdir()}, {"notes.txt"})
+
+    def test_long_out_is_refused_before_anything_is_written(self):
+        out = self.root
+        while 220 - len(str(out)) - 1 > 64:
+            out = out / ("d" * 60)
+        out = out / ("z" * (220 - len(str(out)) - 1))  # the key path fits, the longest handout path does not
+        self.assertGreater(len(str(out / "handout" / "rois_to_labels.ijm")), paths.MAX_PATH)
+        self.assertLessEqual(len(str(out / "key" / "key.json")), paths.MAX_PATH)
+        with self.assertRaises(paths.PathRuleError):
+            self.export(out)
+        self.assertFalse((self.root / ("d" * 60)).exists())
 
 
 class TestCli(ExportCase):
