@@ -3,7 +3,8 @@
 Status: **binding design, revision 1 (2026-11-10)** for the live-segmentation work (Phases 1–3). It
 supersedes the draft (`5b2f5eb`) and replaces §4 of the master plan. Revision 1 folds in the
 owner's decisions of 2026-11-03 and 2026-11-10, the rulings in
-`live-segmentation/progress-ledger.md`, the technical review and the builder check (§16.2). A
+`live-segmentation/progress-ledger.md`, the technical review and the builder check (§16.2); the
+owner's ruling of 2026-11-27 (live per-frame segmentation: §1.2, §8.6, A8) is added to it. A
 change to anything marked binding needs the owner's approval. Section 16.1 lists what is left to
 the builder; 16.2 records the decisions; 16.3 lists what is still open.
 
@@ -71,11 +72,12 @@ models to the **Segmentation method** dropdown.
   `docs/REFACTOR_PLAN.md` with what it would need as a later model (§15).
 - Phase contrast, DIC and fluorescence inputs, and organisms other than rod-shaped bacteria. The
   format allows them; v1 does not build them (phase contrast: §15).
-- Ruling of 2026-11-27: segmenting the current frame of a loaded movie with the selected model, per
-  frame and cached (stage LIVE-1, §8.6), is in scope. A mask per frame that feeds per-cell
-  assignment and cell tracking, and segmenting all frames in the background, stay outside until the
-  owner approves them (proposals LIVE-3 and LIVE-2 in `live-segmentation/progress-ledger.md`). The
-  other non-goals above are unchanged.
+- Ruling of 2026-11-27: segmenting the current frame of a loaded brightfield movie with the
+  selected model, per frame and cached (stage LIVE-1, §8.6), is in scope. Segmenting SMLM frames
+  remains a non-goal. A mask per frame that feeds per-cell assignment and cell tracking, and
+  segmenting all frames in the background, stay outside until the owner approves them (proposals
+  LIVE-3 and LIVE-2 in `live-segmentation/progress-ledger.md`). The other non-goals above are
+  unchanged.
 
 ### 1.3 Anti-goals (MUST NOT happen)
 
@@ -566,7 +568,7 @@ equality.
 | Path | Arena budget | v1 E (D = 4, c0 = 16) |
 |---|---|---|
 | GPU | `SEG_GPU_ARENA_BYTES` = 256 MiB (128 MiB if `isMemoryConstrainedDevice()`); largest buffer ≤ 128 MiB, as the WebGPU default limits require | 720: arena 249.2 MiB, largest buffer (the level-0 concat) 94.9 MiB |
-| CPU, per worker | min(`SEG_CPU_ARENA_BYTES`, (B − R)/workers), with `SEG_CPU_ARENA_BYTES` = 192 MiB (64 MiB constrained), B = `effectiveMemBudgetBytes(memBudgetGB)`, R = `stack.residentBytes` + the loaded models' weights | 608: arena 191.8 MiB including the conv scratch |
+| CPU, per worker | min(`SEG_CPU_ARENA_BYTES`, (B − R)/workers), with `SEG_CPU_ARENA_BYTES` = 192 MiB (64 MiB constrained), B = `effectiveMemBudgetBytes(memBudgetGB)`, R = `stack.residentBytes` + the loaded models' weights + the live cache's bytes (§8.6) | 608: arena 191.8 MiB including the conv scratch |
 
 The CPU arena includes the conv scratch (§7.4): one f64 buffer of max((E+2)² + 4·E², the largest
 conv's need) values (`segConvScratchLen`), where a conv's need is its packed weights
@@ -1100,6 +1102,9 @@ The lists live in three constants: `SEG_ROWS_COMMON`, `SEG_ROWS_WATERSHED` and `
 | `syncSegMethodOptions()`, `syncSegRows()` | () | load, eviction, Apply, method change, `clearSegmentationForNewData()` |
 | `liveStreamPushSourceImage(file?)` | async | Live bridge (§10) |
 
+The functions of the live source (`selectSegSource()`, `changeSegSource()`, `segLiveStart()` and the
+rest) are in §8.6.
+
 Logged commands:
 - Loading a model logs `loadSegModel("<name>")`.
 - A network run logs
@@ -1115,13 +1120,15 @@ Logged commands:
 
 ### 8.6 Live per-frame segmentation (Segmentation source: Current frame (live))
 
-While the **Frame** slider moves over a loaded movie, the selected model segments the frame shown
-and the mask is drawn over it in the raw panel; no source image is needed. Each frame goes through
-`segmentWithModelCore()` (§7.7) once and its maps are cached, so §3–§7 and §11 are unchanged, and a
-frame's labels are bit-identical to those of the one-shot path (§8.2) for the same frame loaded as
-a source image, on the CPU and on the GPU. The live mask is a display layer and never becomes the
-committed mask. Not part of it: a mask per frame that feeds per-cell assignment and tracking, and
-segmenting every frame in the background (§1.2).
+While the **Frame** slider moves over a loaded brightfield movie, the selected model segments the
+frame shown and the mask is drawn over it in the raw panel; no source image is needed. Each frame
+runs the network once through `segmentWithModelCore()` (§7.7) and its maps are cached. The
+network, its numerics and the OOD test are unchanged; §4.5's R and §12's memory table gain the
+live cache's bytes. A frame's labels are bit-identical to those of the one-shot path (§8.2) for the
+same frame loaded as a source image, on the same engine (CPU labels equal CPU labels, GPU labels
+equal GPU labels). The live mask is a display layer and never becomes the committed mask. Not part
+of it: a mask per frame that feeds per-cell assignment and tracking, and segmenting every frame in
+the background (§1.2).
 
 **Control.**
 - `segSourceMode` (PARAMS, `id: 'segSource'`, label "Segmentation source") is an enum declared and
@@ -1130,7 +1137,9 @@ segmenting every frame in the background (§1.2).
   key behaves as before.
 - Markup: a `label.row` with `<select id="segSource" class="sel">` and a `title`, directly under
   Segmentation method, a direct child of `details#sptBox`, listed in `SEG_ROWS_COMMON` (§8.3), so
-  it shows with Apply segmentation.
+  it shows with Apply segmentation. The select takes the width of its widest option
+  (`#segSource{flex:0 1 auto;min-width:127px}`); from 861 px the label stays on one line
+  (`#segSourceRow{white-space:nowrap}`), below it the row may wrap, as the other rows do.
 - Live mode is on iff Apply segmentation is ticked, `segSourceMode` is `'frame'`, a model is the
   selected method, a movie is loaded and no live-streaming session is active (§10).
 - The frame is the one shown: `+$('scrub').value` (0 for a one-frame movie).
@@ -1138,17 +1147,20 @@ segmenting every frame in the background (§1.2).
 | Function | Signature | Called by |
 |---|---|---|
 | `selectSegSource(value)` | (`'projection'` or `'frame'`) | Terminal and logged commands. Sets the select and calls `changeSegSource()`; an unknown value is refused with a `!!!` line and the selection stays. |
-| `changeSegSource()` | () | `segSource` change: `syncSegRows()`, the status, then `runAutoSegmentation()` when Apply is ticked. |
+| `changeSegSource()` | () | `segSource` change: `syncSegRows()`, ends live mode when the source is not `'frame'`, then `runAutoSegmentation()` when Apply is ticked (else the status). |
+| `changeApplySegmentation()` | () | Apply segmentation change: the buttons, `syncSegRows()`, then a run when ticked; unticked, `segLiveStop()` and the end of any run in flight. |
 | `runAutoSegmentation(resetAreaMax=false)` | existing | Gains a first line, `if (paramValue('segSourceMode') === 'frame') return segLiveStart();`, before the method branch of §8.2. |
 | `segLiveStart()` | () | `runAutoSegmentation()`: validates, logs, requests the current frame. |
-| `segLiveRequest(frame)` | (index) | The end of `showFrame()` for every frame it drew; `segLiveStart()`. Returns at once when live mode is off. |
-| `segLivePrefetch(frame)` | (index) | `segLiveRequest()`. |
-| `segLiveStop()` | () | Apply unticked, source set back, a model unselected, new data. |
+| `segLiveRequest(frame, retry=false)` | (index) | The end of `showFrame()` for every frame it drew; `segLiveStart()`; the retry of `segLiveResume()`. Returns at once when live mode is off. |
+| `segLivePrefetch(frame, seq, retry=false)` | (index) | The idle callback `segLiveSchedulePrefetch()` sets up, after `segLiveRequest()` or a finished run. |
+| `segLiveStop()` | () | Apply unticked, the source changed or set back, a refusal, a live-streaming session arming, `segLiveReset()`; the terminal. |
 | `segLiveReset()` | () | `clearSegmentationForNewData()`. |
-| `segLiveKey(model, frame, pxnm, rev)`, `segLiveCacheBudgetBytes()` and the cache functions | pure, DOM-free (MODULE: segmodel) | the functions above; a test can drive them with `page.evaluate`. |
+| `segLiveInfo()` | () → read-only state | The terminal and the tests: `{live, frame, cachedFrames, bytes, budget, seq, rev, pending, busy, shown:{frame, cells, stale, srcFrame}}`. |
+| `segSourceBackToProjection(reason)` | (text) | `loadSegmentationSource()`, `loadSegmentedImage()` and a live-streaming session arming; see below. |
+| `segLiveKey(model, frame, pxnm, rev)`, `segLiveCacheBudgetBytes(memBudgetGB, residentBytes)` and the cache functions | pure, DOM-free (MODULE: segmodel) | the functions above; a test can drive them with `page.evaluate`. |
 
-**Refusals.** `segLiveStart()` logs one `!!!` line, starts no live run and leaves the state
-otherwise unchanged:
+**Refusals.** `segLiveStart()` logs one `!!!` line, ends live mode when it was on, starts no live
+run and leaves the rest of the state unchanged:
 
 | Case | Text |
 |---|---|
@@ -1157,24 +1169,44 @@ otherwise unchanged:
 | No movie is loaded | `!!! Segmentation source: Current frame (live) needs a loaded movie — load one, or set Segmentation source to Data projection.` |
 | A live-streaming session is active | `!!! Segmentation source: Current frame (live) is not available while live streaming is running — stop the stream first.` |
 
-**Source and mask loads.** `loadSegmentationSource()` and Load segm. image, while the source is
-`'frame'`, call `selectSegSource('projection')` and log one info line, `Segmentation source: set to
-Data projection (a source image or mask was loaded).`; the newest source wins, as in §10. Frame
-mode ignores `segSourceImage` and the Data projection and drops neither. `#segSourceInfo` reads
+**Source and mask loads.** `loadSegmentationSource()` and Load segm. image, once the file has
+passed their checks and while the source is `'frame'`, call `segSourceBackToProjection()`: the
+select is set to `projection` without a change event and without a one-shot run (the load
+segments what it loaded, so a run on the Data projection would be thrown away), live mode ends,
+`#segSourceInfo` returns to its source text, and one info line is logged:
+`Segmentation source: set to Data projection (a source image or mask was loaded).`
+A refused file leaves the source as it was. The newest source wins, as in §10. A live-streaming
+session arming does the same with another reason, logging
+`Segmentation source: set to Data projection (live segmentation is not available while live streaming is running).`
+Live mode stays off after the session, and choosing Current frame (live) during it gives the
+refusal above. Frame mode ignores `segSourceImage` and the Data projection and drops neither.
+`#segSourceInfo` reads
 `Source: current frame (live) — each frame is segmented as you move the Frame slider` while live
 mode is on.
 
 **Display layer, not the committed mask.**
-- State `segLive` (MODULE: spt): the sequence number, the revision `rev`, the cache, the shown mask
-  `{frame, labels, w, h, nCells, canvas, stale}` and the live key.
-- The mask is drawn only on the raw panel over the current frame, from `drawRawOverlays()`, with
-  alpha `segOpacity`/100, a transparent background and the colour recipe of
-  `buildSegOverlayCanvas()` (`shuffledLabelColors()`). Zoom and pan keep it aligned; a plot or any
-  other panel mode shows none. The opacity slider repaints it.
+- State `segLive` (MODULE: spt): `on` and the model's key, the sequence number `seq`, the revision
+  `rev`, the cache, `pendingKey` (the frame whose network run is pending), the slider frame and its
+  last direction, the chain of runs in flight and the shown mask `{frame, srcFrame, labels, w, h,
+  nCells, canvas, stale, ood, …}`.
+- The mask is drawn only on the raw panel, from `drawRawOverlays()`, with alpha `segOpacity`/100,
+  a transparent background and the colour recipe of `buildSegOverlayCanvas()`
+  (`shuffledLabelColors()`, shared through `labelOverlayCanvas()`). Zoom, pan and the PNG export
+  keep it aligned. The opacity slider repaints it.
+- **Display-marker rule.** The mask is drawn only over the frame `showFrame()` drew:
+  `drawRaw(…, frameIdx)` records that frame in `rawShownFrame`, and `drawSegLiveOverlay()` paints
+  only when it equals the shown mask's frame. Every other draw leaves the marker null (the Run's
+  and the calibration's preview frames, streamed frames), and a plot, the committed Segmented
+  image, the source hold and the PSF preview clear it, so none of them shows a live mask; a
+  Contrast redraw keeps it, and `showFrame()` brings the mask back.
 - It never goes through `acceptSegmentation()`, which clears tracks and cell ids and redraws the SR
   overlay. It does not set `segmentedImageLabels`, `rawSegView`, the "Segmented image" title, the
-  SR overlay or the per-cell tracking state. A committed mask made earlier (source `'projection'`)
-  stays and keeps feeding the SR overlay and tracking.
+  SR overlay or the per-cell tracking state. A committed mask made while Segmentation source was
+  Data projection / image stays and keeps feeding the SR overlay and tracking.
+- `segLiveStart()` never takes the raw panel from a plot, the committed Segmented image, a PSF
+  preview or a frame drawn by the Run's or the calibration's preview. It redraws the slider frame
+  through `showFrame()` only when the panel already shows a frame `showFrame()` drew; otherwise it
+  requests the frame and the mask appears when `showFrame()` next draws one (the slider moves).
 - Cells are numbered per frame by the watershed, so colours differ between frames.
 
 **Cache.**
@@ -1182,26 +1214,29 @@ mode is on.
   `JSON.stringify(model.desc.input.normalisation)` and `segLive.rev`. Thresholds are not in it,
   because they act only in post-processing; a Use GPU change keeps the cache, because the GPU and
   CPU maps agree within §4.6 and the path is not keyed.
-- Entry: `{frame, fg, dist, ood:{score, threshold, flagged, windows}, info, bytes}`. `fg` and
-  `dist` are the core's native-grid Float32 maps, lossless: a lossy store would change which
-  pixels pass the threshold, and the labels must equal the one-shot path's. The OOD features and
-  the labels are not stored. Labels are recomputed from the maps through the core's `maps` path at
-  the current thresholds, the only place `segPostDistanceWatershed()` runs for a live frame, so a
-  threshold or seed-dynamics edit never runs the network. An entry costs 8·w·h bytes plus a small
-  constant (472 kB at 244×242).
+- Entry: `{frame, modelKey, w, h, fg, dist, ood:{score, threshold, flagged, windows}, info, bytes}`.
+  `fg` and `dist` are the core's native-grid Float32 maps, lossless: a lossy store would change
+  which pixels pass the threshold, and the labels must equal the one-shot path's. The OOD features
+  and the labels are not stored. Labels are recomputed from the maps through the core's `maps` path
+  at the current thresholds, the only place `segPostDistanceWatershed()` runs for a live frame, so
+  a threshold or seed-dynamics edit never runs the network. An entry costs 8·w·h bytes plus 1 KiB
+  (`SEG_LIVE_ENTRY_OVERHEAD`, an estimate for the OOD result, `info` and the key): 472 kB at
+  244×242.
 - LRU by bytes: `get()` refreshes recency; `put()` evicts the least recently used entries until the
   sum fits the budget; an entry larger than the budget is not stored (the frame is still shown). A
   prefetch never evicts: it stores only while it fits.
-- Budget, `segLiveCacheBudgetBytes()`: `min(SEG_LIVE_CACHE_MAX_BYTES, 0.25 · max(0,
-  effectiveMemBudgetBytes(paramValue('memBudgetGB')).bytes − the stack's resident bytes −
-  segModelsResidentBytes()))`. `SEG_LIVE_CACHE_MAX_BYTES` is 512 MiB, 64 MiB when
+- Budget, `segLiveCacheBudgetBytes(memBudgetGB, residentBytes)` (pure):
+  `min(SEG_LIVE_CACHE_MAX_BYTES, 0.25 · max(0, effectiveMemBudgetBytes(memBudgetGB).bytes − residentBytes))`, with
+  `segLiveBudget()` passing `paramValue('memBudgetGB')` and the stack's resident bytes plus
+  `segModelsResidentBytes()`. `SEG_LIVE_CACHE_MAX_BYTES` is 512 MiB, 64 MiB when
   `isMemoryConstrainedDevice()`. The cache's bytes are added to the `residentBytes` handed to
-  `segmentWithModelCore()` (live and one-shot) and to the Mem readout, so the arena budget (§4.5)
-  and the readout see them. A test hook may override the budget (§16.1).
+  `segmentWithModelCore()` (live and one-shot) and to the Mem readout (title line "live
+  segmentation cache"), so the arena budget (§4.5) and the readout see them. A test hook
+  (`_segLiveBudgetOverride`) may override the budget (§16.1).
 - Dropped: `clearSegmentationForNewData()` (every load, rotation, crop and simulation) increments
-  `rev` together with `segJob` and clears the cache and the shown mask; `segEvictModels()` drops
-  the entries of the evicted model. Frames appended by live streaming never alter earlier ones, and
-  live mode is refused while streaming.
+  `rev` together with `segJob`, ends live mode and clears the cache and the shown mask;
+  `segEvictModels()` drops the entries of the evicted model. Frames appended by live streaming
+  never alter earlier ones, and live mode is refused while streaming.
 
 **Scheduling.** Constants, each on its own line: `SEG_LIVE_DEBOUNCE_MS` = 80, `SEG_LIVE_PREFETCH`
 = 4 (frames on each side), `SEG_LIVE_STALE_MAX_FRAMES` = 10. One network run at a time.
@@ -1217,39 +1252,60 @@ mode is on.
   slider movement (offsets ±1 … ±`SEG_LIVE_PREFETCH`), each started from `requestIdleCallback`
   (timeout 500 ms; `setTimeout` of 50 ms where it does not exist) with its own `shouldStop`. It
   stops when the next entry would evict, when live mode ends and at once when any new request
-  arrives.
+  arrives. It computes the maps only: `segmentWithModelCore(…, {postProcess:false})` returns
+  `{maps, ood, info}` right after the OOD score, with no watershed, no labels and no run line
+  (the default, which every other caller takes, is unchanged), so post-processing runs only for
+  the frame shown.
 - Guards: every compute captures `seq = ++segLive.seq`, `job = segJob`, `st = stack` and
   `myEpoch = _sessionEpoch` (§7.8); `shouldStop` is true when any of them has changed or live mode
   is off; results are re-checked after every await before they touch the cache or the display, and
   a `{cancelled:true}` result is dropped. `segLiveStop()` increments `segLive.seq`, clears the
   overlay and the shown mask and redraws the raw panel; the cache stays.
+- Retry after an interrupted computation: a run that ends without a result while its request is
+  still current and live mode is on was stopped by another action (a new `segJob` or session epoch:
+  a Localize, a drift run, a source load). A demand run is requested again after
+  `SEG_LIVE_DEBOUNCE_MS`; a prefetch run goes on with the chain. Once only: a second stop in a row,
+  with no request in between, ends it (the status line loses `· computing…`; the next request tries
+  again).
 - Re-entry: a threshold change goes through `runAutoSegmentation()` and hits the cache; a `pxnm` or
-  model change makes new keys (the old entries age out of the LRU); an opacity change repaints the
-  overlay.
-- The UI is never blocked: all waits are awaits, and the only synchronous work for a displayed
-  frame is the post-processing of its maps and painting the overlay.
+  model change makes new keys (the old entries age out of the LRU), and the Pixel size handler
+  re-runs live mode also over an imported mask, because `pxnm` is in the key; an opacity change
+  repaints the overlay. Starting live mode clears the progress bar of a pending one-shot run and
+  bumps `segJob`, so that run never commits; live mode shows no bar of its own.
+- The UI is never blocked by waits (all are awaits); the synchronous work for a displayed frame is
+  the post-processing of its maps and painting the overlay (see the ceiling below).
 
 **Status line and log.**
 - Line 2 of `segModelInfo` (§8.4), written by `syncSegModelInfo()`:
   `Live: frame <i+1>/<n> · <k> cells · <GPU|CPU workers|main thread> <ms> ms · watershed <ms> ms · cached <c> frames (<MB> MB)`,
   with `· computing…` while a miss is pending, `· showing frame <j+1>'s mask` for a stale mask and
-  `· out of range — see log` when the shown frame's `ood.flagged`.
+  `· out of range — see log` when the shown frame's `ood.flagged`. `<i+1>` is the slider's frame
+  and `<c>` counts every cached frame, of all models and keys.
 - Once per start the log gets the runnable commands `selectSegMethod('model:<key>')` and
   `selectSegSource('frame')` (`logCmd` with `jsOverride`) and
   `Segmentation: live — the current frame is segmented with <name> <version> as you move the Frame slider (cache up to <n> MB; prefetching neighbouring frames).`
-- There is no per-frame info line (the core's `onLog` is wrapped to pass only `!!!` lines) and no
-  progress bar.
+- There is no per-frame info line (the core's `onLog` is wrapped by `segLiveLog()` to pass only
+  `!!!` lines) and no progress bar. Every distinct `!!!` line is logged once per live key, so a
+  warning such as the core's "running on the main thread (no workers)" does not repeat per frame.
 - Out of range (anti-goal 1 stands): the status line flags every flagged frame; the log gets the
-  core's `!!!` line of §11.2 once per live key (model key, `pxnm`, `rev`; again when the key
-  changes), followed once by `(later frames out of range are flagged in the status line only)`.
+  core's `!!!` line of §11.2 once per live key (model key, `pxnm`, normalisation, `rev`; again when
+  the key changes), followed once by
+  `(later frames out of range are flagged in the status line only)`.
 - A failure logs `!!! Segmentation model failed: <reason>` (the core's own refusal text when it is
   one) once per distinct message per live key; live mode stays on and the next frame tries again.
 
 **Headless.** `analyze()` never reads `segSourceMode` (its segmentation block is explicit, §9). The
 key is interactive only, and there is no refusal for it.
 
-**Known ceiling.** Post-processing runs on the main thread for every displayed frame (a few ms at
-244×242, ≤ 2 s at 4 MP, §12). A segmentation worker for it is the upgrade path (§16.1).
+**Known ceiling.** Post-processing runs on the main thread for every displayed frame (a demand
+run's own and each cache hit's; prefetch skips it). It was measured through the core's `maps` path,
+as the live path runs it: the median of 3 runs on one thread, on the maps of a real network run on
+the GPU, repeated periodically to the larger sizes. With R_v1 it takes 1.6 ms on a 39×337
+mother-machine frame and 7.7 ms at 244×242, 173 ms at 1024×1024 and 903 ms at 2048×2048; with
+fixture A, 21 ms at 244×242, 334 ms at 1024×1024 and 2.6 s at 2048×2048 (above the ≤ 2 s that §12
+states for 4 MP). So at the owner's frame sizes it does not block the page, and from about 1 MP
+each displayed frame blocks it for 0.2 to 2.6 s. A segmentation worker for it is the upgrade path
+(§16.1); it is not built.
 
 ---------------------------------------------------------------------------------------------------
 
@@ -1395,6 +1451,7 @@ that (gate 6 class N3).
 | Parameters | ≤ 2.0 M (v1: 1,962,354); runtime cap 33.5 M |
 | File | ≤ 6 MB (v1 F16: 4,183,656 tensor bytes plus a header of about 14 KB); runtime cap 256 MiB |
 | Main-thread memory | weights 7.5 MiB f32 per loaded model (≤ 4); maps 8·w·h B; labels 4·w·h B |
+| Live cache (§8.6) | at most min(512 MiB, 0.25 of the free budget); 64 MiB cap on a constrained device. The free budget is the memory budget less the stack's resident bytes and the loaded models' weights. Per cached frame 8·w·h B plus 1 KiB; counted in the Mem readout and in R of §4.5 |
 | Worker memory | 7.5 MiB per worker for the selected model only, plus the arena ≤ 192 MiB including scratch (64 MiB constrained), within the memory budget (§4.5) |
 | GPU memory | weights 7.5 MiB; arena ≤ 256 MiB (v1 249.2 MiB at E = 720); any buffer ≤ min(`maxStorageBufferBindingSize`, `maxBufferSize`) (128 MiB at the default limits) |
 
@@ -2418,7 +2475,7 @@ values: percentiles from `np.percentile` on float64 and resamples from
 | `tests/cpu/test-segmodel-ui.mjs` (`cpu:test:segmodel-ui`) | segMethod lists Watershed plus the disabled placeholder, then a named entry after load, with the placeholder gone. Load model is enabled only with Apply. Load data routes a model with the movie and `lastResult` intact. Row visibility per method. `clearSegmentationForNewData` keeps models. Imported mask then a control change regenerates. A threshold change and an in-range Pixel size change do not re-run the network (forward counter). The `loadSegModel("name")` terminal shadow. `logCmd` lines, including the `selectSegMethod(...)` form. A recalled `selectSegMethod('model:<unknown>')`, and a `segMethod` value of `''`, refuse instead of running watershed. After Load model, a recalled `analyze({...})` still loads the movie. A settings JSON with an unknown model key → the §6.4 message and Watershed kept. Pixel size inside the range: no line; outside: the info line and a resampled run; beyond 4×: the refusal. OOD line for the above-threshold case and none for the below one. Show image/opacity unchanged. LRU eviction at 5 models. | exact strings | yes |
 | `tests/cpu/test-segmodel-headless.mjs` (`cpu:test:segmodel-headless`) | `analyze({file, segmentationModel, segmentationSource, sptTrack})` labels = the interactive run. The three throws of §9. A CLI run with `--segmentationModel --segmentationSource --out` writes `segmentation.tif` (record kind `segtif`) equal to `result.segmentation.labels`. | exact | yes |
 | `tests/livestream/test-segmodel-livestream.mjs` (`livestream:test:segmodel`) | During a session, `pushSourceImage` segments exactly once and chunks never segment. Two sources pushed back to back → only the second commits. A size mismatch is refused; a source pushed before the first chunk is checked at the first chunk. A Blob without a name is accepted as `live-source.tif`. | exact | yes |
-| `tests/cpu/test-segmodel-live.mjs` and `tests/io/test-live-mothermachine.mjs` | The live tests of §8.6. The first, on a synthetic movie from the fixtures: key sensitivity, LRU order and byte budget; a live frame's labels equal the one-shot path's (first, middle and last frame, CPU and, with WebGPU, GPU); a threshold or seed-dynamics edit from the cache runs no network and equals a fresh run; prefetch and on-demand frames agree; scrubbing back to a cached frame runs no network; the four refusals; a source or mask load switches the source back; the OOD log once per key and the status flag per frame; load, rotate and crop clear the cache; the detect/fit pool is never created. The second runs the owner's private per-frame set through the same path and skips with a named reason when it is absent. | exact | yes |
+| `tests/cpu/test-segmodel-live.mjs` (`cpu:test:segmodel-live`) and `tests/io/test-live-mothermachine.mjs` (`io:test:live-mothermachine`) | The live tests of §8.6. The first, on a synthetic movie from the fixtures: key sensitivity, LRU order and byte budget; a live frame's labels equal the one-shot path's (first, middle and last frame, CPU and, with WebGPU, GPU); a threshold or seed-dynamics edit from the cache runs no network and equals a fresh run; prefetch and on-demand frames agree and prefetch runs no post-processing; scrubbing back to a cached frame runs no network; the four refusals; a source or mask load, and a live-streaming session arming, switch the source back; the mask only over the frame `showFrame()` drew; a stopped run is retried once; the OOD log once per key and the status flag per frame; load, rotate and crop clear the cache; the detect/fit pool is never created. The second runs the owner's private per-frame set (175 frames of 39×337) through the real file input and the same path: fixture A live on the CPU and, with WebGPU, the GPU (equal labels), then R_v1 (the out-of-range line once and the flag on each flagged frame, no main-thread task of 150 ms or more, live and cache-hit labels equal `segmentWithModelCore()`'s). | exact | yes; the second skips with a named reason when the private set or R_v1 is absent |
 | `tests/cpu/test-segmodel-parity.mjs` (`cpu:test:segmodel-parity`) | §13.15. Without arguments it runs on fixtures A/B. | §4.6 | yes (fixture mode) |
 | `tests/gpu/bench-segmodel.mjs` (`gpu:bench:segmodel`) | §12 latencies: source-load trigger, cache bypassed, network and post-processing timed separately, real paints, CPU workers/main/GPU, adapter info. `--full` adds 2048². | report | yes (bounded) |
 | `tools/segmodel/tests/test_registry.py` | Schema; licence acceptance (refused without the flag non-interactively; record written; re-ask on change); a train allowlist violation is refused; `websmlm-dataset` delegation names (`cas12a-segmentation`). | — | kit |
@@ -2458,6 +2515,10 @@ and `test-load-clears-state.mjs` are re-run after every change that touches thei
   - The `<!-- HINT:spt -->` block (3678–3692): a paragraph after the method paragraph, in sidebar
     order (method → Load model → model rows → OOD warning). Then run `node tools/sync_hints.mjs`
     and `--check`.
+  - Live per-frame segmentation (§8.6): the `segSourceMode` row of the spt-params table, a
+    "Segmentation source" paragraph in the §2 spt prose and in the `hint-spt` block (after the
+    method paragraph), and `selectSegSource(value)` with the read-only `segLiveInfo()` and
+    `segLiveStop()` in the §1 table.
 - **`CLAUDE.md`**:
   - a new `segmodel` module bullet (file contract, sniff, worker family, GPU kernels sized to the
     WebGPU default limits, map cache, `segJob`, the functions the kit's bridge slices by name);

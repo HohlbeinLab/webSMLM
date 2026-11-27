@@ -486,7 +486,7 @@ PY="$LOCALAPPDATA/webSMLM/segmodel/venv-train/Scripts/python.exe"
 
 ### Ruling and stages
 
-The owner ruled on 2026-11-27 that segmenting the current frame of a loaded movie with the selected model, per frame and cached, is in scope. Spec 1.2 no longer lists "segmenting per frame" as a non-goal for it (decision A8 of spec 16.2, design in spec 8.6). Stages:
+The owner ruled on 2026-11-27 that segmenting the current frame of a loaded movie with the selected model, per frame and cached, is in scope. Spec 1.2 no longer lists "segmenting per frame" as a non-goal for it (decision A8 of spec 16.2, not the gate-4 A8 ruling above; design in spec 8.6). Stages:
 
 - **LIVE-1** (this work): a Segmentation source choice, Current frame (live); a per-frame cache; neighbouring frames prefetched on idle; the mask drawn on the raw panel while the Frame slider moves. The committed mask, the SR overlay and tracking are untouched.
 - **LIVE-2** (proposal, awaiting the owner's approval): a background queue over every frame with the same cache key and engine, progress and Stop, a uint16 label stack export.
@@ -508,7 +508,7 @@ Data (read-only, the owner's private set, never committed): `bacterial_segmentat
 
 Reading: the app loaded the folder as a 175-frame movie through the multi-file sequence path (LZW decoded; the loader reads the first of the three RGB samples, which here equal the others). Narrow frames ran on both paths without error, and CPU and GPU agree on every count. The model's own out-of-range warning fired on every frame, it over-segments foreground (median fraction 0.808 against 0.383 in the ground truth), and F1 at IoU 0.5 is 0.375. The numbers say the set is outside the model's domain (phase-contrast-like images at an unknown pixel size), which the model's own warning reported; nothing was tuned. Tests that use this set skip with a named reason when it is absent.
 
-F1 here: a predicted cell is a hit when some ground-truth cell overlaps it at IoU >= 0.5 (such a match is unique), and per frame F1 = 2tp/(2tp+fp+fn); the table gives the median over the 175 frames, with tp, fp and fn summed over them. It is not the kit's metric module: it was computed by a throwaway script that is not committed.
+F1 here: tp counts (prediction, ground-truth) pairs with IoU >= 0.5 (for IoU > 0.5 such a pair is unique), and per frame F1 = 2tp/(2tp+fp+fn); the table gives the median over the 175 frames, with tp, fp and fn summed over them. It is not the kit's metric module: it was computed by a throwaway script that is not committed.
 
 ## DeepBacs E. coli bright field data (task D1, 2026-11-27)
 
