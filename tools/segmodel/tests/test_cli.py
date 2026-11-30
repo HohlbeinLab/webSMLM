@@ -90,7 +90,9 @@ class TestAll(CliCase):
             self.assertLessEqual({"config_sha256", "consumed", "finished"}, set(m))
             self.assertEqual(sorted(m["consumed"]), sorted(cli.COMMANDS[s][2]))
         synth = next((self.work / "steps").glob("synth-*.json"))
-        self.assertEqual(self.marker("train")["consumed"], {"synth": cli.sha256_file(synth)})
+        prepare = next((self.work / "steps").glob("prepare-*.json"))
+        self.assertEqual(self.marker("train")["consumed"],
+                         {"synth": cli.sha256_file(synth), "prepare": cli.sha256_file(prepare)})
         stored = self.work / "runs" / RUN / "config.toml"
         self.assertEqual(config.load([stored], []), config.load([], []))
         self.assertEqual(self.seen["train"].run_id, RUN)
