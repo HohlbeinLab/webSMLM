@@ -75,7 +75,7 @@ export function parseArgs(argv) {
     if (k === 'no-autostart') o.autostart = false; else if (k === 'high-perf-gpu') o.highPerf = true; else o[key] = val;
   }
   if (!['watch', 'auto'].includes(o.mode)) throw new Error('--mode is watch or auto');
-  if (o.real !== undefined && !['deepbacs', 'mothermachine'].includes(o.real)) throw new Error('--real is deepbacs or mothermachine');
+  if (o.real !== undefined && !['deepbacs', 'deepbacs-px79', 'mothermachine'].includes(o.real)) throw new Error('--real is deepbacs, deepbacs-px79 or mothermachine');
   if (o.real !== undefined && o.movie) throw new Error('--real and --movie are alternatives: choose one');
   if (o.route !== null && !['live', 'source', 'both'].includes(o.route)) throw new Error('--route is live, source or both');
   if (o.route === null) o.route = o.mode === 'watch' ? 'live' : 'both';       // auto compares both; watch follows the real path
@@ -370,7 +370,7 @@ export async function prepare(args, log) {
   const modelPath = args.model || (models[0] && models[0].path);
   if (!modelPath || !existsSync(modelPath)) throw new SimSkip(`no segmentation model ${args.model ? `at ${args.model}` : 'found in temp/segmodel*/runs/*/export'} — pass --model <rod-bf-unet16-*.safetensors> (the model files are private and git-ignored)`);
   let dir = args.movie;
-  if (args.real === 'deepbacs') dir = ensureDeepbacs();
+  if (args.real === 'deepbacs' || args.real === 'deepbacs-px79') dir = ensureDeepbacs(args.real === 'deepbacs' ? 'px158' : 'px79');
   else if (args.real === 'mothermachine') dir = mothermachineDir();
   if (dir) { if (!existsSync(dir)) throw new SimSkip(`the movie folder ${dir} does not exist — pass --movie <folder with image/ and labels/>`); }
   else dir = await ensureMovie({ seed: args.seed, frames: args.movieFrames, pixelNm: args.pxNm, dtMin: args.dtMin, doublingMin: args.doublingMin, workers: args.workers, log });

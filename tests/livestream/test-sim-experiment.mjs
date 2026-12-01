@@ -167,14 +167,21 @@ await check('real frames: the readings use the numbers the model file records fo
   const none = computeReadings([row('baseline', 'baseline', null), row('blur', 'domain-shift', null)], info, BANDS, 'deepbacs-ecoli-bf-test');
   assert.ok(none[0].readings.filter(x => /F1|mAP|IoU|count/.test(x.name)).every(x => x.status === 'n/a'), 'no ground truth: n/a');
   assert.equal(none[1].readings.find(x => x.name.startsWith('F1@0.5 drop')).status, 'n/a');
-  assert.throws(() => parseArgs(['--real', 'nope']), /deepbacs or mothermachine/);
+  assert.throws(() => parseArgs(['--real', 'nope']), /deepbacs, deepbacs-px79 or mothermachine/);
+  assert.equal(parseArgs(['--real', 'deepbacs-px79']).real, 'deepbacs-px79');
   assert.throws(() => parseArgs(['--real', 'deepbacs', '--movie', 'x']), /alternatives/);
   assert.equal(parseArgs(['--real', 'deepbacs']).real, 'deepbacs');
 });
 const deepbacsZip = join(repoRoot, 'temp', 'segmodel', 'data', 'raw', 'deepbacs-ecoli-bf');
 if (!existsSync(deepbacsZip)) skip('real frames: the DeepBacs test frames as a movie folder', 'the DeepBacs zip is not in temp/segmodel/data/raw/deepbacs-ecoli-bf (python tools/segmodel/segmodel.py download fetches it)');
-else await check('real frames: the 15 held-out DeepBacs test frames are written as a movie folder with their human masks (79 nm/px, 1024x1024, 8-bit), frames and masks unchanged', () => {
-  const dir = ensureDeepbacs(), m = loadMovie(dir);
+else await check('real frames: the 15 held-out DeepBacs test frames are written as a movie folder with their human masks, as px158 (every second pixel, 512x512, 158 nm/px, the default) and as px79 (as given, 1024x1024, 79 nm/px)', () => {
+  const a = loadMovie(ensureDeepbacs('px158'));
+  assert.deepEqual([a.n, a.w, a.h, a.hasTruth, a.meta.pixelNm, a.meta.refSet, a.meta.bits], [15, 512, 512, true, 158, 'deepbacs-ecoli-bf-test', 8]);
+  for (const k of [0, 14]) {                                                               // px158 = the px79 frame's even rows and columns, masks the same
+    const lo = a.frame(k), hi = loadMovie(ensureDeepbacs('px79')).frame(k);
+    for (const [x, y] of [[0, 0], [100, 37], [511, 511], [300, 200]]) { assert.equal(lo.image[y * 512 + x], hi.image[2 * y * 1024 + 2 * x]); assert.equal(lo.labels[y * 512 + x], hi.labels[2 * y * 1024 + 2 * x]); }
+  }
+  const dir = ensureDeepbacs('px79'), m = loadMovie(dir);
   assert.deepEqual([m.n, m.w, m.h, m.hasTruth, m.meta.pixelNm, m.meta.refSet, m.meta.simulated, m.meta.bits], [15, 1024, 1024, true, 79, 'deepbacs-ecoli-bf-test', false, 8]);
   const split = JSON.parse(readFileSync(join(repoRoot, 'tools', 'segmodel', 'deepbacs-ecoli-bf-split.json'), 'utf8')).frames.filter(f => f.role === 'test').sort((a, b) => (a.field < b.field ? -1 : a.field > b.field ? 1 : a.frame - b.frame));
   assert.equal(split.length, 15);
@@ -184,7 +191,7 @@ else await check('real frames: the 15 held-out DeepBacs test frames are written 
     assert.equal(top(labels), split[k].n_cells, `frame ${k} (${split[k].id}): the masks have the cells the split file counts`);
     assert.ok(f.image.length === 1024 * 1024 && top(f.image) > 0);
   }
-  assert.equal(ensureDeepbacs(), dir, 'made once, found afterwards');
+  assert.equal(ensureDeepbacs('px79'), dir, 'made once, found afterwards');
 });
 
 // --- B: the movie and the scorer against the kit's Python -------------------------------------------------------------------------------

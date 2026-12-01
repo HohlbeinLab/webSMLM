@@ -89,26 +89,36 @@ export function loadMovie(dir) {
 
 // --- real frames ---------------------------------------------------------------------------------------------------------------------
 
-// The 15 held-out DeepBacs E. coli brightfield test frames (human instance masks, 79 nm/px, 1024x1024, 8-bit), written as a movie folder
-// (image/, labels/, movie.json) under temp/sim-real/deepbacs-test from the dataset zip the kit already downloaded and from the kit's own
-// split file, with the zip's bytes unchanged. They are not a time series: the folder lists them by field and frame. SKIP when the zip is
-// absent (python tools/segmodel/segmodel.py download fetches it).
-export function ensureDeepbacs() {
+// The 15 held-out DeepBacs E. coli brightfield test frames (human instance masks, 8-bit), written as a movie folder (image/, labels/, movie.json)
+// under temp/sim-real/ from the dataset zip the kit already downloaded and from the kit's own split file. Two presentations, as the kit has them:
+// `px158` (the default: every second pixel of each axis, 512x512 at 158 nm/px, the raw sampling and what the model file's recorded DeepBacs number
+// is for) and `px79` (as given, 1024x1024 at 79 nm/px: a 2x enlargement of the raw frames that looks unlike any native 79 nm/px image, which the
+// app and the kit both find hard). They are not a time series: the folder lists them by field and frame. SKIP when the zip is absent
+// (python tools/segmodel/segmodel.py download fetches it) or when numpy and tifffile (the kit's training environment) are not at hand.
+export function ensureDeepbacs(presentation = 'px158') {
+  if (!['px158', 'px79'].includes(presentation)) throw new Error(`unknown DeepBacs presentation ${presentation}`);
   const zip = join(repoRoot, 'temp', 'segmodel', 'data', 'raw', 'deepbacs-ecoli-bf', 'DeepBacs_Data_Segmentation_E.coli_Brightfield_dataset.zip');
   const split = join(repoRoot, 'tools', 'segmodel', 'deepbacs-ecoli-bf-split.json');
-  const out = join(repoRoot, 'temp', 'sim-real', 'deepbacs-test');
+  const out = join(repoRoot, 'temp', 'sim-real', `deepbacs-test-${presentation}`);
   if (existsSync(join(out, 'movie.json')) && existsSync(join(out, 'image'))) return out;
   if (!existsSync(zip) || !existsSync(split)) throw new SimSkip(`the DeepBacs zip ${zip} is not there — run python tools/segmodel/segmodel.py download (it is a public dataset, 555 MB)`);
-  const python = process.env.WEBSMLM_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
-  const code = `import json, sys, zipfile, pathlib\nd = json.load(open(sys.argv[1], encoding='utf-8')); z = zipfile.ZipFile(sys.argv[2]); out = pathlib.Path(sys.argv[3])\n`
+  const venv = process.env.WEBSMLM_SEGMODEL_VENV || join(process.env.LOCALAPPDATA || join(homedir(), '.local', 'share'), 'webSMLM', 'segmodel', 'venv-train');
+  const venvPy = join(venv, process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+  const python = process.env.WEBSMLM_PYTHON || (existsSync(venvPy) ? venvPy : process.platform === 'win32' ? 'python' : 'python3');
+  const code = `import io, json, sys, zipfile, pathlib\nimport numpy as np, tifffile\n`
+    + `d = json.load(open(sys.argv[1], encoding='utf-8')); z = zipfile.ZipFile(sys.argv[2]); out = pathlib.Path(sys.argv[3]); step = 2 if sys.argv[4] == 'px158' else 1\n`
     + `fr = sorted((f for f in d['frames'] if f['role'] == 'test'), key=lambda f: (f['field'], f['frame']))\n`
     + `(out / 'image').mkdir(parents=True, exist_ok=True); (out / 'labels').mkdir(exist_ok=True)\n`
-    + `for k, f in enumerate(fr):\n    (out / 'image' / f'{k:05d}.tif').write_bytes(z.read(f['image_member'])); (out / 'labels' / f'{k:05d}.tif').write_bytes(z.read(f['labels_member']))\n`
-    + `(out / 'movie.json').write_text(json.dumps({'pixel_size_nm': d['native_pixel_size_nm'], 'dt_min': None, 'ref_set': 'deepbacs-ecoli-bf-test', 'label': 'DeepBacs E. coli brightfield, the held-out test frames',\n`
-    + `  'frames': [f['id'] for f in fr]}), encoding='utf-8')\nprint(len(fr))`;
-  const r = spawnSync(python, ['-I', '-c', code, split, zip, out], { encoding: 'utf8' });
+    + `for k, f in enumerate(fr):\n    for member, sub in ((f['image_member'], 'image'), (f['labels_member'], 'labels')):\n`
+    + `        a = tifffile.imread(io.BytesIO(z.read(member)))[::step, ::step]\n        tifffile.imwrite(out / sub / f'{k:05d}.tif', np.ascontiguousarray(a))\n`
+    + `(out / 'movie.json').write_text(json.dumps({'pixel_size_nm': d['native_pixel_size_nm'] * step, 'dt_min': None, 'ref_set': 'deepbacs-ecoli-bf-test',\n`
+    + `  'label': 'DeepBacs E. coli brightfield, the held-out test frames, ' + sys.argv[4], 'frames': [f['id'] for f in fr]}), encoding='utf-8')\nprint(len(fr))`;
+  const r = spawnSync(python, ['-I', '-c', code, split, zip, out, presentation], { encoding: 'utf8' });
   if (r.error) throw new SimSkip(`${python} was not found — install Python 3.12, or set WEBSMLM_PYTHON`);
-  if (r.status !== 0) throw new Error(`extracting the DeepBacs test frames failed: ${(r.stderr || '').trim().split('\n').pop()}`);
+  if (r.status !== 0) {
+    const msg = (r.stderr || '').trim().split('\n').pop();
+    throw /No module named/.test(msg) ? new SimSkip(`the DeepBacs frames need numpy and tifffile (the kit's training environment): ${msg} — run python tools/segmodel/segmodel.py setup`) : new Error(`extracting the DeepBacs test frames failed: ${msg}`);
+  }
   return out;
 }
 
