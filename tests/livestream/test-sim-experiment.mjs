@@ -1,0 +1,246 @@
+#!/usr/bin/env node
+// Tests of the simulated live experiment (tests/livestream/sim-experiment.mjs and tests/lib/sim-*.mjs):
+//   A  pure: the scorer on hand-made cases, the TIFF reader, the perturbations, arguments, the plan and the readings;
+//   B  the movie: a tiny movie made by the kit's `timelapse` command is read back, and the scorer is checked against the kit's own
+//      Python metrics (segmodel.eval.metrics.image_metrics) on real label images; SKIP without Python, Node and the pinned inSiliScope module;
+//   C  the mock Micro-Manager over the real WebSocket framing (Node's own WebSocket client): pace, acks and queue depth, pause, skip, speed,
+//      perturbation, stop and stopAck;
+//   D  the real page (CPU only, no WebGPU): one row streamed into webSMLM with a model, scores deterministic run to run; SKIP without a model.
+// A missing dataset, tool or model prints SKIP with the reason; nothing is silently skipped.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { performance } from 'node:perf_hooks';
+import { repoRoot } from '../lib/launch.mjs';
+import { writeResults } from '../lib/report.mjs';
+import { encodeSingleFrameTiff16 } from '../lib/mini-tiff.mjs';
+import { NO_PERTURB, SimSkip, ensureMovie, loadMovie, perturbFrame, readTiff } from '../lib/sim-movie.mjs';
+import { startMockMM } from '../lib/sim-mock-mm.mjs';
+import { findModels, readModelInfo } from '../lib/sim-page.mjs';
+import { renderSimReport } from '../lib/sim-report.mjs';
+import { THRESHOLDS, quantile, relabel, scoreFrame, summarise } from '../lib/sim-score.mjs';
+import { BANDS, buildPlan, computeReadings, frameIndices, parseArgs, runRow } from './sim-experiment.mjs';
+
+const results = [], failures = [];
+const record = (id, ok, detail) => { results.push({ id, ok, detail }); if (!ok) failures.push(id); console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${id}${ok ? '' : ' — ' + detail}`); };
+const check = async (id, fn) => { try { await fn(); record(id, true); } catch (e) { record(id, false, e.message.split('\n')[0]); } };
+const skip = (id, why) => { results.push({ id, ok: true, skipped: why }); console.log(`  SKIP ${id}: ${why}`); };
+const near = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} vs ${b}`);
+const tmp = mkdtempSync(join(tmpdir(), 'sim-experiment-test-'));
+process.on('exit', () => rmSync(tmp, { recursive: true, force: true }));
+
+// --- A: pure --------------------------------------------------------------------------------------------------------------------------
+console.log('A. pure');
+const img = (w, h, boxes) => { const a = new Uint16Array(w * h); for (const [id, x0, y0, x1, y1] of boxes) for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) a[y * w + x] = id; return a; };
+await check('scorer: identical masks score 1 everywhere, ids need not be consecutive', () => {
+  const g = img(20, 20, [[7, 2, 2, 8, 8], [900, 10, 10, 18, 18]]), s = scoreFrame(g, g);
+  assert.deepEqual([s.nGt, s.nPred, s.f1_50, s.mAP, s.fgIou, s.countError], [2, 2, 1, 1, 1, 0]);
+  assert.deepEqual(s.tp, THRESHOLDS.map(() => 2));
+});
+await check('scorer: nothing predicted, nothing to find, and one missing cell', () => {
+  const g = img(20, 20, [[1, 2, 2, 8, 8], [2, 10, 10, 18, 18]]), none = new Int32Array(400);
+  const a = scoreFrame(g, none);
+  assert.deepEqual([a.tp[0], a.fn[0], a.f1_50, a.fgIou, a.countError], [0, 2, 0, 0, -1]);
+  const b = scoreFrame(none, none);
+  assert.deepEqual([b.f1_50, b.mAP, b.fgIou, b.countError], [1, 1, 1, null]);
+  const c = scoreFrame(g, img(20, 20, [[5, 2, 2, 8, 8]]));
+  assert.deepEqual([c.tp[0], c.fp[0], c.fn[0], c.countError], [1, 0, 1, -0.5]);
+  near(c.f1_50, 2 / 3);
+});
+await check('scorer: IoU thresholds, a split cell and one-to-one matching', () => {
+  const g = img(20, 20, [[1, 0, 0, 10, 10]]);                        // 100 px
+  const p = img(20, 20, [[1, 0, 0, 10, 5], [2, 0, 5, 10, 10]]);      // two halves, IoU 0.5 each
+  const s = scoreFrame(g, p);
+  assert.deepEqual([s.tp[0], s.tp[1]], [1, 0], 'matches at 0.50 only, once');
+  assert.deepEqual([s.fp[0], s.fn[0], s.nPred], [1, 0, 2]);
+  const q = scoreFrame(g, img(20, 20, [[1, 0, 0, 10, 8]]));         // IoU 0.8: matches up to 0.80
+  assert.deepEqual(q.tp, THRESHOLDS.map(t => (t <= 0.8 ? 1 : 0)));
+  near(q.mAP, THRESHOLDS.reduce((a, t) => a + (t <= 0.8 ? 1 : 0), 0) / 10);
+});
+await check('scorer: relabel numbers by first appearance and summarise pools like the kit', () => {
+  assert.deepEqual([...relabel(Uint16Array.from([0, 9, 9, 3, 0, 9])).labels], [0, 1, 1, 2, 0, 1]);
+  const a = scoreFrame(img(10, 10, [[1, 0, 0, 5, 5]]), img(10, 10, [[1, 0, 0, 5, 5]])), b = scoreFrame(img(10, 10, [[1, 0, 0, 5, 5], [2, 6, 6, 9, 9]]), img(10, 10, [[1, 0, 0, 5, 5]]));
+  const s = summarise([a, b]);
+  near(s.pooled.F1_50, 2 * 2 / (2 * 2 + 0 + 1));                // tp 2, fp 0, fn 1
+  near(s.perFrameMean.F1_50, (1 + 2 / 3) / 2);
+  assert.throws(() => scoreFrame(new Uint16Array(4), new Uint16Array(5)), /pixels against/);
+  assert.equal(quantile([1, 2, 3, 4], 0.5), 2.5);
+});
+await check('TIFF reader: round trip of the mini encoder, and refusals say why', () => {
+  const px = Uint16Array.from({ length: 12 }, (_, i) => i * 5000), t = readTiff(Buffer.from(encodeSingleFrameTiff16(px, 4, 3)));
+  assert.deepEqual([t.w, t.h, t.bits, [...t.data]], [4, 3, 16, [...px]]);
+  assert.throws(() => readTiff(Buffer.from('MM\0*\0\0\0\x08\0\0\0\0\0\0\0\0')), /little-endian/);
+});
+await check('perturbations: none = the same array, deterministic, noise zero-mean with the asked sd, drift scales around the offset, blur keeps the mean', () => {
+  const w = 64, h = 64, base = Uint16Array.from({ length: w * h }, (_, i) => 1000 + (i % w) * 3), ctx = { frameIdx: 4, nFrames: 10, offset: 100, bits: 16 };
+  assert.equal(perturbFrame(base, w, h, NO_PERTURB, ctx), base);
+  const n1 = perturbFrame(base, w, h, { noiseSd: 50 }, ctx), n2 = perturbFrame(base, w, h, { noiseSd: 50 }, ctx);
+  assert.deepEqual([...n1], [...n2]);
+  const d = Float64Array.from(n1, (v, i) => v - base[i]), m = d.reduce((a, b) => a + b, 0) / d.length, sd = Math.sqrt(d.reduce((a, b) => a + (b - m) ** 2, 0) / d.length);
+  assert.ok(Math.abs(m) < 4 && Math.abs(sd - 50) < 4, `mean ${m} sd ${sd}`);
+  assert.notDeepEqual([...perturbFrame(base, w, h, { noiseSd: 50 }, { ...ctx, frameIdx: 5 })], [...n1], 'another frame, another noise');
+  const up = perturbFrame(base, w, h, { brightnessDriftPct: 90 }, { frameIdx: 9, nFrames: 10, offset: 100, bits: 16 });   // gain 1.9 at the last frame
+  assert.equal(up[0], Math.round(100 + (1000 - 100) * 1.9));
+  const bl = perturbFrame(base, w, h, { blurSigmaPx: 2 }, ctx);
+  assert.ok(Math.abs(bl.reduce((a, b) => a + b, 0) / bl.length - base.reduce((a, b) => a + b, 0) / base.length) < 5);
+  const hi = perturbFrame(Uint16Array.from({ length: 16 }, () => 65000), 4, 4, { brightnessDriftPct: 50 }, { frameIdx: 1, nFrames: 2, offset: 0, bits: 16 });
+  assert.equal(hi[0], 65535, 'clipped to the camera range');
+});
+await check('arguments, frame indices, the plan and the readings', () => {
+  const a = parseArgs(['--mode', 'watch', '--seed=7', '--fps', '0.5', '--high-perf-gpu', '--no-autostart']);
+  assert.deepEqual([a.mode, a.seed, a.fps, a.highPerf, a.autostart, a.route, a.gpu], ['watch', 7, 0.5, true, false, 'source', 'on']);
+  assert.throws(() => parseArgs(['--nope']), /unknown argument/);
+  assert.throws(() => parseArgs(['--fps', 'x']), /needs a number/);
+  assert.throws(() => parseArgs(['--mode', 'fast']), /watch or auto/);
+  assert.deepEqual(frameIndices(10, 4, 3), [0, 3, 6, 9]);
+  assert.deepEqual(frameIndices(5, 10, 2), [0, 2, 4]);
+  const plan = buildPlan({ meta: { bits: 12 } }), ids = plan.map(r => r.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.deepEqual(ids.slice(0, 1), ['baseline']);
+  for (const need of ['fg-low', 'hmin-high', 'invert', 'gpu-off', 'px-minus20', 'px-plus20', 'fps-slow', 'fps-fast', 'noise-high', 'blur-3']) assert.ok(ids.includes(need), need);
+  near(plan.find(r => r.id === 'noise-high').perturb.noiseSd, 0.01 * 4095);
+  const row = (kind, f1, p95 = 10) => ({ status: 'ok', kind, accuracy: { summary: { pooled: { F1_50: f1, mAP: 0.6 }, perFrameMean: { fgIou: 0.9, absCountError: 0.05 } } }, timing: { fps: 2, latencyMs: { p95 }, sent: 10, skipped: 0, queueMax: 0 } });
+  const rows = computeReadings([row('baseline', 0.9), row('domain-shift', 0.6, 900)], { synthF1: 0.92, synthMAP: 0.7 });
+  const st = (r, name) => r.readings.find(x => x.name.startsWith(name)).status;
+  assert.equal(st(rows[0], 'F1@0.5 against'), 'within');
+  assert.equal(st(rows[1], 'F1@0.5 drop'), 'outside');
+  assert.equal(st(rows[1], 'latency p95'), 'outside');
+  assert.ok(BANDS._note.includes('BEFORE its first run'));
+});
+await check('the report renders every row and escapes text', () => {
+  const html = renderSimReport({ startedAt: 'now', seed: 1, movie: { frames: 5, pixelNm: 100, dtMin: 2, cellsFirst: 4, cellsLast: 9 }, framesStreamed: 5, stride: 1, fps: 2, model: { name: 'M<b>', version: '1', file: 'f' },
+    app: { html: 'webSMLM.html' }, circularity: 'c', bands: BANDS, notes: ['n <x>'], rows: [{ status: 'error', id: 'r1', error: 'boom <i>' }] });
+  assert.ok(html.includes('boom &lt;i&gt;') && html.includes('M&lt;b&gt;') && !html.includes('<i>'));
+});
+
+// --- B: the movie and the scorer against the kit's Python -------------------------------------------------------------------------------
+console.log('B. movie');
+let movie = null;
+try {
+  const dir = await ensureMovie({ seed: 424242, frames: 5, doublingMin: 8, workers: 2, out: join(tmp, 'movie'), extraArgs: ['--set', 'synth.size_px=64', '--set', 'synth.margin_px=16'] });
+  movie = loadMovie(dir);
+} catch (e) { if (!(e instanceof SimSkip)) throw e; skip('movie: made by the kit, read back, scored against the kit', e.message); }
+if (movie) {
+  await check('movie: size, pixel size, biology clock, ground truth and the file bytes a chunk carries', () => {
+    assert.deepEqual([movie.n, movie.w, movie.h, movie.hasTruth, movie.meta.simulated], [5, 64, 64, true, true]);
+    assert.ok(movie.meta.pixelNm >= 65 && movie.meta.pixelNm <= 160 && movie.meta.dtMin === 2 && movie.meta.seed === 424242);
+    for (let t = 0; t < 5; t++) {
+      const f = movie.frame(t);
+      assert.equal(f.image.length, 64 * 64);
+      assert.equal(Math.max(...f.labels), movie.header.frame_records[t].n_cells);
+      assert.deepEqual([...readTiff(f.tiff).data], [...f.image], 'the chunk is the file');
+    }
+    assert.ok(movie.frame(4).labels.some(v => v) && movie.header.frame_records[4].n_cells >= movie.header.frame_records[0].n_cells);
+  });
+  const py = process.env.WEBSMLM_SEGMODEL_VENV ? join(process.env.WEBSMLM_SEGMODEL_VENV, process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
+    : process.platform === 'win32' ? join(process.env.LOCALAPPDATA || '', 'webSMLM/segmodel/venv-train/Scripts/python.exe') : null;
+  if (!py || !existsSync(py)) skip('scorer = the kit\'s image_metrics on real label images', 'the kit\'s training venv is not set up (python tools/segmodel/segmodel.py setup) or WEBSMLM_SEGMODEL_VENV is not set');
+  else await check('scorer = the kit\'s image_metrics (tp, fp, fn per threshold, foreground IoU, count error) on real label images with a shifted, merged and missing cell', () => {
+    for (let t = 0; t < 5; t++) {
+      const gt = movie.frame(t).labels, pred = new Int32Array(64 * 64);
+      for (let y = 0; y < 64; y++) for (let x = 2; x < 64; x++) pred[y * 64 + x] = gt[y * 64 + x - 2];       // shifted 2 px right
+      for (let i = 0; i < pred.length; i++) { if (pred[i] === 1) pred[i] = 0; else if (pred[i] === 2) pred[i] = 3; }
+      writeFileSync(join(tmp, 'gt.raw'), Buffer.from(gt.buffer, gt.byteOffset, gt.byteLength));
+      writeFileSync(join(tmp, 'pred.raw'), Buffer.from(pred.buffer));
+      const code = `import sys, json, numpy as np\nsys.path.insert(0, r'${join(repoRoot, 'tools', 'segmodel')}')\nfrom segmodel.eval import metrics\n`
+        + `g = np.fromfile(r'${join(tmp, 'gt.raw')}', np.uint16).reshape(64, 64).astype(np.int64)\np = np.fromfile(r'${join(tmp, 'pred.raw')}', np.int32).reshape(64, 64).astype(np.int64)\n`
+        + `r = metrics.image_metrics(g, p)\nprint(json.dumps({'n_gt': r['n_gt'], 'n_pred': r['n_pred'], 'tp': r['tp'], 'fp': r['fp'], 'fn': r['fn'], 'fg': r['foreground_iou'], 'ce': r['count_error']}))`;
+      const run = spawnSync(py, ['-I', '-c', code], { encoding: 'utf8' });
+      assert.equal(run.status, 0, run.stderr);
+      const k = JSON.parse(run.stdout), s = scoreFrame(gt, pred);
+      assert.deepEqual([s.nGt, s.nPred, s.tp, s.fp, s.fn], [k.n_gt, k.n_pred, k.tp, k.fp, k.fn], `frame ${t}`);
+      near(s.fgIou, k.fg, 1e-12); near(s.countError, k.ce, 1e-12);
+    }
+  });
+}
+
+// --- C: the mock Micro-Manager ------------------------------------------------------------------------------------------------------------
+console.log('C. mock Micro-Manager');
+const fake = { n: 12, w: 8, h: 8, meta: { dtMin: 2, offset: 0, bits: 16 },
+  frame: t => { const image = Uint16Array.from({ length: 64 }, (_, i) => 1000 + t * 10 + i); return { name: `${String(t).padStart(5, '0')}.tif`, tiff: Buffer.from(encodeSingleFrameTiff16(image, 8, 8)), image, labels: null }; } };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function client(mm, { ack = true } = {}) {
+  const ws = new WebSocket(mm.url), got = { frames: [], texts: [] };
+  ws.binaryType = 'arraybuffer';
+  ws.onmessage = ev => {
+    if (typeof ev.data === 'string') { got.texts.push(ev.data); if (JSON.parse(ev.data).cmd === 'stop') ws.send(JSON.stringify({ cmd: 'stopAck', framesReceived: got.frames.length, chunkCount: got.frames.length })); return; }
+    got.frames.push({ at: performance.now(), bytes: Buffer.from(ev.data) });
+    if (ack) ws.send(JSON.stringify({ cmd: 'ack', framesReceived: got.frames.length, chunkCount: got.frames.length, ok: true }));
+  };
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('websocket error')); });
+  await mm.waitConnected(5000);
+  return { ws, got };
+}
+await check('mock: frames at the playback rate, in order, acked, queue depth recorded, stop gets its stopAck', async () => {
+  const mm = await startMockMM({ movie: fake, indices: [0, 1, 2, 3, 4, 5], fps: 10 }), c = await client(mm);
+  mm.start();
+  await mm.done; await sleep(100);
+  const gaps = c.got.frames.slice(1).map((f, i) => f.at - c.got.frames[i].at);
+  assert.equal(c.got.frames.length, 6);
+  assert.ok(Math.abs(quantile(gaps, 0.5) - 100) < 35, `median gap ${quantile(gaps, 0.5)} ms for 10 frames/s`);
+  assert.deepEqual(mm.sent.map(r => r.frame), [0, 1, 2, 3, 4, 5]);
+  assert.ok(mm.sent.every(r => r.ackAt !== null && r.ack.framesReceived === r.i + 1));
+  assert.ok(mm.sent.every(r => r.queue <= 1), 'a client that acks at once keeps the queue near empty');
+  assert.deepEqual(readTiff(c.got.frames[3].bytes).data, fake.frame(3).image, 'the chunk is the frame as a TIFF');
+  const ack = await mm.stop();
+  assert.equal(ack.cmd, 'stopAck'); assert.equal(ack.framesReceived, 6);
+  c.ws.close(); mm.close();
+});
+await check('mock: queue depth grows when the page does not ack, and the two clocks stay apart (biology minutes follow the movie, not the rate)', async () => {
+  const mm = await startMockMM({ movie: fake, indices: [0, 2, 4, 6, 8], fps: 20 }), c = await client(mm, { ack: false });
+  mm.start(); await mm.done; await sleep(50);
+  assert.deepEqual(mm.sent.map(r => r.queue), [0, 1, 2, 3, 4]);
+  assert.equal(mm.state().bioMin, 8 * 2, 'movie frame 8 is 16 biology minutes in, whatever the frames per second');
+  c.ws.close(); mm.close();
+});
+await check('mock: pause holds the stream, resume continues, skip drops frames, speed changes the gap, perturbation reaches the bytes', async () => {
+  const mm = await startMockMM({ movie: fake, indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], fps: 20 }), c = await client(mm);
+  mm.start(); await sleep(130);
+  mm.pause(); const n = c.got.frames.length; await sleep(300);
+  assert.equal(c.got.frames.length, n, 'nothing is sent while paused');
+  mm.skip(2); mm.setFps(50); mm.setPerturb({ noiseSd: 200, seed: 3 }); mm.resume();
+  await mm.done; await sleep(100);
+  const sent = mm.sent.map(r => r.frame);
+  assert.equal(mm.skipped.length, 2);
+  assert.ok(!sent.includes(mm.skipped[0]) && !sent.includes(mm.skipped[1]) && sent.length === 8, `sent ${sent}`);
+  const last = mm.sent[mm.sent.length - 1];
+  assert.notDeepEqual([...readTiff(last.bytes).data], [...fake.frame(last.frame).image], 'the perturbed frame differs');
+  assert.deepEqual(last.perturb.noiseSd, 200);
+  const tail = c.got.frames.slice(-3).map(f => f.at), gap = quantile(tail.slice(1).map((x, i) => x - tail[i]), 0.5);
+  assert.ok(gap < 45, `at 50 frames/s the gap is ${gap} ms`);
+  c.ws.close(); mm.close();
+});
+
+// --- D: the real page, CPU only ----------------------------------------------------------------------------------------------------------------
+console.log('D. page');
+const model = findModels()[0];
+if (!movie) skip('page: one row streamed into webSMLM with a model', 'no movie (see B)');
+else if (!model) skip('page: one row streamed into webSMLM with a model', 'no segmentation model in temp/segmodel*/runs/*/export (the model files are private and git-ignored)');
+else {
+  const ctx = { movie, indices: frameIndices(movie.n, 5, 1), modelPath: model.path, headless: true, args: { fps: 5, gpu: 'off', route: 'source', html: null, highPerf: false, localise: false, pxNm: null } };
+  const row = { id: 'baseline', kind: 'baseline', description: 'test' };
+  let a = null, b = null;
+  await check('page: five frames stream into webSMLM over the WebSocket, every one is segmented, scored and timed (CPU, no WebGPU)', async () => {
+    a = await runRow(ctx, row);
+    assert.equal(a.status, 'ok');
+    assert.deepEqual([a.timing.sent, a.timing.scored, a.timing.skipped], [5, 5, 0]);
+    assert.ok(a.accuracy.summary.pooled.F1_50 > 0.6, `F1@0.5 ${a.accuracy.summary.pooled.F1_50}`);
+    assert.ok(a.timing.latencyMs.p50 > 0 && a.timing.latencyMs.p95 >= a.timing.latencyMs.p50 && a.timing.latencyMs.n === 5);
+    assert.equal(a.timing.adapter, 'off (CPU)');
+    assert.ok(a.timing.heapMB.peak > 0 && a.timing.queueMax <= 3 && a.timing.ackMs.n === 5);
+  });
+  await check('page: the accuracy numbers are the same on a second run (same movie, model and settings); a defocus row changes them', async () => {
+    b = await runRow(ctx, row);
+    assert.deepEqual(b.accuracy, a.accuracy, 'accuracy is deterministic');
+    const blur = await runRow(ctx, { id: 'blur-3', kind: 'domain-shift', description: 'blur', perturb: { blurSigmaPx: 3 } });
+    assert.notDeepEqual(blur.accuracy.perFrame.map(p => p.f1_50), a.accuracy.perFrame.map(p => p.f1_50));
+  });
+  const info = readModelInfo(model.path);
+  await check('page: the model file records its own numbers the bands refer to', () => assert.ok(info.synthF1 > 0.5 && info.synthMAP > 0.3, JSON.stringify(info)));
+}
+
+const out = writeResults('test-sim-experiment', { results }, { reportWriter: () => ({ reportPath: '' }) });
+console.log(`\n${results.filter(r => r.ok && !r.skipped).length} ok, ${results.filter(r => r.skipped).length} skipped, ${failures.length} failed — ${out}`);
+process.exit(failures.length ? 1 : 0);

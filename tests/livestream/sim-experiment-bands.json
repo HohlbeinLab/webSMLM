@@ -1,0 +1,19 @@
+{
+  "_note": "Informational bands for tests/livestream/sim-experiment.mjs, written on 2026-12-01 BEFORE its first run, from the numbers a model file records about itself (its synth-test set: the movie's frames are rendered like those scenes) and from what live use needs (keep up with the frame rate). They are a reading aid shown as 'within' / 'outside' beside each measurement, never a pass or fail and never tuned after seeing results: measurements, not targets. A movie made with the training pipeline tests self-consistency, not real-world quality (see the report's circularity note).",
+  "accuracy": {
+    "baseline": {
+      "F1_50_within_of_model_synth_test": 0.15,
+      "mAP_within_of_model_synth_test": 0.20,
+      "fgIou_min": 0.80,
+      "absCountError_max": 0.15
+    },
+    "otherRows": {
+      "F1_50_drop_from_baseline_max": 0.15
+    }
+  },
+  "timing": {
+    "latencyP95_max_frame_periods": 1.0,
+    "skippedFraction_max": 0.05,
+    "queueMax_max": 3
+  }
+}

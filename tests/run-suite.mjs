@@ -77,6 +77,7 @@ const ROSTER = [
   T('io', 'segmodel-format', 'test-segmodel-format.mjs'),
   T('io', 'live-mothermachine', 'test-live-mothermachine.mjs'),
   T('livestream', 'segmodel', 'test-segmodel-livestream.mjs'),
+  T('livestream', 'sim-experiment', 'test-sim-experiment.mjs'),
   T('cpu', 'pixel-convention', 'test-pixel-convention.mjs'),
   T('harness', 'report', 'test-report-generation.mjs'),
   T('harness', 'datasets', 'datasets.test.mjs'),

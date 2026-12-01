@@ -33,19 +33,20 @@ const { chromium } = requireFromTools('playwright');
 // one. Opt-in, so no existing test changes adapter; an explicit false beats the environment variable.
 const SWIFTSHADER = ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader',
   '--use-webgpu-adapter=swiftshader', '--disable-vulkan-surface'];
-async function serveApp() {
+async function serveApp(htmlFile = join(repoRoot, 'webSMLM.html')) {
   const server = createServer((req, res) => {
     const path = req.url.split('?')[0];
     if (path === '/favicon.ico') { res.writeHead(204); res.end(); return; }      // keeps the page's error log clean
     if (path !== '/webSMLM.html') { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-    res.end(readFileSync(join(repoRoot, 'webSMLM.html')));
+    res.end(readFileSync(htmlFile));
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   return server;
 }
 
-export async function launchPage({ headless = false, args = [], http = false, highPerfGpu = process.env.WEBSMLM_HIGH_PERF_GPU === '1' } = {}) {
+// html: path of another copy of webSMLM.html to serve (a pinned `git show` copy); it implies http.
+export async function launchPage({ headless = false, args = [], http = false, html = null, highPerfGpu = process.env.WEBSMLM_HIGH_PERF_GPU === '1' } = {}) {
   const all = [...(process.env.WEBSMLM_TEST_WEBGPU === 'swiftshader' ? SWIFTSHADER : []),
     ...(highPerfGpu ? ['--force_high_performance_gpu'] : []), ...args];
   let browser;
@@ -67,7 +68,7 @@ export async function launchPage({ headless = false, args = [], http = false, hi
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
   page.on('console', msg => { if (msg.type() === 'error') console.error('  [page error]', msg.text()); });
   page.on('pageerror', err => console.error('  [page exception]', err.message));
-  const server = http ? await serveApp() : null;
+  const server = http || html ? await serveApp(html || undefined) : null;
   const url = server ? `http://127.0.0.1:${server.address().port}/webSMLM.html` : htmlUrl;
   if (server) { const close = browser.close.bind(browser); browser.close = async () => { await close(); server.close(); }; }
   try {
