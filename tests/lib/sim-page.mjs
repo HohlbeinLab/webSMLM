@@ -1,9 +1,8 @@
 // Playwright side of the simulated live experiment: opens webSMLM, loads a segmentation model through the page's own file input,
 // sets controls the way a user does (value or checkbox plus a change event), connects the page to the mock Micro-Manager
 // (the Connect button, the real WebSocket path), pushes one frame as a source image, and reads status and masks back.
-import { existsSync, openSync, readSync, closeSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
-import { launchPage, repoRoot } from './launch.mjs';
+import { existsSync } from 'node:fs';
+import { launchPage } from './launch.mjs';
 import { SimSkip } from './sim-movie.mjs';
 
 export const openApp = ({ html, headless = false, highPerfGpu } = {}) => launchPage({ headless, http: true, html, highPerfGpu });
@@ -80,44 +79,5 @@ export const appStatus = page => page.evaluate(async () => {
     pxnm: paramValue('pxnm') };
 });
 
-// --- models --------------------------------------------------------------------------------------------------------------------
-
-// The exported segmentation models in temp/segmodel*/runs/*/export, newest version first (then newest file). [{path, version}]
-export function findModels() {
-  const temp = join(repoRoot, 'temp'), found = [];
-  if (!existsSync(temp)) return found;
-  for (const d of readdirSync(temp).filter(n => n.startsWith('segmodel'))) {
-    const runs = join(temp, d, 'runs');
-    if (!existsSync(runs)) continue;
-    for (const run of readdirSync(runs)) {
-      const exp = join(runs, run, 'export');
-      if (!existsSync(exp)) continue;
-      for (const f of readdirSync(exp)) {
-        const m = /^rod-bf-unet16-(\d+)\.(\d+)\.(\d+)\.safetensors$/.exec(f);
-        if (m) found.push({ path: join(exp, f), version: `${m[1]}.${m[2]}.${m[3]}`, key: [+m[1], +m[2], +m[3]], mtime: statSync(join(exp, f)).mtimeMs });
-      }
-    }
-  }
-  return found.sort((a, b) => b.key[0] - a.key[0] || b.key[1] - a.key[1] || b.key[2] - a.key[2] || b.mtime - a.mtime).map(({ path, version }) => ({ path, version }));
-}
-
-// The numbers the model file records about itself (its header): {name, version, synthF1, synthMAP, fgThreshold, hMin}; nulls when absent.
-export function readModelInfo(path) {
-  const fd = openSync(path, 'r');
-  try {
-    const head = Buffer.alloc(8);
-    readSync(fd, head, 0, 8, 0);
-    const n = Number(head.readBigUInt64LE(0)), buf = Buffer.alloc(n);
-    readSync(fd, buf, 0, n, 8);
-    const meta = JSON.parse(buf.toString('utf8')).__metadata__ || {};
-    for (const v of Object.values(meta)) {
-      let j; try { j = JSON.parse(v); } catch { continue; }
-      if (j && typeof j === 'object' && j.metrics) {
-        const s = (j.metrics.sets || []).find(x => x.name === 'synth-test') || {};
-        return { name: j.name ?? null, version: j.version ?? null, synthF1: s.F1_50 ?? null, synthMAP: s.mAP ?? null,
-          fgThreshold: j.metrics.post_params?.fg_threshold ?? null, hMin: j.metrics.post_params?.h_min ?? null };
-      }
-    }
-  } finally { closeSync(fd); }
-  return { name: null, version: null, synthF1: null, synthMAP: null, fgThreshold: null, hMin: null };
-}
+// The model files of this checkout and what they record about themselves (tests/lib/sim-models.mjs: no Playwright, the dashboard uses it too).
+export { findModels, readModelInfo } from './sim-models.mjs';

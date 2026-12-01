@@ -86,6 +86,12 @@
     .command-row:hover { background: #f8fafb; }
     .command-row input { width: 16px; height: 16px; accent-color: var(--accent); }
     .command-name { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+    .command-inputs { padding: 0 14px 10px 44px; display: grid; gap: 6px; font-size: 12px; }
+    .command-inputs label { display: flex; align-items: center; gap: 8px; }
+    .command-inputs input[type=number] { width: 130px; }
+    .command-inputs select { min-width: 0; max-width: 100%; }
+    .command-inputs small { color: var(--muted); }
+    .command-inputs .seed-warning { color: var(--red); font-weight: 600; }
     .command-copy { min-width: 0; }
     .command-copy strong, .command-copy small { display: block; overflow-wrap: anywhere; }
     .command-copy strong { font-size: 12px; }
@@ -322,7 +328,7 @@
     const formatDate = value => value ? new Date(value).toLocaleString() : '-';
     const countStatus = (commands, status) => commands.filter(command => command.status === status).length;
     const kindLabel = kind => ({ suite: 'predefined run', benchmark: 'benchmark', test: 'test', bench: 'benchmark' })[kind] || kind || 'command';
-    const groupLabel = group => ({ suites: 'Predefined runs', gpu: 'GPU', cpu: 'CPU', io: 'File loading and saving', livestream: 'Livestream', datasets: 'Real data', validation: 'Validation', harness: 'Test system', picasso: 'Picasso' })[group] || group;
+    const groupLabel = group => ({ suites: 'Predefined runs', gpu: 'GPU', cpu: 'CPU', io: 'File loading and saving', livestream: 'Livestream', live: 'Simulated live experiment', datasets: 'Real data', validation: 'Validation', harness: 'Test system', picasso: 'Picasso' })[group] || group;
     const statusLabel = status => ({ pass: 'Passed', fail: 'Failed', skip: 'Skipped', cancelled: 'Cancelled', running: 'Running' })[status] || status;
 
     function datasetNote(datasets = []) {
@@ -385,8 +391,30 @@
       renderCommands();
     }
 
+    // Inputs of the scripts that take some (state.scripts[].inputs: a seed and a model): kept per script, sent with Run, and shown under the script.
+    const inputValues = (() => { try { return JSON.parse(localStorage.getItem('websmlm-dashboard-inputs') || '{}'); } catch { return {}; } })();
+    const seedWarning = value => [20261110, 20261111].includes(Number(value));
+    function inputBlock(script) {
+      const mine = inputValues[script.name] || (inputValues[script.name] = {});
+      const models = state.inputOptions?.models || [];
+      return `<div class="command-inputs">${script.inputs.map(input => input.type === 'number'
+        ? `<label>${esc(input.label)} <input type="number" data-input="${esc(input.id)}" data-for="${esc(script.name)}" min="${input.min}" max="${input.max}" step="1" value="${esc(mine[input.id] ?? input.default)}" ${state.run.busy ? 'disabled' : ''}></label>
+           <small class="seed-warning" data-warn-for="${esc(script.name)}" ${seedWarning(mine[input.id] ?? input.default) ? '' : 'hidden'}>This number made the models' training and validation scenes (20261110) or their test scenes (20261111): the score would be flattered. Use another number.</small>`
+        : `<label>${esc(input.label)} ${models.length ? `<select data-input="${esc(input.id)}" data-for="${esc(script.name)}" ${state.run.busy ? 'disabled' : ''}>${models.map(model => `<option value="${esc(model.id)}" ${(mine[input.id] ? mine[input.id] === model.id : model === models[0]) ? 'selected' : ''}>${esc(model.label)}</option>`).join('')}</select>` : '<em>no model file found in temp/segmodel*/runs/*/export</em>'}</label>`).join('')}
+        <small>${esc(script.inputs[0].hint)}</small></div>`;
+    }
+    function wireInputs() {
+      $$('[data-input]').forEach(control => control.addEventListener('input', () => {
+        const name = control.dataset.for, mine = inputValues[name] || (inputValues[name] = {});
+        mine[control.dataset.input] = control.value;
+        if (control.dataset.input === 'seed') { const warn = document.querySelector(`[data-warn-for="${name}"]`); if (warn) warn.hidden = !seedWarning(control.value); }
+        try { localStorage.setItem('websmlm-dashboard-inputs', JSON.stringify(inputValues)); } catch { /* private window */ }
+      }));
+    }
+
     function renderCommands() {
       if (!state) return;
+      if (document.activeElement?.dataset?.input) return;       // a refresh must not take the field the user is typing in
       const groups = new Map();
       for (const script of state.scripts) {
         if (kindFilter !== 'all' && script.kind !== kindFilter) continue;
@@ -394,15 +422,16 @@
         if (!groups.has(script.group)) groups.set(script.group, []);
         groups.get(script.group).push(script);
       }
-      const order = ['suites', 'gpu', 'cpu', 'io', 'livestream', 'datasets', 'validation', 'harness', 'picasso'];
+      const order = ['suites', 'gpu', 'cpu', 'io', 'livestream', 'live', 'datasets', 'validation', 'harness', 'picasso'];
       $('#commands').innerHTML = [...groups.entries()].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([group, scripts]) => `
         <div class="command-group"><div class="group-name">${esc(groupLabel(group))}</div>${scripts.map(script => `
           <label class="command-row">
             <input type="checkbox" data-script="${esc(script.name)}" ${selected.has(script.name) ? 'checked' : ''} ${state.run.busy ? 'disabled' : ''}>
             <span class="command-copy"><strong>${esc(script.label || script.name)}</strong>${script.label && script.label !== script.name ? `<small class="command-name">${esc(script.name)}</small>` : ''}${script.description ? `<small>${esc(script.description)}</small>` : ''}${datasetNote(script.datasets)}</span>
             <span class="badges"><span class="badge">${esc(kindLabel(script.kind))}</span>${script.full ? '<span class="badge full">full workload</span>' : ''}${script.manual ? '<span class="badge manual">manual hardware</span>' : ''}</span>
-          </label>`).join('')}</div>`).join('') || '<div class="empty">No matching commands.</div>';
+          </label>${script.inputs ? inputBlock(script) : ''}`).join('')}</div>`).join('') || '<div class="empty">No matching commands.</div>';
       $$('[data-script]').forEach(input => input.addEventListener('change', () => selectScript(input.dataset.script, input.checked)));
+      wireInputs();
       $('#selection-count').textContent = `${selected.size} item${selected.size === 1 ? '' : 's'} selected`;
       $('#run-selected').disabled = !selected.size || state.run.busy;
       $('#clear-selection').disabled = !selected.size || state.run.busy;
@@ -709,7 +738,7 @@
     $('#clear-selection').addEventListener('click', () => { selected.clear(); renderCommands(); });
     $('#select-all-suite').addEventListener('click', () => { selected.clear(); selected.add('all'); renderCommands(); });
     $('#select-everything').addEventListener('click', () => { selected.clear(); selected.add('everything'); renderCommands(); });
-    $('#run-selected').addEventListener('click', () => postAction('/api/run', { scripts: [...selected] }));
+    $('#run-selected').addEventListener('click', () => postAction('/api/run', { scripts: [...selected], inputs: inputValues }));
     $('#cancel-run').addEventListener('click', () => postAction('/api/cancel'));
     $('#refresh-diagnostics').addEventListener('click', () => postAction('/api/diagnostics'));
     $('#refresh-results').addEventListener('click', refreshState);

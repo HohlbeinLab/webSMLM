@@ -55,7 +55,8 @@ const FLAGS = { seed: 'int', mode: 'str', route: 'str', fps: 'num', frames: 'int
   'list-rows': 'bool', help: 'bool', 'no-autostart': 'bool' };
 
 export function parseArgs(argv) {
-  const o = { seed: 424242, mode: 'auto', route: 'source', fps: 2, movieFrames: 120, frames: null, stride: null, model: null, movie: null, html: null, gpu: 'on',
+  // The dashboard's inputs arrive as WEBSMLM_SIM_SEED and WEBSMLM_SIM_MODEL (a flag on the command line beats them).
+  const envSeed = process.env.WEBSMLM_SIM_SEED, o = { seed: /^\d+$/.test(envSeed || '') ? parseInt(envSeed, 10) : 424242, mode: 'auto', route: 'source', fps: 2, movieFrames: 120, frames: null, stride: null, model: process.env.WEBSMLM_SIM_MODEL || null, movie: null, html: null, gpu: 'on',
     pxNm: null, dtMin: null, doublingMin: null, workers: 8, rows: null, highPerf: false, localise: false, listRows: false, help: false, autostart: true };
   for (let i = 0; i < argv.length; i++) {
     let [k, v] = argv[i].startsWith('--') ? argv[i].slice(2).split(/=(.*)/s) : [null];

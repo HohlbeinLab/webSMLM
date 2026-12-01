@@ -8,6 +8,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DATASETS } from './lib/datasets.mjs';
 import { openInBrowser } from './lib/report.mjs';
+import { findModels } from './lib/sim-models.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, '..');
@@ -27,6 +28,37 @@ const EXCLUDED_SCRIPTS = new Set([
   'postinstall', 'dashboard', 'harness:test:dashboard',
   'validation:setup', 'picasso:setup', 'data:download', 'bench:dataset',
 ]);
+const SIM_SEED_NOTE = 'Do NOT use seeds 20261110 or 20261111: the models\' training and validation scenes were made from the first and their test scenes from the second, so a movie made with either can repeat a scene the model saw and flatter the score.';
+// Scripts that take inputs from the dashboard: they reach the script as environment variables (no shell quoting), validated here.
+const SIM_INPUTS = [
+  { id: 'seed', type: 'number', label: 'Seed', default: 424242, min: 0, max: 4294967295, env: 'WEBSMLM_SIM_SEED', warnValues: [20261110, 20261111],
+    hint: `The same seed gives exactly the same movie. ${SIM_SEED_NOTE}` },
+  { id: 'model', type: 'model', label: 'Segmentation model', env: 'WEBSMLM_SIM_MODEL', hint: 'Models found in temp/segmodel*/runs/*/export; the newest version is the default.' },
+];
+export const SCRIPT_INPUTS = { 'live:sim-experiment': SIM_INPUTS, 'live:sim-experiment:watch': SIM_INPUTS };
+
+// The environment and a log summary for a script's inputs; throws an Error with the sentence to show when one is not valid. `given` is
+// {inputId: value} from the page; a missing value takes the default (the seed's, the newest model); `models` is findModels().
+export function resolveScriptInputs(name, given = {}, models = findModels()) {
+  const env = {}, parts = [];
+  for (const input of SCRIPT_INPUTS[name] || []) {
+    const v = given ? given[input.id] : undefined, none = v === undefined || v === null || v === '';
+    if (input.type === 'number') {
+      const n = none ? input.default : Number(v);
+      if (!Number.isInteger(n) || n < input.min || n > input.max) throw new Error(`${input.label} must be a whole number from ${input.min} to ${input.max}.`);
+      env[input.env] = String(n);
+      parts.push(`${input.label.toLowerCase()} ${n}`);
+    } else if (input.type === 'model') {
+      if (!models.length) { if (!none) throw new Error('No segmentation model is available to choose.'); continue; }   // the script then prints SKIP with the remedy
+      const m = none ? models[0] : models.find(x => x.rel === v);
+      if (!m) throw new Error('Choose a segmentation model from the list.');
+      env[input.env] = m.path;
+      parts.push(`${basename(m.rel)} (${m.run})`);
+    }
+  }
+  return { env, summary: parts.join(', ') };
+}
+
 const SUITE_INFO = {
   test: ['All correctness tests', 'Runs tests only; benchmarks are excluded.'],
   all: ['Standard run', 'Runs every automated test and bounded benchmark. Optional data and tools may skip.'],
@@ -39,6 +71,8 @@ const SUITE_INFO = {
   'io:all': ['File loading and saving group', 'Runs all automated input/output checks.'],
   'livestream:all': ['Livestream group', 'Runs simulated livestream checks; live hardware stays manual.'],
   'validation:all': ['Built-in validation group', 'Runs validation that does not require Picasso.'],
+  'live:sim-experiment': ['Simulated live experiment (automatic)', `A movie of growing and dividing cells is made from the seed with the training pipeline's optics, streamed into webSMLM over the WebSocket like Micro-Manager would, and segmented with the model; a fixed plan of settings, frame rates and perturbations is scored against the ground truth (F1, mAP, latency, skipped frames). Uses the GPU. ${SIM_SEED_NOTE}`],
+  'live:sim-experiment:watch': ['Simulated live experiment (watch and adjust by hand)', `The same stream with a visible webSMLM window and a mock Micro-Manager control window (pause, speed, skip, noise, blur, wrong pixel size); nothing is scored. Uses the GPU. ${SIM_SEED_NOTE}`],
   'validation:bench:regimes': ['Physical simulation accuracy matrix', 'Scores webSMLM against the simulator\'s ground truth across physical regimes (density, photons, background, PSF).'],
   'validation:bench:regimes:full': ['Physical simulation accuracy matrix (full)', 'The regime matrix with full-size workloads.'],
 };
@@ -96,7 +130,7 @@ function scriptGroup(name) {
 
 function scriptKind(name) {
   if (['test', 'all', 'all:full', 'everything', 'everything:full', 'bench:all', 'live-hardware', 'gpu:test'].includes(name) || name.endsWith(':all')) return 'suite';
-  if (name.includes(':bench:') || name.startsWith('bench:')) return 'benchmark';
+  if (name.includes(':bench:') || name.startsWith('bench:') || name.startsWith('live:sim-experiment')) return 'benchmark';
   return 'test';
 }
 
@@ -114,7 +148,8 @@ function runnableScripts() {
         group: scriptGroup(name),
         kind,
         full: name.includes(':full'),
-        manual: name === 'live-hardware',
+        manual: name === 'live-hardware' || name === 'live:sim-experiment:watch',
+        inputs: SCRIPT_INPUTS[name] || null,
         aliasFor: command.match(/^(?:npm|bun) run ([^\s]+)$/)?.[1] || null,
         datasetDependencies: kind === 'suite' ? [] : commandDatasetDependencies(command),
       };
@@ -438,6 +473,7 @@ export async function startDashboardServer({ host = '127.0.0.1', port = 0, open 
     return {
       scripts: scripts.map(script => ({ ...script, datasets: dependencyState(script.datasetDependencies, datasetStates) })),
       datasets: datasetStates.filter(dataset => dataset.downloadable),
+      inputOptions: { models: findModels().map(({ rel, version, run }) => ({ id: rel, version, label: `${basename(rel)} — ${run}` })) },
       diagnostics,
       gpuDiagnostic,
       results: scanResults(),
@@ -500,7 +536,7 @@ export async function startDashboardServer({ host = '127.0.0.1', port = 0, open 
             cwd: toolsDir,
             windowsHide: true,
             stdio: ['ignore', 'pipe', 'pipe'],
-            env: { ...process.env, WEBSMLM_TEST_NO_OPEN: '1' },
+            env: { ...process.env, WEBSMLM_TEST_NO_OPEN: '1', ...(entry.env || {}) },
           });
         } catch (error) {
           appendLog(error.message);
@@ -596,6 +632,9 @@ export async function startDashboardServer({ host = '127.0.0.1', port = 0, open 
           if (!names.length || names.some(name => !scriptsByName.has(name))) return sendJson(response, 400, { error: 'Select one or more available scripts.' });
           const conflict = selectionConflict(names);
           if (conflict) return sendJson(response, 400, { error: conflict });
+          let inputs;
+          try { inputs = Object.fromEntries(names.map(name => [name, resolveScriptInputs(name, body.inputs && body.inputs[name])])); }
+          catch (error) { return sendJson(response, 400, { error: error.message }); }
           const entries = names.map(name => ({
             name,
             group: scriptsByName.get(name).group,
@@ -603,7 +642,8 @@ export async function startDashboardServer({ host = '127.0.0.1', port = 0, open 
             suite: scriptsByName.get(name).kind === 'suite',
             datasetDependencies: scriptsByName.get(name).datasetDependencies,
             ...packageCommand(name),
-            display: `npm run ${name}`,
+            env: inputs[name].env,
+            display: `npm run ${name}${inputs[name].summary ? ` (${inputs[name].summary})` : ''}`,
           }));
           startQueue(entries);
           return sendJson(response, 202, { ok: true });
