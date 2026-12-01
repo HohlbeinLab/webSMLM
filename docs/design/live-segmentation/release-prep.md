@@ -1,5 +1,10 @@
 # Release preparation for the shipped model (R_v1)
 
+> **Superseded for release by [`release-prep-2.0.0.md`](release-prep-2.0.0.md)** (owner ruling 2026-12-01: 2.0.0 is the model for the
+> release). This document stays as the record of the 1.0.0 file, which is unchanged (sha256
+> `26e6dff16d7f71ce2d331f7dbcd76cc82ebdd95a3e1169d923d97748e872905d`) and is no longer the file to publish. Its item (c) 4 mentions a
+> separate "familiar-or-not" branch as a version 2.0.0: that proposal was never built and has nothing to do with the model 2.0.0.
+
 This document covers the model file `rod-bf-unet16-1.0.0.safetensors` of run `20261127-0410-f-wgap0-s3`
 ("R_v1") **as it stands on 2026-11-27**. If a different model file is promoted for release, every
 number, name and hash below must be re-checked against that file before anything is published.

@@ -544,8 +544,8 @@ what makes GUI and command-line use interchangeable.
     into the handout, names no field); tests `test_gate4_*.py`.
   - **Real-data sources** (`tools/segmodel/datasets.toml`, `segmodel/registry.py`): a source has one use
     (`train|test|baseline|generator|ood-negative`), `train` needs a verified licence from the allow-list.
-    The only train source is `deepbacs-ecoli-bf-train` (DeepBacs E. coli bright field, CC BY 4.0, for candidate
-    models, never R_v1); the same pinned zip's 15 test frames are the second entry `deepbacs-ecoli-bf-test`
+    The only train source is `deepbacs-ecoli-bf-train` (DeepBacs E. coli bright field, CC BY 4.0; the model
+    2.0.0 trains on it, R_v1 (1.0.0) is synthetic-only); the same pinned zip's 15 test frames are the second entry `deepbacs-ecoli-bf-test`
     and are held out from every training and tuning step, like the two Cas12a fields. Frames are split by field
     (`tools/segmodel/deepbacs-ecoli-bf-split.json`), never by frame; the credit a model file carries for a
     source is `registry.attribution()`. Licence evidence, split, presentations and the baseline:

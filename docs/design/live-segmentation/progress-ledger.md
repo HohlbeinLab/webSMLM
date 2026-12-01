@@ -532,3 +532,21 @@ The owner ruled on 2026-11-27 (D1) that the DeepBacs E. coli bright field segmen
 - D2 must implement what the board requests: `prepare` for the DeepBacs sets and the train/val rows of a registered train source, no thumbnail leakage check between real frames, the model file's credit and training-data entries from the registry (`export`). R_v1 and its run directory were only read.
 - Whether to register the CTC set as a `test` source is the owner's call.
 - R_v1 is flagged out of range on every `px79` frame (an upscaled look is the untested likely cause) and on 27 % of `px158` test frames.
+
+## Release model 2.0.0 (owner ruling, 2026-12-01)
+
+The text to publish, every number and the hashes: [`release-prep-2.0.0.md`](release-prep-2.0.0.md). It supersedes `release-prep.md` for release.
+
+### Ruling
+
+The owner ruled on 2026-12-01 that the model for the release is 2.0.0 (`rod-bf-unet16-2.0.0.safetensors`, run `20261130-2159-d2-r15-s1234` of the experiment d2), and that it is prepared without pushing: the simulated live experiment comes first. 1.0.0 (R_v1) stays as an archive and is not attached to the release; its file is unchanged (sha256 `26e6dff1…905d`).
+
+### State
+
+- **What 2.0.0 is.** The same network as R_v1, trained on the same 6,000 synthetic scenes plus 15 real DeepBacs frames (15 percent of the crops), the checkpoint and the post-processing defaults picked on the real validation field pos4; chosen among twelve runs by the rule pre-registered on 2026-11-27, both vetoes passed.
+- **Measured here.** The release text was generated from the files by a script that stops on any disagreement. The kit's evaluation and webSMLM's own run on the 15 held-out real frames agree to within 0.001 (mAP, F1, foreground overlap). R_v1 on the same frames marks 95.9 percent of a frame as cell; 2.0.0 marks 5.2 percent (human outlines 5.0).
+- **Found while preparing the text (each is the owner's decision, one re-export covers all three):** the header still names the file "candidate"; the default seed dynamics 0.5 is the top of the tuned range and the validation score was still rising; the out-of-range warning flags 2 of 8 wrong-pixel-size scenes (R_v1: 6 of 8).
+
+### Open items
+
+- The three decisions above, the merge with `webSMLM_local` (the branch is not a descendant of it), the simulated live experiment, gate 4, the strict documentation build: `release-prep-2.0.0.md` sections 0 and 4.
