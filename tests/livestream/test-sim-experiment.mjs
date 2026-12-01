@@ -94,6 +94,14 @@ await check('arguments, frame indices, the plan and the readings', () => {
   assert.equal(parseArgs([]).route, 'both', 'auto compares the two routes');
   assert.equal(parseArgs(['--mode', 'watch', '--route', 'both']).route, 'live', 'watch follows one route');
   assert.equal(parseArgs(['--route', 'source']).route, 'source');
+  const was = [process.env.WEBSMLM_SIM_SEED, process.env.WEBSMLM_SIM_MODEL];
+  process.env.WEBSMLM_SIM_SEED = '777'; process.env.WEBSMLM_SIM_MODEL = 'm.safetensors';
+  try {
+    const e = parseArgs([]), f = parseArgs(['--seed', '5', '--model', 'x.safetensors']);
+    assert.deepEqual([e.seed, e.model, f.seed, f.model], [777, 'm.safetensors', 5, 'x.safetensors'], 'the dashboard\'s environment fills the defaults, a flag beats it');
+    process.env.WEBSMLM_SIM_SEED = 'abc';
+    assert.equal(parseArgs([]).seed, 424242, 'a seed that is not a number is ignored');
+  } finally { for (const [k, v] of [['WEBSMLM_SIM_SEED', was[0]], ['WEBSMLM_SIM_MODEL', was[1]]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
   assert.throws(() => parseArgs(['--route', 'nope']), /live, source or both/);
   assert.throws(() => parseArgs(['--nope']), /unknown argument/);
   assert.throws(() => parseArgs(['--fps', 'x']), /needs a number/);
