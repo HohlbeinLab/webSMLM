@@ -2325,8 +2325,12 @@ image** or imported **mask** of the original movie's size is cut with the same
 rectangle and restored in full when you uncrop, so it stays aligned (a second
 crop cuts from the full plane, not from the first cut); one of any other size
 cannot follow and is dropped with a `!!!` line saying why (load one of the
-movie's size, or of the cropped size). The crop tool stays on while a mask takes
-the panel, so one click on it still uncrops. Headless: `analyze({cropX0, cropY0,
+movie's size, or of the cropped size). The crop button stays usable while a mask
+(or the **Show image** hold) is on the panel: it is disabled only while a plot, the PSF
+preview or the area histogram owns the panel, or when no movie is loaded, and a mask never
+switches the tool off, so with a mask shown you can crop with two corner clicks
+and uncrop with one click on the button (with a Localize result it asks first).
+Headless: `analyze({cropX0, cropY0,
 cropX1, cropY1, …})` cuts a `segmentationSource` or `segmentationFile` of the
 uncropped movie's size the same way (a source of the cropped size is used as it
 is) and logs it.
