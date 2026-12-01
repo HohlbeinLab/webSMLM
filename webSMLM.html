@@ -102,10 +102,10 @@
     smFRET          18473  sites of interest, time traces, pairing, E(S) (experimental)
     segmodel        20581  learned cell-segmentation models: file contract, graph, CPU/GPU inference
     spt             21704  single-particle tracking and diffusion coefficients
-    pipeline        23800  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   24884  Micro-Manager/pycromanager bridge (experimental)
-    table           28122  localizations table, filters, histograms, clustering
-    headless API    28813  window.webSMLM.analyze()/analyzeBatch()
+    pipeline        23805  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   24889  Micro-Manager/pycromanager bridge (experimental)
+    table           28127  localizations table, filters, histograms, clustering
+    headless API    28818  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1765,7 +1765,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-12-01e</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-12-01f</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -23338,6 +23338,9 @@ function computeSegmentedImageData(labelArr,w,h){
 // Drawn through the rawFull/rawView frame machinery (pan/zoom, raster PNG
 // export), not as a plot.
 // resetAreaMax: Max. cell area becomes the largest cell's area before the first paint, so no cell starts hidden.
+// The raw panel's zoom and pan stay when the image it shows (a frame or a mask) has the size of the new mask: a threshold,
+// Invert, Watershed or method change replaces the mask in place; the view is fitted only for a new size (new data, a crop or
+// uncrop) or when nothing was shown before.
 function drawSegmentedImage(labelArr,w,h,source='imported',resetAreaMax=false){
   segmentedImageLabels={arr:labelArr,w,h,source};   // kept independently of the raw panel, for Show image and per-cell tracking
   segmentedImageData=computeSegmentedImageData(labelArr,w,h);
@@ -23346,6 +23349,7 @@ function drawSegmentedImage(labelArr,w,h,source='imported',resetAreaMax=false){
   segSourceShowing=false; segImageHeld=false;
   { const rt=$('rawTitle'); if(rt) rt.textContent='Segmented image'; }
   hideOtherRawToggleBtns('segShowModeBtn');
+  const keepView=!!(rawFull && rawFull.width===w && rawFull.height===h);
   if(!rawFull) rawFull=document.createElement('canvas');
   rawFull.width=w; rawFull.height=h;
   paintSegmentedMask();
@@ -23357,7 +23361,8 @@ function drawSegmentedImage(labelArr,w,h,source='imported',resetAreaMax=false){
   // The segmentation defines the true FOV shape, so it sets --frame-ar (a CSV
   // load only estimated it from the data).
   setFrameAspect(w,h);
-  fitRawView(); clampRawView(); drawRawView();
+  if(!keepView) fitRawView();
+  clampRawView(); drawRawView();
   $('rawInfo').textContent=segRawInfoText();
   syncSaveImg();
 }
@@ -28027,7 +28032,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.5-dev · build 2026-12-01e — a crop (or uncrop) keeps Apply segmentation ticked and segments the region: the network sees only the cropped size; a source image or mask of the movie's size is cut with it.`);
+log(`webSMLM v0.13.5-dev · build 2026-12-01f — the raw panel keeps its zoom and pan when a segmentation parameter changes (it is fitted only for a new image size).`);
 
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
 $('themeDarkBtn').addEventListener('click', ()=>applyTheme('dark'));

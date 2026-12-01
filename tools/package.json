@@ -56,6 +56,7 @@
     "cpu:test:seg-model-invert": "node ../tests/cpu/test-seg-model-invert.mjs",
     "cpu:test:seg-source-rule": "node ../tests/cpu/test-seg-source-rule.mjs",
     "cpu:test:seg-crop": "node ../tests/cpu/test-seg-crop.mjs",
+    "cpu:test:seg-keep-view": "node ../tests/cpu/test-seg-keep-view.mjs",
     "cpu:test:segmodel-headless": "node ../tests/cpu/test-segmodel-headless.mjs",
     "cpu:test:segmodel-parity": "node ../tests/cpu/test-segmodel-parity.mjs",
     "cpu:bench:calibration": "node ../tests/cpu/bench-calibration.mjs",

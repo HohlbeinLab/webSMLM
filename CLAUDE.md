@@ -632,7 +632,10 @@ what makes GUI and command-line use interchangeable.
     `!!!` line), `segRestoreAfterCrop()` puts that back synchronously (also the Watershed's settings, so they are not
     recomputed from the region), and `segAfterCrop()` runs the segmentation on the new stack once the panel is redrawn (live
     restarts on the cropped frames, one-frame data gives one committed mask, an imported mask stays and only live restarts);
-    the network sees only the cropped size, and a crop stays active (its tool on) while a mask takes the panel. The removed
+    the network sees only the cropped size, and a crop stays active (its tool on) while a mask takes the panel. A committed
+    mask replacing another for an image of the same size keeps the raw panel's zoom and pan (`drawSegmentedImage()`'s
+    `keepView`: a threshold, Invert, Watershed or method change; the reconstruction panel's view was never touched); the
+    view is fitted only for a new size (new data, crop, uncrop) or when nothing was shown. The removed
     `segSourceMode` key is ignored with one info line in a settings file, an autorun URL and an `analyze()` config
     (`SEG_SOURCE_LEGACY_LINE`); `selectSegSource()` remains as a shim that only says the source is automatic. The right
     panel's overlay (`srSegOverlayBtn`, `drawView()`) blends a committed mask over the reconstruction or, tagged
@@ -991,7 +994,7 @@ settings-JSON code).
   `tests/cpu/test-seg-model-invert.mjs` (Invert intensity: off = before bit for bit, the XOR, keys, command, settings),
   `tests/cpu/test-seg-source-rule.mjs` (the automatic source rule case by case, one-frame data end to end through the right
   panel's overlay, the removed key), `tests/cpu/test-seg-crop.mjs` (crop and uncrop with a model, a source image, an imported
-  mask, the Watershed, live, and headless),
+  mask, the Watershed, live, and headless), `tests/cpu/test-seg-keep-view.mjs` (zoom and pan kept across parameter changes),
   `tests/io/test-live-mothermachine.mjs` (the owner's private mother-machine set through the file input and live mode;
   SKIP with a named reason when it or R_v1 is absent; `WEBSMLM_MOTHER_MACHINE_DIR`, `--model <abs>`/`WEBSMLM_SEGMODEL_FILE`),
   `tests/cpu/test-segmodel-parity.mjs` (gate 2 against the kit's reference results, CPU and GPU rows;
