@@ -8,7 +8,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DATASETS } from './lib/datasets.mjs';
 import { openInBrowser } from './lib/report.mjs';
-import { findModels } from './lib/sim-models.mjs';
+import { findModels, modelSha8 } from './lib/sim-models.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, '..');
@@ -473,7 +473,7 @@ export async function startDashboardServer({ host = '127.0.0.1', port = 0, open 
     return {
       scripts: scripts.map(script => ({ ...script, datasets: dependencyState(script.datasetDependencies, datasetStates) })),
       datasets: datasetStates.filter(dataset => dataset.downloadable),
-      inputOptions: { models: findModels().map(({ rel, version, run }) => ({ id: rel, version, label: `${basename(rel)} — ${run}` })) },
+      inputOptions: { models: findModels().map(({ path, rel, version, run }) => ({ id: rel, version, label: `${basename(rel)} — ${run}${modelSha8(path) ? ` — ${modelSha8(path)}` : ''}` })) },
       diagnostics,
       gpuDiagnostic,
       results: scanResults(),

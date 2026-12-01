@@ -28,6 +28,27 @@ export function findModels(root = repoRootDir) {
     .map(({ path, rel, version, run }) => ({ path, rel, version, run }));
 }
 
+// The first 8 hex of the model's own sha256 (its header's model_sha256), which tells two files of the same version apart; '' when absent.
+const _sha = new Map();
+export function modelSha8(path) {
+  const key = `${path}|${statSync(path).mtimeMs}`;
+  if (!_sha.has(key)) {
+    let v = '';
+    try {
+      const fd = openSync(path, 'r');
+      try {
+        const head = Buffer.alloc(8);
+        readSync(fd, head, 0, 8, 0);
+        const n = Number(head.readBigUInt64LE(0)), buf = Buffer.alloc(n);
+        readSync(fd, buf, 0, n, 8);
+        v = String(((JSON.parse(buf.toString('utf8')).__metadata__) || {}).model_sha256 || '').slice(0, 8);
+      } finally { closeSync(fd); }
+    } catch { /* an unreadable header: no tag */ }
+    _sha.set(key, v);
+  }
+  return _sha.get(key);
+}
+
 // The numbers a model file records about itself (its header): {name, version, synthF1, synthMAP, fgThreshold, hMin}; nulls when absent.
 export function readModelInfo(path) {
   const fd = openSync(path, 'r');

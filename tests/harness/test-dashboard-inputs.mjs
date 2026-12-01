@@ -53,6 +53,8 @@ try {
   assert.equal(state.scripts.find(x => x.name === NAMES[0]).manual, false);
   assert.ok(state.scripts.find(x => x.name === 'data:list').inputs === null, 'other scripts have no inputs');
   assert.deepEqual(state.inputOptions.models.map(m => m.id), findModels().map(m => m.rel));
+  assert.ok(state.inputOptions.models.every(m => / — [0-9a-f]{8}$/.test(m.label)), 'each label ends with the first 8 hex of the model\'s own sha256, so two files of one version differ');
+  assert.equal(new Set(state.inputOptions.models.map(m => m.label)).size, state.inputOptions.models.length, 'no two labels are the same');
   ok('both scripts are listed with a label, a description naming the seeds to avoid and why, a seed and a model input; the models are the files of this checkout');
 
   const post = body => api('/api/run', { method: 'POST', headers: { 'content-type': 'application/json', 'x-dashboard-token': dashboard.token }, body: JSON.stringify(body) });

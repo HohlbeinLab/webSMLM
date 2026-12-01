@@ -201,8 +201,9 @@ export function computeReadings(rows, modelInfo, bands = BANDS) {
     const base = ok.find(b => b.kind === 'baseline' && b.route === r.route);     // a row is read against the baseline of its own route
     const s = r.accuracy.summary, t = r.timing, period = 1000 / t.fps, B = bands.accuracy;
     if (r === base) {
-      if (modelInfo.synthF1 !== null) add(r, 'F1@0.5 against the model\'s own synth-test number', s.pooled.F1_50, `>= ${(modelInfo.synthF1 - B.baseline.F1_50_within_of_model_synth_test).toFixed(3)} (recorded ${modelInfo.synthF1.toFixed(3)} - ${B.baseline.F1_50_within_of_model_synth_test})`, s.pooled.F1_50 >= modelInfo.synthF1 - B.baseline.F1_50_within_of_model_synth_test);
-      if (modelInfo.synthMAP !== null) add(r, 'mAP against the model\'s own synth-test number', s.pooled.mAP, `>= ${(modelInfo.synthMAP - B.baseline.mAP_within_of_model_synth_test).toFixed(3)} (recorded ${modelInfo.synthMAP.toFixed(3)} - ${B.baseline.mAP_within_of_model_synth_test})`, s.pooled.mAP >= modelInfo.synthMAP - B.baseline.mAP_within_of_model_synth_test);
+      // One-sided on purpose: a higher score than the recorded one is within (a sparse early movie is an easier case than the 330-cell synthetic scenes).
+      if (modelInfo.synthF1 !== null) add(r, 'F1@0.5 against the model\'s own synth-test number', s.pooled.F1_50, `>= ${(modelInfo.synthF1 - B.baseline.F1_50_within_of_model_synth_test).toFixed(3)} (recorded ${modelInfo.synthF1.toFixed(3)} - ${B.baseline.F1_50_within_of_model_synth_test}; higher is within)`, s.pooled.F1_50 >= modelInfo.synthF1 - B.baseline.F1_50_within_of_model_synth_test);
+      if (modelInfo.synthMAP !== null) add(r, 'mAP against the model\'s own synth-test number', s.pooled.mAP, `>= ${(modelInfo.synthMAP - B.baseline.mAP_within_of_model_synth_test).toFixed(3)} (recorded ${modelInfo.synthMAP.toFixed(3)} - ${B.baseline.mAP_within_of_model_synth_test}; higher is within)`, s.pooled.mAP >= modelInfo.synthMAP - B.baseline.mAP_within_of_model_synth_test);
       add(r, 'foreground IoU', s.perFrameMean.fgIou, `>= ${B.baseline.fgIou_min}`, s.perFrameMean.fgIou >= B.baseline.fgIou_min);
       add(r, '|count error|', s.perFrameMean.absCountError, `<= ${B.baseline.absCountError_max}`, s.perFrameMean.absCountError <= B.baseline.absCountError_max);
     } else if (base) {
@@ -239,6 +240,9 @@ export async function auto(ctx, log) {
     if (r.status === 'ok') log(`  F1@0.5 ${r.accuracy.summary.pooled.F1_50.toFixed(3)}  mAP ${r.accuracy.summary.pooled.mAP.toFixed(3)}  latency p50 ${Math.round(r.timing.latencyMs.p50)} ms  p95 ${Math.round(r.timing.latencyMs.p95)} ms  skipped ${r.timing.skipped}/${r.timing.sent}  adapter ${r.timing.adapter}`);
   }
   computeReadings(rows, ctx.modelInfo);
+  // A stream the segmentation cannot follow (most often the CPU) leaves few scored frames: say so next to the numbers.
+  const lagging = rows.filter(r => r.status === 'ok' && r.timing.sent && r.timing.skipped / r.timing.sent > 0.5)
+    .map(r => `Row ${r.id} [${r.route}]: ${r.timing.skipped} of ${r.timing.sent} frames were skipped (the newest wins): the segmentation (${r.timing.adapter}) cannot follow ${r.timing.fps} frames/s, so its accuracy covers only the ${r.timing.scored} frames that were segmented; give such a row a lower rate, for example --rows ${r.id.replace(/ \(source\)$/, '')} --fps 0.2.`);
   const h = ctx.movie.header, cells = h ? h.frame_records.map(x => x.n_cells) : [];
   const data = {
     kind: 'sim-experiment', startedAt: new Date().toISOString(), mode: 'auto', seed: ctx.movie.meta.seed ?? ctx.args.seed, fps: ctx.args.fps, stride: ctx.stride, framesStreamed: ctx.indices.length,
@@ -246,7 +250,7 @@ export async function auto(ctx, log) {
     model: { file: basename(ctx.modelPath), ...ctx.modelInfo }, app: { html: ctx.args.html ? basename(ctx.args.html) : 'webSMLM.html (working tree)' },
     circularity: CIRCULARITY, bands: BANDS, rows,
     gpu: { seconds: rows.filter(r => r.status === 'ok' && r.timing.useGpu && !/CPU|none/.test(r.timing.adapter)).reduce((s, r) => s + r.timing.durationS, 0), adapters: [...new Set(rows.filter(r => r.status === 'ok').map(r => r.timing.adapter))] },
-    notes: ['Localisation of the streamed brightfield frames is switched off (uniform box filter at its maximum threshold) unless --localise is given, so the segmentation is measured on its own.',
+    notes: [...lagging, 'Localisation of the streamed brightfield frames is switched off (uniform box filter at its maximum threshold) unless --localise is given, so the segmentation is measured on its own.',
       'Lineage consistency is not scored: the app has no tracker across frames, so its labels carry no identity from frame to frame.',
       'A frame is counted as skipped when a newer one overtook it before its mask was shown (live route) or when its source image was overtaken by a newer one (source route): the newest wins in both; the mock has no backpressure, like the plugin.',
       'Latency is the wall-clock time from the frame being sent over the WebSocket to its mask being set in the page (live) or to the source-image call returning (source).',
