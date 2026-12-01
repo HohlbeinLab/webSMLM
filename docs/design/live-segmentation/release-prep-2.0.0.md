@@ -1,7 +1,7 @@
 # Release preparation for the model 2.0.0 ("R_v2")
 
 This document covers the model file `rod-bf-unet16-2.0.0.safetensors` of run `20261130-2159-d2-r15-s1234` ("R_v2")
-**as it stands on 2026-12-01** (repository at `5fb0832`). It is the text to publish. `release-prep.md` stays as the
+**as it stands on 2026-12-01** (repository at `e7212c7`). It is the text to publish. `release-prep.md` stays as the
 record of 1.0.0; its file, `rod-bf-unet16-1.0.0.safetensors`, is unchanged (sha256 `26e6dff16d7f71ce2d331f7dbcd76cc82ebdd95a3e1169d923d97748e872905d`, recomputed today).
 
 Owner ruling, 2026-12-01: 2.0.0 is the model for the release; prepare it without pushing, and wait for the simulated
@@ -28,6 +28,8 @@ because a new export changes every hash in section 3. If not, publish as is: the
 
 Also known, no decision needed: the weights of 2.0.0 are the checkpoint of step 8,000 of 30,000, the best of
 30 validation scores (section 1), not the last one.
+
+Also known, no decision needed: the real-frame numbers are for the 158 nm presentation of the DeepBacs test frames. The frames as given (79 nm per pixel, enlarged by a factor of two) are segmented much worse (F1 at 0.5 0.425 against 0.822); the notes say so.
 
 Also known, no decision needed: against the provisional gate 1 targets of the design document (F1 at 0.5 at least 0.90,
 merges plus splits at most 3 per 100, median absolute width error at most 1 px, mAP at least the tuned watershed's + 0.10
@@ -182,7 +184,7 @@ Xe-LPG, Chrome 158) on 2026-11-30 and 2026-12-01. "Gates" are the pass or fail c
 `docs/design/live-segmentation.md` (section 13.13). 1.0.0 is shown beside 2.0.0 where it was measured the same way.
 
 **Real brightfield, 15 held-out *E. coli* frames with human outlines (DeepBacs fields pos2, pos5, pos7; 1,142
-cells).** These are the dataset's own human outlines, from the same lab and protocol as the training frames, so
+cells), presented at 158 nm per pixel (every second pixel of the 1024 x 1024 frames as given).** These are the dataset's own human outlines, from the same lab and protocol as the training frames, so
 expect lower numbers on images from elsewhere.
 
 | | 2.0.0 (kit evaluation) | 2.0.0 (webSMLM, checked separately) | 1.0.0 (webSMLM, same frames) |
@@ -200,6 +202,12 @@ The kit evaluation (the run's own scoring, written into the file's header) and w
 on the frames and scoring its masks against the dataset's outlines (files in `temp/segmodel-d2/claude-e-realframe-check/`).
 1.0.0's header has no real-frame set; its column is that second check only. On these frames 1.0.0 marks nearly the
 whole frame as cell, which is why its other numbers are low.
+
+**The same frames as given are segmented much worse.** At 1024 x 1024 and 79 nm per pixel (the dataset's own files, an
+enlargement of the 158 nm frames by a factor of two) 2.0.0 reaches F1 at 0.5 0.425 against 0.822 and mAP 0.179
+against 0.500, finds 2,509 cells where the human masks have 1,142, and its foreground overlap is 0.093
+against 0.787; the out-of-range warning flags 5 of the 15 (scores 0.97 to 1.11, threshold 1.068). The
+model was trained and evaluated on the 158 nm version: an enlarged image has no detail at its nominal pixel size.
 
 **Synthetic test scenes (300 scenes, 99,127 cells; never used for training or tuning).**
 
@@ -272,6 +280,7 @@ the only measured statement of accuracy on real images.
   the score was 0.97 against the threshold 1.07 (as is: 0.31). A missing warning is not evidence that the image is
   suitable, and a warning is not evidence that the masks are wrong.
 - **One provisional synthetic-test target is missed:** merges plus splits are 3.24 per 100 against a target of at most 3.
+- **Enlarged images are over-segmented.** On the DeepBacs frames as given (a two-fold enlargement, 79 nm per pixel) the model finds 2,509 cells for 1,142 human ones; give it images at their native sampling (for these frames, every second pixel). The out-of-range warning flagged only 5 of those 15 frames.
 - **Pixel size matters.** Between 65 and 160 nm per pixel the image is used as it is; outside that range it is
   resampled, up to a factor of 4. A wrong **Pixel size (nm)** gives wrongly scaled cells.
 - **The checkpoint and the defaults rest on 4 frames of one field.** The validation field is small, and the weights are
@@ -390,7 +399,7 @@ compare with `62c90a571a35c2699b370f2d61846cfba375fbf0b1dbc51ebc905abd5900b3f4` 
 1. **The app that can load the file is released with it or before it, and that needs a real merge.** The file loads only
    in a webSMLM build with the learned-segmentation runtime, which is on `feat/live-segmentation` ("0.13.5
    (unreleased)" in CHANGELOG.md). That branch is not a descendant of `webSMLM_local`: they separated on
-   2026-11-01 (`d85d7c23d`); `webSMLM_local` has 21 commits this branch lacks, this branch has 175
+   2026-11-01 (`d85d7c23d`); `webSMLM_local` has 21 commits this branch lacks, this branch has 181
    that `webSMLM_local` lacks, and 10 files changed on both sides (`CHANGELOG.md`, `CLAUDE.md`, `docs/DOCUMENTATION.md`, `docs/REFACTOR_PLAN.md`, `tests/README.md`, `tests/dashboard-server.mjs`, `tests/lib/launch.mjs`, `tests/run-suite.mjs`, `tools/package.json`, `webSMLM.html`). A fast-forward is not possible; a merge needs its
    conflicts resolved and the full test suite run afterwards. The notes' "Requires webSMLM <VERSION> or newer
    (webSMLM.html sha256 <HASH>)" line is filled from that release: the version is the one in the `.pill` of `<h1>` in
