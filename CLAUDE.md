@@ -527,7 +527,8 @@ what makes GUI and command-line use interchangeable.
     `invert`; it is in `segLiveFamily()`/`segLiveKey()`/`segLiveCacheNearest()` (the effective normalisation, so a
     mask of the other polarity is never "nearby"), in `segModelMapCache` (`invert`), in the logged commands
     (`overrideWithFields`) and in `analyze({segModelInvert})`/`--segModelInvert`/the settings file (PARAMS). The model
-    was trained on one polarity: a flip can help or hurt, and the out-of-range warning is the guard.
+    was trained on one polarity: a flip can help or hurt, and the out-of-range warning may not notice a wrong polarity
+    (measured on a real DeepBacs frame: 0.97 inverted against 0.31 as is, threshold 1.07), so the picture is the judge.
   - A model whose OOD feature is a sigmoid output's conv, or one output channel read with and without a
     sigmoid, runs on the CPU (the GPU applies an output sigmoid in place). The persistent `_segGpuCache` is
     dropped on eviction and on a GPU failure, not when Use GPU is unticked.
@@ -586,7 +587,7 @@ what makes GUI and command-line use interchangeable.
      (`segCountText()`). A limits change (`changeSegArea()`) repaints and recounts from the label areas held
      (`segmentedImageData`; the live mask's `areas`, which `segmentWithModelCore()` returns), never re-segments;
      the cached cell sets and the SR overlay canvas are keyed on the limits (`segAreaGate()`), the cells' hues on
-     all cells, so a cell keeps its colour. A new mask sets Max. to its largest cell before the first paint.
+     all cells, so a cell keeps its colour. A new mask sets Max. to its largest cell before the first paint (also when the other method's mask was there).
   - Interactive watershed is a 2D port of Fiji Interactive-H-Watershed (`hWatershedLabels()`;
     BSD-3-Clause notice in the HTML head banner). `Load source image` accepts one separate
      2D image for segmentation while localization keeps its movie or CSV; the button is
@@ -614,20 +615,29 @@ what makes GUI and command-line use interchangeable.
     (`segModelFgThreshold`, `segModelHMin`; 0 or blank = the model's own value) and an in-range Pixel size
     change re-run only the post-processing from `segModelMapCache`; a Pixel size change leaves an imported
     mask alone. A new source (`loadSegmentationSource()`) and `clearSegmentationForNewData()` drop the cache.
-  - **Segmentation source** (`segSourceMode`: `projection` | `frame`; `selectSegSource()`/`changeSegSource()`,
-    `segLiveInfo()` (read-only), `segLiveStop()` (ends live mode)): `runAutoSegmentation()` sends `'frame'` to
-    `segLiveStart()`. Live mode (`segLiveOn()`) = Apply + `'frame'` + its model still selected + a movie + no streaming
-    session; the four refusals (watershed, no model, no movie, streaming) end it with a `!!!` line, and a source/mask
-    load (`segSourceBackToProjection()`) sets the select back while it reads Current frame (live), as does a streaming
-    session arming while live mode is on (live off: select unchanged), with a log line. The mask is a **display layer**
+  - **What is segmented is automatic** (there is no Segmentation source control; `runAutoSegmentation()` and
+    `segLiveWanted()` are the whole rule, `segLiveInfo()` reads the state, `segLiveStop()` ends live mode). Watershed: a
+    loaded source image, else the Data projection. A model: a loaded source image, else, for one-frame data, the frame
+    (the projection of one frame), each segmented once and committed (`segmentWithModel()`: Show segm., the histogram, Track),
+    else, for a movie of several frames, the frame shown, live (`segLiveStart()`). Live is wanted while Apply is ticked + a
+    model is the method + `stack.n > 1` + no `segSourceImage` + no streaming session; a model on a multi-frame movie has no
+    average-projection mask any more, so tracking from it needs a source image (or LIVE-3), and Track says so when only a
+    live mask exists. A source image or a mask loaded while live is on ends it with one line (`segLiveEndsFor()`), as does a
+    streaming session arming; live starting clears a committed Watershed/model mask (a loaded mask stays). A new mask from
+    another kind (a source image, an imported mask, the other method) sets Max. cell area to its largest cell. The removed
+    `segSourceMode` key is ignored with one info line in a settings file, an autorun URL and an `analyze()` config
+    (`SEG_SOURCE_LEGACY_LINE`); `selectSegSource()` remains as a shim that only says the source is automatic. The right
+    panel's overlay (`srSegOverlayBtn`, `drawView()`) blends a committed mask over the reconstruction or, tagged
+    `srFull._projection` (`segOverlayOverProjection()`), over the Data projection (before Localize, or Show data projection;
+    the cells under the gate only); a live mask is raw-panel only. The live mask is a **display layer**
     on the raw panel, never through `acceptSegmentation()`, drawn only over the frame `showFrame()` drew (it sets
     `rawShownFrame`; any other `drawRaw()` and the paths taking the panel (plots, Segmented image, source hold, PSF
     preview) clear it; a zoom, pan or Contrast redraw keeps it; `segLiveStart()` never takes the panel). Cache (segmodel;
     pure but for the budget): key = model key | `pxnm` | normalisation | `segLive.rev` | frame (thresholds, Use GPU not
     in it); entries: lossless `fg`/`dist`, OOD result, info, no labels; LRU by bytes within `segLiveCacheBudgetBytes()` =
     min(512 MiB, 64 constrained; ¼ of what `effectiveMemBudgetBytes()` leaves after the stack and models), added to
-    `residentBytes` and the Mem readout; new data (`clearSegmentationForNewData()`) unticks Apply, the select stays,
-    ticking Apply restarts live mode; its `segLiveReset()` ends live mode, bumps `rev`, empties the cache;
+    `residentBytes` and the Mem readout; new data (`clearSegmentationForNewData()`) unticks Apply (and drops the source
+    image), ticking Apply starts live mode again; its `segLiveReset()` ends live mode, bumps `rev`, empties the cache;
     `segEvictModels()` drops a model's entries. `segLiveRequest()` (end of `showFrame()`): a hit shows at once, a miss
     shows the nearest stale mask and computes after `SEG_LIVE_DEBOUNCE_MS`; one network run at a time, prefetch
     ±`SEG_LIVE_PREFETCH` from `requestIdleCallback` with `postProcess:false`; a request's runs carry its `seq`, plus
@@ -636,7 +646,7 @@ what makes GUI and command-line use interchangeable.
     through the core's `postRunner` (`segLivePost()`, tag `live`): the mask on screen stays until the new one arrives, a
     newer request supersedes a waiting one, and the status line says "computing…" while a job runs (`segLive.posting`,
     counted in `segLiveInfo().pending`/`busy`). The GPU path names its adapter in the status line ("GPU (vendor
-    architecture)", `gpuAdapterLabel()`, `info.adapter`). `analyze()` ignores the key.
+    architecture)", `gpuAdapterLabel()`, `info.adapter`). `analyze()` has no live mode.
 
 - **pipeline** — Localize, drift and calibration are each a DOM-free `*Core(config, stack, hooks)`
   plus a thin interactive wrapper; `analyze()` calls the cores directly. New analysis logic belongs
@@ -703,7 +713,7 @@ what makes GUI and command-line use interchangeable.
   source image to `loadSegmentationSource()`: the newest source wins, segmentation runs once per source and
   never per chunk, the size is checked against the streamed frame size (known after the first chunk), and the
   call returns `{name, w, h, cells, accepted}` (`accepted` false = the source was refused, the log says why).
-  Live per-frame segmentation (Segmentation source, **spt**) is refused and ended while a session is armed.
+  Live per-frame segmentation (**spt**) is not started and is ended, with one log line, while a session is armed.
 
 - **table** — "View data/filtering": column-oriented (`tableColumnInfo()`, `tableColumnValue()`,
   `tableRowFromLoc()` only for the ≤ `TABLE_CAP` shown rows; `topKSorted()` instead of full sorts), so
@@ -971,6 +981,8 @@ settings-JSON code).
   `tests/cpu/test-seg-post-worker.mjs` (the post-processing worker: labels bit for bit, latest wins, no-worker fallback,
   the longest main-thread task on a 2048² mask, "computing…", the GPU name),
   `tests/cpu/test-seg-model-invert.mjs` (Invert intensity: off = before bit for bit, the XOR, keys, command, settings),
+  `tests/cpu/test-seg-source-rule.mjs` (the automatic source rule case by case, one-frame data end to end through the right
+  panel's overlay, the removed key),
   `tests/io/test-live-mothermachine.mjs` (the owner's private mother-machine set through the file input and live mode;
   SKIP with a named reason when it or R_v1 is absent; `WEBSMLM_MOTHER_MACHINE_DIR`, `--model <abs>`/`WEBSMLM_SEGMODEL_FILE`),
   `tests/cpu/test-segmodel-parity.mjs` (gate 2 against the kit's reference results, CPU and GPU rows;

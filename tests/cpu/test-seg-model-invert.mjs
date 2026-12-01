@@ -74,7 +74,7 @@ try {
     hidden: $('segModelInvertRow').style.display === 'none' }));
   record('PARAMS.segModelInvert: a bool on #segModelInvert, default false; the row is a direct child of #sptBox in SEG_ROWS_MODEL, titled, hidden without Apply',
     ui0.param === json({ type: 'bool', id: 'segModelInvert', label: 'Model invert intensity', default: false }) && ui0.inRows && ui0.parent === 'sptBox' && ui0.title.length > 40
-    && /brighter/.test(ui0.title) && ui0.text === 'Invert intensity' && !ui0.checked && ui0.hidden, json(ui0));
+    && /brighter/.test(ui0.title) && /by eye/.test(ui0.title) && ui0.text === 'Invert intensity' && !ui0.checked && ui0.hidden, json(ui0));
 
   // ---- 4. The one-shot run: source image, model A; ticking Invert re-runs the network and equals the core. ----
   const vis = () => page.evaluate(() => $('segModelInvertRow').style.display !== 'none');

@@ -54,6 +54,7 @@
     "cpu:test:seg-area-gate": "node ../tests/cpu/test-seg-area-gate.mjs",
     "cpu:test:seg-post-worker": "node ../tests/cpu/test-seg-post-worker.mjs",
     "cpu:test:seg-model-invert": "node ../tests/cpu/test-seg-model-invert.mjs",
+    "cpu:test:seg-source-rule": "node ../tests/cpu/test-seg-source-rule.mjs",
     "cpu:test:segmodel-headless": "node ../tests/cpu/test-segmodel-headless.mjs",
     "cpu:test:segmodel-parity": "node ../tests/cpu/test-segmodel-parity.mjs",
     "cpu:bench:calibration": "node ../tests/cpu/bench-calibration.mjs",

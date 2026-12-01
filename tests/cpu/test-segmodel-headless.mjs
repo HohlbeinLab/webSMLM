@@ -76,7 +76,8 @@ try {
   assert.equal(await page.evaluate(() => paramValue('pxnm')), natA.pxnm, 'the test movie assumes Pixel size = fixture A native');
   await page.evaluate(() => { $('applySegmentation').checked = true; $('applySegmentation').dispatchEvent(new Event('change')); });
   await page.setInputFiles('#segModelFile', { name: FILE_A, mimeType: 'application/octet-stream', buffer: modelA });
-  await page.waitForFunction(() => segModels.size === 1 && segmentedImageLabels?.source === 'model' && !segPending);
+  // Two frames: the model segments the frame shown, live (no committed mask); the source image below is segmented once.
+  await page.waitForFunction(() => segModels.size === 1 && !segPending);
   await page.setInputFiles('#segSourceFile', { name: 'source.tif', mimeType: 'image/tiff', buffer: sourceBytes });
   await page.waitForFunction(() => segSourceImage?.name === 'source.tif' && segmentedImageLabels?.source === 'model' && !segPending);
   const inter = await page.evaluate(() => ({ key: segSelectedModel().key, labels: Array.from(segmentedImageLabels.arr), nCells: segmentedImageData.length }));

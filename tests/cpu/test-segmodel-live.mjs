@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Live per-frame segmentation (webSMLM.html, MODULE: segmodel and spt; spec §8.6). Part 1: the per-frame map cache
-// (key, byte-budgeted LRU, nearest entry, budget). Part 2: Segmentation source "Current frame (live)" on a 24-frame
-// movie: the control and its refusals, labels bit-identical to the one-shot path (CPU, and GPU when WebGPU exists),
+// (key, byte-budgeted LRU, nearest entry, budget). Part 2: live mode on a 24-frame movie, started by the automatic
+// source rule (a model, a movie of several frames, no source image; there is no control): what ends it, labels
+// bit-identical to the one-shot path (CPU, and GPU when WebGPU exists),
 // thresholds from the cache, prefetch, cancellation while scrubbing, eviction, the OOD and failure log lines, the
 // raw-panel mask (only over the frame showFrame() drew), retries after a stop by another action, the progress
 // bar, live streaming, the Mem readout, new data, and a smoke check of the longest main-thread task. The page is
@@ -50,11 +51,9 @@ const firstDiff = (a, b) => {
 };
 const cells = a => a.reduce((m, v) => (v > m ? v : m), 0);
 const TEXT = {
-  WS: '!!! Segmentation source: Current frame (live) needs a segmentation model — choose one in Segmentation method, or set Segmentation source to Data projection.',
-  NONE: '!!! Segmentation model: no model selected — click Load model and choose a .safetensors file.',
-  MOVIE: '!!! Segmentation source: Current frame (live) needs a loaded movie — load one, or set Segmentation source to Data projection.',
-  STREAM: '!!! Segmentation source: Current frame (live) is not available while live streaming is running — stop the stream first.',
-  BACK: 'Segmentation source: set to Data projection (a source image or mask was loaded).',
+  NOIMG: '!!! Segmentation model: no image to segment — load a movie or image, or click Load source image.',
+  BACK_SRC: 'Segmentation: live per-frame segmentation is off (a source image was loaded; the model segments it once).',
+  BACK_MASK: 'Segmentation: live per-frame segmentation is off (a segmentation mask was loaded).',
   NOTE: '(later frames out of range are flagged in the status line only)',
   SRCINFO: 'Source: current frame (live) — each frame is segmented as you move the Frame slider',
   OOD: "!!! Segmentation model: this image looks unlike Tiny OOD's training images (feature distance ",
@@ -203,6 +202,12 @@ try {
   const cmds = () => page.evaluate(() => logHistory.filter(e => e.type === 'cmd').map(e => e.jsOverride || jsCommandFor(e.config)));
   const after = async action => { const before = (await lines()).length; const r = await action(); return { r, added: (await lines()).slice(before) }; };
   const tickApply = on => page.evaluate(on => { $('applySegmentation').checked = on; $('applySegmentation').dispatchEvent(new Event('change')); }, on);
+  // New data resets the segmentation (Apply unticked, no source image, empty cache); Apply then starts live mode again.
+  const reloadMovie = async () => {
+    await page.setInputFiles('#file', { name: 'movie.tif', mimeType: 'image/tiff', buffer: movieBytes });
+    await page.waitForFunction(() => stack?.n === 24 && stack.w === 33 && !$('runBtn').disabled);
+  };
+  const freshLive = async () => { await reloadMovie(); await tickApply(true); await waitShown(0); await waitIdle(); };
   const fire = (id, value, ev = 'change') => page.evaluate(({ id, value, ev }) => { $(id).value = value; $(id).dispatchEvent(new Event(ev)); }, { id, value, ev });
   const info = () => page.evaluate(() => segLiveInfo());
   const line2 = () => page.evaluate(() => $('segModelInfo').textContent.split('\n')[1] || '');
@@ -236,28 +241,16 @@ try {
     $('liveUpdate').checked = false; $('liveUpdate').dispatchEvent(new Event('change'));   // no detection boxes: the frame is pure grey
   });
 
-  // ---- 2a. PARAMS row and markup. ----
-  const ui = await page.evaluate(() => ({
-    param: JSON.stringify(PARAMS.segSourceMode), options: [...$('segSource').options].map(o => [o.value, o.textContent]), value: $('segSource').value,
-    inCommon: SEG_ROWS_COMMON.includes('segSourceRow'), title: $('segSourceRow').title, parent: $('segSourceRow').parentElement.id,
-    afterMethod: $('segSourceRow').previousElementSibling === $('segMethod').closest('label'), hidden: $('segSourceRow').style.display === 'none' }));
-  record('PARAMS.segSourceMode: enum on #segSource, label Segmentation source, default projection',
-    ui.param === json({ type: 'enum', id: 'segSource', label: 'Segmentation source', options: ['projection', 'frame'], default: 'projection' }) && ui.value === 'projection', json(ui));
-  record('markup: the select directly under Segmentation method, a direct child of #sptBox in SEG_ROWS_COMMON, with a title, hidden without Apply',
-    json(ui.options) === json([['projection', 'Data projection / image'], ['frame', 'Current frame (live)']]) && ui.inCommon && ui.title.length > 20
-    && ui.parent === 'sptBox' && ui.afterMethod && ui.hidden, json(ui));
+  // ---- 2a. The Segmentation source control is gone (the source is automatic). ----
+  const gone = await page.evaluate(() => ({ param: PARAMS.segSourceMode, el: $('segSource'), row: $('segSourceRow'), inCommon: SEG_ROWS_COMMON.includes('segSourceRow'), css: /segSourceRow/.test([...document.styleSheets].map(ss => [...ss.cssRules].map(r => r.cssText).join()).join()) }));
+  record('the Segmentation source control is gone: no PARAMS entry, no select, no row, nothing in SEG_ROWS_COMMON or the CSS',
+    gone.param === undefined && gone.el === null && gone.row === null && !gone.inCommon && !gone.css, json(gone));
 
-  // ---- 2b. Refusals: no movie, watershed, no model (model A is loaded and selected; no movie yet). ----
-  await page.evaluate(() => selectSegSource('frame'));
-  const ref1 = await after(async () => { await tickApply(true); return info(); });
-  record('refusal: no movie loaded (exact text), no live run', ref1.added.includes(TEXT.MOVIE) && !ref1.r.live && await page.evaluate(() => $('segSourceRow').style.display !== 'none'), json(ref1));
+  // ---- 2b. No movie and no source image: the model run's refusal, no live mode, no network. ----
   const n0 = await page.evaluate(() => _segForwardCount);
-  const ref2 = await after(async () => { await page.evaluate(() => selectSegMethod('watershed')); return info(); });
-  record('refusal: Watershed selected (exact text), no live run', ref2.added.includes(TEXT.WS) && !ref2.r.live, json(ref2));
-  const ref3 = await after(async () => { await page.evaluate(() => { $('segMethod').value = ''; return runAutoSegmentation(); }); return info(); });
-  record('refusal: no model selected (the existing text), no live run', ref3.added.includes(TEXT.NONE) && !ref3.r.live, json(ref3));
-  await page.evaluate(k => selectSegMethod('model:' + k), keyA);
-  record('refusals ran no network', await page.evaluate(n => _segForwardCount === n, n0));
+  const ref1 = await after(async () => { await tickApply(true); return info(); });
+  record('model selected, Apply ticked, nothing loaded: the existing "no image to segment" text, no live run, no network run',
+    ref1.added.includes(TEXT.NOIMG) && !ref1.r.live && await page.evaluate(n => _segForwardCount === n, n0), json(ref1));
   await tickApply(false);
 
   // The movie.
@@ -275,14 +268,14 @@ try {
     await page.evaluate(() => { liveStreamState = null; });
     return r;
   });
-  record('refusal: a live-streaming session is active (exact text), no live run', ref4.added.includes(TEXT.STREAM) && !ref4.r.live, json(ref4));
+  record('a live-streaming session is active: live mode is not started by Apply (the rule excludes it)', !ref4.r.live, json(ref4));
   await tickApply(false);
 
   // ---- 2c. Live starts: commands, the live line, the source line, the status line, the mask on the raw panel. ----
   const st = await after(async () => { await tickApply(true); await waitShown(0); });
   const c = await cmds();
-  record('start: the two runnable commands (Invert intensity and thresholds, selectSegMethod) and selectSegSource(\'frame\')',
-    c.at(-2) === `$('segModelInvert').checked=false; $('segModelFgThreshold').value=0; $('segModelHMin').value=0;\nselectSegMethod('model:${keyA}')` && c.at(-1) === "selectSegSource('frame')", json(c.slice(-2)));
+  record('start (Apply ticked with a model on a 24-frame movie, no control): one runnable command (Invert intensity and thresholds, selectSegMethod), and no selectSegSource command',
+    c.at(-1) === `$('segModelInvert').checked=false; $('segModelFgThreshold').value=0; $('segModelHMin').value=0;\nselectSegMethod('model:${keyA}')` && !c.some(x => /selectSegSource/.test(x)), json(c.slice(-2)));
   record('start: the live line once, the source line, no per-frame info line and no committed mask',
     st.added.filter(s => LIVE_LINE.test(s)).length === 1 && await page.evaluate(() => $('segSourceInfo').textContent) === TEXT.SRCINFO
     && !st.added.some(s => s.startsWith('Segmentation model Tiny A 1.0.0:') || s.startsWith('Segmented image:'))
@@ -295,9 +288,9 @@ try {
   record('terminal: segLiveInfo() answers {live, frame, cachedFrames, bytes, budget, seq, rev, shown}',
     term.live === true && term.frame === 0 && term.cachedFrames >= 1 && term.bytes >= ENTRY && term.budget > 0 && Number.isInteger(term.seq) && Number.isInteger(term.rev)
     && term.shown.frame === 0 && term.shown.cells === cells(await shownLabels()) && term.shown.stale === false, json(term));
-  const bad = await after(() => page.evaluate(() => { selectSegSource('bogus'); return [$('segSource').value, segLiveInfo().live]; }));
-  record('selectSegSource with an unknown value is refused with a !!! line; the selection and live mode stay',
-    bad.added.length === 1 && bad.added[0].startsWith('!!! Segmentation source: "bogus"') && bad.r[0] === 'frame' && bad.r[1] === true, json(bad));
+  const bad = await after(() => page.evaluate(() => { const seq = segLive.seq; selectSegSource('frame'); selectSegSource('bogus'); return [segLiveInfo().live, segLive.seq === seq]; }));
+  record('selectSegSource(...) (a recalled command of an earlier build) only logs that the source is automatic now, once per call; live mode and the state stay',
+    bad.added.length === 2 && bad.added.every(s => s.startsWith('Segmentation source: selectSegSource(') && s.includes('does nothing in this build')) && bad.r[0] === true && bad.r[1] === true, json(bad));
 
   // The mask only over the frame showFrame() drew: another frame drawn without the slider (a Run or calibration
   // preview) shows none, showFrame() brings it back, a Contrast redraw keeps it; a plot on the panel shows none.
@@ -319,17 +312,6 @@ try {
   record('a plot on the raw panel: the live overlay draws nothing (it does over the frame)', ovFrame > 0 && ovPlot === 0 && plotState[0] === true && plotState[1] === null,
     json({ ovFrame, ovPlot, plotState }));
   await scrub(0);
-  // The select shows "Current frame (live)" in full and keeps the shared right edge on one line.
-  const sel = await page.evaluate(() => {
-    $('sptBox').open = true;
-    const s = $('segSource'), cs = getComputedStyle(s), ctx = document.createElement('canvas').getContext('2d'); ctx.font = cs.font;
-    const need = ctx.measureText('Current frame (live)').width + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + 16;
-    const r = s.getBoundingClientRect(), rm = $('segMethod').getBoundingClientRect();
-    return { w: Math.round(r.width), need: Math.ceil(need), right: r.right, rightMethod: rm.right, rowH: $('segSourceRow').getBoundingClientRect().height };
-  });
-  record('the Segmentation source select is wide enough for "Current frame (live)", on one line, right edge shared with Segmentation method',
-    sel.w >= sel.need && Math.abs(sel.right - sel.rightMethod) < 1 && sel.rowH <= 30, json(sel));
-
   // ---- 2d. Bit identity (requirement d): live labels = one-shot single-image path = a direct core call. ----
   const oneShot = async (name, f) => {
     await page.evaluate(() => { window.__prevMask = segmentedImageLabels; });
@@ -352,17 +334,16 @@ try {
       !d1 && !d2 && cpu.livePath[f] === 'cpu-workers' && cpu.core[f].path === 'cpu-workers', json({ oneShot: d1, core: d2, live: cpu.livePath[f], core: cpu.core[f].path }));
   }
   record('the test frames have cells (the identity is not of empty masks)', [0, 11, 23].every(f => cells(cpu.live[f]) > 0), json([0, 11, 23].map(f => cells(cpu.live[f]))));
-  const srcNow = await page.evaluate(() => [$('segSource').value, segLiveInfo().live, segLiveInfo().shown]);
-  record('Load source image while the source is the live frame: back to Data projection with one info line, live mode off',
-    cpu.back.added.filter(s => s === TEXT.BACK).length === 1 && srcNow[0] === 'projection' && srcNow[1] === false && srcNow[2] === null, json({ srcNow, added: cpu.back.added.filter(s => s.startsWith('Segmentation source')) }));
+  const srcNow = await page.evaluate(() => [segLiveInfo().live, segLiveInfo().shown, segSourceImage && segSourceImage.name]);
+  record('Load source image while live mode is on: live mode ends with one info line, the model segments that image once (rule 2)',
+    cpu.back.added.filter(s => s === TEXT.BACK_SRC).length === 1 && srcNow[0] === false && srcNow[1] === null && srcNow[2] === 'cpu-frame23.tif', json({ srcNow, added: cpu.back.added.filter(s => s.startsWith('Segmentation:')) }));
 
   // GPU rows (the gpu lock is taken by whoever runs this test).
   const gpu = await checkGpu(page);
   if (!gpu.available) skip('bit identity GPU (frames 1, 12, 24)', await page.evaluate(() => navigator.gpu ? 'no WebGPU adapter or device' : 'navigator.gpu is undefined'));
   else {
     await page.evaluate(() => { $('useGpu').checked = true; $('useGpu').dispatchEvent(new Event('change')); segLiveCacheDrop(segLive.cache); });
-    await page.evaluate(() => runTerminalStatement("selectSegSource('frame')"));
-    await waitShown(23);
+    await reloadMovie(); await tickApply(true); await scrub(23); await waitShown(23);
     const gpuName = await page.evaluate(async () => gpuAdapterLabel(await getGpuEngine())), gpuStatus = await line2();
     record('the live status line names the GPU adapter ("GPU (vendor architecture)"; plain "GPU" when the browser exposes neither)',
       gpuStatus.includes(gpuName ? ` · GPU (${gpuName}) ` : ' · GPU ') && /\d+ ms/.test(gpuStatus), json({ gpuName, gpuStatus }));
@@ -376,12 +357,11 @@ try {
     await page.evaluate(() => { $('useGpu').checked = false; $('useGpu').dispatchEvent(new Event('change')); });
   }
 
-  // Back to the live frame through the terminal, with a plot on the raw panel; the cache keeps no GPU maps for the
-  // CPU rows below.
-  await dropCache();
-  await page.evaluate(() => { computeHist('test', [1, 2, 3, 4], 'px'); drawHistogram(); });
-  const back2 = await after(async () => { await page.evaluate(() => runTerminalStatement("selectSegSource('frame')")); await waitShown(23); });
-  record('terminal: selectSegSource(\'frame\') starts live mode again (the live line once)', back2.added.filter(s => LIVE_LINE.test(s)).length === 1 && (await info()).live, json(back2.added));
+  // Live mode again on a fresh movie, started with a plot on the raw panel; the cache keeps no GPU maps for the CPU rows below.
+  await reloadMovie();
+  await page.evaluate(() => { $('scrub').value = 23; computeHist('test', [1, 2, 3, 4], 'px'); drawHistogram(); });
+  const back2 = await after(async () => { await tickApply(true); await waitShown(23); });
+  record('Apply ticked with a plot on the raw panel starts live mode (the live line once)', back2.added.filter(s => LIVE_LINE.test(s)).length === 1 && (await info()).live, json(back2.added));
   const keepPlot = await page.evaluate(() => ({ plot: rawIsPlot, title: $('rawTitle').textContent, cached: segLive.cache.map.has(segLiveKey(segSelectedModel(), 23, paramValue('pxnm'), segLive.rev)) }));
   await scrub(23);
   const pxAfterScrub = await colourPx();
@@ -645,44 +625,49 @@ try {
   record('the setting is off again and the live mask is the original', await page.evaluate(() => !$('segModelInvert').checked && segLive.shown.key === segLiveKey(segSelectedModel(), 23, paramValue('pxnm'), segLive.rev, false)));
   await waitIdle();
 
-  // ---- 2o. Load segm. image switches the source back; Data projection removes the live mask. ----
+  // ---- 2o. A loaded mask ends live mode; any control change starts it again over the mask; a source image replaces it. ----
   const mk = await after(async () => {
     await page.setInputFiles('#segFile', { name: 'mask.tif', mimeType: 'image/tiff', buffer: maskTiff });
     await page.waitForFunction(() => segmentedImageLabels?.source === 'imported' && !segPending);
-    return page.evaluate(() => [$('segSource').value, segLiveInfo().live]);
+    return (await info()).live;
   });
-  record('Load segm. image while the source is the live frame: back to Data projection with one info line, live mode off',
-    mk.added.filter(s => s === TEXT.BACK).length === 1 && mk.r[0] === 'projection' && mk.r[1] === false, json(mk));
-  await page.evaluate(() => selectSegSource('frame')); await waitShown(23);
-  record('live again over the imported mask (it stays committed)', await page.evaluate(() => segLiveInfo().live && segmentedImageLabels.source === 'imported'));
-  await page.evaluate(() => selectSegSource('projection'));
-  await page.waitForFunction(() => !segPending && segmentedImageLabels?.source === 'model');
-  await scrub(23);
-  const proj = { i: await info(), px: await colourPx() };
-  record('selectSegSource(\'projection\'): live mode off, no mask on the frame, the committed mask is the one-shot one',
-    !proj.i.live && proj.i.shown === null && proj.px === 0, json(proj));
-  // A one-shot run that has moved the progress bar, superseded by live mode: the bar and segPending are cleared.
+  record('Load segm. image while live mode is on: live mode ends with one info line, the mask is committed', mk.added.filter(s => s === TEXT.BACK_MASK).length === 1 && mk.r === false, json(mk));
+  await fire('segModelFgThreshold', ''); await waitShown(23);
+  record('a model control change starts live mode again over the imported mask (it stays committed)', await page.evaluate(() => segLiveInfo().live && segmentedImageLabels.source === 'imported'));
+  const rep2 = await after(async () => {
+    await page.setInputFiles('#segSourceFile', { name: 'one.tif', mimeType: 'image/tiff', buffer: frameTiff(23) });
+    await page.waitForFunction(() => segSourceImage?.name === 'one.tif' && !segPending && segmentedImageLabels?.source === 'model', null, { timeout: 60000 });
+    return page.evaluate(() => ({ live: segLiveInfo().live, shown: segLiveInfo().shown, labels: segmentedImageLabels.source }));
+  });
+  record('a source image loaded over live mode and an imported mask: one info line, live off, the one-shot model mask replaces the imported one',
+    rep2.added.filter(s => s === TEXT.BACK_SRC).length === 1 && !rep2.r.live && rep2.r.shown === null && rep2.r.labels === 'model', json(rep2));
+  // A one-shot run that has moved the progress bar when live mode becomes wanted (the streaming session that excluded it ended):
+  // live mode clears the bar and segPending.
+  await freshLive(); await scrub(23); await waitShown(23); await waitIdle();
   await page.evaluate(() => {
     window.__origCore = segmentWithModelCore; let release; window.__gate = new Promise(r => { release = r; }); window.__release = release;
     window.segmentWithModelCore = async (m, img, w, h, o) => { if (!o.maps && o.onProgress) { o.onProgress(40); await __gate; } return __origCore(m, img, w, h, o); };
-    _segBypassMapCache = true; runAutoSegmentation();
+    _segBypassMapCache = true; liveStreamState = { active: true, rawFrames: [], w: 33, h: 29 }; runAutoSegmentation();
   });
   const barMoved = await until(() => parseFloat($('prog').style.width) === 40 && segPending);
-  await page.evaluate(() => selectSegSource('frame'));
-  const bar = await page.evaluate(() => ({ width: $('prog').style.width, segPending }));
+  await page.evaluate(() => { liveStreamState = null; runAutoSegmentation(); });
+  const bar = await page.evaluate(() => ({ width: $('prog').style.width, segPending, live: segLiveInfo().live }));
   await page.evaluate(() => { __release(); window.segmentWithModelCore = __origCore; _segBypassMapCache = false; });
-  record('switching to the live frame while a one-shot run has moved the progress bar clears the bar and segPending',
-    barMoved && parseFloat(bar.width) === 0 && bar.segPending === false, json({ barMoved, bar }));
+  record('live mode becoming wanted while a one-shot run has moved the progress bar clears the bar and segPending',
+    barMoved && parseFloat(bar.width) === 0 && bar.segPending === false && bar.live === true, json({ barMoved, bar }));
 
-  // ---- 2p. Apply unticked and Watershed end live mode. ----
-  await page.evaluate(() => selectSegSource('frame')); await waitShown(23);
+  // ---- 2p. Apply unticked ends live mode; Watershed ends it quietly and commits its own mask, which live mode clears. ----
+  await scrub(23); await waitShown(23);
   await tickApply(false);
   const offA = { i: await info(), px: await colourPx() };
   record('Apply segmentation unticked: live mode off, the mask cleared from the raw panel', !offA.i.live && offA.i.shown === null && offA.px === 0, json(offA));
   await tickApply(true); await waitShown(23);
-  const ws = await after(async () => { await page.evaluate(() => selectSegMethod('watershed')); return { i: await info(), px: await colourPx() }; });
-  record('Segmentation method Watershed: the refusal, live mode off, no mask', ws.added.includes(TEXT.WS) && !ws.r.i.live && ws.r.i.shown === null && ws.r.px === 0, json(ws));
+  const ws = await after(async () => { await page.evaluate(() => selectSegMethod('watershed')); await page.waitForFunction(() => segmentedImageLabels?.source === 'watershed' && !segPending); return { i: await info() }; });
+  record('Segmentation method Watershed: live mode ends without a refusal line, the Watershed commits its mask (Data projection)',
+    !ws.added.some(x => x.startsWith('!!!')) && !ws.r.i.live && ws.r.i.shown === null, json(ws));
   await page.evaluate(k => selectSegMethod('model:' + k), keyA); await waitShown(23); await waitIdle();
+  record('a model selected again: live mode starts and clears the Watershed\'s committed mask (an imported mask would stay)',
+    await page.evaluate(() => segLiveInfo().live && segmentedImageLabels === null && !rawSegView && $('rawTitle').textContent === 'Raw frame'));
 
   // ---- 2q. Smoke check: the longest main-thread task during a 24-frame scrub sweep (120 ms per frame, every frame
   // computed). At 33×29 post-processing takes under 1 ms, so this cannot show a blocked page at real frame sizes. ----
@@ -709,7 +694,6 @@ try {
 
   // ---- 2s. New data (rotation, crop, load) bumps the revision and clears the cache and the shown mask. ----
   const nd = async (what, action) => {
-    await page.evaluate(() => selectSegSource('frame'));
     if (!(await page.evaluate(() => $('applySegmentation').checked))) await tickApply(true);
     await page.waitForFunction(() => segLiveInfo().cachedFrames > 0 && segLive.shown);
     const r0 = (await info()).rev;
@@ -725,18 +709,17 @@ try {
     await page.waitForFunction(() => stack?.n === 24 && stack.w === 33 && !$('runBtn').disabled);
   });
 
-  // ---- 2t. Arming a live-streaming session ends live mode and sets the source back to Data projection, without a
-  // run (last: the page stays in streaming state). ----
+  // ---- 2t. Arming a live-streaming session ends live mode with one line, without a run (last: the page stays in streaming state). ----
   await tickApply(true); await waitShown(0); await waitIdle();   // its prefetch has ended before the count
   const nArm = await page.evaluate(() => _segForwardCount);
   const arm = await after(() => page.evaluate(() => { startLiveStreamingSession();
-    return { on: segLive.on, shown: segLive.shown, src: $('segSourceInfo').textContent, live: segLiveInfo().live, value: $('segSource').value, segPending }; }));
-  const ARM_LINE = 'Segmentation source: set to Data projection (live segmentation is not available while live streaming is running).';
-  record('arming a live-streaming session ends live mode: mask cleared, the source set back to Data projection with one line, no run',
-    arm.r.on === false && arm.r.shown === null && arm.r.live === false && arm.r.value === 'projection' && arm.r.src === 'Source: loaded image/movie (when available)'
+    return { on: segLive.on, shown: segLive.shown, src: $('segSourceInfo').textContent, live: segLiveInfo().live, segPending }; }));
+  const ARM_LINE = 'Segmentation: live per-frame segmentation is off (it is not available while live streaming is running).';
+  record('arming a live-streaming session ends live mode: mask cleared, the source line reset, one line, no run',
+    arm.r.on === false && arm.r.shown === null && arm.r.live === false && arm.r.src === 'Source: loaded image/movie (when available)'
     && arm.added.filter(s => s === ARM_LINE).length === 1 && !arm.r.segPending && await page.evaluate(n => _segForwardCount === n, nArm), json(arm));
-  const again = await after(() => page.evaluate(() => { selectSegSource('frame'); return segLiveInfo().live; }));
-  record('choosing Current frame (live) during the session gives the live-streaming refusal', again.added.includes(TEXT.STREAM) && again.r === false, json(again));
+  const again = await after(() => page.evaluate(() => { runAutoSegmentation(); return segLiveInfo().live; }));
+  record('during the session a model run does not start live mode', again.r === false, json(again));
 
   record('no unhandled promise rejection', json(await page.evaluate(() => window.__unhandled)) === '[]', json(await page.evaluate(() => window.__unhandled)));
 } finally { await browser.close(); }

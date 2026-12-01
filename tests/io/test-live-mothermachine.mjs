@@ -145,7 +145,6 @@ else {
       const pA = readSegModel(readFileSync(FIXTURES.A.model)), nameA = pA.model.name, bA = b64(readFileSync(FIXTURES.A.model));
       await page.evaluate(async ({ b, name }) => { await loadSegModel(__mk(name, b)); }, { b: bA, name: 'tiny-d2-bilinear-f16-1.0.0.safetensors' });
       assert.equal(await page.evaluate(() => segSelectedModel() && segSelectedModel().name), nameA, 'the fixture model is selected');
-      await page.evaluate(() => selectSegSource('frame'));            // the source first, so Apply starts live mode with no one-shot run
       const FRAMES = [0, 1, 25, 50, 75, 87, 100, 125, 150, 174];
       const sweep = async (tag, wantPath) => {
         const out = {};
@@ -190,7 +189,6 @@ else {
       await page.setInputFiles('#segModelFile', MODEL);
       await page.waitForFunction(n => { const m = segSelectedModel(); return !!m && m.name === n; }, nameR, { timeout: 180000 });
       await scrub(0);
-      await page.evaluate(() => selectSegSource('frame'));          // before Apply: no one-shot run on the Data projection, so the only out-of-range line is the live one
       const mark = (await lines()).length;
       await tickApply(true); await waitShown(0);
       await page.evaluate(() => { window.__lt = []; window.__po = new PerformanceObserver(l => { for (const e of l.getEntries()) __lt.push(e.duration); }); __po.observe({ type: 'longtask' }); });

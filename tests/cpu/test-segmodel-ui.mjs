@@ -18,7 +18,7 @@ const json = v => JSON.stringify(v);
 
 const A = readCases(readFileSync(FIXTURES.A.cases)), natA = A.meta.find(c => c.name === 'native');
 const nat = Uint16Array.from(A.t('native.input'));
-const movieBytes = Buffer.from(encodeMultiFrameTiff16([nat, nat], natA.w, natA.h));
+const movieBytes = Buffer.from(encodeMultiFrameTiff16([nat], natA.w, natA.h));   // one-frame data: a model segments the frame once, committed
 const imageB64 = b64(encodeMultiFrameTiff16([nat], natA.w, natA.h));
 const maskPx = new Uint16Array(natA.w * natA.h); maskPx[5 * natA.w + 5] = 1;
 const maskB64 = b64(encodeMultiFrameTiff16([maskPx], natA.w, natA.h));
@@ -68,7 +68,7 @@ try {
   record('all ten rows hidden while Apply segmentation is unticked', hidden(await visible(allRows), allRows), json(await visible(allRows)));
   record('PARAMS.segMethod.default stays watershed (anti-goal 8)', await page.evaluate(() => PARAMS.segMethod.default === 'watershed'));
 
-  // The movie: 2 frames of fixture A's native input.
+  // The movie: one frame of fixture A's native input.
   await page.setInputFiles('#file', { name: 'movie.tif', mimeType: 'image/tiff', buffer: movieBytes });
   await page.waitForFunction(() => stack?.w === 33 && stack?.h === 29);
   assert.equal(await page.evaluate(() => paramValue('pxnm')), natA.pxnm, 'the test movie assumes Pixel size = fixture A native');
