@@ -85,27 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2786  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3809  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4037  synthetic stack generator ("Simulate movie")
-    validation       7182  ground-truth scoring for simulated data ("Compare to GT")
-    detect           8165  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8421  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           9078  super-resolution accumulation, view, colour maps, plots
-    workers         11162  frame-parallel detect/fit worker pool
-    gpu             11975  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          14637  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15257  astigmatic width-vs-z bead calibration
-    drift           15669  AIM and cross-correlation drift correction
-    locprecision    16700  NeNA and FRC
-    sSMLM           17867  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          18473  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        20581  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             21704  single-particle tracking and diffusion coefficients
-    pipeline        23820  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   24904  Micro-Manager/pycromanager bridge (experimental)
-    table           28144  localizations table, filters, histograms, clustering
-    headless API    28835  window.webSMLM.analyze()/analyzeBatch()
+    params           2783  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3806  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4034  synthetic stack generator ("Simulate movie")
+    validation       7179  ground-truth scoring for simulated data ("Compare to GT")
+    detect           8162  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8418  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           9075  super-resolution accumulation, view, colour maps, plots
+    workers         11159  frame-parallel detect/fit worker pool
+    gpu             11972  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          14634  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15254  astigmatic width-vs-z bead calibration
+    drift           15666  AIM and cross-correlation drift correction
+    locprecision    16697  NeNA and FRC
+    sSMLM           17864  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          18470  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        20578  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             21701  single-particle tracking and diffusion coefficients
+    pipeline        23817  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   24901  Micro-Manager/pycromanager bridge (experimental)
+    table           28142  localizations table, filters, histograms, clustering
+    headless API    28833  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1597,9 +1597,6 @@ X.B(E,Y);return E}return J}())
   /* A disabled select must dim explicitly (color:var(--fg) defeats the
      browser's own dimming). */
   select.sel:disabled{opacity:.45;cursor:not-allowed}
-  /* Segmentation source: as wide as its longest option ("Current frame (live)"), at least the shared 127px; the
-     label stays on one line on a desktop and wraps below 860 px, where the select's 16px text needs the room */
-  #segSource{flex:0 1 auto;min-width:127px}
   .hint{color:var(--muted);font-size:11px;margin:6px 0 0;line-height:1.4}
   .canvases{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px}
   /* Very wide/short frames (h/w < 0.5): stack the panels (set in JS from the
@@ -1765,7 +1762,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-12-01g</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-12-01h</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -23034,7 +23031,7 @@ async function segmentWithModel(resetAreaMax=false){
   finally{ if(job===segJob){ segPending=false; if(barMoved) setProg(null); if(!committed) clearSegmentationResult(true); syncSegModelInfo(); } }
 }
 
-// ---- Live per-frame segmentation (§8.6): Segmentation source "Current frame (live)" ----
+// ---- Live per-frame segmentation (§8.6): a model on a movie of several frames (segLiveWanted()) ----
 // While the Frame slider moves, the selected model segments the frame shown and its mask is drawn over the frame
 // on the raw panel. A display layer only: it never touches segmentedImageLabels, rawSegView, the SR overlay or the
 // per-cell tracking state. Each frame runs segmentWithModelCore() once; its maps are cached (MODULE: segmodel's
@@ -28050,7 +28047,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.5-dev · build 2026-12-01g — the segmentation panel says what is being segmented (including the crop's region); a model's status lines say "cell splitting" instead of "watershed".`);
+log(`webSMLM v0.13.5-dev · build 2026-12-01h — tidy-up: the removed Segmentation source control's CSS rule is gone.`);
 
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
 $('themeDarkBtn').addEventListener('click', ()=>applyTheme('dark'));
