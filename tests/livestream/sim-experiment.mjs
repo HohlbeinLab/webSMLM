@@ -138,6 +138,7 @@ export async function runRow(ctx, row, log = () => {}, route = ctx.args.route ==
     const px = (movie.meta.pixelNm ?? args.pxNm ?? 100) * (row.pxnmFactor ?? 1);
     await prepareApp(page, { modelPath, localise: args.localise, settings: { pxnm: Math.round(px * 100) / 100, useGpu: args.gpu === 'on', ...(row.settings || {}) } });
     if (route === 'live') await installLiveHook(page);
+    if (ctx.pageSetup) await ctx.pageSetup(page);       // a test's hook into the page (e.g. to slow the network down)
     mock = await startMockMM({ movie, indices, fps, perturb, onSend: rec => {
       if (route === 'source') pending.push({ rec, p: pushSource(page, rec.name, rec.bytes).then(r => ({ r, doneAt: performance.now() }), error => ({ error, doneAt: performance.now() })) });
     } });

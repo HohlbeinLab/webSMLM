@@ -265,6 +265,15 @@ else {
       assert.equal(r.timing.scored + r.timing.skipped, r.timing.sent, `${route}: every frame is scored or skipped`);
     }
   });
+  await check('page: frames spaced wider than the compute are never skipped, the LAST one included (a network run of 700 ms behind frames 1.0 s apart)', async () => {
+    const slowCtx = { ...ctx, indices: frameIndices(movie.n, 3, 1), args: { ...ctx.args, fps: 1 },
+      pageSetup: page => page.evaluate(() => { const orig = segmentWithModelCore; window.segmentWithModelCore = async (...x) => { await new Promise(r => setTimeout(r, 700)); return orig(...x); }; }) };
+    for (const route of ['live', 'source']) {
+      const r = await runRow(slowCtx, { ...row, fps: 1 }, () => {}, route);
+      assert.deepEqual([r.timing.sent, r.timing.scored, r.timing.skipped], [3, 3, 0], `${route}: nothing can be overtaken, so nothing is skipped`);
+      assert.ok(r.timing.latencyMs.p50 >= 700, `${route}: the latency includes the slowed run (${r.timing.latencyMs.p50} ms)`);
+    }
+  });
   const info = readModelInfo(model.path);
   await check('page: the model file records its own numbers the bands refer to', () => assert.ok(info.synthF1 > 0.5 && info.synthMAP > 0.3, JSON.stringify(info)));
 }
