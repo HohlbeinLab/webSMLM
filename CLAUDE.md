@@ -622,10 +622,10 @@ what makes GUI and command-line use interchangeable.
     loaded source image, else the Data projection. A model: a loaded source image, else, for one-frame data, the frame
     (the projection of one frame), each segmented once and committed (`segmentWithModel()`: Show segm., the histogram, Track),
     else, for a movie of several frames, the frame shown, live (`segLiveStart()`). Live is wanted while Apply is ticked + a
-    model is the method + `stack.n > 1` + no `segSourceImage` + no streaming session; a model on a multi-frame movie has no
-    average-projection mask any more, so tracking from it needs a source image (or LIVE-3), and Track says so when only a
-    live mask exists. A source image or a mask loaded while live is on ends it with one line (`segLiveEndsFor()`), as does a
-    streaming session arming; live starting clears a committed Watershed/model mask (a loaded mask stays). A new mask from
+    model is the method + no `segSourceImage` + (an active live-streaming session, else `stack.n > 1`); a model on a multi-frame
+    movie has no average-projection mask any more, so tracking from it needs a source image (or LIVE-3), and Track says so when
+    only a live mask exists. A source image or a mask loaded while live is on ends it with one line (`segLiveEndsFor()`), also in
+    a streaming session; live starting clears a committed Watershed/model mask (a loaded mask stays). A new mask from
     another kind (a source image, an imported mask, the other method) sets Max. cell area to its largest cell. **Crop**: `applyCropToRaw()`/`uncropRaw()` keep Apply ticked and the method;
     `segCropCarry()` cuts a loaded source image or imported mask of the ORIGINAL movie's size with the same rectangle (the
     full plane rides along as `.full`, so a re-crop cuts from it and an uncrop restores it; any other size is dropped with a
@@ -734,7 +734,38 @@ what makes GUI and command-line use interchangeable.
   source image to `loadSegmentationSource()`: the newest source wins, segmentation runs once per source and
   never per chunk, the size is checked against the streamed frame size (known after the first chunk), and the
   call returns `{name, w, h, cells, accepted}` (`accepted` false = the source was refused, the log says why).
-  Live per-frame segmentation (**spt**) is not started and is ended, with one log line, while a session is armed.
+  **Live segmentation of a session**: with Apply ticked, a model and no source image, the NEWEST streamed frame is segmented as
+  the chunks arrive (**spt**'s live machinery; `segLiveWanted()` is true for an active session). `segLiveSrc()` is the one
+  frame source: the session's ring of raw frames (frame numbers are the acquisition's; a frame that has left the ring ends a run
+  quietly) or the loaded movie. `liveStreamShowRawFrame()` draws the frame with `drawRaw(…, frameIdx)` (so the mask sits on it)
+  and requests its mask; in a stream there is no debounce and no prefetch, a newer request supersedes an older one by `seq` (the
+  newest wins; the nearest older cached mask shows as stale meanwhile). A session's start, Stop and Clear call `segLiveReset()`
+  (revision bump, empty cache: frame numbers restart). A pushed source image still ends live mode with its one line and is
+  segmented once, never per chunk: that per-time-point route stays. Test: `tests/livestream/test-live-stream-segmentation.mjs`.
+
+- **Simulated live experiment** (`tests/livestream/sim-experiment.mjs`; dashboard scripts `live:sim-experiment` and
+  `live:sim-experiment:watch`, with a seed box and a model dropdown that reach the script as `WEBSMLM_SIM_SEED`/`WEBSMLM_SIM_MODEL`):
+  a seeded movie of growing and dividing rods is streamed into the page by a mock Micro-Manager
+  (`tests/lib/sim-mock-mm.mjs` on `mini-ws-server.mjs`: the real WebSocket protocol, playback frames/s apart from the movie's biology
+  clock, no backpressure) and segmented on two routes, `live` (the app segments the newest streamed frame) and `source` (each frame
+  also pushed with `pushSourceImage`; the real protocol cannot carry a source image, so only this harness can). The movie is the
+  kit's `python tools/segmodel/segmodel.py timelapse --seed S` (`segmodel/synth/timelapse.py`: our own growth model, no SyMBac code;
+  the SAME `render_optics()`/`render_camera()` as the training scenes, a new camera noise stream per frame over one fixed pattern,
+  `seeds.STAGES['growth']`; labels, persistent track ids and lineage per frame; same seed and settings = byte-identical files and
+  `movie_sha256`; cached by hash under `temp/segmodel/data/timelapse/`). `watch` = visible webSMLM window plus a control window
+  (pause, speed, skip, noise, brightness, blur, wrong pixel size), nothing scored; `auto` = a fixed plan of rows on fresh pages,
+  every frame scored against the ground truth with the kit's metric definitions (`tests/lib/sim-score.mjs`, kept equal to
+  `segmodel.eval.metrics` by a test) plus latency, skipped frames, queue depth, GPU adapter and heap, written as JSON and an HTML
+  report in `tests/results/`; accuracy (deterministic) and timing (not) are reported apart, and the informational bands in
+  `sim-experiment-bands.json` were fixed before the first run and are never tuned. A source-route mask counts as a frame's own only
+  when `segModelMapCache.sourceRef` is that source's pixels (overlapping pushes can otherwise return an older mask); the live route
+  waits for the last chunk's ack before it looks for the last mask. `--real deepbacs|mothermachine` and `--movie <folder>` stream real
+  frames (the 15 held-out DeepBacs test frames with their masks, written under `temp/sim-real/` as px158 (default: the presentation
+  the model file's recorded DeepBacs number is for; the app reproduces it) or px79 (as given, a 2x enlargement the model over-segments);
+  the owner's private mother-machine set read in place, timing and counts only; a missing set is a SKIP with the remedy). Seeds
+  20261110 and 20261111 made the training/validation and
+  test scenes: they are hinted (help text, one warning line, dashboard), never refused. Tests:
+  `tests/livestream/test-sim-experiment.mjs`, `tests/harness/test-dashboard-inputs.mjs`, `tools/segmodel/tests/test_timelapse.py`.
 
 - **table** — "View data/filtering": column-oriented (`tableColumnInfo()`, `tableColumnValue()`,
   `tableRowFromLoc()` only for the ≤ `TABLE_CAP` shown rows; `topKSorted()` instead of full sorts), so
@@ -1023,6 +1054,8 @@ settings-JSON code).
   `tests/cpu/test-segmodel-parity.mjs` (gate 2 against the kit's reference results, CPU and GPU rows;
   `--adapter default|high|both`; also the kit's `check` mode with `--model`/`--cases`/`--json`),
   `tests/gpu/test-segmodel-gpu.mjs` (prints SKIP without WebGPU), `tests/livestream/test-segmodel-livestream.mjs`,
+  `tests/livestream/test-live-stream-segmentation.mjs` (a streaming session's live mode on the tiny fixture, CPU: the newest frame,
+  bit-identical to the core, newest wins, scrub back, Apply off/on, a pushed source image, Stop/Clear/new session, a frame out of the ring),
   the latency bench `tests/gpu/bench-segmodel.mjs` (needs `python tools/segmodel/segmodel.py fixtures --bench`
   first; `--full` adds 2048×2048 runs, much shorter since the register-tiled CPU conv (the cpu-4 row alone at
   2048×2048 measured 32 s); `--only <mode>[,<mode>]` (or `--only=`) runs single rows of gpu, cpu-4, cpu-1, main,
@@ -1112,7 +1145,8 @@ gitignored; distribute jars via a GitHub Release asset.
 - `tools/` — `webSMLM-cli.mjs` (headless, recommended), `browser_sweep.py`/`browser-sweep.sh`
   (parameter sweeps in a visible browser), `sync_hints.mjs`, `sync_cellfield.mjs`, the livestream
   bridge, and `segmodel/` (the learned-segmentation training kit: every spec §13.1 command, from `setup` to
-  `report`, and `all` for the whole chain; its `README.md` is the owner's guide).
+  `report`, and `all` for the whole chain; its `README.md` is the owner's guide; `timelapse` makes the growing-cell movie of the
+  simulated live experiment and is not a pipeline step).
 - `docs/design/` — design memos written while building the simulator (PSF sampling, the Zernike
   implementation brief, a demoCam parity snapshot). Historical; not kept in sync with the code.
   (`docs/CELLFIELD_SYNC.md`, the CellField sync procedure, is current.) The exception is

@@ -2279,15 +2279,16 @@ that an older settings file, autorun URL or `analyze()` config may still carry:
 it is ignored with one info line in all three, and a recalled
 `selectSegSource(...)` command only logs that the source is automatic now.
 
-**Live mode** runs while **Apply segmentation** is ticked, a model is selected, a
-movie of more than one frame is loaded, no source image is loaded and no
+**Live mode** runs while **Apply segmentation** is ticked, a model is selected, no
+source image is loaded and either a movie of more than one frame is loaded or a
 live-streaming session is running: the selected model segments the frame shown
-while you move the **Frame** slider. Loading a source image or a mask (**Load
-source image**, **Load segm. image**), or a live-streaming session that starts
-later, ends live mode with one log line (a loaded source image is then segmented
-once; a loaded mask stays committed, and any model control change starts live
-mode again over it). Starting live mode clears a committed Watershed or model
-mask, which belongs to another method (a loaded mask stays). The live mask is a
+while you move the **Frame** slider (in a session, the newest streamed frame as
+the chunks arrive, see [Live streaming](#live-streaming)). Loading a source image
+or a mask (**Load source image**, **Load segm. image**) ends live mode with one
+log line (a loaded source image is then segmented once; a loaded mask stays
+committed, and any model control change starts live mode again over it). Starting
+live mode clears a committed Watershed or model mask, which belongs to another
+method (a loaded mask stays). The live mask is a
 display layer on the raw panel, drawn at **Segmentation opacity** over the frame
 the slider shows and following zoom and pan; a plot, the Segmented image and the
 Run's or calibration's preview frames show none. It is never the mask used for
@@ -4051,7 +4052,7 @@ config is ignored with one info line.
 <!-- HINT:spt -->
 <p>Load a movie or CSV for localizations. In <b>Single-particle tracking</b>, check <b>Apply segmentation</b> to make a labelled mask with <b>Watershed</b> and enable the two image-loading buttons. By default a single loaded image or the movie's average Data projection supplies the pixels. <b>Load source image</b> uses a separate single image instead, even while localizations come from the movie or CSV; its width and height must match a loaded movie. A separate image always takes priority until loading another dataset or rotating clears the source and mask (a crop cuts it with the region).</p>
 <p><b>Segmentation method</b> chooses what makes the mask: <b>Watershed</b> or a learned model. <b>Load model</b> (also <b>Load data</b>) adds a <code>.safetensors</code> model file written by <code>tools/segmodel</code> to the list and selects it, without touching the loaded movie or any result. Models stay for the session only, at most 4 (the least recently selected is unloaded). What a model segments is automatic (see below) and gives an ordinary mask that the preview, <b>Show image</b>, the area limits and per-cell <b>Track</b> use as before; its three rows replace the watershed rows. <b>Invert intensity</b> flips the image before the network, for cells brighter than their surroundings (the opposite of the training images): it can help or hurt, and the out-of-range warning may not notice a wrong polarity, so judge the mask by eye. <b>Foreground threshold</b> is the probability from which a pixel belongs to a cell and <b>Seed dynamics (distance)</b> merges (larger) or splits (smaller) touching cells; 0 or blank uses the model's own value, shown as the placeholder, and changing them re-runs only the post-processing, in a background worker (the mask on screen stays until the new one is ready, and the page keeps responding). A model is trained across a range of pixel sizes: inside it the image is used as it is, outside it is resampled to the nearer bound of the range (logged), and a <b>Pixel size (nm)</b> more than 4× outside is refused. When the image's features lie far from the model's training images a <code>!!!</code> line warns that the masks may be wrong; the result is never blocked or changed. The line under the buttons shows the model and its last run (cells tracked of cells found, GPU with its adapter name / CPU workers / main thread, times: the network, and <b>cell splitting</b>, the model's own step that cuts touching cells apart; it is not the Watershed method).</p>
-<p><b>What is segmented is automatic</b>, and the line under <b>Segmentation method</b> says what, right now. <b>Watershed</b> segments a loaded source image, else the Data projection. A <b>model</b> segments a loaded source image (once); else, for one-frame data, the frame (once, committed: <b>Track</b>, <b>Show segm.</b> and the histogram use it); else, for a movie of several frames, the frame shown, live. Live mode segments the frame while you move the <b>Frame</b> slider, with no source image; it needs <b>Apply segmentation</b>, a model and a movie of several frames. Loading a source image or a mask, or a live-streaming session that starts later, ends it with one log line. The live mask is only a display layer on the raw panel, at <b>Segmentation opacity</b>: it is never the mask used for the reconstruction overlay or <b>Track</b> (to track from a model on a movie, load a source image of the same size, or a mask). Each frame's network output is cached (up to 512 MiB, 64 MiB on a memory-constrained device; the Mem readout counts it), so going back to a frame or changing the model rows or <b>Use GPU acceleration</b> runs no network again, and the four frames on each side are computed when the browser is idle; a frame still being computed shows the nearest cached mask, named in the status line. Turning each displayed frame's maps into labels (cell splitting) runs in a background worker, so the page keeps responding. The older <code>segSourceMode</code> setting is ignored with one info line; <code>analyze()</code> has no live mode.</p>
+<p><b>What is segmented is automatic</b>, and the line under <b>Segmentation method</b> says what, right now. <b>Watershed</b> segments a loaded source image, else the Data projection. A <b>model</b> segments a loaded source image (once); else, for one-frame data, the frame (once, committed: <b>Track</b>, <b>Show segm.</b> and the histogram use it); else, for a movie of several frames, the frame shown, live. Live mode segments the frame while you move the <b>Frame</b> slider, with no source image; it needs <b>Apply segmentation</b>, a model and a movie of several frames, or a live-streaming session (then it segments the newest streamed frame as the chunks arrive). Loading a source image or a mask ends it with one log line. The live mask is only a display layer on the raw panel, at <b>Segmentation opacity</b>: it is never the mask used for the reconstruction overlay or <b>Track</b> (to track from a model on a movie, load a source image of the same size, or a mask). Each frame's network output is cached (up to 512 MiB, 64 MiB on a memory-constrained device; the Mem readout counts it), so going back to a frame or changing the model rows or <b>Use GPU acceleration</b> runs no network again, and the four frames on each side are computed when the browser is idle; a frame still being computed shows the nearest cached mask, named in the status line. Turning each displayed frame's maps into labels (cell splitting) runs in a background worker, so the page keeps responding. The older <code>segSourceMode</code> setting is ignored with one info line; <code>analyze()</code> has no live mode.</p>
 <p><b>Crop and zoom.</b> Cropping (and restoring the full frame) keeps <b>Apply segmentation</b> ticked and segments the new region: the model sees only the cropped pixels, live mode restarts on the cropped frames, one-frame data gives one mask of the region. A loaded source image or mask of the original movie's size is cut with the same rectangle and restored on uncrop; one of any other size is dropped with a <code>!!!</code> line saying why. When a parameter changes (<b>Foreground threshold</b>, <b>Seed dynamics</b>, <b>Invert intensity</b>, the Watershed's settings, the method), the left panel keeps its zoom and pan, and the reconstruction panel its own; the view is fitted again only for a new image size.</p>
 <p><b>Seed dynamics (H)</b> suppresses shallow peaks; larger values tend to merge cells. <b>Intensity threshold</b> excludes dim pixels in the source's own units. <b>Peak flooding</b> sets how far peaks grow toward that threshold (100% reaches it). <b>Invert intensity</b> makes dark cells bright peaks. Each source starts with H at 5% of its intensity range, threshold at its minimum, flooding at 100%, and inversion off. At that minimum, watershed may assign visible background to cells; raise the threshold or load a mask with 0-valued background if it should be excluded from Track. Changing a control regenerates the mask without rereading the source.</p>
 <p><b>Load segm. image</b>, beside <b>Load source image</b>, overrides watershed with an integer-labelled mask (0 = background, positive integers = cells). Changing a watershed control generates from the selected source again without changing opacity. Replacing the mask clears earlier Track results; click <b>Track</b> again. <b>Segmentation opacity</b> blends cell colours over the grayscale source and the reconstruction: 0% shows the source or ordinary reconstruction alone; 100% gives opaque cell colours while localization signal remains visible. Hold <b>Show image</b> to see the original source in both panels, with reconstruction localizations over it; release to restore the segmentation at the same opacity and zoom. This display scaling does not change watershed pixel values. An imported mask with no matching source remains an opaque mask; the hold preview needs a matching source. The raw-panel toggle on the segmentation view shows the cell-area histogram. <b>Min./Max. cell area (px)</b> (default 50 to no limit; inclusive) select the cells that are tracked <i>and</i> drawn, by one rule: what you see is what <b>Track</b> tracks, and the counts read "N cells tracked of M found". Changing a limit repaints at once, without running the model again; press <b>Track</b> again to re-track. The area histogram keeps every cell, because it is where the limits are chosen; the default Min. of 50 px hides slivers on screen too. Blank Max. means no upper limit; a new mask of another kind sets it to its largest cell. <b>Track</b> reports an invalid area range or a missing mask (with only a live mask it points to <b>Load source image</b> or <b>Load segm. image</b>).</p>
@@ -4975,8 +4976,9 @@ armed:
   `live-source.tif`) or else reads the hidden `#liveStreamSourceInput`, loads the
   image like **Load source image** (one frame; the newest source wins, a push
   replaces a loaded source image and the other way round) and, when **Apply
-  segmentation** is ticked, segments it once: segmentation never runs per chunk,
-  and a mask that changes mid-session invalidates `cell_id` as any new mask does,
+  segmentation** is ticked, segments it once (a source image is never segmented
+  per chunk; with none loaded, the newest streamed frame is segmented live, see
+  below), and a mask that changes mid-session invalidates `cell_id` as any new mask does,
   per-cell tracking using it at the next **Track**. While a session is armed the
   image must have the streamed frames' width and height; those are known only
   once the first chunk is localized, so a source pushed earlier is checked at
@@ -4990,6 +4992,23 @@ armed:
   accepted:true}`, or `{"ok":false, "error":"source image not accepted — see the
   webSMLM log"}` for a refused source.
 
+**Live segmentation of the stream.** With **Apply segmentation** ticked, a model
+selected and no source image loaded, the newest streamed frame is segmented as the
+chunks arrive ([§2](#segmodel), **Live mode**): its mask is drawn over the frame
+the streaming scrubber shows. Frames that arrive while a segmentation is still
+running supersede it, so the newest wins and a frame that was overtaken has no
+mask; a frame already segmented is shown at once when you scrub back to it (the
+raw-frame history is capped by **Budget raw movies**). The model runs on the GPU,
+the segmentation workers or the main thread as for any model run, and does not
+wait for the localization of later chunks. A session's start, **Stop** and
+**Clear** empty the mask cache, because frame numbers start again. A source image
+pushed into the session still ends live mode with one log line and is segmented
+once: use it when another image than the streamed frames should be segmented, for
+instance a brightfield image taken beside a fluorescence stream. The streamed
+frames are localized too (a brightfield frame gives meaningless localizations);
+to measure the segmentation on its own, raise the detection threshold so that no
+spot is found.
+
 Each chunk is localized independently — there is no cross-chunk context, so
 temporal median filtering (FTM) is not available in streaming mode. Drift
 correction, NeNA and FRC, by contrast, only ever need `lastResult.locs` and
@@ -5002,6 +5021,103 @@ far, so re-running it mid-stream is safe; localizations that arrive
 run again). FTM genuinely isn't available in streaming mode — for that,
 run a full accurate `analyze()`/**Localize** on the complete saved
 acquisition afterwards (e.g. via `tools/webSMLM-cli.mjs`).
+
+### Simulated live experiment (test dashboard) {#sim-experiment}
+
+A way to watch the live segmentation of a stream, and to measure it, without a
+microscope. A movie of growing and dividing rod cells is made from a **seed**,
+streamed into webSMLM over the WebSocket the way Micro-Manager's plugin does, and
+segmented with a model of your choice. It is a test and a benchmark on the test
+dashboard (`npm --prefix tools run dashboard`, group **Simulated live
+experiment**: a **Seed** box and a **Segmentation model** list, newest version
+first), or on the command line:
+
+```
+node tests/livestream/sim-experiment.mjs --mode watch --seed 424242 --model <file.safetensors>
+node tests/livestream/sim-experiment.mjs --mode auto  --seed 424242
+```
+
+**The movie** comes from the training kit: `python tools/segmodel/segmodel.py
+timelapse --seed S` (it needs Python 3.11+ with the kit's environment, Node.js and
+the pinned inSiliScope module; without them the experiment prints `SKIP` and says
+what to run). It is rendered by the same optics and camera as the training images
+(same rod shapes, brightfield contrast, noise model), so it looks like them. Cells
+elongate exponentially, divide at about twice their birth length into two
+daughters, push each other apart (a crowded colony keeps its cells nearly
+disjoint) and wash out past the edge of the field. The kit writes, per frame, the
+16-bit image, the instance labels, the same instances carrying each cell's
+persistent id, and the lineage (`timelapse.json`). The same seed and settings give
+byte-identical files; a finished movie is found, not made again (cached under
+`temp/segmodel/data/timelapse/`). The default movie (120 frames of 512×512 pixels
+at a pixel size drawn from the seed within the models' 65–160 nm range, 4 cells
+growing to about 50) takes about 100 s on 8 CPU cores and 180 MB. Options:
+`--frames`, `--dt-min` (biology minutes between two frames, default 2),
+`--doubling-min` (minutes a cell takes to double its length, default 60),
+`--px-nm`, `--founders`, `--focus-drift-um`, `--illum-drift-deg`, `--out`.
+
+**Seeds to avoid.** Do not use **20261110** or **20261111**: the models' training
+and validation scenes were made from the first number and their test scenes from
+the second, so a movie made with either can repeat a scene the model saw and
+flatter the score. Any other number is fine (the default is 424242). The help text,
+the dashboard and one warning line say so; nothing refuses the number.
+
+**Two clocks.** The movie's biology time (minutes per frame, set when the movie is
+made, and `--stride`, the movie frames per streamed frame) is separate from the
+playback rate (`--fps`, streamed frames per second). The mock Micro-Manager has no
+backpressure, like the plugin: frames go out on schedule whether or not the page
+keeps up, and the queue (chunks sent minus chunks acknowledged) is recorded.
+
+**Two routes** (`--route live|source|both`). `live`: webSMLM segments the newest
+streamed frame itself, as the chunks arrive (see **Live segmentation of the
+stream** above); this is what a real stream gets. `source`: every streamed frame is
+also pushed as a source image with `window.webSMLM.liveStream.pushSourceImage` and
+segmented once. A source image cannot travel over the real WebSocket protocol (it
+carries only TIFF chunks and a stop command), so only this harness can use that
+route; it is kept to compare the two. `auto` compares both on the baseline and the
+two frame-rate rows, `watch` uses `live`.
+
+**Watch mode** opens a visible webSMLM window and a second small window, the mock
+Micro-Manager: pause and resume, frames per second, skip frames, perturb the
+frames from now on (noise, brightness drift, flicker, defocus blur) and set a wrong
+Pixel size. Change any webSMLM control by hand meanwhile. Nothing is scored; a
+status line runs in the terminal; Ctrl+C ends it.
+
+**Auto mode** runs a fixed plan on a fresh page per row (`--list-rows` names them):
+the model's own defaults, **Foreground threshold** 0.35 and 0.65, **Seed dynamics**
+0.3 and 0.7, **Invert intensity**, **Use GPU acceleration** off, **Pixel size** −20 %,
++20 %, −50 % and +70 % (inside the model's trained range a different Pixel size
+changes nothing, outside it the image is resampled), 0.5 and 10 frames per second,
+and perturbations that move the data away from the training images (noise, a
+brightness drift, flicker, defocus blur). Each frame is scored against the ground
+truth with the kit's definitions (instance F1 at IoU 0.5, mAP over IoU 0.50–0.95,
+foreground IoU, count error), and the run records the latency from the frame being
+sent to its mask being shown, the frames skipped (the newest wins), the queue
+depth, the GPU adapter and the heap. The result is a JSON file and an HTML report in
+`tests/results/`. Accuracy is deterministic for a seed, model and settings; timing
+is not, so the two are reported apart. The informational bands in
+`tests/livestream/sim-experiment-bands.json` were written before the first run and
+never tuned: they are a reading aid ("within" or "outside" beside each number),
+not a pass or fail. Localization of the streamed brightfield frames is switched off
+(uniform box filter at its maximum threshold) unless `--localise` is given.
+
+**What it does not show.** A model scored on images made like its own training
+data shows that it agrees with that data, not that it works on a real microscope:
+read the perturbed rows for robustness, and stream real frames: `--real deepbacs`
+(the 15 held-out DeepBacs *E. coli* brightfield test frames with their human masks,
+cut from the dataset zip the kit already downloaded, every second pixel of each
+axis: 512×512 at 158 nm/px, the presentation the number in the model file is for;
+they are not a time series; scored against that number, which the app reproduces),
+`--real deepbacs-px79` (the same frames as given, 1024×1024 at 79 nm/px: a 2×
+enlargement that looks unlike any native image of that pixel size, and over-segments),
+`--real mothermachine` (the owner's private mother-machine set, read in place and
+never copied; timing and counts only) or `--movie <folder>` (`image/NNNNN.tif`,
+optionally `labels/NNNNN.tif` for scores and `movie.json` `{pixel_size_nm, dt_min}`).
+A missing set prints `SKIP` with what to do. The mock tests webSMLM's side of the
+protocol, not the Java plugin: a real Micro-Manager needs a demo or playback camera
+device, see `tests/livestream/live-hardware-checklist.mjs`. Lineage is not scored:
+the app does not track cells from frame to frame. On a CPU a stream of 1 frame per
+second cannot be followed (several seconds per frame): rows that skip more than
+half of their frames get a note recommending a lower `--fps`.
 
 ### Streaming per-record exports (NDJSON)
 
