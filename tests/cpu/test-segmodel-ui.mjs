@@ -373,8 +373,8 @@ try {
   const blank = await page.evaluate(() => [$('segModelFgThreshold').value, $('segModelHMin').value]);
   const r3 = await after(() => loadSource('native.tif', 'native'));
   const c3 = await lastCmd();
-  record('a network run logs the threshold fields (blank = 0) and selectSegMethod',
-    json(blank) === '["",""]' && c3.js === `$('segModelFgThreshold').value=0; $('segModelHMin').value=0;\nselectSegMethod('model:${keyA}')`, json({ blank, c3 }));
+  record('a network run logs Invert intensity, the threshold fields (blank = 0) and selectSegMethod',
+    json(blank) === '["",""]' && c3.js === `$('segModelInvert').checked=false; $('segModelFgThreshold').value=0; $('segModelHMin').value=0;\nselectSegMethod('model:${keyA}')`, json({ blank, c3 }));
   record('with no movie the command has no file: and names the model and source files (F-9)',
     !c3.hasFile && c3.config.segmentationModel === FILE_A && c3.config.segmentationSource === 'native.tif' && c3.config.pxnm === 100, json(c3));
   record('a separate source image adds no Data projection note', !r3.added.includes(PROJ_NOTE), json(r3.added));

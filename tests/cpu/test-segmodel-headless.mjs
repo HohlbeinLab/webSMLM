@@ -127,6 +127,18 @@ try {
       detail: json({ spotsAt, model: [viaModel.ok, viaModel.message, viaModel.nLocs, viaModel.cellIds && viaModel.cellIds.slice(0, 12)], file: [viaFile.ok, viaFile.message, viaFile.nLocs, viaFile.cellIds && viaFile.cellIds.slice(0, 12)] }) }));
   const bare = await page.evaluate(() => __try());
   await check('without sptTrack the model still runs and spt stays null', () => ({ ok: bare.ok && bare.net === 1 && bare.seg.nCells > 0 && bare.spt === null, detail: json({ ok: bare.ok, net: bare.net, spt: bare.spt }) }));
+  // Invert intensity (segModelInvert): off is the default run; on is the interactive run with the box ticked.
+  const invOff = await page.evaluate(() => __try({ segModelInvert: false }));
+  const invOn = await page.evaluate(() => __try({ segModelInvert: true }));
+  await page.evaluate(() => { $('segModelInvert').checked = true; $('segModelInvert').dispatchEvent(new Event('change')); });
+  await page.waitForFunction(() => segModelMapCache?.invert === true && !segPending && segmentedImageLabels?.source === 'model');
+  const interInv = await page.evaluate(() => Array.from(segmentedImageLabels.arr));
+  await page.evaluate(() => { $('segModelInvert').checked = false; $('segModelInvert').dispatchEvent(new Event('change')); });
+  await page.waitForFunction(() => segModelMapCache?.invert === false && !segPending && segmentedImageLabels?.source === 'model');
+  const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+  await check('segModelInvert false = the default run; true = the interactive run with Invert intensity ticked (and not the default labels)',
+    () => ({ ok: invOff.ok && invOn.ok && invOff.net === 1 && invOn.net === 1 && same(invOff.seg.labels, bare.seg.labels) && same(invOn.seg.labels, interInv) && !same(interInv, inter.labels),
+      detail: json({ off: invOff.ok, on: invOn.ok, offIsDefault: same(invOff.seg.labels, bare.seg.labels), onIsInteractive: same(invOn.seg.labels, interInv), differs: !same(interInv, inter.labels), cells: [inter.nCells, invOn.seg && invOn.seg.nCells] }) }));
   // R14 runs in a segmentation worker, as for Load model: no forward pass on this thread during the whole call (the
   // network runs on the workers too), one network run, and worker 0 has freed its arena afterwards.
   const r14 = await page.evaluate(async () => {

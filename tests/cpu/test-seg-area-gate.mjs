@@ -20,6 +20,9 @@ RECTS.forEach(([x0, y0, rw, rh], k) => { for (let y = y0; y < y0 + rh; y++) for 
 const AREAS = RECTS.map(([, , rw, rh]) => rw * rh);
 assert.deepEqual(AREAS, [10, 49, 50, 51, 400, 2500]);
 const maskBytes = Buffer.from(encodeMultiFrameTiff16([mask], W, H));
+// Two small masks for the "a newly committed mask is painted at the limits then current" regression: three cells of 50, 400 and 900 px (A), 50, 400 and 2000 px (B).
+const smallMask = (big) => { const m = new Uint16Array(W * H); [[2, 2, 10, 5], [20, 2, 20, 20], [2, 40, ...big]].forEach(([x0, y0, rw, rh], k) => { for (let y = y0; y < y0 + rh; y++) for (let x = x0; x < x0 + rw; x++) m[y * W + x] = k + 1; }); return Buffer.from(encodeMultiFrameTiff16([m], W, H)); };
+const maskA = smallMask([30, 30]), maskB = smallMask([50, 40]);
 const movieBytes = Buffer.from(encodeMultiFrameTiff16([new Uint16Array(W * H).fill(500), new Uint16Array(W * H).fill(520)], W, H));
 
 const { browser, page } = await launchPage({ headless: true, http: true });
@@ -104,6 +107,22 @@ try {
   record('typing a limit repaints once per frame, and the change event that ends the edit adds no second repaint',
     typed.afterInput === 1 && typed.afterChange === 1 && json(typed.shown) === '[6]', json(typed));
   await set(0, '');
+
+  // ---- 4c. A newly committed mask is painted at the limits then current (its Max. resets), and the next limits change
+  // repaints it even when the numbers equal the ones typed before it. ----
+  const load = (name, buf) => page.evaluate(() => { window.__prev = segmentedImageLabels; }).then(() => page.setInputFiles('#segFile', { name, mimeType: 'image/tiff', buffer: buf }))
+    .then(() => page.waitForFunction(() => segmentedImageLabels !== window.__prev && segmentedImageLabels?.source === 'imported' && !segPending));
+  await load('a.tif', maskA); await set(0, 400);
+  const aInfo = await info();
+  await load('b.tif', maskB);                                      // Max. resets to 2000: the 2000 px cell is shown
+  const bFirst = { info: await info(), max: await page.evaluate(() => paramValue('segAreaMax')) };
+  await set(0, 400);                                               // the same limits as typed for mask A
+  const big = await page.evaluate(() => Array.from(rawFull.getContext('2d').getImageData(2, 40, 1, 1).data));   // a pixel of the 2000 px cell
+  record('mask A at limits 0–400: "2 cells tracked of 3 found"; mask B commits with Max. reset to its largest cell and shows all three',
+    aInfo === '— 2 cells tracked of 3 found' && bFirst.max === 2000 && bFirst.info === '— 3 cells tracked of 3 found', json({ aInfo, bFirst }));
+  record('the same limits typed again over mask B repaint it: the 2000 px cell is black and the text says "2 cells tracked of 3 found" (no stale mask)',
+    big[0] === 0 && big[1] === 0 && big[2] === 0 && (await info()) === '— 2 cells tracked of 3 found' && json(await shownIds()) === '[1,2]', json({ big, info: await info(), shown: await shownIds() }));
+  await load('mask.tif', maskBytes); await set(0, '');
 
   // ---- 5. Unticked Apply segmentation: the limits rows are hidden, a stray change event does nothing. ----
   record('a limits change with Apply segmentation unticked does nothing and throws nothing', await page.evaluate(() => {

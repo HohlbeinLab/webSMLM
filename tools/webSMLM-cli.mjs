@@ -142,8 +142,8 @@
 // The model runs whenever it is given; with --sptTrack its cells feed per-cell
 // tracking like --segmentation's. --out gains segmentation.tif (uint16 labels)
 // and summary.json a "segmentation" entry (cell count, model, timings; never
-// the labels). --segModelFgThreshold/--segModelHMin are ordinary PARAMS
-// overrides.
+// the labels). --segModelFgThreshold/--segModelHMin/--segModelInvert (flip the image
+// before the network, on top of the model's own setting) are ordinary PARAMS overrides.
 // --estimateGainOffset runs PCFO gain/offset estimation (docs/DOCUMENTATION.md
 // §2 Fit / §8) on --file itself before localizing, overriding --gain/--camoffset
 // with the estimate (summary.json's "pcfo" field records what was found; falls

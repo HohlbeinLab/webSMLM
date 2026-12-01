@@ -521,6 +521,13 @@ what makes GUI and command-line use interchangeable.
     `SEG_DW_SCALE`) must stay pure (no module state, no DOM), keep the constants they read on lines of their
     own, and are never ported to Python: the kit calls this exact code, so renaming or splitting one breaks
     `python tools/segmodel/segmodel.py test`.
+  - **Invert intensity** (`segModelInvert`, a PARAMS bool and the first of `SEG_ROWS_MODEL`'s rows, default off) flips the
+    network input on top of the model's own `normalisation.invert`: an XOR, `segEffectiveNorm()`, which returns the
+    model's own object when off, so the default is the file as it was (gate-2 parity unchanged). The core takes it as
+    `invert`; it is in `segLiveFamily()`/`segLiveKey()`/`segLiveCacheNearest()` (the effective normalisation, so a
+    mask of the other polarity is never "nearby"), in `segModelMapCache` (`invert`), in the logged commands
+    (`overrideWithFields`) and in `analyze({segModelInvert})`/`--segModelInvert`/the settings file (PARAMS). The model
+    was trained on one polarity: a flip can help or hurt, and the out-of-range warning is the guard.
   - A model whose OOD feature is a sigmoid output's conv, or one output channel read with and without a
     sigmoid, runs on the CPU (the GPU applies an output sigmoid in place). The persistent `_segGpuCache` is
     dropped on eviction and on a GPU failure, not when Use GPU is unticked.
@@ -963,6 +970,7 @@ settings-JSON code).
   `tests/cpu/test-seg-area-gate.mjs` (Min./Max. cell area: display = tracking, repaint, counts, caches),
   `tests/cpu/test-seg-post-worker.mjs` (the post-processing worker: labels bit for bit, latest wins, no-worker fallback,
   the longest main-thread task on a 2048² mask, "computing…", the GPU name),
+  `tests/cpu/test-seg-model-invert.mjs` (Invert intensity: off = before bit for bit, the XOR, keys, command, settings),
   `tests/io/test-live-mothermachine.mjs` (the owner's private mother-machine set through the file input and live mode;
   SKIP with a named reason when it or R_v1 is absent; `WEBSMLM_MOTHER_MACHINE_DIR`, `--model <abs>`/`WEBSMLM_SEGMODEL_FILE`),
   `tests/cpu/test-segmodel-parity.mjs` (gate 2 against the kit's reference results, CPU and GPU rows;

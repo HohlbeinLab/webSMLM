@@ -113,7 +113,7 @@ try {
     segSourceImage = { name: 'syn.tif', img, w: mp.w, h: mp.h };
     $('pxnm').value = 100;
     const m = segSelectedModel();
-    window.__seedCache = () => { segModelMapCache = { key: m.key, sourceRef: img, f: 1, w: mp.w, h: mp.h, fg: mp.fg, dist: mp.dist, ood: { score: 0, threshold: 1, flagged: false, windows: [] },
+    window.__seedCache = () => { segModelMapCache = { key: m.key, sourceRef: img, f: 1, invert: false, w: mp.w, h: mp.h, fg: mp.fg, dist: mp.dist, ood: { score: 0, threshold: 1, flagged: false, windows: [] },
       info: { f: 1, pT: 100, W2: mp.w, H2: mp.h, resampled: false, path: 'cpu-workers', adapter: '', tiles: 1, msNetwork: 100, msPost: 0 } }; };
     window.__seedCache();
     $('segAreaMin').value = 0;

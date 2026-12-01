@@ -281,8 +281,8 @@ try {
   // ---- 2c. Live starts: commands, the live line, the source line, the status line, the mask on the raw panel. ----
   const st = await after(async () => { await tickApply(true); await waitShown(0); });
   const c = await cmds();
-  record('start: the two runnable commands (thresholds, selectSegMethod) and selectSegSource(\'frame\')',
-    c.at(-2) === `$('segModelFgThreshold').value=0; $('segModelHMin').value=0;\nselectSegMethod('model:${keyA}')` && c.at(-1) === "selectSegSource('frame')", json(c.slice(-2)));
+  record('start: the two runnable commands (Invert intensity and thresholds, selectSegMethod) and selectSegSource(\'frame\')',
+    c.at(-2) === `$('segModelInvert').checked=false; $('segModelFgThreshold').value=0; $('segModelHMin').value=0;\nselectSegMethod('model:${keyA}')` && c.at(-1) === "selectSegSource('frame')", json(c.slice(-2)));
   record('start: the live line once, the source line, no per-frame info line and no committed mask',
     st.added.filter(s => LIVE_LINE.test(s)).length === 1 && await page.evaluate(() => $('segSourceInfo').textContent) === TEXT.SRCINFO
     && !st.added.some(s => s.startsWith('Segmentation model Tiny A 1.0.0:') || s.startsWith('Segmented image:'))
@@ -617,6 +617,33 @@ try {
     gate.rows[0].px > 20 && gate.rows[4].px === 0 && gate.rows[5].px === 0 && gate.rows[1].px < gate.rows[0].px + 1 && gate.nets === 0, json({ px: gate.rows.map(r => r.px), nets: gate.nets }));
   record('Min./Max. cell area: the default Min. of 50 px hides a cell under 50 px (tooltip says so)', await page.evaluate(() => PARAMS.segAreaMin.default === 50 && /hidden and not tracked/.test($('segAreaMinRow').title)
     && /default of 50/.test($('segAreaMinRow').title)));
+
+  // ---- 2n3. Invert intensity: the setting is in the cache key, so a flip drops the old mask (another polarity is never
+  // "nearby"), computes the frame again, and flipping back is a cache hit with the first labels. ----
+  await scrub(23); await waitShown(23); await waitIdle();
+  const base23 = await shownLabels();
+  await page.evaluate(() => {
+    window.__origCore = segmentWithModelCore; window.__calls = [];
+    window.segmentWithModelCore = (m, img, w, h, o) => { if (!o.maps) __calls.push({ f: __fp.get(__fpOf(img)), inv: !!o.invert }); return __origCore(m, img, w, h, o); };
+  });
+  const flip = on => page.evaluate(on => { $('segModelInvert').checked = on; $('segModelInvert').dispatchEvent(new Event('change')); return segLiveInfo().shown; }, on);
+  const afterOn = await flip(true);                                // synchronously: the old polarity's mask is gone
+  await waitShown(23);
+  const inv23 = await shownLabels(), coreInv = await coreLabels(23, { invert: true }), callsOn = await page.evaluate(() => __calls.slice());
+  record('Invert intensity ticked: the old mask is dropped at once, frame 24 is computed with invert, its labels = a core run with invert true',
+    afterOn === null && callsOn.some(c => c.f === 23 && c.inv === true) && !firstDiff(inv23, coreInv.labels), json({ afterOn, callsOn, diff: firstDiff(inv23, coreInv.labels) }));
+  const hasBoth = await page.evaluate(() => { const m = segSelectedModel(), px = paramValue('pxnm'), r = segLive.rev;
+    return [segLive.cache.map.has(segLiveKey(m, 23, px, r, false)), segLive.cache.map.has(segLiveKey(m, 23, px, r, true))]; });
+  await waitIdle();
+  await page.evaluate(() => { __calls.length = 0; });
+  const afterOff = await flip(false);
+  await waitShown(23);
+  const back23 = await shownLabels(), callsOff = await page.evaluate(() => __calls.slice());
+  await page.evaluate(() => { window.segmentWithModelCore = __origCore; });
+  record('Invert intensity unticked: both polarities of the frame are cached, flipping back is a cache hit (no run for frame 24) with the first labels bit for bit',
+    json(hasBoth) === '[true,true]' && !callsOff.some(c => c.f === 23) && !firstDiff(back23, base23), json({ hasBoth, callsOff, afterOff, diff: firstDiff(back23, base23) }));
+  record('the setting is off again and the live mask is the original', await page.evaluate(() => !$('segModelInvert').checked && segLive.shown.key === segLiveKey(segSelectedModel(), 23, paramValue('pxnm'), segLive.rev, false)));
+  await waitIdle();
 
   // ---- 2o. Load segm. image switches the source back; Data projection removes the live mask. ----
   const mk = await after(async () => {

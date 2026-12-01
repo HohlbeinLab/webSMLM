@@ -57,6 +57,7 @@ const ROSTER = [
   T('cpu', 'segmodel-live', 'test-segmodel-live.mjs'),
   T('cpu', 'seg-area-gate', 'test-seg-area-gate.mjs'),
   T('cpu', 'seg-post-worker', 'test-seg-post-worker.mjs'),
+  T('cpu', 'seg-model-invert', 'test-seg-model-invert.mjs'),
   T('cpu', 'segmodel-headless', 'test-segmodel-headless.mjs'),
   T('cpu', 'segmodel-parity', 'test-segmodel-parity.mjs'),
   T('io', 'bigtiff', 'test-bigtiff.mjs'),

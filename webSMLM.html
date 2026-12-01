@@ -85,27 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2787  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3811  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4039  synthetic stack generator ("Simulate movie")
-    validation       7184  ground-truth scoring for simulated data ("Compare to GT")
-    detect           8167  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8423  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           9080  super-resolution accumulation, view, colour maps, plots
-    workers         11156  frame-parallel detect/fit worker pool
-    gpu             11969  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          14631  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15251  astigmatic width-vs-z bead calibration
-    drift           15663  AIM and cross-correlation drift correction
-    locprecision    16694  NeNA and FRC
-    sSMLM           17861  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          18467  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        20575  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             21693  single-particle tracking and diffusion coefficients
-    pipeline        23737  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   24821  Micro-Manager/pycromanager bridge (experimental)
-    table           28051  localizations table, filters, histograms, clustering
-    headless API    28742  window.webSMLM.analyze()/analyzeBatch()
+    params           2788  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3814  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4042  synthetic stack generator ("Simulate movie")
+    validation       7187  ground-truth scoring for simulated data ("Compare to GT")
+    detect           8170  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8426  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           9083  super-resolution accumulation, view, colour maps, plots
+    workers         11159  frame-parallel detect/fit worker pool
+    gpu             11972  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          14634  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15254  astigmatic width-vs-z bead calibration
+    drift           15666  AIM and cross-correlation drift correction
+    locprecision    16697  NeNA and FRC
+    sSMLM           17864  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          18470  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        20578  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             21701  single-particle tracking and diffusion coefficients
+    pipeline        23746  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   24830  Micro-Manager/pycromanager bridge (experimental)
+    table           28060  localizations table, filters, histograms, clustering
+    headless API    28751  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1766,7 +1766,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-12-01b</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-12-01c</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2592,6 +2592,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         <label class="row" id="segThresholdRow" style="display:none;padding-left:40px" title="Fiji H_Watershed intensity threshold in the image's own pixel units">Intensity threshold <input type="number" id="segThreshold" step="any" class="num"></label>
         <label class="row" id="segPeakFloodingRow" style="display:none;padding-left:40px" title="Fiji H_Watershed peak flooding percentage; 100% reaches the intensity threshold">Peak flooding (%) <input type="number" id="segPeakFlooding" min="0" max="100" step="1" class="num"></label>
         <label class="row" id="segInvertRow" style="display:none;padding-left:40px" title="Invert intensity before watershed for images whose cells are darker than their surroundings">Invert intensity <input type="checkbox" id="segInvert"></label>
+        <label class="row" id="segModelInvertRow" style="display:none;padding-left:40px" title="Flips the image's intensities before the network; use it when the cells are brighter, not darker, than their surroundings in your image (the opposite of the model's training images). The out-of-range warning tells when the image looks unlike them">Invert intensity <input type="checkbox" id="segModelInvert"></label>
         <label class="row" id="segModelFgRow" style="display:none;padding-left:40px" title="Pixels whose foreground probability reaches this value belong to cells (0–1); blank = the model's own value">Foreground threshold <input type="number" id="segModelFgThreshold" min="0" max="1" step="0.05" class="num"></label>
         <label class="row" id="segModelHMinRow" style="display:none;padding-left:40px" title="Seed dynamics on the model's distance map (0–1); larger values merge touching cells, smaller values split them; blank = the model's own value">Seed dynamics (distance) <input type="number" id="segModelHMin" min="0" max="1" step="0.01" class="num"></label>
         <!-- A direct child of details.sim (not inside #segLoadRow), so the
@@ -3059,6 +3060,8 @@ const PARAMS = {
   // Learned-model post-processing (MODULE: segmodel): 0 or blank = the selected model's own value.
   segModelFgThreshold: { type:'number', id:'segModelFgThreshold', label:'Model foreground threshold', min:0, max:1, step:0.05, default:0, blankAtDefault:true },
   segModelHMin: { type:'number', id:'segModelHMin', label:'Model seed dynamics (distance)', min:0, max:1, step:0.01, default:0, blankAtDefault:true },
+  // Flips the network input on top of the model's own normalisation.invert (an XOR: on a model that already inverts it turns that off).
+  segModelInvert: { type:'bool', id:'segModelInvert', label:'Model invert intensity', default:false },
 
   // ---- memory / streaming ----
   // memBudgetGB: opt-in total-memory ceiling for the memory guards (default
@@ -21570,7 +21573,8 @@ async function segNetwork(model, input, Wp, Hp, o={}){
 // One segmentation (§5, §6, §11): sizes and their refusals before any per-pixel work, percentiles and
 // normalisation on the native grid, resampling into the trained pixel-size range, the tiled network,
 // crop and resample back, the OOD score, then the distance-watershed on the native grid. DOM-free;
-// throws Error(<refusal>). fgThreshold/hMin 0 = the model's postprocess.params. maps: a cached
+// throws Error(<refusal>). fgThreshold/hMin 0 = the model's postprocess.params. invert: flip the input on top of
+// the model's own normalisation.invert (segEffectiveNorm()); false = the model's file as is. maps: a cached
 // {fg, dist, ood, info} of an earlier run on the same image, which skips the network and its log line.
 // memBudgetGB/residentBytes: B and R of §4.5, the caller's. useGpu, cpuOnly and stageTimings pick and time
 // the network's path (segNetwork()); limitsOverride and wg2D are GPU test options. postProcess=false (the
@@ -21582,9 +21586,9 @@ async function segNetwork(model, input, Wp, Hp, o={}){
 //    (postProcess=false: without labels, nCells, areas)
 async function segmentWithModelCore(model, img, w, h, {pxnm, useGpu=false, fgThreshold=0, hMin=0,
     shouldStop=()=>false, onLog=()=>{}, onProgress=()=>{}, stageTimings=null, maps=null, postProcess=true,
-    limitsOverride, arenaBytes, wg2D, cpuOnly=false, memBudgetGB, residentBytes=0, postRunner=null}={}){
+    limitsOverride, arenaBytes, wg2D, cpuOnly=false, memBudgetGB, residentBytes=0, postRunner=null, invert=false}={}){
   if(shouldStop()) return {cancelled:true};          // stopped before it started: no work, no log line
-  const d=model.desc, c=model.compiled, P=1<<c.D, rng=d.input.pixel_size_nm, norm=d.input.normalisation, pp=d.postprocess.params;
+  const d=model.desc, c=model.compiled, P=1<<c.D, rng=d.input.pixel_size_nm, norm=segEffectiveNorm(d.input.normalisation, invert), pp=d.postprocess.params;
   const fgT=fgThreshold || pp.fg_threshold, hM=hMin || pp.h_min;
   const refuse=s=>{ throw new Error('!!! Segmentation model: '+s); };
   let fg, dist, ood, info;
@@ -21643,11 +21647,15 @@ async function segmentWithModelCore(model, img, w, h, {pxnm, useGpu=false, fgThr
 
 const SEG_LIVE_CACHE_MAX_BYTES=512*1048576;   // 64 MiB on a memory-constrained device (segLiveCacheBudgetBytes)
 const SEG_LIVE_ENTRY_OVERHEAD=1024;           // bytes counted per entry besides its two maps (ood, info, key): an estimate
-// A frame's key: the model (its checksum), the pixel size the network sees, the model's normalisation and the
-// source revision (bumped on every load, rotation, crop and simulation), then the frame. Thresholds act only in
-// post-processing and the GPU and CPU maps agree within §4.6, so neither is part of it.
-function segLiveFamily(model, pxnm, rev){ return `${model.key}|${pxnm}|${JSON.stringify(model.desc.input.normalisation)}|${rev}`; }
-function segLiveKey(model, frame, pxnm, rev){ return segLiveFamily(model, pxnm, rev)+'|'+frame; }
+// The normalisation the network input gets: the model's own, with its invert flag flipped when the Invert intensity
+// setting is on (an XOR, so on a model that already inverts it turns that off). Off returns the model's object itself.
+function segEffectiveNorm(norm, invert){ return invert ? {...norm, invert:!norm.invert} : norm; }
+// A frame's key: the model (its checksum), the pixel size the network sees, the normalisation the input gets (the
+// model's, with the Invert intensity setting applied) and the source revision (bumped on every load, rotation, crop
+// and simulation), then the frame. Thresholds act only in post-processing and the GPU and CPU maps agree within
+// §4.6, so neither is part of it.
+function segLiveFamily(model, pxnm, rev, invert=false){ return `${model.key}|${pxnm}|${JSON.stringify(segEffectiveNorm(model.desc.input.normalisation, invert))}|${rev}`; }
+function segLiveKey(model, frame, pxnm, rev, invert=false){ return segLiveFamily(model, pxnm, rev, invert)+'|'+frame; }
 // A cache entry from a network run of segmentWithModelCore(): its native-grid Float32 maps, lossless (the labels
 // must equal the one-shot path's), and its OOD result without the feature windows. Labels are not kept: the
 // core's maps path recomputes them at the current thresholds.
@@ -21678,9 +21686,9 @@ function segLiveCacheDrop(cache, pred=()=>true){
 }
 // The cached entry of the same family nearest to frame, at most maxD frames away and inside 0..n−1 (the earlier
 // frame on a tie), without refreshing its recency; null when there is none.
-function segLiveCacheNearest(cache, model, frame, pxnm, rev, maxD, n){
+function segLiveCacheNearest(cache, model, frame, pxnm, rev, maxD, n, invert=false){
   for(let d=1; d<=maxD; d++) for(const f of [frame-d, frame+d])
-    if(f>=0 && f<n){ const e=cache.map.get(segLiveKey(model, f, pxnm, rev)); if(e) return e; }
+    if(f>=0 && f<n){ const e=cache.map.get(segLiveKey(model, f, pxnm, rev, invert)); if(e) return e; }
   return null;
 }
 // The cache's byte budget: a quarter of what the memory budget leaves after residentBytes (the movie's cache and
@@ -22610,9 +22618,9 @@ function hWatershedLabels(src,w,h,{hMin,threshold,peakFlooding,invert=false}){
 // segmentedImageData = one row per cell (id, centre of mass, area in px).
 let segmentedImageData=null, segmentedImageLabels=null;
 let segSource=null, segSourceLoading=null, segSourceImage=null, segDefaultsFor=null, segJob=0, segPending=false;
-// The last model run's network maps {key, sourceRef, f, w, h, fg, dist, ood, info}: reused while the model,
-// the source image (identity) and the size factor f are unchanged, so threshold, seed-dynamics and in-range
-// Pixel size edits re-run only the post-processing.
+// The last model run's network maps {key, sourceRef, f, invert, w, h, fg, dist, ood, info}: reused while the model,
+// the source image (identity), the size factor f and the Invert intensity setting are unchanged, so threshold,
+// seed-dynamics and in-range Pixel size edits re-run only the post-processing.
 let segModelMapCache=null, _segBypassMapCache=false;   // test hook: _segBypassMapCache forces the network
 // Live per-frame segmentation (§8.6; segLive* below): on, the request counter seq (every request, stop and new data
 // bumps it, which cancels the debounce timer, the idle callback and the computes of older requests), the source
@@ -22773,7 +22781,7 @@ async function runAutoSegmentation(resetAreaMax=false){
 // ---- Segmentation method: Watershed or a loaded model (MODULE: segmodel holds the models and the core) ----
 const SEG_ROWS_COMMON=['segSourceRow','segLoadRow','segAreaMinRow','segAreaMaxRow'];
 const SEG_ROWS_WATERSHED=['segHMinRow','segThresholdRow','segPeakFloodingRow','segInvertRow'];
-const SEG_ROWS_MODEL=['segModelInfo','segModelFgRow','segModelHMinRow'];
+const SEG_ROWS_MODEL=['segModelInfo','segModelInvertRow','segModelFgRow','segModelHMinRow'];
 let _segUseClock=0;                            // LRU order of model selection
 function segSelectedModel(){ const v=$('segMethod').value; return v.startsWith('model:') ? segModels.get(v.slice(6))||null : null; }
 // Rebuilds the Segmentation method list from the registry; keeps the selection while it is still an enabled
@@ -22921,21 +22929,21 @@ async function segmentWithModel(resetAreaMax=false){
     const sizeProblem=segSourceSizeProblem(source.img, source.w, source.h);
     if(sizeProblem) throw new Error(sizeProblem);
     const f=segSizePlan(model.desc.input.pixel_size_nm, source.w, source.h, pxnm).f;
-    const c0=segModelMapCache, cache=!_segBypassMapCache && c0 && c0.key===model.key && c0.sourceRef===source.img && c0.f===f ? c0 : null;
-    const fgV=paramValue('segModelFgThreshold'), hV=paramValue('segModelHMin');
+    const fgV=paramValue('segModelFgThreshold'), hV=paramValue('segModelHMin'), inv=paramValue('segModelInvert');
+    const c0=segModelMapCache, cache=!_segBypassMapCache && c0 && c0.key===model.key && c0.sourceRef===source.img && c0.f===f && c0.invert===inv ? c0 : null;
     if(!cache){
       // file: the movie loadMovieFiles registered (stackName), never a later settings file; none without a movie.
       const movie=st && _terminalFileRegistry.has(stackName) ? stackName : undefined;
-      logCmd({file:movie, segmentationModel:model.fileName, segmentationSource:segSourceImage?segSourceImage.name:undefined, segModelFgThreshold:fgV, segModelHMin:hV, pxnm},
-             overrideWithFields({segModelFgThreshold:fgV, segModelHMin:hV}, `selectSegMethod('model:${model.key}')`));
+      logCmd({file:movie, segmentationModel:model.fileName, segmentationSource:segSourceImage?segSourceImage.name:undefined, segModelInvert:inv, segModelFgThreshold:fgV, segModelHMin:hV, pxnm},
+             overrideWithFields({segModelInvert:inv, segModelFgThreshold:fgV, segModelHMin:hV}, `selectSegMethod('model:${model.key}')`));
       if(!segSourceImage) log("(segmentation source: the movie's Data projection — headless runs need segmentationSource, an image file)");
     }
-    const r=await segmentWithModelCore(model, source.img, source.w, source.h, {pxnm, useGpu:paramValue('useGpu'), fgThreshold:fgV, hMin:hV, maps:cache,
+    const r=await segmentWithModelCore(model, source.img, source.w, source.h, {pxnm, useGpu:paramValue('useGpu'), fgThreshold:fgV, hMin:hV, invert:inv, maps:cache,
       shouldStop, onLog:log, memBudgetGB:paramValue('memBudgetGB'), residentBytes:(st&&st.residentBytes||0)+segModelsResidentBytes()+segLive.cache.bytes,
       postRunner:p=>segPostRun('post', p, 'oneshot'), onProgress:p=>{ if(job===segJob){ barMoved=true; setProg(p); } }});
     if(r.cancelled || shouldStop() || source.key!==currentWatershedSourceKey(st)) return;
     acceptSegmentation(r.labels, source.w, source.h, 'model', resetAreaMax || !segmentedImageLabels || segmentedImageLabels.source==='imported');
-    segModelMapCache={key:model.key, sourceRef:source.img, f:r.info.f, w:source.w, h:source.h, fg:r.maps.fg, dist:r.maps.dist, ood:r.ood, info:r.info};
+    segModelMapCache={key:model.key, sourceRef:source.img, f:r.info.f, invert:inv, w:source.w, h:source.h, fg:r.maps.fg, dist:r.maps.dist, ood:r.ood, info:r.info};
     committed=true;
     model.lastRunInfo={nCells:r.nCells, cells:segAreaRows(r.areas), path:r.info.path, adapter:r.info.adapter, msNetwork:r.info.msNetwork, msPost:r.info.msPost,
       resampled:r.info.resampled, f:r.info.f, flagged:r.ood.flagged};
@@ -22986,8 +22994,8 @@ function segLiveStart(){
   segLive.on=true; segLive.modelKey=model.key; segLive.pendingKey=null;
   $('segSourceInfo').textContent=SEG_LIVE_SOURCE_TEXT;
   if(fresh){
-    const fgV=paramValue('segModelFgThreshold'), hV=paramValue('segModelHMin');
-    logCmd({}, overrideWithFields({segModelFgThreshold:fgV, segModelHMin:hV}, `selectSegMethod('model:${model.key}')`));
+    const fgV=paramValue('segModelFgThreshold'), hV=paramValue('segModelHMin'), inv=paramValue('segModelInvert');
+    logCmd({}, overrideWithFields({segModelInvert:inv, segModelFgThreshold:fgV, segModelHMin:hV}, `selectSegMethod('model:${model.key}')`));
     logCmd({}, "selectSegSource('frame')");
     log(`Segmentation: live — the current frame is segmented with ${model.name} ${model.version} as you move the Frame slider (cache up to ${Math.round(segLiveBudget()/1048576)} MB; prefetching neighbouring frames).`);
   }
@@ -23002,16 +23010,16 @@ function segLiveStart(){
 // retry: segLiveResume()'s second attempt after a stop by another action.
 function segLiveRequest(frame, retry=false){
   if(!segLiveOn()) return;
-  const model=segSelectedModel(), pxnm=paramValue('pxnm'), fgV=paramValue('segModelFgThreshold'), hV=paramValue('segModelHMin');
-  const key=segLiveKey(model, frame, pxnm, segLive.rev), s=segLive.shown;
+  const model=segSelectedModel(), pxnm=paramValue('pxnm'), fgV=paramValue('segModelFgThreshold'), hV=paramValue('segModelHMin'), inv=paramValue('segModelInvert');
+  const key=segLiveKey(model, frame, pxnm, segLive.rev, inv), s=segLive.shown;
   if(key===segLive.pendingKey || (s && s.key===key && s.fgV===fgV && s.hV===hV)) return;
   const seq=++segLive.seq;
   segLiveCancelTimers(); segLive.pendingKey=null;
   if(segLive.frame>=0 && frame!==segLive.frame) segLive.dir=frame>segLive.frame ? 1 : -1;
   segLive.frame=frame;
-  const o={seq, model, frame, key, pxnm, fgV, hV, retry}, hit=segLiveCacheGet(segLive.cache, key);
+  const o={seq, model, frame, key, pxnm, fgV, hV, inv, retry}, hit=segLiveCacheGet(segLive.cache, key);
   if(hit){ segLiveShow(o, hit, false); segLiveSchedulePrefetch(seq); return; }   // the idle callback runs after the show
-  const near=segLiveCacheNearest(segLive.cache, model, frame, pxnm, segLive.rev, SEG_LIVE_STALE_MAX_FRAMES, stack.n);
+  const near=segLiveCacheNearest(segLive.cache, model, frame, pxnm, segLive.rev, SEG_LIVE_STALE_MAX_FRAMES, stack.n, inv);
   segLive.pendingKey=key;
   if(near) segLiveShow(o, near, true);
   else{ segLive.shown=null; segLiveRedraw(); }
@@ -23048,7 +23056,7 @@ function segLiveSetShown(o, entry, r, stale){
 // its request is still current goes to segLiveResume(). A prefetch run skips post-processing (postProcess:false).
 async function segLiveCompute(o, prefetch){
   if(o.seq!==segLive.seq || !segLiveOn()) return;
-  const st=stack, job=segJob, myEpoch=_sessionEpoch, lk=segLiveFamily(o.model, o.pxnm, segLive.rev);
+  const st=stack, job=segJob, myEpoch=_sessionEpoch, lk=segLiveFamily(o.model, o.pxnm, segLive.rev, o.inv);
   const shouldStop=()=>o.seq!==segLive.seq || job!==segJob || stack!==st || staleEpoch(myEpoch) || !segLiveOn();
   const prev=segLive.inflight; let done; segLive.inflight=new Promise(r=>{ done=r; }); segLive.running++;
   let ended=false;                                   // a result stored or a failure logged
@@ -23059,7 +23067,7 @@ async function segLiveCompute(o, prefetch){
     if(pxProblem) throw new Error(pxProblem);
     const img=(await st.getFrames(o.frame, o.frame+1))[0];
     if(shouldStop()) return;
-    const r=await segmentWithModelCore(o.model, img, st.w, st.h, {pxnm:o.pxnm, useGpu:paramValue('useGpu'), fgThreshold:o.fgV, hMin:o.hV,
+    const r=await segmentWithModelCore(o.model, img, st.w, st.h, {pxnm:o.pxnm, useGpu:paramValue('useGpu'), fgThreshold:o.fgV, hMin:o.hV, invert:o.inv,
       shouldStop, onLog:s=>segLiveLog(lk, s), memBudgetGB:paramValue('memBudgetGB'), postProcess:!prefetch, postRunner:segLivePost,
       residentBytes:(st.residentBytes||0)+segModelsResidentBytes()+segLive.cache.bytes});
     if(r.cancelled || shouldStop()) return;
@@ -23089,7 +23097,7 @@ function segLiveResume(o, prefetch){
 function segLiveFail(o, err, prefetch){
   if(!prefetch){ segLive.pendingKey=null; syncSegModelInfo(); }
   const msg=err && err.message!==undefined ? err.message : String(err);
-  segLiveLog(segLiveFamily(o.model, o.pxnm, segLive.rev), msg.startsWith('!!!') ? msg : `!!! Segmentation model failed: ${msg}`);
+  segLiveLog(segLiveFamily(o.model, o.pxnm, segLive.rev, o.inv), msg.startsWith('!!!') ? msg : `!!! Segmentation model failed: ${msg}`);
 }
 // The live path's log: !!! lines only (no per-frame info line), each distinct one once per live key (model, Pixel
 // size, normalisation, revision). The core's out-of-range line names each frame's own feature distance, so it is
@@ -23116,10 +23124,10 @@ function segLiveSchedulePrefetch(seq, retry=false){
 function segLivePrefetch(frame, seq=segLive.seq, retry=false){
   if(seq!==segLive.seq || !segLiveOn()) return;
   if(segLive.cache.bytes+8*stack.w*stack.h+SEG_LIVE_ENTRY_OVERHEAD>segLiveBudget()) return;
-  const model=segSelectedModel(), pxnm=paramValue('pxnm'), fgV=paramValue('segModelFgThreshold'), hV=paramValue('segModelHMin');
+  const model=segSelectedModel(), pxnm=paramValue('pxnm'), fgV=paramValue('segModelFgThreshold'), hV=paramValue('segModelHMin'), inv=paramValue('segModelInvert');
   for(let d=1; d<=SEG_LIVE_PREFETCH; d++) for(const f of [frame+segLive.dir*d, frame-segLive.dir*d]){
-    const key=segLiveKey(model, f, pxnm, segLive.rev);
-    if(f>=0 && f<stack.n && !segLive.cache.map.has(key)){ segLiveCompute({seq, model, frame:f, key, pxnm, fgV, hV, retry}, true); return; }
+    const key=segLiveKey(model, f, pxnm, segLive.rev, inv);
+    if(f>=0 && f<stack.n && !segLive.cache.map.has(key)){ segLiveCompute({seq, model, frame:f, key, pxnm, fgV, hV, inv, retry}, true); return; }
   }
 }
 function segLiveCancelIdle(){
@@ -23333,6 +23341,7 @@ function paintSegmentedMask(){
       im.data[i*4]=c?c[0]:0; im.data[i*4+1]=c?c[1]:0; im.data[i*4+2]=c?c[2]:0; im.data[i*4+3]=255;
     }
     ctx.putImageData(im,0,0);
+    segmentedImageLabels.paintedFor=segAreaGate().key;
   }
 }
 // Paint the cached watershed input; opacity zero reveals the source during a
@@ -23351,6 +23360,7 @@ function paintSegSource(source,opacity){
     pixels.data[i*4+3]=255;
   }
   ctx.putImageData(pixels,0,0);
+  segmentedImageLabels.paintedFor=segAreaGate().key;
 }
 // Per-pixel colour canvas of the cells for the SR overlay: background
 // transparent, cells opaque, same colours as the raw-panel view.
@@ -23665,29 +23675,28 @@ function updateSegOpacity(){
 // Min./Max. cell area: the cells shown are the cells Track tracks (segAreaPasses()). Repaints whatever shows cells (the
 // committed Segmented image, the SR overlay, the live mask) and the cell counts from the label areas already held: no
 // network and no watershed. The area histogram keeps every cell, as the limits are chosen on it.
-let _segAreaKey=null, _segAreaRaf=0;                 // the limits the surfaces were last repainted for; the pending typing repaint
+let _segAreaRaf=0;                                   // the pending typing repaint
 function changeSegArea(){
   if(!$('applySegmentation').checked) return;
-  const key=segAreaGate().key;                       // every surface paints at the limits current when it paints, so the same limits need no repaint
-  if(key===_segAreaKey) return;
-  _segAreaKey=key;
   if(segmentedImageLabels){
     if(!segSourceShowing && rawSegView && $('rawTitle').textContent==='Segmented image'){
-      paintSegmentedMask(); $('rawInfo').textContent=segRawInfoText(); drawRawView(); syncSaveImg();
+      // the committed view's pixels are repainted only if they were painted at other limits (paintedFor, set by its painters)
+      if(segmentedImageLabels.paintedFor!==segAreaGate().key) paintSegmentedMask();
+      $('rawInfo').textContent=segRawInfoText(); drawRawView(); syncSaveImg();
     }
     if(srSegOverlayOn && srFull) drawView();
   }
   if(segLive.shown) segLiveRedraw();
   syncSegModelInfo();
 }
-// Typing repaints at most once per frame (input); the change that follows finds the same limits and does nothing.
+// Typing repaints at most once per frame (input); the change that follows finds the pixels painted at these limits and only redraws.
 function inputSegArea(){ if(!_segAreaRaf) _segAreaRaf=requestAnimationFrame(()=>{ _segAreaRaf=0; changeSegArea(); }); }
 $('segAreaMin').addEventListener('input', inputSegArea);
 $('segAreaMin').addEventListener('change', changeSegArea);
 $('segAreaMax').addEventListener('input', inputSegArea);
 $('segAreaMax').addEventListener('change', changeSegArea);
 $('applySegmentation').addEventListener('change', changeApplySegmentation);
-for(const id of ['segHMin','segThreshold','segPeakFlooding','segInvert','segModelFgThreshold','segModelHMin'])
+for(const id of ['segHMin','segThreshold','segPeakFlooding','segInvert','segModelInvert','segModelFgThreshold','segModelHMin'])
   $(id).addEventListener('change',()=>{ if($('applySegmentation').checked) runAutoSegmentation(); });
 $('segMethod').addEventListener('change', changeSegMethod);
 $('segSource').addEventListener('change', changeSegSource);
@@ -27956,7 +27965,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.5-dev · build 2026-12-01b — model post-processing runs in a worker (latest request wins, "computing…" in the status line); the GPU's name shows in the status line.`);
+log(`webSMLM v0.13.5-dev · build 2026-12-01c — Invert intensity for segmentation models (flips the image before the network); Min./Max. cell area repaints a newly committed mask correctly.`);
 
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
 $('themeDarkBtn').addEventListener('click', ()=>applyTheme('dark'));
@@ -29127,7 +29136,7 @@ async function analyze(config){
     try{
       const sizeProblem=segSourceSizeProblem(img, src.w, src.h);
       if(sizeProblem) throw new Error(sizeProblem);
-      res=await segmentWithModelCore(model, img, src.w, src.h, {pxnm:cfg.pxnm, useGpu:cfg.useGpu, fgThreshold:cfg.segModelFgThreshold, hMin:cfg.segModelHMin,
+      res=await segmentWithModelCore(model, img, src.w, src.h, {pxnm:cfg.pxnm, useGpu:cfg.useGpu, fgThreshold:cfg.segModelFgThreshold, hMin:cfg.segModelHMin, invert:cfg.segModelInvert,
         onLog, stageTimings:stageCtx.stageTimings, memBudgetGB:cfg.memBudgetGB, residentBytes:resident});
     }catch(e){ throw segErr(e); }
     const info=res.info;
