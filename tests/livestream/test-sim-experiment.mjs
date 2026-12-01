@@ -9,14 +9,14 @@
 // A missing dataset, tool or model prints SKIP with the reason; nothing is silently skipped.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { repoRoot } from '../lib/launch.mjs';
 import { writeResults } from '../lib/report.mjs';
 import { encodeSingleFrameTiff16 } from '../lib/mini-tiff.mjs';
-import { NO_PERTURB, SimSkip, ensureMovie, loadMovie, perturbFrame, readTiff } from '../lib/sim-movie.mjs';
+import { NO_PERTURB, SimSkip, ensureDeepbacs, ensureMovie, loadMovie, perturbFrame, readTiff, tiffInfo } from '../lib/sim-movie.mjs';
 import { startMockMM } from '../lib/sim-mock-mm.mjs';
 import { findModels, readModelInfo } from '../lib/sim-page.mjs';
 import { renderSimReport } from '../lib/sim-report.mjs';
@@ -71,7 +71,10 @@ await check('scorer: relabel numbers by first appearance and summarise pools lik
 await check('TIFF reader: round trip of the mini encoder, and refusals say why', () => {
   const px = Uint16Array.from({ length: 12 }, (_, i) => i * 5000), t = readTiff(Buffer.from(encodeSingleFrameTiff16(px, 4, 3)));
   assert.deepEqual([t.w, t.h, t.bits, [...t.data]], [4, 3, 16, [...px]]);
-  assert.throws(() => readTiff(Buffer.from('MM\0*\0\0\0\x08\0\0\0\0\0\0\0\0')), /little-endian/);
+  assert.throws(() => readTiff(Buffer.from('this is not a tiff file')), /not a TIFF file/);
+  const be = Buffer.from([77, 77, 0, 42, 0, 0, 0, 8, 0, 9, 1, 0, 0, 3, 0, 0, 0, 1, 0, 2, 0, 0, 1, 1, 0, 3, 0, 0, 0, 1, 0, 1, 0, 0, 1, 2, 0, 3, 0, 0, 0, 1, 0, 16, 0, 0, 1, 3, 0, 3, 0, 0, 0, 1, 0, 1, 0, 0,
+    1, 6, 0, 3, 0, 0, 0, 1, 0, 1, 0, 0, 1, 17, 0, 4, 0, 0, 0, 1, 0, 0, 0, 122, 1, 21, 0, 3, 0, 0, 0, 1, 0, 1, 0, 0, 1, 22, 0, 3, 0, 0, 0, 1, 0, 1, 0, 0, 1, 23, 0, 4, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 0, 1, 2, 3, 4]);   // 2x1, 16-bit, samples 0x0102 and 0x0304
+  assert.deepEqual([...readTiff(be).data], [0x0102, 0x0304], 'a big-endian 16-bit TIFF (2x1) reads in the host\'s order');
 });
 await check('perturbations: none = the same array, deterministic, noise zero-mean with the asked sd, drift scales around the offset, blur keeps the mean', () => {
   const w = 64, h = 64, base = Uint16Array.from({ length: w * h }, (_, i) => 1000 + (i % w) * 3), ctx = { frameIdx: 4, nFrames: 10, offset: 100, bits: 16 };
@@ -128,6 +131,60 @@ await check('the report renders every row and escapes text', () => {
     app: { html: 'webSMLM.html' }, circularity: 'c', bands: BANDS, notes: ['n <x>'], rows: [{ status: 'error', id: 'r1', error: 'boom <i>' }, ok('baseline', 'live'), ok('baseline (source)', 'source')] });
   assert.ok(html.includes('boom &lt;i&gt;') && html.includes('M&lt;b&gt;') && !html.includes('<i>'));
   assert.ok(html.includes('The two routes on the same frames'), 'the report puts the two routes side by side');
+});
+
+// --- A2: real frames ------------------------------------------------------------------------------------------------------------------------
+console.log('A2. real frames');
+const patchTag = (buf, tag, value) => {                   // sets a SHORT tag of the first IFD in place
+  const b = Buffer.from(buf), ifd = b.readUInt32LE(4), n = b.readUInt16LE(ifd);
+  for (let i = 0; i < n; i++) { const o = ifd + 2 + i * 12; if (b.readUInt16LE(o) === tag) { b.writeUInt16LE(value, o + 8); return b; } }
+  throw new Error(`no tag ${tag}`);
+};
+await check('real frames: a flat folder of t###.tif is read in place; a compressed or colour TIFF is sized but not decoded and cannot be perturbed', () => {
+  const dir = join(tmp, 'flat'), plain = Buffer.from(encodeSingleFrameTiff16(Uint16Array.from({ length: 12 }, (_, i) => i * 100), 4, 3));
+  mkdirSync(dir);
+  for (let t = 0; t < 3; t++) writeFileSync(join(dir, `t${String(t).padStart(3, '0')}.tif`), plain);
+  const m = loadMovie(dir);
+  assert.deepEqual([m.n, m.w, m.h, m.meta.decodable, m.hasTruth, m.meta.simulated, m.meta.pixelNm], [3, 4, 3, true, false, false, null]);
+  assert.deepEqual([...m.frame(1).image], [...Uint16Array.from({ length: 12 }, (_, i) => i * 100)]);
+  const lzw = patchTag(plain, 259, 5), info = tiffInfo(lzw);
+  assert.deepEqual([info.w, info.h, info.compression, info.decodable], [4, 3, 5, false]);
+  assert.throws(() => readTiff(lzw), /compressed TIFF is not supported/);
+  const dir2 = join(tmp, 'lzw'); mkdirSync(dir2); writeFileSync(join(dir2, 't000.tif'), lzw);
+  const m2 = loadMovie(dir2);
+  assert.deepEqual([m2.meta.decodable, m2.frame(0).image, m2.frame(0).tiff.length], [false, null, lzw.length]);
+  assert.throws(() => loadMovie(join(tmp, 'nothing-here')), SimSkip);
+});
+await check('real frames: the readings use the numbers the model file records for the same kind of frames, and a row without ground truth reads n/a, never "within"', () => {
+  const row = (id, kind, f1) => ({ status: 'ok', id, kind, route: 'live', accuracy: { summary: { pooled: { F1_50: f1, mAP: f1 === null ? null : 0.5 }, perFrameMean: { fgIou: f1 === null ? null : 0.9, absCountError: f1 === null ? null : 0.1 }, frames: f1 === null ? 0 : 2 } },
+    timing: { fps: 2, latencyMs: { p95: 100 }, sent: 4, skipped: 0, queueMax: 0 } });
+  const info = { synthF1: 0.95, synthMAP: 0.8, sets: { 'synth-test': { F1_50: 0.95, mAP: 0.8 }, 'deepbacs-ecoli-bf-test': { F1_50: 0.82, mAP: 0.5 } } };
+  const real = computeReadings([row('baseline', 'baseline', 0.75)], info, BANDS, 'deepbacs-ecoli-bf-test')[0].readings.find(x => x.name.startsWith('F1@0.5 against'));
+  assert.match(real.band, /recorded 0\.820/);
+  assert.equal(real.status, 'within', '0.75 is within 0.15 of the DeepBacs number 0.82');
+  const synth = computeReadings([row('baseline', 'baseline', 0.75)], info)[0].readings.find(x => x.name.startsWith('F1@0.5 against'));
+  assert.equal(synth.status, 'outside');
+  const none = computeReadings([row('baseline', 'baseline', null), row('blur', 'domain-shift', null)], info, BANDS, 'deepbacs-ecoli-bf-test');
+  assert.ok(none[0].readings.filter(x => /F1|mAP|IoU|count/.test(x.name)).every(x => x.status === 'n/a'), 'no ground truth: n/a');
+  assert.equal(none[1].readings.find(x => x.name.startsWith('F1@0.5 drop')).status, 'n/a');
+  assert.throws(() => parseArgs(['--real', 'nope']), /deepbacs or mothermachine/);
+  assert.throws(() => parseArgs(['--real', 'deepbacs', '--movie', 'x']), /alternatives/);
+  assert.equal(parseArgs(['--real', 'deepbacs']).real, 'deepbacs');
+});
+const deepbacsZip = join(repoRoot, 'temp', 'segmodel', 'data', 'raw', 'deepbacs-ecoli-bf');
+if (!existsSync(deepbacsZip)) skip('real frames: the DeepBacs test frames as a movie folder', 'the DeepBacs zip is not in temp/segmodel/data/raw/deepbacs-ecoli-bf (python tools/segmodel/segmodel.py download fetches it)');
+else await check('real frames: the 15 held-out DeepBacs test frames are written as a movie folder with their human masks (79 nm/px, 1024x1024, 8-bit), frames and masks unchanged', () => {
+  const dir = ensureDeepbacs(), m = loadMovie(dir);
+  assert.deepEqual([m.n, m.w, m.h, m.hasTruth, m.meta.pixelNm, m.meta.refSet, m.meta.simulated, m.meta.bits], [15, 1024, 1024, true, 79, 'deepbacs-ecoli-bf-test', false, 8]);
+  const split = JSON.parse(readFileSync(join(repoRoot, 'tools', 'segmodel', 'deepbacs-ecoli-bf-split.json'), 'utf8')).frames.filter(f => f.role === 'test').sort((a, b) => (a.field < b.field ? -1 : a.field > b.field ? 1 : a.frame - b.frame));
+  assert.equal(split.length, 15);
+  for (const k of [0, 7, 14]) {
+    const f = m.frame(k), labels = f.labels;
+    const top = a => a.reduce((m, v) => (v > m ? v : m), 0);
+    assert.equal(top(labels), split[k].n_cells, `frame ${k} (${split[k].id}): the masks have the cells the split file counts`);
+    assert.ok(f.image.length === 1024 * 1024 && top(f.image) > 0);
+  }
+  assert.equal(ensureDeepbacs(), dir, 'made once, found afterwards');
 });
 
 // --- B: the movie and the scorer against the kit's Python -------------------------------------------------------------------------------

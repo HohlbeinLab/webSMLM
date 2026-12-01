@@ -39,8 +39,9 @@ export async function startMockMM({ movie, indices, fps = 2, perturb = {}, onSen
       const wait = anchorMs + (i - anchorI) * 1000 / rate - performance.now();
       if (wait > 1) { await sleep(wait); if (paused || stopped) continue; }
       const idx = indices[i], f = movie.frame(idx);
-      const image = perturbFrame(f.image, movie.w, movie.h, p, { frameIdx: idx, nFrames: movie.n, offset: movie.meta.offset, bits: movie.meta.bits });
-      const bytes = image === f.image ? f.tiff : Buffer.from(encodeSingleFrameTiff16(image, movie.w, movie.h));
+      if (f.image === null && (p.noiseSd || p.brightnessDriftPct || p.flickerPct || p.blurSigmaPx)) throw new Error('a frame can only be perturbed when it is an uncompressed single-channel TIFF (this movie\'s frames are not)');
+      const image = f.image === null ? null : perturbFrame(f.image, movie.w, movie.h, p, { frameIdx: idx, nFrames: movie.n, offset: movie.meta.offset, bits: movie.meta.bits });
+      const bytes = image === f.image ? f.tiff : Buffer.from(encodeSingleFrameTiff16(image, movie.w, movie.h));   // 16-bit out; an 8-bit frame, perturbed, goes out as 16-bit
       // sentEpoch: the same instant on the wall clock (ms since 1970), which the page's own performance.timeOrigin + performance.now() shares.
       const rec = { i, frame: idx, name: f.name, bytes, image, labels: f.labels, sentAt: performance.now(), sentEpoch: performance.timeOrigin + performance.now(), queue: sent.length - ackCount, ackAt: null, ack: null, perturb: { ...p } };
       sent.push(rec);

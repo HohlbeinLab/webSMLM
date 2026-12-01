@@ -39,7 +39,7 @@ import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { repoRoot } from '../lib/launch.mjs';
 import { writeResults } from '../lib/report.mjs';
-import { NO_PERTURB, SimSkip, describePerturb, ensureMovie, loadMovie } from '../lib/sim-movie.mjs';
+import { NO_PERTURB, SimSkip, describePerturb, ensureDeepbacs, ensureMovie, loadMovie, mothermachineDir } from '../lib/sim-movie.mjs';
 import { startMockMM } from '../lib/sim-mock-mm.mjs';
 import { appStatus, connectStream, decodeMask, drainLive, findModels, installLiveHook, openApp, prepareApp, pushSource, readModelInfo, setControls, waitLiveIdle } from '../lib/sim-page.mjs';
 import { simReportWriter } from '../lib/sim-report.mjs';
@@ -53,7 +53,10 @@ export const CIRCULARITY = 'The models were trained on images made like these (t
 
 // --- arguments -------------------------------------------------------------------------------------------------------------------
 
-const FLAGS = { seed: 'int', mode: 'str', route: 'str', fps: 'num', frames: 'int', stride: 'int', 'movie-frames': 'int', model: 'str', movie: 'str', html: 'str',
+export const CIRCULARITY_REAL = 'These are real frames (not made by the training pipeline), so this is not a check of the model against its own training data. They are few and '
+  + 'not a time series (or, for the mother-machine set, have no usable ground truth: then only timing and counts are measured); read the accuracy against the number '
+  + 'the model file records for the same kind of frames, not as a general score.';
+const FLAGS = { seed: 'int', mode: 'str', route: 'str', fps: 'num', frames: 'int', stride: 'int', 'movie-frames': 'int', model: 'str', movie: 'str', real: 'str', html: 'str',
   gpu: 'str', 'px-nm': 'num', 'dt-min': 'num', 'doubling-min': 'num', workers: 'int', rows: 'str', 'high-perf-gpu': 'bool', localise: 'bool',
   'list-rows': 'bool', help: 'bool', 'no-autostart': 'bool' };
 
@@ -72,6 +75,8 @@ export function parseArgs(argv) {
     if (k === 'no-autostart') o.autostart = false; else if (k === 'high-perf-gpu') o.highPerf = true; else o[key] = val;
   }
   if (!['watch', 'auto'].includes(o.mode)) throw new Error('--mode is watch or auto');
+  if (o.real !== undefined && !['deepbacs', 'mothermachine'].includes(o.real)) throw new Error('--real is deepbacs or mothermachine');
+  if (o.real !== undefined && o.movie) throw new Error('--real and --movie are alternatives: choose one');
   if (o.route !== null && !['live', 'source', 'both'].includes(o.route)) throw new Error('--route is live, source or both');
   if (o.route === null) o.route = o.mode === 'watch' ? 'live' : 'both';       // auto compares both; watch follows the real path
   if (o.mode === 'watch' && o.route === 'both') o.route = 'live';
@@ -202,7 +207,10 @@ export async function runRow(ctx, row, log = () => {}, route = ctx.args.route ==
 
 // --- readings against the bands -----------------------------------------------------------------------------------------------------
 
-export function computeReadings(rows, modelInfo, bands = BANDS) {
+export function computeReadings(rows, modelInfo, bands = BANDS, refSet = 'synth-test') {
+  // The numbers the model file records for the matching set: its synthetic test scenes for a simulated movie, its DeepBacs test frames for those.
+  const ref = (modelInfo.sets && modelInfo.sets[refSet]) || { F1_50: modelInfo.synthF1 ?? null, mAP: modelInfo.synthMAP ?? null };
+  modelInfo = { ...modelInfo, synthF1: ref.F1_50, synthMAP: ref.mAP };
   const ok = rows.filter(r => r.status === 'ok');
   const add = (r, name, value, band, within) => (r.readings ||= []).push({ name, value, band, status: value === null || value === undefined || Number.isNaN(value) ? 'n/a' : within ? 'within' : 'outside' });
   for (const r of ok) {
@@ -216,7 +224,7 @@ export function computeReadings(rows, modelInfo, bands = BANDS) {
       add(r, 'foreground IoU', s.perFrameMean.fgIou, `>= ${B.baseline.fgIou_min}`, s.perFrameMean.fgIou >= B.baseline.fgIou_min);
       add(r, '|count error|', s.perFrameMean.absCountError, `<= ${B.baseline.absCountError_max}`, s.perFrameMean.absCountError <= B.baseline.absCountError_max);
     } else if (base) {
-      const drop = base.accuracy.summary.pooled.F1_50 - s.pooled.F1_50;
+      const drop = base.accuracy.summary.pooled.F1_50 === null || s.pooled.F1_50 === null ? null : base.accuracy.summary.pooled.F1_50 - s.pooled.F1_50;
       add(r, 'F1@0.5 drop from the baseline row', drop, `<= ${B.otherRows.F1_50_drop_from_baseline_max}`, drop <= B.otherRows.F1_50_drop_from_baseline_max);
     }
     add(r, 'latency p95 / frame period', t.latencyMs.p95 === null ? null : t.latencyMs.p95 / period, `<= ${bands.timing.latencyP95_max_frame_periods}`, t.latencyMs.p95 / period <= bands.timing.latencyP95_max_frame_periods);
@@ -229,7 +237,8 @@ export function computeReadings(rows, modelInfo, bands = BANDS) {
 // --- auto mode -------------------------------------------------------------------------------------------------------------------------
 
 export async function auto(ctx, log) {
-  const t0 = performance.now(), all = buildPlan(ctx.movie);
+  const t0 = performance.now(), all = buildPlan(ctx.movie).filter(r => ctx.movie.meta.decodable || !r.perturb);   // frames that cannot be decoded cannot be perturbed
+  if (!ctx.movie.meta.decodable) log('(these frames are compressed or colour TIFFs: the perturbation rows are left out)');
   const plan = ctx.args.rows ? all.filter(r => ctx.args.rows.split(',').includes(r.id)) : all;
   if (!plan.length) throw new Error(`--rows matches no row; the rows are ${all.map(r => r.id).join(', ')}`);
   const rows = [], both = ctx.args.route === 'both';
@@ -246,9 +255,9 @@ export async function auto(ctx, log) {
       log(`  ! ${row.id} failed: ${e.message}`);
     }
     const r = rows[rows.length - 1];
-    if (r.status === 'ok') log(`  F1@0.5 ${r.accuracy.summary.pooled.F1_50.toFixed(3)}  mAP ${r.accuracy.summary.pooled.mAP.toFixed(3)}  latency p50 ${Math.round(r.timing.latencyMs.p50)} ms  p95 ${Math.round(r.timing.latencyMs.p95)} ms  skipped ${r.timing.skipped}/${r.timing.sent}  adapter ${r.timing.adapter}`);
+    if (r.status === 'ok') log(`  F1@0.5 ${r.accuracy.summary.pooled.F1_50 === null ? 'n/a (no ground truth)' : r.accuracy.summary.pooled.F1_50.toFixed(3)}  mAP ${r.accuracy.summary.pooled.mAP === null ? 'n/a' : r.accuracy.summary.pooled.mAP.toFixed(3)}  latency p50 ${Math.round(r.timing.latencyMs.p50)} ms  p95 ${Math.round(r.timing.latencyMs.p95)} ms  skipped ${r.timing.skipped}/${r.timing.sent}  adapter ${r.timing.adapter}`);
   }
-  computeReadings(rows, ctx.modelInfo);
+  computeReadings(rows, ctx.modelInfo, BANDS, ctx.movie.meta.refSet || 'synth-test');
   // A stream the segmentation cannot follow (most often the CPU) leaves few scored frames: say so next to the numbers.
   const lagging = rows.filter(r => r.status === 'ok' && r.timing.sent && r.timing.skipped / r.timing.sent > 0.5)
     .map(r => `Row ${r.id} [${r.route}]: ${r.timing.skipped} of ${r.timing.sent} frames were skipped (the newest wins): the segmentation (${r.timing.adapter}) cannot follow ${r.timing.fps} frames/s, so its accuracy covers only the ${r.timing.scored} frames that were segmented; give such a row a lower rate, for example --rows ${r.id.replace(/ \(source\)$/, '')} --fps 0.2.`);
@@ -256,8 +265,8 @@ export async function auto(ctx, log) {
   const data = {
     kind: 'sim-experiment', startedAt: new Date().toISOString(), mode: 'auto', seed: ctx.movie.meta.seed ?? ctx.args.seed, fps: ctx.args.fps, stride: ctx.stride, framesStreamed: ctx.indices.length,
     route: ctx.args.route, movie: { dir: basename(ctx.movie.dir), frames: ctx.movie.n, pixelNm: ctx.movie.meta.pixelNm, dtMin: ctx.movie.meta.dtMin, hash: ctx.movie.meta.hash ?? null, simulated: ctx.movie.meta.simulated, cellsFirst: cells[0] ?? null, cellsLast: cells[cells.length - 1] ?? null },
-    model: { file: basename(ctx.modelPath), ...ctx.modelInfo }, app: { html: ctx.args.html ? basename(ctx.args.html) : 'webSMLM.html (working tree)' },
-    circularity: CIRCULARITY, bands: BANDS, rows,
+    model: { file: basename(ctx.modelPath), ...ctx.modelInfo }, realSet: ctx.movie.meta.simulated ? null : { label: ctx.movie.meta.label, hasTruth: ctx.movie.hasTruth, refSet: ctx.movie.meta.refSet }, app: { html: ctx.args.html ? basename(ctx.args.html) : 'webSMLM.html (working tree)' },
+    circularity: ctx.movie.meta.simulated ? CIRCULARITY : CIRCULARITY_REAL, bands: BANDS, rows,
     gpu: { seconds: rows.filter(r => r.status === 'ok' && r.timing.useGpu && !/CPU|none/.test(r.timing.adapter)).reduce((s, r) => s + r.timing.durationS, 0), adapters: [...new Set(rows.filter(r => r.status === 'ok').map(r => r.timing.adapter))] },
     notes: [...lagging, 'Localisation of the streamed brightfield frames is switched off (uniform box filter at its maximum threshold) unless --localise is given, so the segmentation is measured on its own.',
       'Lineage consistency is not scored: the app has no tracker across frames, so its labels carry no identity from frame to frame.',
@@ -361,9 +370,12 @@ export async function prepare(args, log) {
   const modelPath = args.model || (models[0] && models[0].path);
   if (!modelPath || !existsSync(modelPath)) throw new SimSkip(`no segmentation model ${args.model ? `at ${args.model}` : 'found in temp/segmodel*/runs/*/export'} — pass --model <rod-bf-unet16-*.safetensors> (the model files are private and git-ignored)`);
   let dir = args.movie;
+  if (args.real === 'deepbacs') dir = ensureDeepbacs();
+  else if (args.real === 'mothermachine') dir = mothermachineDir();
   if (dir) { if (!existsSync(dir)) throw new SimSkip(`the movie folder ${dir} does not exist — pass --movie <folder with image/ and labels/>`); }
   else dir = await ensureMovie({ seed: args.seed, frames: args.movieFrames, pixelNm: args.pxNm, dtMin: args.dtMin, doublingMin: args.doublingMin, workers: args.workers, log });
   const movie = loadMovie(dir);
+  if (!movie.meta.simulated && movie.meta.pixelNm === null && args.pxNm === null) log(`(the Pixel size of ${dir} is not known: 100 nm is used; pass --px-nm P)`);
   const frames = args.frames ?? (args.mode === 'auto' ? Math.min(60, movie.n) : movie.n);
   const stride = args.stride ?? Math.max(1, Math.floor(movie.n / frames));
   return { movie, modelPath, modelInfo: readModelInfo(modelPath), stride, indices: frameIndices(movie.n, frames, stride), args, headless: true };

@@ -6,8 +6,9 @@
 // A movie folder is <dir>/image/NNNNN.tif (uint16 camera counts), optionally <dir>/labels/NNNNN.tif (instance ground
 // truth) and, for a simulated one, timelapse.json (pixel size, biology minutes per frame, camera, lineage). A folder of
 // real frames needs only image/ and, when it has it, labels/ and a movie.json {pixel_size_nm, dt_min}.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { repoRoot } from './launch.mjs';
 
@@ -18,20 +19,32 @@ const TYPE_SIZE = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 16: 8 };
 
 // One image of a classic little-endian TIFF: uncompressed, one sample per pixel, strips in any layout.
 // Returns {w, h, bits, data} with data a Uint8Array, Uint16Array, Uint32Array or Float32Array.
-export function readTiff(buf) {
-  const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
-  if (b.length < 8 || b[0] !== 0x49 || b[1] !== 0x49) throw new Error('readTiff: only little-endian TIFF files are supported');
-  if (b.readUInt16LE(2) !== 42) throw new Error('readTiff: only classic TIFF (not BigTIFF) is supported');
-  const ifd = b.readUInt32LE(4), n = b.readUInt16LE(ifd), tags = {};
+function ifdTags(b) {
+  const le = b.length >= 8 && b[0] === 0x49 && b[1] === 0x49, be = b.length >= 8 && b[0] === 0x4d && b[1] === 0x4d;
+  if (!le && !be) throw new Error('readTiff: not a TIFF file');
+  const r16 = o => (le ? b.readUInt16LE(o) : b.readUInt16BE(o)), r32 = o => (le ? b.readUInt32LE(o) : b.readUInt32BE(o));
+  if (r16(2) !== 42) throw new Error('readTiff: only classic TIFF (not BigTIFF) is supported');
+  const ifd = r32(4), n = r16(ifd), tags = {};
   for (let i = 0; i < n; i++) {
-    const o = ifd + 2 + i * 12, tag = b.readUInt16LE(o), type = b.readUInt16LE(o + 2), count = b.readUInt32LE(o + 4);
-    const size = TYPE_SIZE[type] * count, at = size <= 4 ? o + 8 : b.readUInt32LE(o + 8);
+    const o = ifd + 2 + i * 12, tag = r16(o), type = r16(o + 2), count = r32(o + 4);
+    const size = TYPE_SIZE[type] * count, at = size <= 4 ? o + 8 : r32(o + 8);
     const values = [];
-    for (let k = 0; k < count; k++) {
-      values.push(type === 3 ? b.readUInt16LE(at + 2 * k) : type === 4 ? b.readUInt32LE(at + 4 * k) : b[at + k]);
-    }
+    for (let k = 0; k < count; k++) values.push(type === 3 ? r16(at + 2 * k) : type === 4 ? r32(at + 4 * k) : b[at + k]);
     tags[tag] = values;
   }
+  return { tags, le };
+}
+
+// Size and layout of a TIFF's first image without decoding it: {w, h, bits, compression, samples, decodable} (decodable: readTiff() reads it).
+export function tiffInfo(buf) {
+  const { tags: t } = ifdTags(Buffer.isBuffer(buf) ? buf : Buffer.from(buf)), one = (tag, d) => (t[tag] ? t[tag][0] : d);
+  const info = { w: one(256), h: one(257), bits: one(258, 8), compression: one(259, 1), samples: one(277, 1) };
+  return { ...info, decodable: info.compression === 1 && info.samples === 1 };
+}
+
+export function readTiff(buf) {
+  const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
+  const { tags, le } = ifdTags(b);
   const one = (tag, dflt) => (tags[tag] ? tags[tag][0] : dflt);
   if (one(259, 1) !== 1) throw new Error('readTiff: compressed TIFF is not supported');
   if (one(277, 1) !== 1) throw new Error('readTiff: only one sample per pixel is supported');
@@ -42,32 +55,69 @@ export function readTiff(buf) {
   let at = 0;
   for (let i = 0; i < offsets.length; i++) { bytes.set(b.subarray(offsets[i], offsets[i] + counts[i]), at); at += counts[i]; }
   if (total !== w * h * bits / 8) throw new Error(`readTiff: ${total} data bytes for ${w}x${h} at ${bits} bits`);
+  if (!le && bits > 8) for (let i = 0; i + bits / 8 <= total; i += bits / 8) bytes.subarray(i, i + bits / 8).reverse();   // big-endian samples to the host's order
   const data = bits === 8 ? bytes : bits === 16 ? new Uint16Array(ab) : format === 3 ? new Float32Array(ab) : new Uint32Array(ab);
   return { w, h, bits, data };
 }
 
-// A movie folder. frame(t) -> {name, tiff (the file's own bytes: what a camera chunk carries), image, labels (or null)}.
+// A movie folder. frame(t) -> {name, tiff (the file's own bytes: what a camera chunk carries), image (null for a TIFF readTiff() cannot
+// decode: compressed or colour; such frames can be streamed and segmented but not perturbed), labels (or null)}.
+// A folder without image/ whose .tif files lie directly in it (the owner's mother-machine set: t000.tif ...) is read in place.
 export function loadMovie(dir) {
-  const imgDir = join(dir, 'image');
-  if (!existsSync(imgDir)) throw new SimSkip(`${dir} has no image/ folder — pass a movie made by "python tools/segmodel/segmodel.py timelapse" or a folder of frames`);
+  const imgDir = existsSync(join(dir, 'image')) ? join(dir, 'image') : dir;
+  if (!existsSync(dir)) throw new SimSkip(`${dir} does not exist`);
   const files = readdirSync(imgDir).filter(f => f.toLowerCase().endsWith('.tif')).sort();
-  if (!files.length) throw new SimSkip(`${imgDir} holds no .tif frames`);
+  if (!files.length) throw new SimSkip(`${imgDir} holds no .tif frames — pass a movie made by "python tools/segmodel/segmodel.py timelapse" or a folder of frames (image/NNNNN.tif)`);
   const readJson = f => (existsSync(join(dir, f)) ? JSON.parse(readFileSync(join(dir, f), 'utf8')) : null);
   const header = readJson('timelapse.json'), extra = readJson('movie.json');
-  const first = readTiff(readFileSync(join(imgDir, files[0])));
+  const first = tiffInfo(readFileSync(join(imgDir, files[0])));
   const meta = header
     ? { simulated: true, seed: header.seed, pixelNm: header.pixel_size_nm, dtMin: header.dt_min, offset: header.camera.offset,
-        bits: header.camera.bits, hash: header.movie_sha256 }
-    : { simulated: false, pixelNm: extra?.pixel_size_nm ?? null, dtMin: extra?.dt_min ?? null, offset: 0, bits: first.bits };
+        bits: header.camera.bits, hash: header.movie_sha256, decodable: true }
+    : { simulated: false, pixelNm: extra?.pixel_size_nm ?? null, dtMin: extra?.dt_min ?? null, offset: 0, bits: first.bits, decodable: first.decodable,
+        refSet: extra?.ref_set ?? null, label: extra?.label ?? null };
   const hasTruth = existsSync(join(dir, 'labels')) && readdirSync(join(dir, 'labels')).length >= files.length;
   return {
     dir, n: files.length, w: first.w, h: first.h, meta, header, hasTruth,
     frame(t) {
       const tiff = readFileSync(join(imgDir, files[t]));
       const labels = hasTruth ? readTiff(readFileSync(join(dir, 'labels', files[t]))).data : null;
-      return { name: files[t], tiff, image: readTiff(tiff).data, labels };
+      return { name: files[t], tiff, image: meta.decodable ? readTiff(tiff).data : null, labels };
     },
   };
+}
+
+// --- real frames ---------------------------------------------------------------------------------------------------------------------
+
+// The 15 held-out DeepBacs E. coli brightfield test frames (human instance masks, 79 nm/px, 1024x1024, 8-bit), written as a movie folder
+// (image/, labels/, movie.json) under temp/sim-real/deepbacs-test from the dataset zip the kit already downloaded and from the kit's own
+// split file, with the zip's bytes unchanged. They are not a time series: the folder lists them by field and frame. SKIP when the zip is
+// absent (python tools/segmodel/segmodel.py download fetches it).
+export function ensureDeepbacs() {
+  const zip = join(repoRoot, 'temp', 'segmodel', 'data', 'raw', 'deepbacs-ecoli-bf', 'DeepBacs_Data_Segmentation_E.coli_Brightfield_dataset.zip');
+  const split = join(repoRoot, 'tools', 'segmodel', 'deepbacs-ecoli-bf-split.json');
+  const out = join(repoRoot, 'temp', 'sim-real', 'deepbacs-test');
+  if (existsSync(join(out, 'movie.json')) && existsSync(join(out, 'image'))) return out;
+  if (!existsSync(zip) || !existsSync(split)) throw new SimSkip(`the DeepBacs zip ${zip} is not there — run python tools/segmodel/segmodel.py download (it is a public dataset, 555 MB)`);
+  const python = process.env.WEBSMLM_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+  const code = `import json, sys, zipfile, pathlib\nd = json.load(open(sys.argv[1], encoding='utf-8')); z = zipfile.ZipFile(sys.argv[2]); out = pathlib.Path(sys.argv[3])\n`
+    + `fr = sorted((f for f in d['frames'] if f['role'] == 'test'), key=lambda f: (f['field'], f['frame']))\n`
+    + `(out / 'image').mkdir(parents=True, exist_ok=True); (out / 'labels').mkdir(exist_ok=True)\n`
+    + `for k, f in enumerate(fr):\n    (out / 'image' / f'{k:05d}.tif').write_bytes(z.read(f['image_member'])); (out / 'labels' / f'{k:05d}.tif').write_bytes(z.read(f['labels_member']))\n`
+    + `(out / 'movie.json').write_text(json.dumps({'pixel_size_nm': d['native_pixel_size_nm'], 'dt_min': None, 'ref_set': 'deepbacs-ecoli-bf-test', 'label': 'DeepBacs E. coli brightfield, the held-out test frames',\n`
+    + `  'frames': [f['id'] for f in fr]}), encoding='utf-8')\nprint(len(fr))`;
+  const r = spawnSync(python, ['-I', '-c', code, split, zip, out], { encoding: 'utf8' });
+  if (r.error) throw new SimSkip(`${python} was not found — install Python 3.12, or set WEBSMLM_PYTHON`);
+  if (r.status !== 0) throw new Error(`extracting the DeepBacs test frames failed: ${(r.stderr || '').trim().split('\n').pop()}`);
+  return out;
+}
+
+// The owner's mother-machine set (CTC train/02: t000.tif ... t174.tif, LZW RGB, 39x337 px), read in place; nothing is copied. No ground truth is
+// used (the set's masks are sparse), so a run measures timing and counts only. SKIP when the folder is absent.
+export function mothermachineDir() {
+  const dir = process.env.WEBSMLM_MOTHER_MACHINE_DIR || join(homedir(), 'projects', 'bacterial_segmentation_dataset', 'CTC', 'CTC', 'train', '02');
+  if (!existsSync(dir)) throw new SimSkip(`the mother-machine set ${dir} is not there — set WEBSMLM_MOTHER_MACHINE_DIR to the CTC train/02 folder (a private set)`);
+  return dir;
 }
 
 // --- making the movie --------------------------------------------------------------------------------------------------
@@ -140,7 +190,7 @@ export function perturbFrame(image, w, h, p, ctx) {
   let a = p.blurSigmaPx > 0 ? blur(image, w, h, p.blurSigmaPx) : Float32Array.from(image);
   const frac = ctx.nFrames > 1 ? ctx.frameIdx / (ctx.nFrames - 1) : 0;
   const gain = 1 + (p.brightnessDriftPct / 100) * frac + (p.flickerPct / 100) * gauss(u), off = ctx.offset || 0;
-  const max = 2 ** (ctx.bits || 16) - 1, out = new Uint16Array(w * h);
+  const max = 2 ** (ctx.bits || 16) - 1, out = new Uint16Array(w * h);      // an 8-bit movie is clipped to 0-255 and sent as 16-bit
   for (let i = 0; i < a.length; i++) {
     const v = off + (a[i] - off) * gain + (p.noiseSd ? p.noiseSd * gauss(u) : 0);
     out[i] = v < 0 ? 0 : v > max ? max : Math.round(v);

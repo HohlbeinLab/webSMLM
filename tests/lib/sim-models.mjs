@@ -62,7 +62,8 @@ export function readModelInfo(path) {
       let j; try { j = JSON.parse(v); } catch { continue; }
       if (j && typeof j === 'object' && j.metrics) {
         const s = (j.metrics.sets || []).find(x => x.name === 'synth-test') || {};
-        return { name: j.name ?? null, version: j.version ?? null, synthF1: s.F1_50 ?? null, synthMAP: s.mAP ?? null,
+        const sets = Object.fromEntries((j.metrics.sets || []).map(x => [x.name, { F1_50: x.F1_50 ?? null, mAP: x.mAP ?? null }]));
+        return { name: j.name ?? null, version: j.version ?? null, synthF1: s.F1_50 ?? null, synthMAP: s.mAP ?? null, sets,
           fgThreshold: j.metrics.post_params?.fg_threshold ?? null, hMin: j.metrics.post_params?.h_min ?? null };
       }
     }
