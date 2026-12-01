@@ -85,27 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2784  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3807  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4035  synthetic stack generator ("Simulate movie")
-    validation       7180  ground-truth scoring for simulated data ("Compare to GT")
-    detect           8163  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8419  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           9076  super-resolution accumulation, view, colour maps, plots
-    workers         11160  frame-parallel detect/fit worker pool
-    gpu             11973  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          14635  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15255  astigmatic width-vs-z bead calibration
-    drift           15667  AIM and cross-correlation drift correction
-    locprecision    16698  NeNA and FRC
-    sSMLM           17865  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          18471  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        20579  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             21702  single-particle tracking and diffusion coefficients
-    pipeline        23817  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   24901  Micro-Manager/pycromanager bridge (experimental)
-    table           28142  localizations table, filters, histograms, clustering
-    headless API    28833  window.webSMLM.analyze()/analyzeBatch()
+    params           2787  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3810  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4038  synthetic stack generator ("Simulate movie")
+    validation       7183  ground-truth scoring for simulated data ("Compare to GT")
+    detect           8166  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8422  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           9079  super-resolution accumulation, view, colour maps, plots
+    workers         11163  frame-parallel detect/fit worker pool
+    gpu             11976  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          14638  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15258  astigmatic width-vs-z bead calibration
+    drift           15670  AIM and cross-correlation drift correction
+    locprecision    16701  NeNA and FRC
+    sSMLM           17868  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          18474  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        20582  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             21705  single-particle tracking and diffusion coefficients
+    pipeline        23820  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   24904  Micro-Manager/pycromanager bridge (experimental)
+    table           28160  localizations table, filters, histograms, clustering
+    headless API    28851  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1624,8 +1624,11 @@ X.B(E,Y);return E}return J}())
   canvas{width:100%;image-rendering:pixelated;background:#000;border:none;border-radius:6px;display:block}
   /* Pan/pinch are handled in JS, so touch-action:none. Both canvases share
      --frame-ar (the stack's w/h; square before data). min-height keeps plots
-     usable when an extreme frame aspect would make the panel a sliver. */
-  canvas#sr,canvas#raw{touch-action:none;cursor:grab;aspect-ratio:var(--frame-ar,1);height:auto;min-width:0;min-height:320px}
+     usable when an extreme frame aspect would make the panel a sliver; max-height
+     (--panel-max-h, updatePanelMaxHeight()) keeps a tall frame from growing the panel
+     past the visible viewer: the width stays 100%, so the box is panel-wide and capped,
+     and the image is fitted inside it (centred, black bars) by the view code. */
+  canvas#sr,canvas#raw{touch-action:none;cursor:grab;aspect-ratio:var(--frame-ar,1);height:auto;min-width:0;min-height:320px;max-height:var(--panel-max-h,none)}
   canvas#raw.plot-tall{min-height:480px}   /* the smFRET time trace: three stacked plots */
   canvas#sr:active,canvas#raw:active{cursor:grabbing}
   /* One shared progress bar below the action buttons (setProg()). */
@@ -1762,7 +1765,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-12-01j</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-12-01k</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -28047,7 +28050,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.5-dev · build 2026-12-01j — the raw-panel crop button stays usable while a segmentation mask is shown (it was disabled, so a crop could not be made or undone with a mask on the panel).`);
+log(`webSMLM v0.13.5-dev · build 2026-12-01k — the two image panels are capped to the visible viewer height: a tall or cropped image is fitted inside instead of growing the page.`);
 
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
 $('themeDarkBtn').addEventListener('click', ()=>applyTheme('dark'));
@@ -28086,9 +28089,21 @@ function setFrameAspect(w,h){
 // Switches the panel layout between side-by-side and stacked — the user's
 // own layoutToggleBtn choice if set, else auto-decided from the loaded
 // frame's own aspect ratio (very wide/short frames stack better).
+// The two image panels never grow taller than the visible viewer: --panel-max-h is the viewport height minus what sits
+// above the canvases in the page and the title row below them (both measured here, so they follow the header and the
+// theme), at least 320 px. The cap depends on nothing the canvas height changes, so the refit it causes (ResizeObserver)
+// cannot loop; min-height (plots 320, the smFRET trace 480) still wins over it.
+function updatePanelMaxHeight(){
+  const cv=$('raw'); if(!cv) return;
+  const r=cv.getBoundingClientRect(), h4=cv.parentElement && cv.parentElement.querySelector('h4');
+  const below=h4 ? Math.max(0, h4.getBoundingClientRect().bottom-r.bottom) : 40;
+  const cap=Math.max(320, Math.floor(window.innerHeight-(r.top+window.scrollY)-below-8));
+  document.documentElement.style.setProperty('--panel-max-h', cap+'px');
+}
 function applyLayout(){
   const stacked = layoutOverride!==null ? layoutOverride : !!(frameAspectWH && frameAspectWH.h/frameAspectWH.w<0.5);
   $('canvases').classList.toggle('stacked', stacked);
+  updatePanelMaxHeight();
   const btn=$('layoutToggleBtn');
   if(btn){ btn.textContent = stacked ? 'Side by side' : 'Stack panels';
     btn.title = stacked ? 'Switch to side-by-side panels' : 'Switch to stacked panels (full-width, one above the other)'; }
@@ -28131,7 +28146,10 @@ const refitCanvases=(which=['raw','sr'])=>{ for(const w of which) _refitWhich.ad
   if(doSr){ if(srIsPlot && _replotSr) _replotSr();
     else if(srFull){ if(keepSr){ clampView(); drawView(); } else { fitView(); clampView(); drawView(); } } }
 }, 120); };
-window.addEventListener('resize', ()=>{ _refitTriggerReason='window resize event'; refitCanvases(); });
+window.addEventListener('resize', ()=>{ updatePanelMaxHeight(); _refitTriggerReason='window resize event'; refitCanvases(); });
+window.addEventListener('load', updatePanelMaxHeight);
+if(document.fonts && document.fonts.ready) document.fonts.ready.then(updatePanelMaxHeight);
+updatePanelMaxHeight();
 if(typeof ResizeObserver!=='undefined'){
   const _canvasResizeObs=new ResizeObserver(es=>{ _refitTriggerReason='ResizeObserver on #raw/#sr'; refitCanvases(es.map(e=>e.target.id)); });
   _canvasResizeObs.observe($('raw')); _canvasResizeObs.observe($('sr'));

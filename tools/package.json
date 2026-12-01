@@ -59,6 +59,7 @@
     "cpu:test:seg-keep-view": "node ../tests/cpu/test-seg-keep-view.mjs",
     "cpu:test:seg-texts": "node ../tests/cpu/test-seg-texts.mjs",
     "cpu:test:seg-crop-ui": "node ../tests/cpu/test-seg-crop-ui.mjs",
+    "cpu:test:seg-panel-fit": "node ../tests/cpu/test-seg-panel-fit.mjs",
     "cpu:test:segmodel-headless": "node ../tests/cpu/test-segmodel-headless.mjs",
     "cpu:test:segmodel-parity": "node ../tests/cpu/test-segmodel-parity.mjs",
     "cpu:bench:calibration": "node ../tests/cpu/bench-calibration.mjs",

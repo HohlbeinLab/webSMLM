@@ -967,6 +967,16 @@ settings-JSON code).
   its `ResizeObserver` watches the two canvases, not their container, and re-fits only the canvas
   that changed (the taller time-trace panel keeps the reconstruction's zoom); window resize and the
   layout toggle re-fit both.
+- **The two image panels are capped to the visible viewer** (`canvas#raw,#sr` `max-height:var(--panel-max-h)`, set by
+  `updatePanelMaxHeight()` = `innerHeight` − the canvas's top in the document − the title row below it, at least 320 px;
+  called at startup, on window resize, from `applyLayout()` and after the fonts load). The canvases keep `width:100%` and
+  `aspect-ratio:var(--frame-ar)`, so a frame that fits keeps its natural panel and a tall or cropped one gets a panel-wide,
+  capped box in which the existing fit (`fitRawZoom()`/`fitZoom()`, centred, black bars) places the whole image; the backing
+  store is `clientWidth/Height × dpr` (`setupPlot()`), so there is no multi-megapixel strip. Both canvases get the same cap, so
+  the panels stay equal; `min-height` (plots 320, the smFRET trace 480) still wins, the stacked layout for very wide frames and
+  the ≤ 860 px rules are unchanged. The cap depends on what sits above and below the canvas, never on its own height, so the
+  ResizeObserver refit it triggers cannot loop. Zoom, pan, crop corners and the overlays use the client size already, so they
+  map correctly with bars; test: `tests/cpu/test-seg-panel-fit.mjs`.
 - With the sidebar hidden on desktop, `.main` gets a matching left padding
   (`@media (min-width:861px){ body.side-hidden .main{padding-left:12px} }`).
 - Never put a `<noscript>` inside an element whose `.textContent` is written.
@@ -1006,7 +1016,8 @@ settings-JSON code).
   panel's overlay, the removed key), `tests/cpu/test-seg-crop.mjs` (crop and uncrop with a model, a source image, an imported
   mask, the Watershed, live, and headless), `tests/cpu/test-seg-keep-view.mjs` (zoom and pan kept across parameter changes), `tests/cpu/test-seg-texts.mjs` (the info line
   and the "cell splitting" status lines), `tests/cpu/test-seg-crop-ui.mjs` (the real mouse: crop button and corner clicks over a
-  mask, a source image and live mode, the confirm dialog, the button's state),
+  mask, a source image and live mode, the confirm dialog, the button's state), `tests/cpu/test-seg-panel-fit.mjs` (tall, wide, square
+  frames at two viewports: panels inside the viewport, equal, whole image at fit, pixel mapping read back from the canvas, crop clicks),
   `tests/io/test-live-mothermachine.mjs` (the owner's private mother-machine set through the file input and live mode;
   SKIP with a named reason when it or R_v1 is absent; `WEBSMLM_MOTHER_MACHINE_DIR`, `--model <abs>`/`WEBSMLM_SEGMODEL_FILE`),
   `tests/cpu/test-segmodel-parity.mjs` (gate 2 against the kit's reference results, CPU and GPU rows;
