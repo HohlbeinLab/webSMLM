@@ -129,7 +129,9 @@ what makes GUI and command-line use interchangeable.
     with the previous parser, synthetic `.smlm`, the real ShareLoc file when present).
   - `makeCroppedStack()` (raw-panel crop) replaces `stack` with a sliced wrapper (original kept in
     `originalStack`), so nothing downstream needs offsets; crop bounds ride on the stack for logged
-    commands (`cropCmdFields()`).
+    commands (`cropCmdFields()`). A crop or uncrop does not start the segmentation over: Apply segmentation stays ticked and
+    the segmentation runs again on the new stack (**spt**: `segCropCarry()`, `segRestoreAfterCrop()`, `segAfterCrop()`);
+    headless, `analyze({crop*})` cuts a `segmentationSource`/`segmentationFile` of the uncropped size with the crop.
   - **FTM** (temporal median; controls in Localisation): scrub preview per frame
     (`ftmFrame()`/`ftmFrameParallel()`); Localize via `makeFtmStack()` (serial) or `runCore()`'s
     barrier-phased worker loop (FTM phase over the whole pool, then detect/fit, never both on the pool
@@ -624,7 +626,13 @@ what makes GUI and command-line use interchangeable.
     average-projection mask any more, so tracking from it needs a source image (or LIVE-3), and Track says so when only a
     live mask exists. A source image or a mask loaded while live is on ends it with one line (`segLiveEndsFor()`), as does a
     streaming session arming; live starting clears a committed Watershed/model mask (a loaded mask stays). A new mask from
-    another kind (a source image, an imported mask, the other method) sets Max. cell area to its largest cell. The removed
+    another kind (a source image, an imported mask, the other method) sets Max. cell area to its largest cell. **Crop**: `applyCropToRaw()`/`uncropRaw()` keep Apply ticked and the method;
+    `segCropCarry()` cuts a loaded source image or imported mask of the ORIGINAL movie's size with the same rectangle (the
+    full plane rides along as `.full`, so a re-crop cuts from it and an uncrop restores it; any other size is dropped with a
+    `!!!` line), `segRestoreAfterCrop()` puts that back synchronously (also the Watershed's settings, so they are not
+    recomputed from the region), and `segAfterCrop()` runs the segmentation on the new stack once the panel is redrawn (live
+    restarts on the cropped frames, one-frame data gives one committed mask, an imported mask stays and only live restarts);
+    the network sees only the cropped size, and a crop stays active (its tool on) while a mask takes the panel. The removed
     `segSourceMode` key is ignored with one info line in a settings file, an autorun URL and an `analyze()` config
     (`SEG_SOURCE_LEGACY_LINE`); `selectSegSource()` remains as a shim that only says the source is automatic. The right
     panel's overlay (`srSegOverlayBtn`, `drawView()`) blends a committed mask over the reconstruction or, tagged
@@ -982,7 +990,8 @@ settings-JSON code).
   the longest main-thread task on a 2048² mask, "computing…", the GPU name),
   `tests/cpu/test-seg-model-invert.mjs` (Invert intensity: off = before bit for bit, the XOR, keys, command, settings),
   `tests/cpu/test-seg-source-rule.mjs` (the automatic source rule case by case, one-frame data end to end through the right
-  panel's overlay, the removed key),
+  panel's overlay, the removed key), `tests/cpu/test-seg-crop.mjs` (crop and uncrop with a model, a source image, an imported
+  mask, the Watershed, live, and headless),
   `tests/io/test-live-mothermachine.mjs` (the owner's private mother-machine set through the file input and live mode;
   SKIP with a named reason when it or R_v1 is absent; `WEBSMLM_MOTHER_MACHINE_DIR`, `--model <abs>`/`WEBSMLM_SEGMODEL_FILE`),
   `tests/cpu/test-segmodel-parity.mjs` (gate 2 against the kit's reference results, CPU and GPU rows;

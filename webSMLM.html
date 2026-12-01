@@ -102,10 +102,10 @@
     smFRET          18473  sites of interest, time traces, pairing, E(S) (experimental)
     segmodel        20581  learned cell-segmentation models: file contract, graph, CPU/GPU inference
     spt             21704  single-particle tracking and diffusion coefficients
-    pipeline        23751  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   24835  Micro-Manager/pycromanager bridge (experimental)
-    table           28068  localizations table, filters, histograms, clustering
-    headless API    28759  window.webSMLM.analyze()/analyzeBatch()
+    pipeline        23800  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   24884  Micro-Manager/pycromanager bridge (experimental)
+    table           28122  localizations table, filters, histograms, clustering
+    headless API    28813  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1765,7 +1765,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-12-01d</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-12-01e</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -22702,6 +22702,54 @@ function clearSegmentationForNewData(){
   clearSegmentationResult();
   $('segAreaMax').value='';
 }
+// ---- Crop and uncrop (resetAfterCropChange()): the segmentation follows the region without starting over ----
+// The pixels [x0,x1)×[y0,y1) of a plane w px wide, as a new array of the same kind.
+function segCutToRect(arr, w, rect){
+  const cw=rect.x1-rect.x0, ch=rect.y1-rect.y0, out=new arr.constructor(cw*ch);
+  for(let row=0; row<ch; row++) out.set(arr.subarray((rect.y0+row)*w+rect.x0, (rect.y0+row)*w+rect.x0+cw), row*cw);
+  return out;
+}
+// What survives a crop (rect: its rectangle on the original movie, ow×oh) or an uncrop (rect null: the whole original):
+// Apply segmentation stays ticked; a loaded source image or imported mask of the ORIGINAL movie's size is cut with the
+// same rectangle (the full plane rides along as .full, so a re-crop cuts from it and an uncrop restores it); one of any
+// other size is dropped with a line saying why. A generated mask (Watershed, model) is made again by segAfterCrop().
+function segCropCarry(rect, ow, oh){
+  const carry={apply:$('applySegmentation').checked, source:null, mask:null, keepDefaults:segDefaultsFor!==null, lines:[]};
+  const cw=rect ? rect.x1-rect.x0 : ow, ch=rect ? rect.y1-rect.y0 : oh, what=rect ? 'crop' : 'uncrop';
+  const drop=(thing,w,h)=>carry.lines.push(`!!! Segmentation: ${thing} is ${w}×${h}, not the ${ow}×${oh} of the original movie, so it cannot follow the ${what} — dropped. Load one of the original movie's size (it is cut with the crop) or of the ${rect?'cropped':'original'} size.`);
+  if(segSourceImage){
+    const si=segSourceImage, full=si.full||si;
+    if(full.w===ow && full.h===oh) carry.source={name:si.name, img:rect ? segCutToRect(full.img, ow, rect) : full.img, w:cw, h:ch, full:rect ? {img:full.img, w:ow, h:oh} : undefined};
+    else drop(`the source image ${si.name}`, full.w, full.h);
+  }
+  const L=segmentedImageLabels;
+  if(L && L.source==='imported'){
+    const full=L.full||L;
+    if(full.w===ow && full.h===oh) carry.mask={arr:rect ? segCutToRect(full.arr, ow, rect) : full.arr, w:cw, h:ch, full:rect ? {arr:full.arr, w:ow, h:oh} : undefined};
+    else drop('the imported segmentation mask', full.w, full.h);
+  }
+  return carry;
+}
+// Puts the carried state back after clearSegmentationForNewData() (synchronously, so a crop superseded while it redraws
+// loses nothing): Apply ticked, the cut source image and its Watershed settings, the cut mask.
+function segRestoreAfterCrop(carry){
+  for(const line of carry.lines) log(line);
+  if(!carry.apply) return;
+  $('applySegmentation').checked=true;
+  $('segSourceBtn').disabled=false; $('segLoadBtn').disabled=false; $('segModelBtn').disabled=false;
+  if(carry.source){ segSourceImage=carry.source; $('segSourceInfo').textContent=`Source: ${carry.source.name}`; }
+  if(carry.keepDefaults) segDefaultsFor=segSourceImage||stack;   // the Watershed's settings stay (not recomputed from the new region)
+  syncSegRows();
+  if(carry.mask){ acceptSegmentation(carry.mask.arr, carry.mask.w, carry.mask.h, 'imported', true); if(carry.mask.full) segmentedImageLabels.full=carry.mask.full; }
+}
+// After the crop's redraw: the segmentation runs again on the new stack (live restarts on the cropped frames, one-frame
+// data gives one committed mask of the region, the Watershed takes the cropped projection; the network sees only the
+// cropped size). An imported mask stays as it is (cut): only live mode, which draws over it, restarts.
+async function segAfterCrop(carry){
+  if(!carry.apply) return;
+  if(carry.mask){ if(segLiveWanted()) await runAutoSegmentation(); return; }
+  await runAutoSegmentation(true);
+}
 function acceptSegmentation(img,w,h,source,resetAreaMax=true){
   const hadSpt=!!lastSpt, hadCellIds=!!lastResult?.locs.some(L=>L.cell_id!==undefined);
   if(hadSpt || hadCellIds){
@@ -23304,7 +23352,8 @@ function drawSegmentedImage(labelArr,w,h,source='imported',resetAreaMax=false){
   rawPixelData={arr:labelArr,w,h}; rawSpots=null; rawLocs=null;
   leavePsfPreviewMode();   // reclaim from a shown PSF preview too
   rawSegView=true; rawShownFrame=null; setRawPlot(false); $('rawCropBtn').disabled=true;
-  rawCropMode=false; $('rawCropBtn').classList.remove('on'); rawCropPt0=null;
+  rawCropPt0=null;
+  if(!originalStack){ rawCropMode=false; $('rawCropBtn').classList.remove('on'); }   // a crop stays active (its tool stays on) when the mask takes the panel
   // The segmentation defines the true FOV shape, so it sets --frame-ar (a CSV
   // load only estimated it from the data).
   setFrameAspect(w,h);
@@ -27634,7 +27683,7 @@ function rawClickToNative(e){
 // After a crop/uncrop the old results no longer match the stack: reset like a
 // load, keeping PCFO gain/offset (camera property) but not lastNena
 // (spatial).
-function resetAfterCropChange(){
+function resetAfterCropChange(carry=null){
   clearSegmentationForNewData();
   $('rawCropBtn').disabled=false;
   clearTableState();
@@ -27643,6 +27692,7 @@ function resetAfterCropChange(){
   $('saveBtn').disabled=true; $('driftBtn').disabled=true; $('driftShowBtn').disabled=true; $('nenaBtn').disabled=true; $('sptLocErrorFromNenaBtn').disabled=true; $('frcBtn').disabled=true; $('tableBtn').disabled = true;
   // Also reset sSMLM pairing state (lastResult is gone).
   $('sSmlmPreviewBtn').disabled=true; $('sSmlmPairBtn').disabled=true; $('sSmlmUnpairBtn').disabled=true; $('sSmlmHistBtn').disabled=true; $('sSmlmHistModeBtn').style.display='none'; $('sSmlmColorBtn').style.display='none'; $('smfretAlignOverlayBtn').style.display='none'; smfretAlignOverlayCanvas=null; smfretAlignOverlayData=null; smfretAlignOverlayShowing=false; $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false); sSmlmOriginalLocs=null; sSmlmPairedLocs=null; sSmlmShowingRaw=false; sSmlmPrevLut=null; $('sptTrackBtn').disabled=true; $('sptHistBtn').disabled=true; $('sptHistModeBtn').style.display='none'; $('sptSaveBtn').disabled=true; $('sptShowTracksBtn').disabled=true; $('sptShowTrackDataBtn').disabled=true; { const b=$('srTracksOverlayBtn'); if(b){ b.style.display='none'; b.textContent='Show tracks'; } } srTracksOverlayOn=false; selectedTrackId=null; lastSpt=null;
+  if(carry) segRestoreAfterCrop(carry);   // last: what the segmentation keeps goes back once the results are cleared
 }
 // Applies the raw-panel crop tool's selected rectangle: swaps `stack` for a
 // makeCroppedStack() wrapper and resets everything derived from the old FOV.
@@ -27667,8 +27717,9 @@ async function applyCropToRaw(x0,y0,x1,y1){
     logCmd(cmdCfg, overrideWithFields(cmdCfg, `applyCropToRaw(${x0}, ${y0}, ${x1}, ${y1})`)); }
   originalStack = originalStack || stack;   // always the true original, so re-cropping chains off it
   const ow=originalStack.w, oh=originalStack.h;
+  const carry=segCropCarry({x0,y0,x1,y1}, ow, oh);
   stack = makeCroppedStack(originalStack, x0, y0, x1, y1);
-  resetAfterCropChange();
+  resetAfterCropChange(carry);
   { const d=$('sr'); d.getContext('2d').clearRect(0,0,d.width,d.height); drawView(); }
   syncSaveImg();
   initScrub();
@@ -27679,15 +27730,17 @@ async function applyCropToRaw(x0,y0,x1,y1){
   showStackProjection();      // background fill of the SR panel — not awaited
   await showFrame(0);
   if(staleEpoch(myEpoch)) return;   // superseded during the await just above
-  log(`Cropped to x ${x0}–${x1}, y ${y0}–${y1} px (${x1-x0}×${y1-y0} of the original ${ow}×${oh}) — Localize will only see this region. Deselect the crop tool to restore the full frame.`);
+  log(`Cropped to x ${x0}–${x1}, y ${y0}–${y1} px (${x1-x0}×${y1-y0} of the original ${ow}×${oh}) — Localize and the segmentation will only see this region. Deselect the crop tool to restore the full frame.`);
+  await segAfterCrop(carry);
 }
 // Restores `stack` to originalStack (undoes applyCropToRaw()).
 async function uncropRaw(){
   if(!originalStack) return;
   const myEpoch=newEpoch();   // guards only the trailing redraw
   const cw=stack.w, ch=stack.h;
+  const carry=segCropCarry(null, originalStack.w, originalStack.h);
   stack=originalStack; originalStack=null;
-  resetAfterCropChange();
+  resetAfterCropChange(carry);
   { const d=$('sr'); d.getContext('2d').clearRect(0,0,d.width,d.height); drawView(); }
   syncSaveImg();
   initScrub();
@@ -27697,6 +27750,7 @@ async function uncropRaw(){
   await showFrame(0);
   if(staleEpoch(myEpoch)) return;
   log(`Uncropped — restored the original ${stack.w}×${stack.h} stack (was cropped to ${cw}×${ch}).`);
+  await segAfterCrop(carry);
 }
 $('rawCropBtn').addEventListener('click',async()=>{
   // Deselecting (uncrop) discards results; confirm first.
@@ -27973,7 +28027,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.5-dev · build 2026-12-01d — Segmentation source is automatic (no selector): a model segments a source image, else one-frame data once, else the frame shown, live; Show segm. now also blends over the Data projection.`);
+log(`webSMLM v0.13.5-dev · build 2026-12-01e — a crop (or uncrop) keeps Apply segmentation ticked and segments the region: the network sees only the cropped size; a source image or mask of the movie's size is cut with it.`);
 
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
 $('themeDarkBtn').addEventListener('click', ()=>applyTheme('dark'));
@@ -28939,6 +28993,7 @@ async function analyze(config){
   // (the CLI forwards them to the console).
   const logLines=[], onLog=m=>{ logLines.push(m); if(cfg.onLog) cfg.onLog(m); }, onProgress=cfg.onProgress||(()=>{});
   if(config.segSourceMode!==undefined) onLog(SEG_SOURCE_LEGACY_LINE);
+  let cropRect=null;                                 // the crop's rectangle on the uncropped movie (set below), for the segmentation's source and mask
   // TEMPORARY back-compat (v0.12.1-dev rename): sptFrameTime -> frametime.
   if(config.sptFrameTime!==undefined && config.frametime===undefined){
     cfg.frametime=config.sptFrameTime;
@@ -29010,6 +29065,7 @@ async function analyze(config){
       const x0=cfg.cropX0??0, y0=cfg.cropY0??0, x1=cfg.cropX1??stack.w, y1=cfg.cropY1??stack.h;
       if(x1-x0<8 || y1-y0<8) throw new Error(`analyze(): crop region too small (${x1-x0}×${y1-y0} px, minimum 8×8) — check cropX0/cropY0/cropX1/cropY1`);
       onLog(`Cropped to x ${x0}–${x1}, y ${y0}–${y1} px (${x1-x0}×${y1-y0} of the original ${stack.w}×${stack.h}) — analysing this region only.`);
+      cropRect={x0, y0, x1, y1, ow:stack.w, oh:stack.h};
       stack = makeCroppedStack(stack, x0, y0, x1, y1);
     }
     clampCfgMag(stack.w, stack.h);
@@ -29122,7 +29178,7 @@ async function analyze(config){
   // to this call: the interactive registry, mask, method select and log are never touched (the segmentation
   // workers and the GPU cache are shared, keyed by model.key). Memory (B and R of §4.5): this run's own stack
   // plus the page's registry are resident; the weights count once here and once in each segmentation worker
-  // (copies). The source is the image matching the movie's final geometry; it is not rotated or cropped. R14 runs
+  // (copies). The source is an image matching the movie's final geometry, or one of the uncropped movie's size, which is cut with the crop; it is not rotated. R14 runs
   // in a segmentation worker when the pool exists, as for Load model.
   let segmentation=null, segLabels=null;
   if(!cfg.segmentationModel && cfg.segmentationSource) onLog('!!! segmentationSource is ignored without segmentationModel — give both.');
@@ -29139,24 +29195,29 @@ async function analyze(config){
     }catch(e){ throw segErr(e); }
     const src=await loadTiffFile(cfg.segmentationSource, onLog);
     if(src.n>1) throw new Error(`analyze(): segmentationSource has ${src.n} frames — give a single 2D image`);
-    const img=(await src.getFrames(0,1))[0];
-    if(src.w!==r.w || src.h!==r.h) onLog(`!!! Segmentation image size (${src.w}×${src.h}) doesn't match the loaded movie (${r.w}×${r.h}) — pixel correspondence will be off.`);
+    let img=(await src.getFrames(0,1))[0], sw=src.w, sh=src.h;
+    // A source image of the uncropped movie's size is cut with the crop, as the interactive crop does; any other size is used as it is.
+    if(cropRect && sw===cropRect.ow && sh===cropRect.oh){
+      img=segCutToRect(img, sw, cropRect); sw=cropRect.x1-cropRect.x0; sh=cropRect.y1-cropRect.y0;
+      onLog(`The segmentation source (${src.w}×${src.h}) is the size of the uncropped movie: cut with the crop to x ${cropRect.x0}–${cropRect.x1}, y ${cropRect.y0}–${cropRect.y1} (${sw}×${sh}).`);
+    }
+    if(sw!==r.w || sh!==r.h) onLog(`!!! Segmentation image size (${sw}×${sh}) doesn't match the loaded movie (${r.w}×${r.h}) — pixel correspondence will be off.`);
     let res;
     try{
-      const sizeProblem=segSourceSizeProblem(img, src.w, src.h);
+      const sizeProblem=segSourceSizeProblem(img, sw, sh);
       if(sizeProblem) throw new Error(sizeProblem);
-      res=await segmentWithModelCore(model, img, src.w, src.h, {pxnm:cfg.pxnm, useGpu:cfg.useGpu, fgThreshold:cfg.segModelFgThreshold, hMin:cfg.segModelHMin, invert:cfg.segModelInvert,
+      res=await segmentWithModelCore(model, img, sw, sh, {pxnm:cfg.pxnm, useGpu:cfg.useGpu, fgThreshold:cfg.segModelFgThreshold, hMin:cfg.segModelHMin, invert:cfg.segModelInvert,
         onLog, stageTimings:stageCtx.stageTimings, memBudgetGB:cfg.memBudgetGB, residentBytes:resident});
     }catch(e){ throw segErr(e); }
     const info=res.info;
-    segmentation={method:'model', model:{name:model.name, version:model.version, key:model.key, file:mf.name||null}, w:src.w, h:src.h, nCells:res.nCells, labels:res.labels,
+    segmentation={method:'model', model:{name:model.name, version:model.version, key:model.key, file:mf.name||null}, w:sw, h:sh, nCells:res.nCells, labels:res.labels,
       ood:{score:res.ood.score, threshold:res.ood.threshold, flagged:res.ood.flagged},
       resample:info.resampled ? {fromNm:cfg.pxnm, toNm:info.pT, f:info.f} : null, path:info.path, msNetwork:info.msNetwork, msPost:info.msPost};
-    segLabels={arr:res.labels, w:src.w, h:src.h};
+    segLabels={arr:res.labels, w:sw, h:sh};
     if(cfg.onRecord){
       // segmentation.tif: uint16 labels, streamed like the other binary records.
       if(res.nCells>65535) onLog(`!!! segmentation.tif: ${res.nCells} cells do not fit a 16-bit TIFF (at most 65,535) — not written.`);
-      else await onRecordBlob(cfg.onRecord, 'segtif', new Blob(encodeTiff16([res.labels], src.w, src.h, {pxNm:cfg.pxnm}).parts));
+      else await onRecordBlob(cfg.onRecord, 'segtif', new Blob(encodeTiff16([res.labels], sw, sh, {pxNm:cfg.pxnm}).parts));
     }
   }
   let spt=null;
@@ -29165,9 +29226,13 @@ async function analyze(config){
     if(cfg.segmentationFile){
       const segStack = await loadTiffFile(cfg.segmentationFile, onLog);
       if(segStack.n>1) onLog(`!!! Segmentation image has ${segStack.n} frames — using frame 1 only.`);
-      const segImg = (await segStack.getFrames(0,1))[0];
-      if(segStack.w!==r.w || segStack.h!==r.h) onLog(`!!! Segmentation image size (${segStack.w}×${segStack.h}) doesn't match the loaded movie (${r.w}×${r.h}) — pixel correspondence will be off.`);
-      segCtx = { labels:{arr:segImg,w:segStack.w,h:segStack.h}, areaMin:cfg.segAreaMin, areaMax:cfg.segAreaMax };
+      let segImg = (await segStack.getFrames(0,1))[0], mw=segStack.w, mh=segStack.h;
+      if(cropRect && mw===cropRect.ow && mh===cropRect.oh){   // a mask of the uncropped movie's size is cut with the crop
+        segImg=segCutToRect(segImg, mw, cropRect); mw=cropRect.x1-cropRect.x0; mh=cropRect.y1-cropRect.y0;
+        onLog(`The segmentation image (${segStack.w}×${segStack.h}) is the size of the uncropped movie: cut with the crop to x ${cropRect.x0}–${cropRect.x1}, y ${cropRect.y0}–${cropRect.y1} (${mw}×${mh}).`);
+      }
+      if(mw!==r.w || mh!==r.h) onLog(`!!! Segmentation image size (${mw}×${mh}) doesn't match the loaded movie (${r.w}×${r.h}) — pixel correspondence will be off.`);
+      segCtx = { labels:{arr:segImg,w:mw,h:mh}, areaMin:cfg.segAreaMin, areaMax:cfg.segAreaMax };
     }
     else if(segLabels) segCtx = { labels:segLabels, areaMin:cfg.segAreaMin, areaMax:cfg.segAreaMax };
     const sr = await runStage('spt', stageCtx,

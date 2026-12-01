@@ -693,17 +693,18 @@ try {
     json(await page.evaluate(() => [window.__getPoolCalls, String(_pool)])));
 
   // ---- 2s. New data (rotation, crop, load) bumps the revision and clears the cache and the shown mask. ----
-  const nd = async (what, action) => {
+  const nd = async (what, action, restarts = false) => {
     if (!(await page.evaluate(() => $('applySegmentation').checked))) await tickApply(true);
     await page.waitForFunction(() => segLiveInfo().cachedFrames > 0 && segLive.shown);
     const r0 = (await info()).rev;
     await action();
     const i = await info();
-    record(`${what}: revision +1, cache and shown mask cleared, live mode off`, i.rev === r0 + 1 && i.cachedFrames === 0 && i.bytes === 0 && i.shown === null && !i.live, json({ r0, i }));
+    // A crop keeps Apply ticked and the segmentation runs again on the cropped frames (live restarts); the others end live mode.
+    record(`${what}: revision +1, cache and shown mask cleared, live mode ${restarts ? 'restarts on the new frames' : 'off'}`, i.rev === r0 + 1 && i.cachedFrames === 0 && i.bytes === 0 && i.shown === null && i.live === restarts, json({ r0, i }));
   };
   await nd('rotation', () => page.evaluate(async () => { $('rotateMovie').value = '90'; await applyMovieRotation(); }));
   await page.evaluate(async () => { $('rotateMovie').value = '0'; await applyMovieRotation(); });
-  await nd('crop', () => page.evaluate(() => applyCropToRaw(0, 0, 20, 20)));
+  await nd('crop', () => page.evaluate(() => applyCropToRaw(0, 0, 20, 20)), true);
   await nd('a new movie load', async () => {
     await page.setInputFiles('#file', { name: 'movie2.tif', mimeType: 'image/tiff', buffer: movieBytes });
     await page.waitForFunction(() => stack?.n === 24 && stack.w === 33 && !$('runBtn').disabled);
