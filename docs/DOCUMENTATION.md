@@ -207,6 +207,20 @@ which only fires for actual viewport changes) redraws both panels' backing
 stores whenever their on-screen box size changes for *any* reason — this
 toggle, the sidebar dock/float/collapse buttons, or an actual window resize.
 
+**Panel size.** The raw and reconstruction panels are as wide as their half of
+the window and as tall as the image's aspect ratio makes them, but never taller
+than the visible window: `--panel-max-h` (set by `updatePanelMaxHeight()` at
+startup, on every resize and layout change, and once the fonts have loaded) is
+the window height minus what sits above the canvases and the title row below
+them, at least 320 px, and both canvases get the same cap, so they stay the same
+height. A tall image (a cropped strip, a 39×337 label image) is therefore fitted
+inside a panel-wide box of that capped height, centred, with black bars, instead
+of making the panels and the page several screens tall; the canvas's backing
+store follows the capped box. Zoom and pan work as before and a window resize
+fits the whole image again. Plots keep their minimum height (320 px, 480 px for
+the smFRET trace), very wide frames still stack the panels, and a narrow window
+shows one panel per row.
+
 A line plot or histogram drawn on either canvas (the raw/SR panel plot
 pattern below) does NOT resize the panel itself — the canvas always keeps
 tracking `--frame-ar` exactly like a real frame/reconstruction view, so a
