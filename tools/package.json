@@ -83,6 +83,7 @@
     "io:bench:multifile": "node ../tests/io/bench-multi-file-load.mjs",
     "livestream:all": "node ../tests/run-suite.mjs --livestream",
     "livestream:test:segmodel": "node ../tests/livestream/test-segmodel-livestream.mjs",
+    "livestream:test:live-segmentation": "node ../tests/livestream/test-live-stream-segmentation.mjs",
     "livestream:test:sim-experiment": "node ../tests/livestream/test-sim-experiment.mjs",
     "live:sim-experiment": "node ../tests/livestream/sim-experiment.mjs --mode auto",
     "live:sim-experiment:watch": "node ../tests/livestream/sim-experiment.mjs --mode watch",

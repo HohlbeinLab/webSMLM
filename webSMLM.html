@@ -10971,9 +10971,9 @@ let rawSpots=null, rawLocs=null;                 // overlays for the current fra
 // True while the raw panel shows a segmentation image (a raster through
 // rawFull/rawView, not a plot); rawPixelData then holds cell labels, not ADU.
 let rawSegView=false;
-// The movie frame index the raw panel shows because showFrame() drew it (drawRaw()'s frameIdx); null after any
-// other drawRaw() (a Run or calibration preview, a streamed frame) and whenever a plot, the segmentation image or
-// the PSF preview takes the panel. The live mask is drawn only over this frame (drawSegLiveOverlay()).
+// The frame index the raw panel shows because showFrame() drew a movie frame or liveStreamShowRawFrame() a streamed one
+// (drawRaw()'s frameIdx); null after any other drawRaw() (a Run or calibration preview) and whenever a plot, the
+// segmentation image or the PSF preview takes the panel. The live mask is drawn only over this frame (drawSegLiveOverlay()).
 let rawShownFrame=null;
 // Hover readout: pixel x,y, the ADU value, and photons once gain/offset are
 // set (not at the 1/0 defaults).
@@ -22630,7 +22630,7 @@ let segSource=null, segSourceLoading=null, segSourceImage=null, segDefaultsFor=n
 // the source image (identity), the size factor f and the Invert intensity setting are unchanged, so threshold,
 // seed-dynamics and in-range Pixel size edits re-run only the post-processing.
 let segModelMapCache=null, _segBypassMapCache=false;   // test hook: _segBypassMapCache forces the network
-// Live per-frame segmentation (§8.6; segLive* below): on, the request counter seq (every request, stop and new data
+// Live per-frame segmentation (§8.6; segLive* below; of a movie's frames or of a live-streaming session's, segLiveSrc()): on, the request counter seq (every request, stop and new data
 // bumps it, which cancels the debounce timer, the idle callback and the computes of older requests), the source
 // revision rev of the cache keys, the map cache, the mask shown on the raw panel, the model it runs, the frame last
 // requested and the slider's direction, the key of the demand compute in flight, the timers, the one network run
@@ -22867,7 +22867,11 @@ function syncSegMethodOptions(){
 // What is being segmented right now, in words (the line under the buttons): the rule of runAutoSegmentation(), and the
 // crop's region when the movie is cropped.
 function segSourceText(){
-  if(liveStreamState && liveStreamState.active && !segSourceImage) return 'Segmenting: nothing while live streaming runs — load a source image to segment it';
+  if(liveStreamState && liveStreamState.active && !segSourceImage){
+    const n=liveStreamState.frameOffset||0, what=`the newest streamed frame, live (${n ? `stream of ${n} frame${n===1 ? '' : 's'} so far` : 'no frames yet'})`;
+    if(!$('applySegmentation').checked) return `Apply segmentation is off — it would segment ${what}`;
+    return segSelectedModel() ? `Segmenting: ${what}` : 'Segmenting: nothing while live streaming runs with the Watershed — choose a model, or load a source image to segment it';
+  }
   if(!stack && !segSourceImage) return 'Segmenting: nothing loaded yet';
   const region=stack && stack.cropX0!=null ? ` · cropped region x ${stack.cropX0}–${stack.cropX1}, y ${stack.cropY0}–${stack.cropY1}` : '';
   let what;
@@ -23045,22 +23049,43 @@ const SEG_LIVE_PREFETCH=4;                           // frames prefetched on eac
 const SEG_LIVE_STALE_MAX_FRAMES=10;                  // a missing frame shows the nearest cached mask at most this far away
 // The live cache's byte budget (segLiveCacheBudgetBytes()), after the movie's cache and the models.
 function segLiveBudget(){
-  return _segLiveBudgetOverride ?? segLiveCacheBudgetBytes(paramValue('memBudgetGB'), (stack&&stack.residentBytes||0)+segModelsResidentBytes());
+  return _segLiveBudgetOverride ?? segLiveCacheBudgetBytes(paramValue('memBudgetGB'), segLiveResident()+segModelsResidentBytes());
 }
+// What live mode segments: the streamed frames of an active live-streaming session (the ring of raw frames the session
+// keeps: a frame's number is its place in the whole acquisition, so frames older than the ring are gone) or, without a
+// session, the loaded movie; null when there is neither. `token` names the source for the runs in flight (a new session or a
+// new movie replaces it); frame(i) resolves the frame's pixels, null for one that has left the ring.
+function segLiveSrc(){
+  const ls=liveStreamState;
+  if(ls && ls.active){
+    const w=ls.w||0, h=ls.h||0, ring=ls.rawFrames||[];
+    return {stream:true, token:ls, n:ls.frameOffset||0, w, h, resident:ring.length*w*h*2,
+      async frame(i){ const k=i-(ls.rawFrameBaseIdx||0); return k>=0 && k<ring.length ? ring[k] : null; }};
+  }
+  if(stack) return {stream:false, token:stack, n:stack.n, w:stack.w, h:stack.h, resident:stack.residentBytes||0, async frame(i){ return (await stack.getFrames(i,i+1))[0]; }};
+  return null;
+}
+function segLiveResident(){ const s=segLiveSrc(); return s ? s.resident : 0; }
 // Whether the rule of runAutoSegmentation() makes the model segment the frame shown, live: Apply segmentation is
-// ticked, a model is the method, a movie of more than one frame is loaded (a one-frame movie is segmented once,
-// committed), no separate source image is loaded (the model segments that once) and no live-streaming session is
-// active. The one place the live source is decided.
+// ticked, a model is the method, no separate source image is loaded (the model segments that once) and either a
+// live-streaming session is active (the newest streamed frame, as the chunks arrive) or a movie of more than one frame is
+// loaded (a one-frame movie is segmented once, committed). The one place the live source is decided.
 function segLiveWanted(){
-  return $('applySegmentation').checked && !!segSelectedModel() && !!stack && stack.n>1 && !segSourceImage && !(liveStreamState && liveStreamState.active);
+  if(!$('applySegmentation').checked || !segSelectedModel() || segSourceImage) return false;
+  return (liveStreamState && liveStreamState.active) ? true : !!stack && stack.n>1;
 }
 // Live mode is on while segLiveWanted() holds and the model it started with is still the selected method.
 function segLiveOn(){
   if(!segLive.on || !segLiveWanted()) return false;
   const m=segSelectedModel(); return !!m && m.key===segLive.modelKey;
 }
-// The frame on the Frame slider, which showFrame() draws (0 for a one-frame movie, whose slider is hidden).
-function segLiveCurrentFrame(){ return Math.max(0, Math.min(stack.n-1, +$('scrub').value||0)); }
+// The frame on the Frame slider, which showFrame() draws (0 for a one-frame movie, whose slider is hidden); in a streaming
+// session the frame the streaming scrubber shows (the newest while it follows the stream), which liveStreamShowRawFrame() draws.
+function segLiveCurrentFrame(){
+  const s=segLiveSrc();
+  if(s && s.stream) return Math.max(0, Math.min(s.n-1, +$('liveStreamScrub').value||0));
+  return Math.max(0, Math.min(stack.n-1, +$('scrub').value||0));
+}
 // runAutoSegmentation()'s branch for the live source (segLiveWanted()), re-entered on every threshold, Pixel size and
 // model change. Starting (or changing model) logs the command and the live line, and clears a committed mask the
 // Watershed or a model made (it belongs to another method; a loaded mask stays: it is the user's file). The slider
@@ -23076,12 +23101,16 @@ function segLiveStart(){
   segJob++; segPending=false;
   if(fresh && segmentedImageLabels && segmentedImageLabels.source!=='imported') clearSegmentationResult(true);
   segLive.on=true; segLive.modelKey=model.key; segLive.pendingKey=null;
+  const src=segLiveSrc();
   if(fresh){
     const fgV=paramValue('segModelFgThreshold'), hV=paramValue('segModelHMin'), inv=paramValue('segModelInvert');
     logCmd({}, overrideWithFields({segModelInvert:inv, segModelFgThreshold:fgV, segModelHMin:hV}, `selectSegMethod('model:${model.key}')`));
-    log(`Segmentation: live — the current frame is segmented with ${model.name} ${model.version} as you move the Frame slider (cache up to ${Math.round(segLiveBudget()/1048576)} MB; prefetching neighbouring frames).`);
+    log(src.stream
+      ? `Segmentation: live — the newest streamed frame is segmented with ${model.name} ${model.version} as the chunks arrive (a frame that a newer one overtakes is skipped; cache up to ${Math.round(segLiveBudget()/1048576)} MB).`
+      : `Segmentation: live — the current frame is segmented with ${model.name} ${model.version} as you move the Frame slider (cache up to ${Math.round(segLiveBudget()/1048576)} MB; prefetching neighbouring frames).`);
   }
-  if(fresh && rawShownFrame!==null) showFrame(segLiveCurrentFrame());   // null: a plot, Segmented image, PSF or Run/calibration preview
+  if(src.n<1){ /* a stream with no frame yet: the first chunk requests its mask */ }
+  else if(fresh && rawShownFrame!==null) src.stream ? liveStreamShowRawFrame(segLiveCurrentFrame()) : showFrame(segLiveCurrentFrame());   // null: a plot, Segmented image, PSF or Run/calibration preview
   else segLiveRequest(segLiveCurrentFrame());
   syncSegModelInfo();
 }
@@ -23092,6 +23121,8 @@ function segLiveStart(){
 // retry: segLiveResume()'s second attempt after a stop by another action.
 function segLiveRequest(frame, retry=false){
   if(!segLiveOn()) return;
+  const src=segLiveSrc();
+  if(!src || src.n<1) return;
   const model=segSelectedModel(), pxnm=paramValue('pxnm'), fgV=paramValue('segModelFgThreshold'), hV=paramValue('segModelHMin'), inv=paramValue('segModelInvert');
   const key=segLiveKey(model, frame, pxnm, segLive.rev, inv), s=segLive.shown;
   if(key===segLive.pendingKey || (s && s.key===key && s.fgV===fgV && s.hV===hV)) return;
@@ -23101,12 +23132,14 @@ function segLiveRequest(frame, retry=false){
   segLive.frame=frame;
   const o={seq, model, frame, key, pxnm, fgV, hV, inv, retry}, hit=segLiveCacheGet(segLive.cache, key);
   if(hit){ segLiveShow(o, hit, false); segLiveSchedulePrefetch(seq); return; }   // the idle callback runs after the show
-  const near=segLiveCacheNearest(segLive.cache, model, frame, pxnm, segLive.rev, SEG_LIVE_STALE_MAX_FRAMES, stack.n, inv);
+  const near=segLiveCacheNearest(segLive.cache, model, frame, pxnm, segLive.rev, SEG_LIVE_STALE_MAX_FRAMES, src.n, inv);
   segLive.pendingKey=key;
   if(near) segLiveShow(o, near, true);
   else{ segLive.shown=null; segLiveRedraw(); }
   syncSegModelInfo();
-  segLive.timer=setTimeout(()=>{ segLive.timer=0; segLiveCompute(o, false); }, SEG_LIVE_DEBOUNCE_MS);
+  // A slider rests before its frame is computed; a stream has no slider to rest (the next chunk supersedes this request, the
+  // newest frame wins), so its frame is computed at once.
+  segLive.timer=setTimeout(()=>{ segLive.timer=0; segLiveCompute(o, false); }, src.stream ? 0 : SEG_LIVE_DEBOUNCE_MS);
 }
 // Shows a cached entry for o.frame (stale: another frame's entry, while o.frame computes), post-processed through
 // the core's maps path at o's thresholds, on the post-processing worker (segLivePost(): the mask on screen stays until
@@ -23138,8 +23171,9 @@ function segLiveSetShown(o, entry, r, stale){
 // its request is still current goes to segLiveResume(). A prefetch run skips post-processing (postProcess:false).
 async function segLiveCompute(o, prefetch){
   if(o.seq!==segLive.seq || !segLiveOn()) return;
-  const st=stack, job=segJob, myEpoch=_sessionEpoch, lk=segLiveFamily(o.model, o.pxnm, segLive.rev, o.inv);
-  const shouldStop=()=>o.seq!==segLive.seq || job!==segJob || stack!==st || staleEpoch(myEpoch) || !segLiveOn();
+  const st=segLiveSrc(), job=segJob, myEpoch=_sessionEpoch, lk=segLiveFamily(o.model, o.pxnm, segLive.rev, o.inv);
+  if(!st) return;
+  const shouldStop=()=>o.seq!==segLive.seq || job!==segJob || !segLiveSrc() || segLiveSrc().token!==st.token || staleEpoch(myEpoch) || !segLiveOn();
   const prev=segLive.inflight; let done; segLive.inflight=new Promise(r=>{ done=r; }); segLive.running++;
   let ended=false;                                   // a result stored or a failure logged
   try{
@@ -23147,11 +23181,12 @@ async function segLiveCompute(o, prefetch){
     if(shouldStop()) return;
     const pxProblem=segPixelSizeProblem(o.pxnm);
     if(pxProblem) throw new Error(pxProblem);
-    const img=(await st.getFrames(o.frame, o.frame+1))[0];
+    const img=await st.frame(o.frame);
     if(shouldStop()) return;
+    if(!img){ ended=true; segLive.pendingKey=null; syncSegModelInfo(); return; }   // a streamed frame that has left the ring: nothing to segment
     const r=await segmentWithModelCore(o.model, img, st.w, st.h, {pxnm:o.pxnm, useGpu:paramValue('useGpu'), fgThreshold:o.fgV, hMin:o.hV, invert:o.inv,
       shouldStop, onLog:s=>segLiveLog(lk, s), memBudgetGB:paramValue('memBudgetGB'), postProcess:!prefetch, postRunner:segLivePost,
-      residentBytes:(st.residentBytes||0)+segModelsResidentBytes()+segLive.cache.bytes});
+      residentBytes:st.resident+segModelsResidentBytes()+segLive.cache.bytes});
     if(r.cancelled || shouldStop()) return;
     ended=true;
     const entry=segLiveEntry(o.frame, o.model.key, st.w, st.h, r);
@@ -23197,6 +23232,7 @@ function segLiveLog(lk, msg){
 // retry: the chain resumed after a stop by another action (segLiveResume()).
 function segLiveSchedulePrefetch(seq, retry=false){
   if(seq!==segLive.seq) return;
+  const src=segLiveSrc(); if(!src || src.stream) return;      // a stream has no neighbouring frames to look ahead at: the future is not there yet
   segLiveCancelIdle();
   const run=()=>{ segLive.idle=null; segLivePrefetch(segLive.frame, seq, retry); };
   segLive.idle=typeof requestIdleCallback==='function' ? {ric:requestIdleCallback(run, {timeout:500})} : {to:setTimeout(run, 50)};
@@ -23229,9 +23265,9 @@ function segLiveStop(redraw=true){
 // New data (clearSegmentationForNewData(): every load, rotation, crop and simulation): ends live mode, bumps the
 // revision and empties the cache.
 function segLiveReset(){ segLiveStop(false); segLive.rev++; segLiveCacheDrop(segLive.cache); segLive.frame=-1; }
-// Whether the raw panel shows a movie frame rather than a plot, the committed Segmented image or a PSF preview
-// (streamed frames: live mode is off during a live-streaming session). The mask also needs rawShownFrame
-// (drawSegLiveOverlay()), so a frame drawn by the Run's or the calibration's preview shows none either.
+// Whether the raw panel shows a movie or streamed frame rather than a plot, the committed Segmented image or a PSF
+// preview. The mask also needs rawShownFrame (drawSegLiveOverlay()), so a frame drawn by the Run's or the calibration's
+// preview shows none either.
 function segLiveOverlayAllowed(){ return !!rawFull && !rawIsPlot && !rawSegView && !rawPsfView; }
 function segLiveRedraw(){ if(segLiveOverlayAllowed()) drawRawView(); }
 // The live mask over the frame (from drawRawOverlays(), so zoom, pan and the PNG export keep it aligned): alpha
@@ -23259,8 +23295,8 @@ function segLiveShownIds(s){
 }
 // Status line 2 while live mode is on (syncSegModelInfo()).
 function segLiveStatus(){
-  const s=segLive.shown, c=segLive.cache;
-  return `Live: frame ${segLiveCurrentFrame()+1}/${stack.n}`
+  const s=segLive.shown, c=segLive.cache, src=segLiveSrc();
+  return (src && src.stream ? `Live (stream): frame ${segLiveCurrentFrame()+1}/${src.n}` : `Live: frame ${segLiveCurrentFrame()+1}/${src ? src.n : 0}`)
     +(s ? ` · ${segCountText(segLiveShownIds(s).size, s.nCells)} · ${segPathText(s.path, s.adapter)} ${Math.round(s.msNetwork)} ms · cell splitting ${Math.round(s.msPost)} ms` : '')
     +` · cached ${c.map.size} frames (${(c.bytes/1048576).toFixed(1)} MB)`
     +(segLive.pendingKey || segLive.posting ? ' · computing…' : '')
@@ -23270,7 +23306,7 @@ function segLiveStatus(){
 // Read-only live state for the terminal and the tests.
 function segLiveInfo(){
   const s=segLive.shown;
-  return {live:segLiveOn(), frame:segLive.frame, cachedFrames:segLive.cache.map.size, bytes:segLive.cache.bytes, budget:segLiveBudget(),
+  return {live:segLiveOn(), stream:!!(segLiveSrc() && segLiveSrc().stream), frame:segLive.frame, cachedFrames:segLive.cache.map.size, bytes:segLive.cache.bytes, budget:segLiveBudget(),
     seq:segLive.seq, rev:segLive.rev, pending:!!segLive.pendingKey || segLive.posting>0, busy:segLive.running>0 || segLive.posting>0 || !!segLive.timer || !!segLive.idle, shown:s ? {frame:s.frame, cells:s.nCells, stale:s.stale, srcFrame:s.srcFrame} : null};
 }
 // The Segmentation source choice of earlier builds is automatic now (runAutoSegmentation()); a recalled
@@ -23279,7 +23315,7 @@ function selectSegSource(value){
   log(`Segmentation source: selectSegSource(${JSON.stringify(String(value))}) does nothing in this build — the source is automatic: a loaded source image, else the frame of one-frame data (each segmented once), else, for a movie with a model, the frame shown, live.`);
 }
 // Live mode ends with one line naming why, when a source image or a mask is loaded (the load segments or commits what
-// it loaded) or a live-streaming session arms (live mode is not available while it streams).
+// it loaded), also in a live-streaming session: a pushed source image is segmented once, never per chunk.
 function segLiveEndsFor(reason){
   if(!segLive.on) return;
   segLiveStop();
@@ -24950,8 +24986,9 @@ function liveStreamShowRawFrame(globalIdx){
   const img=liveStreamState.rawFrames[localIdx];
   const {sigma,exactBP,mode,k,border}=liveStreamDetectParamsFromCfg(liveStreamState.cfg);
   const {maxima}=detectSpots(img, liveStreamState.w, liveStreamState.h, sigma, exactBP, mode, k, border);
-  drawRaw(img, liveStreamState.w, liveStreamState.h, maxima, locsForFrame(globalIdx));
+  drawRaw(img, liveStreamState.w, liveStreamState.h, maxima, locsForFrame(globalIdx), globalIdx);   // the frame number lets the live mask sit on it
   $('rawInfo').textContent=`frame ${globalIdx+1} (streamed) — ${maxima.length} spots`;
+  segLiveRequest(globalIdx);   // live segmentation of the streamed frame (nothing unless live mode is on)
 }
 
 // Arms a fresh live streaming session (liveStreamState) from the sidebar's
@@ -24972,9 +25009,6 @@ function startLiveStreamingSession(){
   const zcal = method==='phasor3d' ? cal3d : null;
   const wcal = (method==='mle3d'||method==='gaussmleEll') && localize3D && cal3dW ? {qx:cal3dW.qx,qy:cal3dW.qy,zmin:cal3dW.zmin,zmax:cal3dW.zmax,px} : null;
   lastResult=null; srFull=null; srIsPlot=false; setRawPlot(false); clearTableState();
-  // Live per-frame segmentation is off while a session streams.
-  if(segLive.on) segLiveEndsFor('it is not available while live streaming is running');
-  else segLiveStop();
   $('zmin').value=''; $('zmax').value=''; lastDrift=null;
   $('saveBtn').disabled=true; $('tableBtn').disabled=true;
   $('driftBtn').disabled=true; $('driftShowBtn').disabled=true; $('nenaBtn').disabled=true; $('sptLocErrorFromNenaBtn').disabled=true; $('truthBtn').disabled=true; $('frcBtn').disabled=true;
@@ -24994,6 +25028,10 @@ function startLiveStreamingSession(){
                rawFrames:[], rawFrameBaseIdx:0, rawFrameCap:null, followLive:true, w:0, h:0,
                idleTimer:null, lastChunkAt:0, chunkIntervalMs:null, renderBusy:false,
                lastSrMs:-Infinity, previewInterval:paramValue('srPreviewMs')};
+  // Live segmentation follows the session: the movie's masks and cache belong to another source, and the newest streamed frame is
+  // segmented as the chunks arrive (a source image loaded into the session still ends it: the model then segments that once).
+  segLiveReset();
+  if(segLiveWanted()) segLiveStart();
   syncSegSourceInfo();   // the segmentation line follows the session
   $('liveStreamClearBtn').disabled=false;
   // Stop ends the session (both the bridge and WebSocket paths).
@@ -25121,9 +25159,10 @@ function liveStreamCheckSegSource(){
   const s=segSourceImage, W=liveStreamState.w, H=liveStreamState.h;
   if(!s || (s.w===W && s.h===H)) return;
   segJob++; segPending=false; segSourceImage=null; segModelMapCache=null;
-  syncSegSourceInfo();
   clearSegmentationResult(false);
   log(`!!! Load source image failed: image is ${s.w}×${s.h}, but the live stream is ${W}×${H}. Use an image of the same pixel dimensions.`);
+  if(segLiveWanted()) segLiveStart();   // without the source the session's newest frame is segmented live
+  syncSegSourceInfo();
 }
 
 // WebSocket bridge (opt-in): the page only connects out, on Connect, and
@@ -25209,7 +25248,9 @@ function endLiveStreamingSession(){
   if(!liveStreamState || !liveStreamState.active) return;
   log(`Live streaming: session stopped — ${liveStreamState.frameOffset} frames, ${liveStreamState.allLocs.length.toLocaleString()} localizations accumulated. Drift correction/NeNA/FRC are available on this result now, but temporal median filtering (FTM) still isn't (no cross-chunk context) — run a full accurate Localize on the complete saved acquisition file (e.g. via tools/webSMLM-cli.mjs) if FTM matters for the final result.`);
   // Keep liveStreamState (history stays scrubbable); .active gates new chunks.
-  liveStreamState.active=false; syncSegSourceInfo();
+  liveStreamState.active=false;
+  segLiveReset();   // the streamed frames' masks go with the session (a loaded movie's live mode starts again with its next Apply or slider move)
+  syncSegSourceInfo();
   if(liveStreamState.idleTimer){ clearTimeout(liveStreamState.idleTimer); liveStreamState.idleTimer=null; }
   // Single choke point every "session ended" path runs through (Stop click,
   // WS 'close', external end()) — resets stopBtn regardless of which fired.
@@ -25240,6 +25281,8 @@ function clearLiveStreamingLocalizations(){
   $('liveStreamScrubRow').style.display='none'; $('liveStreamScrubNote').style.display='none';
   $('liveStreamStatus').textContent = liveStreamState.active ? 'Streaming — armed, waiting for chunks…' : 'Not streaming.';
   rawFull=null; $('rawInfo').textContent='';
+  segLiveReset();   // frame numbers start again at 0: the cached masks of the old ones must not be taken for them
+  if(liveStreamState.active && segLiveWanted()) segLiveStart();
   drawView(); drawRawView();
 }
 

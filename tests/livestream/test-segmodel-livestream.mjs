@@ -68,10 +68,11 @@ const count = page => page.evaluate(() => _segForwardCount);
 
 let { browser, page } = await setup();
 try {
-  // 1. Chunks never segment: one network run per pushed source.
-  await pushChunk(page, 0);
+  // 1. With a source image loaded, chunks never segment: one network run per pushed source. (Without one the session's newest
+  //    streamed frame is segmented live: tests/livestream/test-live-stream-segmentation.mjs.)
   const n1 = await count(page);
   const r1 = await pushSourceViaInput(page, 'source.tif', SRC.a);
+  await pushChunk(page, 0);
   const m1 = await page.evaluate(() => { window.__m1 = segmentedImageLabels; return { source: segmentedImageLabels && segmentedImageLabels.source, name: segSourceImage && segSourceImage.name, active: webSMLM.liveStream.isActive() }; });
   record('a pushed source is segmented once with the model, through the bridge conduit',
     (await count(page)) === n1 + 1 && m1.source === 'model' && m1.name === 'source.tif' && m1.active && r1.name === 'source.tif' && r1.w === W && r1.h === H && r1.cells > 0, json({ n1, now: await count(page), m1, r1 }));
@@ -137,7 +138,7 @@ try {
   const L4 = (await readLogLines(page)).slice(l4);
   record('the first chunk logs the mismatch and drops the source and its mask',
     L4.filter(s => s === MISMATCH).length === 1 && post.src === null && post.labels === null && post.w === W && post.h === H && !post.pending
-    && post.info.startsWith('Segmenting: nothing while live streaming runs'), json({ post, L4 }));
+    && post.info.startsWith('Segmenting: the newest streamed frame, live'), json({ post, L4 }));
   record('no unhandled rejection or page error on the second page', json(await unhandled(page)) === '[]' && pageErrors.length === 0, json({ unhandled: await unhandled(page), pageErrors }));
   await page.evaluate(() => webSMLM.liveStream.end());
 } finally { await browser.close(); }

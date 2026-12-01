@@ -261,14 +261,18 @@ try {
   await page.evaluate(async () => { for (let f = 0; f < stack.n; f++) __fp.set(__fpOf((await stack.getFrames(f, f + 1))[0]), f); });
   record('fixture: 24 distinct frames', await page.evaluate(() => __fp.size) === 24);
 
+  // A live-streaming session is a live source too (the newest streamed frame; tests/livestream/test-live-stream-segmentation.mjs runs it
+  // for real): with no frame in it yet, Apply starts live mode on the stream and runs nothing.
+  const n4 = await page.evaluate(() => _segForwardCount);
   const ref4 = await after(async () => {
-    await page.evaluate(() => { liveStreamState = { active: true, rawFrames: [], w: 33, h: 29 }; });
+    await page.evaluate(() => { liveStreamState = { active: true, rawFrames: [], rawFrameBaseIdx: 0, frameOffset: 0, w: 33, h: 29 }; });
     await tickApply(true);
     const r = await info();
     await page.evaluate(() => { liveStreamState = null; });
     return r;
   });
-  record('a live-streaming session is active: live mode is not started by Apply (the rule excludes it)', !ref4.r.live, json(ref4));
+  record('a live-streaming session is active: Apply starts live mode on the stream (no frame yet, so no run)',
+    ref4.r.live === true && ref4.r.stream === true && await page.evaluate(n => _segForwardCount === n, n4), json(ref4));
   await tickApply(false);
 
   // ---- 2c. Live starts: commands, the live line, the source line, the status line, the mask on the raw panel. ----
@@ -641,16 +645,17 @@ try {
   });
   record('a source image loaded over live mode and an imported mask: one info line, live off, the one-shot model mask replaces the imported one',
     rep2.added.filter(s => s === TEXT.BACK_SRC).length === 1 && !rep2.r.live && rep2.r.shown === null && rep2.r.labels === 'model', json(rep2));
-  // A one-shot run that has moved the progress bar when live mode becomes wanted (the streaming session that excluded it ended):
+  // A one-shot run that has moved the progress bar when live mode becomes wanted (made unwanted for the test by overriding the rule):
   // live mode clears the bar and segPending.
   await freshLive(); await scrub(23); await waitShown(23); await waitIdle();
   await page.evaluate(() => {
     window.__origCore = segmentWithModelCore; let release; window.__gate = new Promise(r => { release = r; }); window.__release = release;
     window.segmentWithModelCore = async (m, img, w, h, o) => { if (!o.maps && o.onProgress) { o.onProgress(40); await __gate; } return __origCore(m, img, w, h, o); };
-    _segBypassMapCache = true; liveStreamState = { active: true, rawFrames: [], w: 33, h: 29 }; runAutoSegmentation();
+    window.__origWanted = segLiveWanted; window.segLiveWanted = () => false;
+    _segBypassMapCache = true; runAutoSegmentation();
   });
   const barMoved = await until(() => parseFloat($('prog').style.width) === 40 && segPending);
-  await page.evaluate(() => { liveStreamState = null; runAutoSegmentation(); });
+  await page.evaluate(() => { window.segLiveWanted = __origWanted; runAutoSegmentation(); });
   const bar = await page.evaluate(() => ({ width: $('prog').style.width, segPending, live: segLiveInfo().live }));
   await page.evaluate(() => { __release(); window.segmentWithModelCore = __origCore; _segBypassMapCache = false; });
   record('live mode becoming wanted while a one-shot run has moved the progress bar clears the bar and segPending',
@@ -710,17 +715,19 @@ try {
     await page.waitForFunction(() => stack?.n === 24 && stack.w === 33 && !$('runBtn').disabled);
   });
 
-  // ---- 2t. Arming a live-streaming session ends live mode with one line, without a run (last: the page stays in streaming state). ----
+  // ---- 2t. Arming a live-streaming session moves live mode to the stream: the movie's mask and cache go, one line, no run
+  //          (last: the page stays in streaming state). ----
   await tickApply(true); await waitShown(0); await waitIdle();   // its prefetch has ended before the count
   const nArm = await page.evaluate(() => _segForwardCount);
   const arm = await after(() => page.evaluate(() => { startLiveStreamingSession();
-    return { on: segLive.on, shown: segLive.shown, src: $('segSourceInfo').textContent, live: segLiveInfo().live, segPending }; }));
-  const ARM_LINE = 'Segmentation: live per-frame segmentation is off (it is not available while live streaming is running).';
-  record('arming a live-streaming session ends live mode: mask cleared, the info line follows the session, one line, no run',
-    arm.r.on === false && arm.r.shown === null && arm.r.live === false && arm.r.src === 'Segmenting: nothing while live streaming runs — load a source image to segment it'
-    && arm.added.filter(s => s === ARM_LINE).length === 1 && !arm.r.segPending && await page.evaluate(n => _segForwardCount === n, nArm), json(arm));
+    const i = segLiveInfo();
+    return { on: segLive.on, shown: segLive.shown, src: $('segSourceInfo').textContent, live: i.live, stream: i.stream, cached: i.cachedFrames, segPending }; }));
+  const ARM_LINE = /^Segmentation: live — the newest streamed frame is segmented with Tiny A 1\.0\.0 as the chunks arrive \(a frame that a newer one overtakes is skipped; cache up to \d+ MB\)\.$/;
+  record('arming a live-streaming session moves live mode to the stream: the movie\'s mask and cache are gone, the info line follows the session, one line, no run',
+    arm.r.on === true && arm.r.shown === null && arm.r.live === true && arm.r.stream === true && arm.r.cached === 0 && arm.r.src === 'Segmenting: the newest streamed frame, live (no frames yet)'
+    && arm.added.filter(s => ARM_LINE.test(s)).length === 1 && !arm.r.segPending && await page.evaluate(n => _segForwardCount === n, nArm), json(arm));
   const again = await after(() => page.evaluate(() => { runAutoSegmentation(); return segLiveInfo().live; }));
-  record('during the session a model run does not start live mode', again.r === false, json(again));
+  record('during the session a model run keeps live mode on the stream', again.r === true, json(again));
 
   record('no unhandled promise rejection', json(await page.evaluate(() => window.__unhandled)) === '[]', json(await page.evaluate(() => window.__unhandled)));
 } finally { await browser.close(); }
