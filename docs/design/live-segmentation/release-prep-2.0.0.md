@@ -1,7 +1,7 @@
 # Release preparation for the model 2.0.0 ("R_v2")
 
 This document covers the model file `rod-bf-unet16-2.0.0.safetensors` of run `20261130-2159-d2-r15-s1234` ("R_v2")
-**as it stands on 2026-12-01** (repository at `f1c3342`). It is the text to publish. `release-prep.md` stays as the
+**as it stands on 2026-12-01** (repository at `5fb0832`). It is the text to publish. `release-prep.md` stays as the
 record of 1.0.0; its file, `rod-bf-unet16-1.0.0.safetensors`, is unchanged (sha256 `26e6dff16d7f71ce2d331f7dbcd76cc82ebdd95a3e1169d923d97748e872905d`, recomputed today).
 
 Owner ruling, 2026-12-01: 2.0.0 is the model for the release; prepare it without pushing, and wait for the simulated
@@ -28,6 +28,11 @@ because a new export changes every hash in section 3. If not, publish as is: the
 
 Also known, no decision needed: the weights of 2.0.0 are the checkpoint of step 8,000 of 30,000, the best of
 30 validation scores (section 1), not the last one.
+
+Also known, no decision needed: against the provisional gate 1 targets of the design document (F1 at 0.5 at least 0.90,
+merges plus splits at most 3 per 100, median absolute width error at most 1 px, mAP at least the tuned watershed's + 0.10
+and the tuned Omnipose's - 0.05), 2.0.0 meets four on the synthetic test and misses one: merges plus splits are
+3.24 per 100 (1.0.0: 2.10, which met all five). The targets are provisional.
 
 Not decisions, but blockers (checklist, section 4 (c)): the app that can open the file is only on this branch and needs
 a real merge first; the owner wants the simulated live experiment to finish before anything is pushed; gate 4 (blind
@@ -205,7 +210,7 @@ whole frame as cell, which is why its other numbers are low.
 
 The synthetic scores of 2.0.0 are lower than those of 1.0.0. The chosen seed (1234) is the lowest of the three seeds of
 the 2.0.0 recipe (synthetic test mAP 0.7091, 0.7655, 0.7486 for seeds 1234, 1235, 1236); the checkpoint and the defaults were
-picked on real frames instead of synthetic scenes; the files do not say how much each of these matters. The comparison
+picked on real frames instead of synthetic scenes; the files do not say how much each of these matters. Against the provisional targets of the design document (section 13.13), 2.0.0 meets four of the five on these scenes; merges plus splits are 3.24 per 100 against a target of at most 3 (1.0.0: 2.10, all five met). The comparison
 with webSMLM's watershed and with Omnipose (see the 1.0.0 notes) was not repeated for 2.0.0.
 
 **Real brightfield, two Cas12a fields: agreement with the lab's Fiji regions, not accuracy.** The Fiji regions are
@@ -266,6 +271,7 @@ the only measured statement of accuracy on real images.
   one of the two Cas12a fields. A flipped image is not noticed either: on one real frame with **Invert intensity** on
   the score was 0.97 against the threshold 1.07 (as is: 0.31). A missing warning is not evidence that the image is
   suitable, and a warning is not evidence that the masks are wrong.
+- **One provisional synthetic-test target is missed:** merges plus splits are 3.24 per 100 against a target of at most 3.
 - **Pixel size matters.** Between 65 and 160 nm per pixel the image is used as it is; outside that range it is
   resampled, up to a factor of 4. A wrong **Pixel size (nm)** gives wrongly scaled cells.
 - **The checkpoint and the defaults rest on 4 frames of one field.** The validation field is small, and the weights are
@@ -384,7 +390,7 @@ compare with `62c90a571a35c2699b370f2d61846cfba375fbf0b1dbc51ebc905abd5900b3f4` 
 1. **The app that can load the file is released with it or before it, and that needs a real merge.** The file loads only
    in a webSMLM build with the learned-segmentation runtime, which is on `feat/live-segmentation` ("0.13.5
    (unreleased)" in CHANGELOG.md). That branch is not a descendant of `webSMLM_local`: they separated on
-   2026-11-01 (`d85d7c23d`); `webSMLM_local` has 21 commits this branch lacks, this branch has 170
+   2026-11-01 (`d85d7c23d`); `webSMLM_local` has 21 commits this branch lacks, this branch has 175
    that `webSMLM_local` lacks, and 10 files changed on both sides (`CHANGELOG.md`, `CLAUDE.md`, `docs/DOCUMENTATION.md`, `docs/REFACTOR_PLAN.md`, `tests/README.md`, `tests/dashboard-server.mjs`, `tests/lib/launch.mjs`, `tests/run-suite.mjs`, `tools/package.json`, `webSMLM.html`). A fast-forward is not possible; a merge needs its
    conflicts resolved and the full test suite run afterwards. The notes' "Requires webSMLM <VERSION> or newer
    (webSMLM.html sha256 <HASH>)" line is filled from that release: the version is the one in the `.pill` of `<h1>` in
