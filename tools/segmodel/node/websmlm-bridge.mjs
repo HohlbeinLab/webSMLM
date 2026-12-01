@@ -99,8 +99,10 @@ export function unpack(value, arrays) {
 // The synthetic generator's camera (spec 13.9.3 step 6), composed from the sliced functions so the kit never
 // ports them: with noise seed s, offset map = offset + offset_std * simNoiseGauss (frame 1), PRNU map =
 // 1 + prnu * simNoiseGauss (frame 2) multiplied into lam (expected electrons, or photons for an EMCCD), then
-// applySimCameraNoise at frame 0. Each map pixel draws from its own counter stream (u.pixel(i)), as the image does.
-// args {lam: f32, offset, offset_std, prnu (a fraction), gain (e-/ADU), read_noise (e-), seed, cam} -> ADU (f32).
+// applySimCameraNoise at frame a.frame (default 0; a time-lapse uses 3 and up, so its frames never share a stream with
+// the two maps, and its fixed pattern stays the same in every frame). Each map pixel draws from its own counter stream
+// (u.pixel(i)), as the image does.
+// args {lam: f32, offset, offset_std, prnu (a fraction), gain (e-/ADU), read_noise (e-), seed, cam[, frame]} -> ADU (f32).
 export function camera(fns, a) {
   const { makeSimNoiseRng, simNoiseGauss, applySimCameraNoise } = fns;
   const img = a.lam, n = img.length, off = new Float32Array(n);
@@ -109,7 +111,7 @@ export function camera(fns, a) {
     u1.pixel(i); off[i] = a.offset + a.offset_std * simNoiseGauss(u1);
     u2.pixel(i); img[i] *= 1 + a.prnu * simNoiseGauss(u2);
   }
-  applySimCameraNoise(img, off, a.gain, a.read_noise, a.seed, 0, a.cam);
+  applySimCameraNoise(img, off, a.gain, a.read_noise, a.seed, a.frame ?? 0, a.cam);
   return img;
 }
 

@@ -149,6 +149,7 @@ def _parser():
         q.add_argument("--offline", action="store_true", help="verify only what is present")
         q.add_argument("--ca-bundle", type=Path, metavar="FILE", help="PEM file of the certificates to trust")
         q.add_argument("--no-baseline", action="store_true", help=no_baseline[q])
+    _timelapse_args(add("timelapse", "a growing and dividing cell movie (the simulated live experiment's data)"))
     f = sub.add_parser("fixtures", help="the browser test fixtures (spec §14)")
     f.add_argument("--out", type=Path)
     f.add_argument("--bench", action="store_true")
@@ -156,6 +157,40 @@ def _parser():
     f.add_argument("--work-dir", metavar="DIR", help="default: [run] work_dir, else <repo>/temp/segmodel")
     sub.add_parser("test", help="the kit's unit tests")
     return p
+
+
+TIMELAPSE_SEED_HELP = (
+    "dataset seed (default 424242): the same seed and settings give exactly the same movie, frame for frame. Do NOT "
+    "use 20261110 or 20261111: the training and validation scenes of the models were made from the first and the test "
+    "scenes from the second, so a movie made with either can repeat a scene the models saw and flatter the score "
+    "(one warning line is printed). Any other number is fine.")
+
+
+def _timelapse_args(t):
+    """timelapse's flags; the defaults named in the help are synth/timelapse.py DEFAULTS (a test keeps them in step;
+    this module cannot import it: it must load without numpy)."""
+    t.description = ("Makes a movie of rod cells that grow, divide and push each other, rendered by the same optics and "
+                     "camera as the training scenes, with the per-frame ground truth (labels, lineage). Prints "
+                     "'timelapse: ready <folder>' last; a movie already made is reused.")
+    t.add_argument("--seed", type=int, help=TIMELAPSE_SEED_HELP)
+    t.add_argument("--frames", type=int, help="number of frames (default 120)")
+    t.add_argument("--out", type=Path, metavar="DIR", help="folder of the movie (default: <work>/data/timelapse/s<seed>-<hash>)")
+    t.add_argument("--dt-min", dest="dt_min", type=float, help="biology minutes between two frames (default 2.0); "
+                                                               "the playback rate belongs to the harness")
+    t.add_argument("--doubling-min", dest="doubling_min", type=float,
+                   help="mean minutes a cell takes to double its length (default 60.0)")
+    t.add_argument("--rate-cv", dest="rate_cv", type=float, help="cell-to-cell sd of the growth rate (default 0.15)")
+    t.add_argument("--founders", type=int, help="cells in frame 0 (default 4)")
+    t.add_argument("--pixel-nm", "--px-nm", dest="pixel_nm", type=float,
+                   help="camera pixel size in nm, 65-160 (default: drawn from the seed like a training scene's)")
+    t.add_argument("--pad-um", dest="pad_um", type=float,
+                   help="cells whose centre is further outside the canvas than this are washed out (default 8.0)")
+    t.add_argument("--relax-iters", dest="relax_iters", type=int, help="push-apart rounds per frame, at most (default 60)")
+    t.add_argument("--focus-drift-um", dest="focus_drift_um", type=float,
+                   help="the focus moves this far over the movie (default 0.0: none)")
+    t.add_argument("--illum-drift-deg", dest="illum_drift_deg", type=float,
+                   help="the illumination ramp turns this much over the movie (default 0.0: none)")
+    t.add_argument("--workers", type=int, help="render processes (default: the [synth] node_workers rule, at most 8)")
 
 
 def main(argv):
@@ -170,6 +205,10 @@ def main(argv):
         if a.cmd == "fixtures":
             return _fixtures(a)
         ctx = context(a)
+        if a.cmd == "timelapse":
+            from .synth.timelapse import cmd_timelapse
+            cmd_timelapse(ctx)
+            return 0
         if a.cmd == "report" and a.compare:
             from .report.html import compare
             compare(ctx.work, a.compare)

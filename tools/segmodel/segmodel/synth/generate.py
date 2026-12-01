@@ -177,8 +177,17 @@ def engine_spec(meta, up):
             **{f"zern.{NOLL_TO_OSA[int(j)]}": v for j, v in o["zernike_noll_waves"].items()}}
 
 
-def render_optics(meta, ib):
-    """(T float32 [h, w], labels u16|u32, dist f32, grid) of a drawn scene."""
+def label_rows(lab):
+    """The capsule row (0-based) behind each label that relabel() gives `lab` (a raster of 1-based rows): entry k is
+    the row of label k + 1, labels being numbered in order of first appearance in raster order."""
+    u, first = np.unique(np.asarray(lab).ravel(), return_index=True)
+    keep = u != 0
+    return u[keep][np.argsort(first[keep], kind="stable")].astype(np.int64) - 1
+
+
+def render_optics(meta, ib, rows=False):
+    """(T float32 [h, w], labels u16|u32, dist f32, grid) of a drawn scene; with rows=True a fifth item, the capsule
+    row behind each label (label_rows(), so a time-lapse can follow a cell from frame to frame)."""
     s, o, p = meta["scene"], meta["optics"], meta["pixel_size_nm"]
     h, w, mg = s["size_py"], s["size_px"], s["margin_px"]
     canvas = (h + 2 * mg, w + 2 * mg)
@@ -189,6 +198,7 @@ def render_optics(meta, ib):
     lab, dist = raster.to_camera(lab_f, dist_f, g)
     crop = np.s_[mg:mg + h, mg:mg + w]
     labels = relabel(lab[crop])[0]
+    row_of = label_rows(lab[crop]) if rows else None
     labels = labels.astype(np.uint16 if labels.max(initial=0) <= 0xFFFF else np.uint32)
     up = upscale_for(p, o["wavelength_nm"], o["n_medium"], s["bf_upscale"])
     spec = engine_spec(meta, up)
@@ -203,7 +213,8 @@ def render_optics(meta, ib):
     grid = {"spec": spec, **gr, **sl, "canvas_cells": list(cells),
             "mapping": "pad: canvas cell (0, 0) = grid cell (0, 0), FFT padding on the high side; camera field at "
                        "grid cells [y0, y0 + h*upscale) x [x0, x0 + w*upscale)"}
-    return t, labels, dist[crop].astype(np.float32), json.loads(json.dumps(grid))
+    out = (t, labels, dist[crop].astype(np.float32), json.loads(json.dumps(grid)))
+    return (*out, row_of) if rows else out
 
 
 def export8(adu):
@@ -212,16 +223,17 @@ def export8(adu):
     return np.round(np.clip((adu - lo) / max(hi - lo, 1e-9), 0, 1) * 255).astype(np.float32)
 
 
-def render_camera(t, meta, wb):
+def render_camera(t, meta, wb, frame=0):
     """(image float32, clipped fraction): lam_e = T (1 + a g + b ramp) B through webSMLM's camera; the clipped
-    fraction counts ADU at 0 or 2^bits - 1 before the 8-bit export."""
+    fraction counts ADU at 0 or 2^bits - 1 before the 8-bit export. `frame` is the camera's noise stream (0 for a
+    still scene; a time-lapse frame t uses 3 + t: same fixed pattern, new shot and read noise)."""
     c = meta["camera"]
     lam = t.astype(np.float64) * illum.field(meta["illumination"], *t.shape) * illum.background_e(c)
     cam = {"type": c["type"], "bitDepth": c["bits"]}
     if c["type"] == "emccd":
         cam.update(qe=c["qe"], emGain=c["em_gain"], cic=c["cic"])
     adu = wb.camera(lam, c["offset"], c["offset_std"], c["prnu_pct"] / 100, c["gain_e_per_adu"], c["read_noise_e"],
-                    c["noise_seed"], cam)
+                    c["noise_seed"], cam, frame)
     clipped = float(np.count_nonzero((adu <= 0) | (adu >= 2 ** c["bits"] - 1)) / adu.size)
     return (export8(adu) if c["export8"] else adu.astype(np.float32)), clipped
 

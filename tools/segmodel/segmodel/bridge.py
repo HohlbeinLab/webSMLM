@@ -145,14 +145,17 @@ class Bridge:
         r = self.request({"op": "call", "fn": fn, "args": list(args), "out": list(out)})
         return (r["ret"], *r["out"]) if out else r["ret"]
 
-    def camera(self, lam, offset, offset_std, prnu, gain, read_noise, seed, cam):
+    def camera(self, lam, offset, offset_std, prnu, gain, read_noise, seed, cam, frame=0):
         """webSMLM's camera (websmlm-bridge.mjs camera()): lam (expected e-, or photons for an EMCCD; sent as float32)
-        times the PRNU map, offset map, then applySimCameraNoise with noise seed `seed`. prnu is a fraction, gain
-        e-/ADU, cam {type, bitDepth[, qe, emGain, cic]}. Returns the ADU image as float32 in lam's shape."""
+        times the PRNU map, offset map, then applySimCameraNoise with noise seed `seed` at noise stream `frame` (the
+        two maps keep the seed's own, so only the shot and read noise change with `frame`; a time-lapse uses 3 and
+        up). prnu is a fraction, gain e-/ADU, cam {type, bitDepth[, qe, emGain, cic]}. Returns the ADU image as
+        float32 in lam's shape."""
         lam = np.asarray(lam)
         adu = self.request({"op": "camera", "args": {
             "lam": np.ascontiguousarray(lam, np.float32), "offset": float(offset), "offset_std": float(offset_std),
-            "prnu": float(prnu), "gain": float(gain), "read_noise": float(read_noise), "seed": int(seed), "cam": cam}})
+            "prnu": float(prnu), "gain": float(gain), "read_noise": float(read_noise), "seed": int(seed), "cam": cam,
+            "frame": int(frame)}})
         return adu.reshape(lam.shape)
 
     def _read(self, n):

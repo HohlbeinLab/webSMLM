@@ -8,7 +8,7 @@ import numpy as np
 
 # A stage number is never reused or renumbered: it addresses every scene's stream.
 STAGES = {"geometry": 1, "optics": 2, "illumination": 3, "camera": 4, "scale": 5, "height": 6,
-          "confluent": 7}
+          "confluent": 7, "growth": 8}   # growth: a time-lapse's cells (synth/timelapse.py), never a still scene
 
 _M = 0xFFFFFFFF
 
