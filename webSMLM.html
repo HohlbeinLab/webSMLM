@@ -101,11 +101,11 @@
     sSMLM           17782  spectral SMLM pairing (distance/angle fit, pairCore())
     smFRET          18388  sites of interest, time traces, pairing, E(S) (experimental)
     segmodel        20496  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             21593  single-particle tracking and diffusion coefficients
-    pipeline        23557  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   24641  Micro-Manager/pycromanager bridge (experimental)
-    table           27871  localizations table, filters, histograms, clustering
-    headless API    28562  window.webSMLM.analyze()/analyzeBatch()
+    spt             21601  single-particle tracking and diffusion coefficients
+    pipeline        23633  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   24717  Micro-Manager/pycromanager bridge (experimental)
+    table           27947  localizations table, filters, histograms, clustering
+    headless API    28638  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1766,7 +1766,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-11-24h</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-12-01a</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2597,8 +2597,8 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         <!-- A direct child of details.sim (not inside #segLoadRow), so the
              indent rule applies; the extra padding-left:40px marks them as
              sub-rows of "Apply segmentation", toggled by the same handler. -->
-        <label class="row" id="segAreaMinRow" style="display:none;padding-left:40px" title="Track only cells at least this large (mask pixels); all cells remain visible in the preview">Min. cell area (px) <input type="number" id="segAreaMin" value="50" min="0" step="1" class="num"></label>
-        <label class="row" id="segAreaMaxRow" style="display:none;padding-left:40px" title="Track only cells no larger than this (mask pixels); blank = no upper limit">Max. cell area (px) <input type="number" id="segAreaMax" min="0" step="1" class="num" title="Blank = no upper limit"></label>
+        <label class="row" id="segAreaMinRow" style="display:none;padding-left:40px" title="Cells smaller than this (mask pixels) are hidden and not tracked: what you see is what Track tracks. The default of 50 hides slivers under 50 px; the area histogram still shows every cell">Min. cell area (px) <input type="number" id="segAreaMin" value="50" min="0" step="1" class="num"></label>
+        <label class="row" id="segAreaMaxRow" style="display:none;padding-left:40px" title="Cells larger than this (mask pixels) are hidden and not tracked; blank = no upper limit">Max. cell area (px) <input type="number" id="segAreaMax" min="0" step="1" class="num" title="Blank = no upper limit"></label>
         <label class="row" title="Largest step between frames that can link two localizations into a track">Search range (nm) <input type="number" id="sptSearchRange" value="800" min="10" max="5000" step="10" class="num"></label>
         <label class="row" title="Frames a particle may go undetected and still continue its track; 0 = no gaps">Memory (frames) <input type="number" id="sptMemory" value="0" min="0" max="20" step="1" class="num"></label>
         <label class="row" title="Localization precision subtracted when computing D; Get from NeNA fills it in">Localization error (nm) <input type="number" id="sptLocError" value="35" min="0" max="500" step="1" class="num"></label>
@@ -3041,8 +3041,8 @@ const PARAMS = {
   // Percentage of tracks (after Min track length) drawn in the overlay, via a
   // fixed-seed draw per track id, so the same tracks show every time.
   sptShowTracksPct: { type:'number', id:'sptShowTracksPct', label:'Show tracks (%)', min:0.1, max:100, step:1, default:10, int:false },
-  // Per-cell tracking area gate, in segmentation pixels (as
-  // apply_cell_segmentation_sptPALM.py). segAreaMax Infinity = no limit.
+  // Per-cell area gate, in segmentation pixels (as apply_cell_segmentation_sptPALM.py): a cell is tracked and shown
+  // only inside [segAreaMin, segAreaMax] (segAreaPasses()). segAreaMax Infinity = no limit.
   segAreaMin: { type:'number', id:'segAreaMin', label:'Min. cell area (px)', min:0, max:null, step:1, default:50, int:true },
   segAreaMax: { type:'number', id:'segAreaMax', label:'Max. cell area (px)', min:0, max:null, step:1, default:Infinity, int:true },
   // options names the two kinds only: the real values are 'watershed' and 'model:<key>' of a loaded model
@@ -20651,6 +20651,13 @@ function segPostDistanceWatershed(fg, dist, w, h, {fgThreshold, hMin, minAreaPx}
   }
   return out;
 }
+// Pixels per label of a label image of ids 0..N (what segPostDistanceWatershed() returns): areas[id], index 0 the background.
+function segLabelAreas(labels){
+  let max=0; for(let i=0;i<labels.length;i++) if(labels[i]>max) max=labels[i];
+  const areas=new Int32Array(max+1);
+  for(let i=0;i<labels.length;i++) areas[labels[i]]++;
+  return areas;
+}
 
 // ---- out-of-range score (§11.2) ----
 
@@ -20973,7 +20980,7 @@ async function parseSegModel(buf, name, {onLog=()=>{}, maxFileBytes=SEG_MAX_FILE
     selftest:{input:own('selftest.input'), output:own('selftest.output'), W:si[3], H:si[2], maxDiff:0, feat:null},
     paramCount:c.paramCount, bytes:wts.byteLength,
     dtypes:[...new Set(names.filter(n=>n.endsWith('.weight')).map(n=>T[n].dtype))].sort().join('+'),
-    verified:secure, gpuOk:null, gpuSelfTest:null, gpuShapeLogged:false, lastUsed:0, lastRun:''};
+    verified:secure, gpuOk:null, gpuSelfTest:null, gpuShapeLogged:false, lastUsed:0, lastRun:'', lastRunInfo:null};
   // R14: the file's own input and expected output through the CPU interpreter. Its feature map is kept as
   // selftest.feat, what the GPU self-test compares with (segGpuSelfTest()); a runSelfTest hook sets it itself.
   let out;
@@ -21487,8 +21494,9 @@ async function segNetwork(model, input, Wp, Hp, o={}){
 // memBudgetGB/residentBytes: B and R of §4.5, the caller's. useGpu, cpuOnly and stageTimings pick and time
 // the network's path (segNetwork()); limitsOverride and wg2D are GPU test options. postProcess=false (the
 // live prefetch) stops after the OOD score: no distance-watershed, no labels and no run line.
-// → {cancelled:true} | {labels, nCells, maps:{fg, dist}, ood:{score, threshold, flagged, windows, features},
-//    info:{f, pT, W2, H2, resampled, path, tiles, msNetwork, msPost}} (postProcess=false: without labels, nCells)
+// → {cancelled:true} | {labels, nCells, areas (pixels per label, segLabelAreas()), maps:{fg, dist},
+//    ood:{score, threshold, flagged, windows, features}, info:{f, pT, W2, H2, resampled, path, tiles, msNetwork, msPost}}
+//    (postProcess=false: without labels, nCells, areas)
 async function segmentWithModelCore(model, img, w, h, {pxnm, useGpu=false, fgThreshold=0, hMin=0,
     shouldStop=()=>false, onLog=()=>{}, onProgress=()=>{}, stageTimings=null, maps=null, postProcess=true,
     limitsOverride, arenaBytes, wg2D, cpuOnly=false, memBudgetGB, residentBytes=0}={}){
@@ -21532,11 +21540,11 @@ async function segmentWithModelCore(model, img, w, h, {pxnm, useGpu=false, fgThr
   const t1=performance.now();
   const labels=segPostDistanceWatershed(fg, dist, w, h, {fgThreshold:fgT, hMin:hM, minAreaPx:segMinAreaPx(pp.min_area_um2, pxnm)});
   info.msPost=performance.now()-t1;
-  let nCells=0; for(let i=0;i<labels.length;i++) if(labels[i]>nCells) nCells=labels[i];
+  const areas=segLabelAreas(labels), nCells=areas.length-1;
   if(!maps) onLog(`Segmentation model ${model.name} ${model.version}: ${nCells} cell(s) in ${w}×${h} px; pixel size ${pxnm} nm`
     +(info.resampled ? `, resampled ×${String(+info.f.toFixed(4))} to ${info.pT} nm (${info.W2}×${info.H2} px)` : '')
     +`; network on ${SEG_PATH_NAMES[info.path]} in ${info.tiles} tile(s), ${Math.round(info.msNetwork)} ms; distance-watershed (foreground ≥ ${fgT.toFixed(2)}, seed dynamics ${hM.toFixed(2)}) ${Math.round(info.msPost)} ms.`);
-  return {labels, nCells, maps:{fg, dist}, ood, info};
+  return {labels, nCells, areas, maps:{fg, dist}, ood, info};
 }
 
 // ---- live per-frame map cache (§8.6): key, entry and LRU functions pure; segLiveCacheBudgetBytes() takes its budget and resident bytes as arguments but reads the viewport and heap limit (isMemoryConstrainedDevice(), effectiveMemBudgetBytes()); MODULE: spt's segLive* functions schedule and display ----
@@ -21735,17 +21743,25 @@ function cellIdForLoc(L, segLabels){
   const v=Math.round(arr[i]);
   return v>0 ? v : -1;
 }
+// The one rule behind "this cell is tracked", for Track's cell gate (linkTracksPerCell()), the cell counts and
+// every cell overlay: its area (mask pixels) is inside the inclusive [areaMin, areaMax] (a blank Max is Infinity).
+function segAreaPasses(areaPx, areaMin, areaMax){ return areaPx>=areaMin && areaPx<=areaMax; }
+// The ids of cells ([{id, areaPx}]) that pass the gate, in the order given; a label ≤ 0 is never a cell.
+function segPassingIds(cells, areaMin, areaMax){
+  const ids=[]; for(const c of cells) if(c.id>0 && segAreaPasses(c.areaPx, areaMin, areaMax)) ids.push(c.id);
+  return ids;
+}
 // Tracks each qualifying cell separately so no track crosses a cell boundary,
 // offsetting track ids to stay unique. cell_id -1 locs get track_id -1.
 // Cell areas are recomputed from segLabels (not the segmentedImageData
 // global, which headless analyze() never fills).
 async function linkTracksPerCell(locs, px, config, segLabels, areaMin, areaMax, onProgress=()=>{}){
-  const areaOf=new Map(computeSegmentedImageData(segLabels.arr,segLabels.w,segLabels.h).map(c=>[c.id,c.areaPx]));
+  const cells=computeSegmentedImageData(segLabels.arr,segLabels.w,segLabels.h);
+  const areaOf=new Map(cells.map(c=>[c.id,c.areaPx])), passing=new Set(segPassingIds(cells, areaMin, areaMax));
   const byCell=new Map(), excluded=[];
   for(const L of locs){
     const rawId=cellIdForLoc(L, segLabels), area=areaOf.get(rawId);
-    const qualifies = rawId>0 && area!==undefined && area>=areaMin && area<=areaMax;
-    if(qualifies){ let a=byCell.get(rawId); if(!a){a=[]; byCell.set(rawId,a);} a.push({...L, cell_id:rawId, cell_area:area}); }
+    if(passing.has(rawId)){ let a=byCell.get(rawId); if(!a){a=[]; byCell.set(rawId,a);} a.push({...L, cell_id:rawId, cell_area:area}); }
     else excluded.push({...L, cell_id:-1, cell_area:-1, track_id:-1});
   }
   const cellIds=[...byCell.keys()].sort((a,b)=>a-b);
@@ -22589,7 +22605,7 @@ function acceptSegmentation(img,w,h,source,resetAreaMax=true){
     clearDerivedSptState();
     if(hadSpt) log('Segmentation changed; click Track to recompute tracks and cell assignments.');
   }
-  drawSegmentedImage(img,w,h,source);
+  drawSegmentedImage(img,w,h,source,resetAreaMax);
   if(updateCsvSegmentationField()) rerender();
   log(`Segmented image: ${segmentedImageData.length} cell(s), ${w}×${h}.`);
   const alignment=segmentationAlignmentNote();
@@ -22598,7 +22614,6 @@ function acceptSegmentation(img,w,h,source,resetAreaMax=true){
   $('segShowBtn').disabled=false;
   $('srSegOverlayBtn').style.display='';
   if(srSegOverlayOn && srFull) drawView();
-  if(resetAreaMax && segmentedImageData.length) $('segAreaMax').value=segmentedImageData.reduce((m,c)=>c.areaPx>m?c.areaPx:m,0);
 }
 function clearDerivedSptState(){
   lastSpt=null; sptMsdData=null; sptMsdView=null;
@@ -22697,9 +22712,16 @@ function syncSegRows(){
   $('segModelFgThreshold').placeholder=pp ? `model: ${pp.fg_threshold.toFixed(2)}` : '';
   $('segModelHMin').placeholder=pp ? `model: ${pp.h_min.toFixed(2)}` : '';
 }
+// A model's last one-shot run as a status line (also kept in m.lastRun), counted against the Min./Max. cell area gate
+// as it is now; '' before the first run.
+function segLastRunText(m){
+  const i=m.lastRunInfo, g=segAreaGate();
+  return m.lastRun=!i ? '' : `Last run: ${segCountText(segPassingIds(i.cells, g.lo, g.hi).length, i.nCells)} · ${SEG_PATH_NAMES[i.path]} ${Math.round(i.msNetwork)} ms · watershed ${Math.round(i.msPost)} ms`
+    +(i.resampled?` · resampled ×${+i.f.toFixed(4)}`:'')+(i.flagged?' · out of range — see log':'');
+}
 // Line 1: the selected model; line 2: the live frame while live mode is on, else its last run.
 function syncSegModelInfo(){
-  const m=segSelectedModel(), line2=segLiveOn() ? segLiveStatus() : m && m.lastRun;
+  const m=segSelectedModel(), line2=segLiveOn() ? segLiveStatus() : m && segLastRunText(m);
   $('segModelInfo').textContent=!m
     ? (segModels.size ? 'Model: none selected — choose one in Segmentation method' : 'Model: none loaded — Load model adds one')
     : `Model: ${m.name} ${m.version} · ${m.desc.input.pixel_size_nm.min}–${m.desc.input.pixel_size_nm.max} nm/px · ${(m.paramCount/1e6).toFixed(2)} M parameters · ${m.key}`
@@ -22822,8 +22844,8 @@ async function segmentWithModel(resetAreaMax=false){
     acceptSegmentation(r.labels, source.w, source.h, 'model', resetAreaMax || !segmentedImageLabels || segmentedImageLabels.source==='imported');
     segModelMapCache={key:model.key, sourceRef:source.img, f:r.info.f, w:source.w, h:source.h, fg:r.maps.fg, dist:r.maps.dist, ood:r.ood, info:r.info};
     committed=true;
-    model.lastRun=`Last run: ${r.nCells} cells · ${SEG_PATH_NAMES[r.info.path]} ${Math.round(r.info.msNetwork)} ms · watershed ${Math.round(r.info.msPost)} ms`
-      +(r.info.resampled?` · resampled ×${+r.info.f.toFixed(4)}`:'')+(r.ood.flagged?' · out of range — see log':'');
+    model.lastRunInfo={nCells:r.nCells, cells:segAreaRows(r.areas), path:r.info.path, msNetwork:r.info.msNetwork, msPost:r.info.msPost,
+      resampled:r.info.resampled, f:r.info.f, flagged:r.ood.flagged};
     syncSegModelInfo();
   }catch(err){
     if(job===segJob){ const msg=err&&err.message!==undefined ? err.message : String(err); log(msg.startsWith('!!!') ? msg : `!!! Segmentation model failed: ${msg}`); }
@@ -22916,7 +22938,7 @@ async function segLiveShow(o, entry, stale){
   segLiveSetShown(o, entry, r, stale);
 }
 function segLiveSetShown(o, entry, r, stale){
-  segLive.shown={frame:o.frame, key:stale ? null : o.key, srcFrame:entry.frame, labels:r.labels, w:entry.w, h:entry.h, nCells:r.nCells,
+  segLive.shown={frame:o.frame, key:stale ? null : o.key, srcFrame:entry.frame, labels:r.labels, areas:r.areas, w:entry.w, h:entry.h, nCells:r.nCells,
     canvas:null, stale, fgV:o.fgV, hV:o.hV, ood:entry.ood, path:entry.info.path, msNetwork:entry.info.msNetwork, msPost:r.info.msPost};
   syncSegModelInfo(); segLiveRedraw();
 }
@@ -23032,22 +23054,28 @@ function segLiveRedraw(){ if(segLiveOverlayAllowed()) drawRawView(); }
 function drawSegLiveOverlay(ctx,DW,DH){
   const s=segLive.shown, op=paramValue('segOpacity')/100;
   if(!s || op<=0 || !segLiveOn() || !segLiveOverlayAllowed() || rawFull.width!==s.w || rawFull.height!==s.h || rawShownFrame===null || s.frame!==rawShownFrame) return;
-  if(!s.canvas){
-    const seen=new Uint8Array(s.nCells+1), ids=[];
-    for(const v of s.labels) if(v>0) seen[v]=1;
-    for(let i=1;i<=s.nCells;i++) if(seen[i]) ids.push(i);
-    s.canvas=labelOverlayCanvas(s.labels, s.w, s.h, ids);
-  }
+  const shown=segLiveShownIds(s);
+  if(!s.canvas || s.canvasFor!==s.shownFor){ s.canvas=labelOverlayCanvas(s.labels, s.w, s.h, s.cells.map(c=>c.id), shown); s.canvasFor=s.shownFor; }
   const z=rawView.zoom, sw=DW/z, sh=DH/z;
   ctx.save(); ctx.globalAlpha=op; ctx.imageSmoothingEnabled=false;
   ctx.drawImage(s.canvas, rawView.cx-sw/2, rawView.cy-sh/2, sw, sh, 0, 0, DW, DH);
   ctx.restore();
 }
+// The live mask's cells that pass the Min./Max. cell area gate, cached on the shown mask under the gate's key (its
+// per-cell areas come from the label areas the core returned, so a limits change never touches the labels).
+function segLiveShownIds(s){
+  const g=segAreaGate();
+  if(s.shownFor!==g.key){
+    if(!s.cells) s.cells=segAreaRows(s.areas);
+    s.shownIds=new Set(segPassingIds(s.cells, g.lo, g.hi)); s.shownFor=g.key;
+  }
+  return s.shownIds;
+}
 // Status line 2 while live mode is on (syncSegModelInfo()).
 function segLiveStatus(){
   const s=segLive.shown, c=segLive.cache;
   return `Live: frame ${segLiveCurrentFrame()+1}/${stack.n}`
-    +(s ? ` · ${s.nCells} cells · ${SEG_PATH_NAMES[s.path]} ${Math.round(s.msNetwork)} ms · watershed ${Math.round(s.msPost)} ms` : '')
+    +(s ? ` · ${segCountText(segLiveShownIds(s).size, s.nCells)} · ${SEG_PATH_NAMES[s.path]} ${Math.round(s.msNetwork)} ms · watershed ${Math.round(s.msPost)} ms` : '')
     +` · cached ${c.map.size} frames (${(c.bytes/1048576).toFixed(1)} MB)`
     +(segLive.pendingKey ? ' · computing…' : '')
     +(s && s.stale ? ` · showing frame ${s.srcFrame+1}'s mask` : '')
@@ -23090,9 +23118,10 @@ function changeApplySegmentation(){
   else{ segLiveStop(); segJob++; segPending=false; clearSegmentationResult(true); }
 }
 // srSegOverlayBtn: SR panel blends cells over the reconstruction (drawView()).
-// Caches: _segOverlayCanvas keyed on segmentedImageLabels identity (rebuilt
-// only for a new image); the transparent-recon canvas keyed on srFull.
-let srSegOverlayOn=false, _segOverlayCanvas=null, _segOverlayForLabels=null;
+// Caches: _segOverlayCanvas keyed on segmentedImageLabels identity and the
+// Min./Max. cell area gate (rebuilt only for a new image or new limits); the
+// transparent-recon canvas keyed on srFull.
+let srSegOverlayOn=false, _segOverlayCanvas=null, _segOverlayForLabels=null, _segOverlayGate=null;
 function segmentationAlignmentNote(){
   if(!segmentedImageLabels) return '';
   const notes=[];
@@ -23148,9 +23177,11 @@ function computeSegmentedImageData(labelArr,w,h){
 }
 // Drawn through the rawFull/rawView frame machinery (pan/zoom, raster PNG
 // export), not as a plot.
-function drawSegmentedImage(labelArr,w,h,source='imported'){
+// resetAreaMax: Max. cell area becomes the largest cell's area before the first paint, so no cell starts hidden.
+function drawSegmentedImage(labelArr,w,h,source='imported',resetAreaMax=false){
   segmentedImageLabels={arr:labelArr,w,h,source};   // kept independently of the raw panel, for Show image and per-cell tracking
   segmentedImageData=computeSegmentedImageData(labelArr,w,h);
+  if(resetAreaMax && segmentedImageData.length) $('segAreaMax').value=segmentedImageData.reduce((m,c)=>c.areaPx>m?c.areaPx:m,0);
   segmentedImageLabels.coversField=segmentedImageData.reduce((n,c)=>n+(c.id>0?c.areaPx:0),0)===w*h;
   segSourceShowing=false; segImageHeld=false;
   { const rt=$('rawTitle'); if(rt) rt.textContent='Segmented image'; }
@@ -23166,15 +23197,38 @@ function drawSegmentedImage(labelArr,w,h,source='imported'){
   // load only estimated it from the data).
   setFrameAspect(w,h);
   fitRawView(); clampRawView(); drawRawView();
-  $('rawInfo').textContent=`— ${segmentedImageData.length} cell(s) segmented${segmentedImageLabels.coversField?' · all pixels labeled':''}`;
+  $('rawInfo').textContent=segRawInfoText();
   syncSaveImg();
+}
+// The rule of the Min./Max. cell area gate (segAreaPasses()) as the display needs it: the gate's values now and a
+// key for the caches that depend on them. A blank Max is Infinity.
+function segAreaGate(){ const lo=paramValue('segAreaMin'), hi=paramValue('segAreaMax'); return {lo, hi, key:lo+'|'+hi}; }
+// "N cells tracked of M found": N of the M cells pass the gate.
+function segCountText(nTracked, nFound){ return `${nTracked} cells tracked of ${nFound} found`; }
+// [{id, areaPx}] of the labels with pixels, from a segLabelAreas() table.
+function segAreaRows(areas){ const rows=[]; for(let id=1;id<areas.length;id++) if(areas[id]>0) rows.push({id, areaPx:areas[id]}); return rows; }
+// The committed mask's cells that pass the gate, cached on the mask object under the gate's key.
+function segCommittedShown(){
+  const g=segAreaGate(), L=segmentedImageLabels;
+  if(L.shownFor!==g.key){ L.shownIds=new Set(segPassingIds(segmentedImageData, g.lo, g.hi)); L.shownFor=g.key; }
+  return L.shownIds;
+}
+function segRawInfoText(){
+  return `— ${segCountText(segCommittedShown().size, segmentedImageData.length)}${segmentedImageLabels.coversField?' · all pixels labeled':''}`;
+}
+// Colours of the cells that pass the gate. The hues are spaced over every cell (ids), so a cell keeps its colour when
+// the gate hides its neighbours.
+function segShownColors(ids, shown){
+  const all=shuffledLabelColors(ids), m=new Map();
+  for(const id of ids) if(shown.has(id)) m.set(id, all.get(id));
+  return m;
 }
 function paintSegmentedMask(){
   const {arr:labelArr,w,h}=segmentedImageLabels;
   const displaySource=cachedSegDisplaySource();
   if(displaySource?.w===w && displaySource.h===h) paintSegSource(displaySource,paramValue('segOpacity')/100);
   else{
-    const colorOf=shuffledLabelColors(segmentedImageData.map(c=>c.id));
+    const colorOf=segShownColors(segmentedImageData.map(c=>c.id), segCommittedShown());
     const ctx=rawFull.getContext('2d'), im=ctx.createImageData(w,h);
     for(let i=0;i<w*h;i++){
       const v=Math.round(labelArr[i]), c=v===0?null:colorOf.get(v);
@@ -23190,7 +23244,7 @@ function paintSegSource(source,opacity){
   let lo=Infinity, hi=-Infinity;
   for(const v of img){ if(v<lo)lo=v; if(v>hi)hi=v; }
   const scale=hi>lo ? 255/(hi-lo) : 0;
-  const colorOf=shuffledLabelColors(segmentedImageData.map(c=>c.id));
+  const colorOf=segShownColors(segmentedImageData.map(c=>c.id), segCommittedShown());
   const ctx=rawFull.getContext('2d'), pixels=ctx.createImageData(w,h);
   for(let i=0;i<img.length;i++){
     const grey=Math.max(0,Math.min(255,(img[i]-lo)*scale));
@@ -23203,21 +23257,25 @@ function paintSegSource(source,opacity){
 // Per-pixel colour canvas of the cells for the SR overlay: background
 // transparent, cells opaque, same colours as the raw-panel view.
 function buildSegOverlayCanvas(){
-  if(_segOverlayForLabels===segmentedImageLabels && _segOverlayCanvas) return _segOverlayCanvas;
+  const gate=segAreaGate().key;
+  if(_segOverlayForLabels===segmentedImageLabels && _segOverlayGate===gate && _segOverlayCanvas) return _segOverlayCanvas;
   const {arr,w,h}=segmentedImageLabels;
-  _segOverlayCanvas=labelOverlayCanvas(arr,w,h,segmentedImageData.map(c=>c.id)); _segOverlayForLabels=segmentedImageLabels;
+  _segOverlayCanvas=labelOverlayCanvas(arr,w,h,segmentedImageData.map(c=>c.id), segCommittedShown());
+  _segOverlayForLabels=segmentedImageLabels; _segOverlayGate=gate;
   return _segOverlayCanvas;
 }
-// A label image as a canvas: background transparent, each cell opaque in its shuffledLabelColors(ids) colour (ids:
-// the cell labels present, ascending). Shared by the SR overlay and the live mask.
-function labelOverlayCanvas(arr,w,h,ids){
-  const colorOf=shuffledLabelColors(ids);
+// A label image as a canvas: background transparent, each cell opaque in its colour from ids (the cell labels
+// present, ascending; the hues are spaced over all of them), except cells outside shown (a Set of ids; none = all
+// shown), which are transparent. Shared by the SR overlay and the live mask.
+function labelOverlayCanvas(arr,w,h,ids,shown=null){
+  const colorOf=shown ? segShownColors(ids, shown) : shuffledLabelColors(ids);
   const cv=document.createElement('canvas'); cv.width=w; cv.height=h;
   const ctx=cv.getContext('2d'), im=ctx.createImageData(w,h);
   for(let i=0;i<w*h;i++){
     const v=Math.round(arr[i]);
-    if(v===0){ im.data[i*4+3]=0; continue; }
+    if(v===0) continue;                              // the buffer starts transparent
     const c=colorOf.get(v);
+    if(!c && shown) continue;                        // a cell the gate hides
     im.data[i*4]=c?c[0]:0; im.data[i*4+1]=c?c[1]:0; im.data[i*4+2]=c?c[2]:0; im.data[i*4+3]=255;
   }
   ctx.putImageData(im,0,0);
@@ -23490,7 +23548,7 @@ function restoreSegmentationAfterHold(){
   if(!source || source.w!==segmentedImageLabels.w || source.h!==segmentedImageLabels.h){ segShowMode='image'; drawSegShow(); return; }
   paintSegSource(source,paramValue('segOpacity')/100);
   $('rawTitle').textContent='Segmented image';
-  $('rawInfo').textContent=`— ${segmentedImageData.length} cell(s) segmented`;
+  $('rawInfo').textContent=segRawInfoText();
   segShowMode='image'; syncSegShowModeBtn();
   drawRawView(); syncSaveImg();
   if(srFull && srIsRecon) drawView();
@@ -23506,6 +23564,24 @@ function updateSegOpacity(){
   if(segLive.shown) segLiveRedraw();
   if(srSegOverlayOn && srFull) drawView();
 }
+// Min./Max. cell area: the cells shown are the cells Track tracks (segAreaPasses()). Repaints whatever shows cells (the
+// committed Segmented image, the SR overlay, the live mask) and the cell counts from the label areas already held: no
+// network and no watershed. The area histogram keeps every cell, as the limits are chosen on it.
+function changeSegArea(){
+  if(!$('applySegmentation').checked) return;
+  if(segmentedImageLabels){
+    if(!segSourceShowing && rawSegView && $('rawTitle').textContent==='Segmented image'){
+      paintSegmentedMask(); $('rawInfo').textContent=segRawInfoText(); drawRawView(); syncSaveImg();
+    }
+    if(srSegOverlayOn && srFull) drawView();
+  }
+  if(segLive.shown) segLiveRedraw();
+  syncSegModelInfo();
+}
+$('segAreaMin').addEventListener('input', changeSegArea);
+$('segAreaMin').addEventListener('change', changeSegArea);
+$('segAreaMax').addEventListener('input', changeSegArea);
+$('segAreaMax').addEventListener('change', changeSegArea);
 $('applySegmentation').addEventListener('change', changeApplySegmentation);
 for(const id of ['segHMin','segThreshold','segPeakFlooding','segInvert','segModelFgThreshold','segModelHMin'])
   $(id).addEventListener('change',()=>{ if($('applySegmentation').checked) runAutoSegmentation(); });
@@ -27776,7 +27852,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.5-dev · build 2026-11-24h — live per-frame segmentation: starting a live-streaming session sets Segmentation source back to Data projection, with a log line.`);
+log(`webSMLM v0.13.5-dev · build 2026-12-01a — Min./Max. cell area: the cells shown are the cells Track tracks (every cell overlay, the counts, linkTracksPerCell()); the area histogram keeps all cells.`);
 
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
 $('themeDarkBtn').addEventListener('click', ()=>applyTheme('dark'));

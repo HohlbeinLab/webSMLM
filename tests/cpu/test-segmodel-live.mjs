@@ -60,7 +60,7 @@ const TEXT = {
   OOD: "!!! Segmentation model: this image looks unlike Tiny OOD's training images (feature distance ",
 };
 const LIVE_LINE = /^Segmentation: live — the current frame is segmented with Tiny A 1\.0\.0 as you move the Frame slider \(cache up to \d+ MB; prefetching neighbouring frames\)\.$/;
-const STATUS = /^Live: frame (\d+)\/24 · (\d+) cells · (CPU workers|GPU|main thread) \d+ ms · watershed \d+ ms · cached (\d+) frames \(\d+\.\d MB\)( · out of range — see log)?$/;
+const STATUS = /^Live: frame (\d+)\/24 · (\d+) cells tracked of (\d+) found · (CPU workers|GPU|main thread) \d+ ms · watershed \d+ ms · cached (\d+) frames \(\d+\.\d MB\)( · out of range — see log)?$/;
 
 const { browser, page } = await launchPage({ headless: true, http: true });
 try {
@@ -69,6 +69,7 @@ try {
     window.__unhandled = [];
     addEventListener('unhandledrejection', e => window.__unhandled.push(String(e.reason && e.reason.message || e.reason)));
     $('useGpu').checked = false; $('useGpu').dispatchEvent(new Event('change'));
+    $('segAreaMin').value = 0;   // the default of 50 px would hide the fixture's small cells; section 2n2 tests the gate
   });
   const keyA = await page.evaluate(async ({ b, name }) => (await loadSegModel(__mk(name, b))).key, { b: bA, name: FILE_A });
 
@@ -287,7 +288,7 @@ try {
     && !st.added.some(s => s.startsWith('Segmentation model Tiny A 1.0.0:') || s.startsWith('Segmented image:'))
     && await page.evaluate(() => segmentedImageLabels === null && !rawSegView && $('rawTitle').textContent === 'Raw frame'), json(st.added));
   const s0 = await line2(), i0 = await info();
-  record('status line 2: Live: frame 1/24 · <k> cells · CPU workers <ms> ms · watershed <ms> ms · cached <c> frames (<MB> MB)',
+  record('status line 2: Live: frame 1/24 · <k> cells tracked of <m> found · CPU workers <ms> ms · watershed <ms> ms · cached <c> frames (<MB> MB)',
     STATUS.test(s0) && s0.startsWith('Live: frame 1/24 ') && s0.includes(' CPU workers ') && i0.live && i0.shown.frame === 0 && !i0.shown.stale, json({ s0, i0 }));
   record('the mask is drawn over the frame on the raw panel', await colourPx() > 20, String(await colourPx()));
   const term = await page.evaluate(() => runTerminalStatement('segLiveInfo()'));
@@ -576,6 +577,42 @@ try {
   record('Segmentation opacity repaints the live mask (0 % hides it)', pxOn > 20 && pxOff === 0 && pxBack === pxOn, json({ pxOn, pxOff, pxBack }));
   const mem = await page.evaluate(() => { updateMemReadout(); return { title: $('memReadout').title, bytes: segLive.cache.bytes, fmt: fmtBytes(segLive.cache.bytes) }; });
   record('Mem readout: the estimate includes the live cache', mem.bytes > 0 && mem.title.includes(`~${mem.fmt} (live segmentation cache)`), json(mem));
+
+  // ---- 2n2. Min./Max. cell area: the live mask shows what Track tracks; a limits change repaints and recounts from the
+  // label areas held (no network, no new labels), and the cells shown are the cells linkTracksPerCell() keeps. ----
+  await waitShown(23); await waitIdle();
+  const gate = await page.evaluate(async () => {
+    const s = segLive.shown, labels = s.labels, w = s.w, h = s.h;
+    const areas = new Map(), first = new Map();
+    for (let i = 0; i < labels.length; i++) { const v = labels[i]; if (v > 0) { areas.set(v, (areas.get(v) || 0) + 1); if (!first.has(v)) first.set(v, i); } }
+    const sorted = [...areas.values()].sort((a, b) => a - b), mid = sorted[sorted.length >> 1];
+    const nets0 = _segForwardCount, status = () => $('segModelInfo').textContent.split('\n')[1];
+    const set = (lo, hi) => { $('segAreaMin').value = lo; $('segAreaMax').value = hi; $('segAreaMax').dispatchEvent(new Event('change')); };
+    const overlayPx = () => { const cv = document.createElement('canvas'); cv.width = 200; cv.height = 200; const ctx = cv.getContext('2d'); drawSegLiveOverlay(ctx, 200, 200);
+      const d = ctx.getImageData(0, 0, 200, 200).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++; return n; };
+    // One loc in every cell; the ids that linkTracksPerCell() keeps are the tracked ones.
+    const locs = [...first].map(([id, i]) => ({ x: i % w, y: Math.floor(i / w), frame: 0, id }));
+    const cfg = { sptSearchRange: 800, sptMemory: 0 };
+    const tracked = async (lo, hi) => new Set((await linkTracksPerCell(locs, 100, cfg, { arr: labels, w, h }, lo, hi)).filter(L => L.cell_id > 0).map(L => L.cell_id));
+    const out = { nCells: areas.size, sorted, mid, rows: [] };
+    for (const [lo, hi] of [[0, ''], [mid, ''], [0, mid], [mid, mid], [sorted.at(-1) + 1, ''], [mid + 1, mid], [sorted[0], sorted[0]]]) {
+      set(lo, hi);
+      const g = segAreaGate(), want = [...areas].filter(([, a]) => segAreaPasses(a, g.lo, g.hi)).map(([id]) => id).sort((a, b) => a - b);
+      const shown = [...segLiveShownIds(s)].sort((a, b) => a - b), trk = [...await tracked(g.lo, g.hi)].sort((a, b) => a - b);
+      out.rows.push({ lo, hi, want, shown, trk, text: status(), px: overlayPx(), sameLabels: segLive.shown.labels === labels, sameShown: segLive.shown === s });
+    }
+    out.nets = _segForwardCount - nets0;
+    set(0, '');
+    return out;
+  });
+  const gateOk = gate.rows.every(r => json(r.shown) === json(r.want) && json(r.trk) === json(r.want) && r.sameLabels && r.sameShown
+    && r.text.includes(` · ${r.want.length} cells tracked of ${gate.nCells} found · `));
+  record('Min./Max. cell area: the live cells shown = the cells linkTracksPerCell() keeps = those inside the inclusive limits (7 limit pairs); the status line counts them',
+    gate.nCells > 2 && gateOk && gate.rows[0].want.length === gate.nCells && gate.rows[4].want.length === 0 && gate.rows[5].want.length === 0, json(gate));
+  record('Min./Max. cell area: the overlay has pixels when cells pass and none when none do; a limits change runs no network and keeps the labels',
+    gate.rows[0].px > 20 && gate.rows[4].px === 0 && gate.rows[5].px === 0 && gate.rows[1].px < gate.rows[0].px + 1 && gate.nets === 0, json({ px: gate.rows.map(r => r.px), nets: gate.nets }));
+  record('Min./Max. cell area: the default Min. of 50 px hides a cell under 50 px (tooltip says so)', await page.evaluate(() => PARAMS.segAreaMin.default === 50 && /hidden and not tracked/.test($('segAreaMinRow').title)
+    && /default of 50/.test($('segAreaMinRow').title)));
 
   // ---- 2o. Load segm. image switches the source back; Data projection removes the live mask. ----
   const mk = await after(async () => {

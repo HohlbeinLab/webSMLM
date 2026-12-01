@@ -563,9 +563,15 @@ what makes GUI and command-line use interchangeable.
        `drawSegShow()` preserves these bounds across histogram/image toggles.
       Replacing or regenerating a mask also clears interactive Track state, and
       `runSptTrack()` discards a result if the mask changes while it runs.
-      Both bundled Cas12a cases fit at 119 nm/px. Min./Max.
-     cell area gate tracking with inclusive bounds, not the preview or histogram;
-     Track rejects Min. > Max.
+      Both bundled Cas12a cases fit at 119 nm/px. Min./Max. cell area (mask pixels, inclusive, blank Max =
+     no limit) is one rule, `segAreaPasses()`, behind two things: the per-cell tracking gate in
+     `linkTracksPerCell()` (headless `analyze()` too) and every cell overlay (committed Segmented image, SR
+     overlay, live raw-panel mask), so what is shown is what Track tracks. The area histogram keeps all cells
+     (the limits are chosen on it); Track rejects Min. > Max. The counts read "N cells tracked of M found"
+     (`segCountText()`). A limits change (`changeSegArea()`) repaints and recounts from the label areas held
+     (`segmentedImageData`; the live mask's `areas`, which `segmentWithModelCore()` returns), never re-segments;
+     the cached cell sets and the SR overlay canvas are keyed on the limits (`segAreaGate()`), the cells' hues on
+     all cells, so a cell keeps its colour. A new mask sets Max. to its largest cell before the first paint.
   - Interactive watershed is a 2D port of Fiji Interactive-H-Watershed (`hWatershedLabels()`;
     BSD-3-Clause notice in the HTML head banner). `Load source image` accepts one separate
      2D image for segmentation while localization keeps its movie or CSV; the button is

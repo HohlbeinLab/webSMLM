@@ -51,6 +51,7 @@
     "cpu:test:segmodel-conv-exact": "node ../tests/cpu/test-segmodel-conv-exact.mjs",
     "cpu:test:segmodel-ui": "node ../tests/cpu/test-segmodel-ui.mjs",
     "cpu:test:segmodel-live": "node ../tests/cpu/test-segmodel-live.mjs",
+    "cpu:test:seg-area-gate": "node ../tests/cpu/test-seg-area-gate.mjs",
     "cpu:test:segmodel-headless": "node ../tests/cpu/test-segmodel-headless.mjs",
     "cpu:test:segmodel-parity": "node ../tests/cpu/test-segmodel-parity.mjs",
     "cpu:bench:calibration": "node ../tests/cpu/bench-calibration.mjs",
