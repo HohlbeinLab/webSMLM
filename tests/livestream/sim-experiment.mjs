@@ -104,6 +104,10 @@ export function buildPlan(movie) {
     row('gpu-off', 'Use GPU acceleration off (CPU workers)', 'setting', { settings: { useGpu: false } }),
     row('px-minus20', 'Pixel size -20 % (a wrong pixel size)', 'setting', { pxnmFactor: 0.8 }),
     row('px-plus20', 'Pixel size +20 % (a wrong pixel size)', 'setting', { pxnmFactor: 1.2 }),
+    // Inside the model's trained range (65-160 nm/px) a different Pixel size changes nothing: the network is not told the scale, it is only
+    // resampled when the size lies outside the range. These two leave it (movie at about 102 nm/px).
+    row('px-minus50', 'Pixel size -50 % (outside the trained range: the image is resampled)', 'setting', { pxnmFactor: 0.5 }),
+    row('px-plus70', 'Pixel size +70 % (outside the trained range: the image is resampled)', 'setting', { pxnmFactor: 1.7 }),
     row('fps-slow', 'slow acquisition, 0.5 frames/s', 'rate', { fps: 0.5 }),
     row('fps-fast', 'fast acquisition, 10 frames/s', 'rate', { fps: 10 }),
     row('noise-low', 'added noise, sd 0.3 % of full scale', 'domain-shift', { perturb: { noiseSd: 0.003 * fs } }),
@@ -147,7 +151,11 @@ export async function runRow(ctx, row, log = () => {}, route = ctx.args.route ==
     await withTimeout(mock.done, (indices.length / fps + 60) * 1000, 'the movie to finish streaming');
     let results = [];
     if (route === 'source') results = await withTimeout(Promise.all(pending.map(x => x.p)), 10 * 60 * 1000, 'the last masks');
-    else { await waitLiveIdle(page); await wait(100); liveEvents.push(...await drainLive(page)); }
+    else {
+      // Every chunk acked = every chunk's frame has been requested (the ack follows the request), so idle then means the last mask is shown or overtaken.
+      for (let i = 0; i < 600 && mock.state().acked < mock.sent.length; i++) await wait(100);
+      await waitLiveIdle(page); await wait(100); liveEvents.push(...await drainLive(page));
+    }
     const seconds = (performance.now() - t0) / 1000;
     await mock.stop(15000);
     clearInterval(sampler);

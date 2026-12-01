@@ -254,6 +254,17 @@ else {
     assert.ok(live.timing.latencyMs.n === 5 && live.timing.latencyMs.p50 > 0 && live.timing.latencyMs.p95 >= live.timing.latencyMs.p50);
     assert.equal(live.timing.adapter, 'off (CPU)');
   });
+  await check('page: at a rate the segmentation cannot follow, every frame that IS scored carries its own mask on both routes (same scores as in the slow run), the rest are skipped', async () => {
+    const fast = { ...ctx, args: { ...ctx.args, fps: 30 } };
+    const slow = new Map(a.accuracy.perFrame.map(p => [p.frame, p]));
+    for (const route of ['source', 'live']) {
+      const r = await runRow(fast, { ...row, fps: 30 }, () => {}, route);
+      assert.equal(r.status, 'ok');
+      assert.ok(r.accuracy.perFrame.length >= 1, `${route}: at least one frame was segmented`);
+      for (const p of r.accuracy.perFrame) assert.deepEqual([p.nPred, p.f1_50, p.mAP], [slow.get(p.frame).nPred, slow.get(p.frame).f1_50, slow.get(p.frame).mAP], `${route}: frame ${p.frame} carries another frame's mask`);
+      assert.equal(r.timing.scored + r.timing.skipped, r.timing.sent, `${route}: every frame is scored or skipped`);
+    }
+  });
   const info = readModelInfo(model.path);
   await check('page: the model file records its own numbers the bands refer to', () => assert.ok(info.synthF1 > 0.5 && info.synthMAP > 0.3, JSON.stringify(info)));
 }

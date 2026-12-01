@@ -48,7 +48,9 @@ export function pushSource(page, name, bytes) {
     const t0 = performance.now();
     const r = await window.webSMLM.liveStream.pushSourceImage(new File([u], name, { type: 'image/tiff' }));
     const L = typeof segmentedImageLabels !== 'undefined' ? segmentedImageLabels : null;
-    const mine = !!(L && segSourceImage && segSourceImage.name === name && L.source === 'model');
+    // The committed mask is this frame's only when the map cache that segmentWithModel() sets right after committing was made from this
+    // source's own pixels: with pushes overlapping (a fast stream) a call can return while an older mask is still the committed one.
+    const mine = !!(L && segSourceImage && segSourceImage.name === name && L.source === 'model' && segModelMapCache && segModelMapCache.sourceRef === segSourceImage.img);
     let mask = null;
     if (mine) {
       const a = L.arr, v = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
