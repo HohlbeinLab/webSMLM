@@ -102,10 +102,10 @@
     smFRET          18471  sites of interest, time traces, pairing, E(S) (experimental)
     segmodel        20579  learned cell-segmentation models: file contract, graph, CPU/GPU inference
     spt             21702  single-particle tracking and diffusion coefficients
-    pipeline        23818  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   24902  Micro-Manager/pycromanager bridge (experimental)
-    table           28143  localizations table, filters, histograms, clustering
-    headless API    28834  window.webSMLM.analyze()/analyzeBatch()
+    pipeline        23817  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   24901  Micro-Manager/pycromanager bridge (experimental)
+    table           28142  localizations table, filters, histograms, clustering
+    headless API    28833  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1762,7 +1762,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-12-01i</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-12-01j</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -23368,9 +23368,8 @@ function drawSegmentedImage(labelArr,w,h,source='imported',resetAreaMax=false){
   paintSegmentedMask();
   rawPixelData={arr:labelArr,w,h}; rawSpots=null; rawLocs=null;
   leavePsfPreviewMode();   // reclaim from a shown PSF preview too
-  rawSegView=true; rawShownFrame=null; setRawPlot(false); $('rawCropBtn').disabled=true;
-  rawCropPt0=null;
-  if(!originalStack){ rawCropMode=false; $('rawCropBtn').classList.remove('on'); }   // a crop stays active (its tool stays on) when the mask takes the panel
+  rawSegView=true; rawShownFrame=null; setRawPlot(false);   // setRawPlot() owns the crop button: enabled over the mask, disabled only for a plot or without a stack
+  if(!keepView) rawCropPt0=null;                             // the crop tool's state is the user's: a mask replacing another keeps a first corner already picked, a new size drops it
   // The segmentation defines the true FOV shape, so it sets --frame-ar (a CSV
   // load only estimated it from the data).
   setFrameAspect(w,h);
@@ -23714,7 +23713,7 @@ async function showSegmentationSourceWhileHeld(){
     paintSegSource(source,0);
     $('rawTitle').textContent='Source image'; hideOtherRawToggleBtns(null);
     leavePsfPreviewMode(); rawPixelData={arr:labels.arr,w:labels.w,h:labels.h}; rawSpots=null; rawLocs=null;
-    rawSegView=true; rawShownFrame=null; setRawPlot(false); $('rawCropBtn').disabled=true;
+    rawSegView=true; rawShownFrame=null; setRawPlot(false);
     $('rawInfo').textContent='— original source image';
     clampRawView(); drawRawView(); syncSaveImg();
       if(srFull && srIsRecon) drawView();
@@ -28048,7 +28047,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.5-dev · build 2026-12-01i — the manual and the in-app help follow the live segmentation changes (automatic source, Min./Max. rule, Invert, crop, zoom, cell splitting).`);
+log(`webSMLM v0.13.5-dev · build 2026-12-01j — the raw-panel crop button stays usable while a segmentation mask is shown (it was disabled, so a crop could not be made or undone with a mask on the panel).`);
 
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
 $('themeDarkBtn').addEventListener('click', ()=>applyTheme('dark'));

@@ -632,7 +632,10 @@ what makes GUI and command-line use interchangeable.
     `!!!` line), `segRestoreAfterCrop()` puts that back synchronously (also the Watershed's settings, so they are not
     recomputed from the region), and `segAfterCrop()` runs the segmentation on the new stack once the panel is redrawn (live
     restarts on the cropped frames, one-frame data gives one committed mask, an imported mask stays and only live restarts);
-    the network sees only the cropped size, and a crop stays active (its tool on) while a mask takes the panel. A committed
+    the network sees only the cropped size. `setRawPlot()` alone owns the raw crop button's enabled state (disabled while a
+    plot or the histogram owns the panel, or without a stack; the PSF preview also disables it), so the button stays usable over the
+    Segmented image and during the Show image hold, and a mask never switches the tool off (`drawSegmentedImage()` only drops a
+    first corner picked on another image size): a crop can be made and undone with the mouse with a mask shown. A committed
     mask replacing another for an image of the same size keeps the raw panel's zoom and pan (`drawSegmentedImage()`'s
     `keepView`: a threshold, Invert, Watershed or method change; the reconstruction panel's view was never touched); the
     view is fitted only for a new size (new data, crop, uncrop) or when nothing was shown. **Texts**: the info line under the
@@ -1002,7 +1005,8 @@ settings-JSON code).
   `tests/cpu/test-seg-source-rule.mjs` (the automatic source rule case by case, one-frame data end to end through the right
   panel's overlay, the removed key), `tests/cpu/test-seg-crop.mjs` (crop and uncrop with a model, a source image, an imported
   mask, the Watershed, live, and headless), `tests/cpu/test-seg-keep-view.mjs` (zoom and pan kept across parameter changes), `tests/cpu/test-seg-texts.mjs` (the info line
-  and the "cell splitting" status lines),
+  and the "cell splitting" status lines), `tests/cpu/test-seg-crop-ui.mjs` (the real mouse: crop button and corner clicks over a
+  mask, a source image and live mode, the confirm dialog, the button's state),
   `tests/io/test-live-mothermachine.mjs` (the owner's private mother-machine set through the file input and live mode;
   SKIP with a named reason when it or R_v1 is absent; `WEBSMLM_MOTHER_MACHINE_DIR`, `--model <abs>`/`WEBSMLM_SEGMODEL_FILE`),
   `tests/cpu/test-segmodel-parity.mjs` (gate 2 against the kit's reference results, CPU and GPU rows;
