@@ -1,7 +1,7 @@
 # Release preparation for the model 2.0.0 ("R_v2")
 
 This document covers the model file `rod-bf-unet16-2.0.0.safetensors` of run `20261130-2159-d2-r15-s1234` ("R_v2")
-**as it stands on 2026-12-01** (repository at `f4b666a`). It is the text to publish. `release-prep.md` stays as the
+**as it stands on 2026-12-01** (repository at `8ae9fd3`). It is the text to publish. `release-prep.md` stays as the
 record of 1.0.0; its file, `rod-bf-unet16-1.0.0.safetensors`, is unchanged (sha256 `26e6dff16d7f71ce2d331f7dbcd76cc82ebdd95a3e1169d923d97748e872905d`, recomputed today).
 
 Owner ruling, 2026-12-01: 2.0.0 is the model for the release; prepare it without pushing, and wait for the simulated
@@ -25,6 +25,9 @@ because a new export changes every hash in section 3. If not, publish as is: the
 | 1 | The file still calls itself "candidate" | The header `name` is "Rod bacteria BF candidate" (1.0.0: "Rod bacteria BF U-Net"). The name comes from `[model] name` in the run's `config.toml`. | (a) publish under that name. (b) rename: a new export of the run under the new name gives a new file, `model_sha256`, `data_sha256`, file hash and parity cases; the check must run again. Not tried here. |
 | 2 | The default Seed dynamics (`h_min` 0.5) is the top value of the range that was tuned over | The tuning grid for `h_min` is 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5. For foreground threshold 0.5 the validation score (mAP on the 4 frames of the real validation field) rises along it: 0.1: 0.2269, 0.15: 0.3293, 0.2: 0.3711, 0.3: 0.4298, 0.4: 0.4697, 0.5: 0.5595. It was still rising at the edge. The real test frames show more splits than merges (7.71 splits against 2.36 merges per 100 cells). | (a) publish with the limitation (the user can raise **Seed dynamics (distance)** in the app; blank = the file's own value). (b) widen the grid (for example to 1.0), tune again on the same validation frames only, export: new hashes. The basis is small (4 frames of one field); **never tune on the test frames**. |
 | 3 | The out-of-range warning is weaker for a wrong pixel size than in 1.0.0 | Class N3 (synthetic scenes with the pixel size declared 8 times too large or too small): flagged 2 of 8 for 2.0.0, 6 of 8 for 1.0.0. N1 and N2 are unchanged (3 of 3 and 0 of 8 flagged). The bank has 100 windows (85 synthetic and 15 real) against 400 for 1.0.0, and the threshold is 1.068 against 1.031. The 100 was set for every arm of the experiment so that the arm with half real windows could take 50 of the 60 real windows available (board, 2026-11-27); the files do not say that this causes the N3 change. | (a) publish with it stated (it is, in "Limitations"). (b) tune again with a larger bank (`[ood] n_reference`) in the same re-export; the effect on N3 is untested. |
+
+Also known, no decision needed: the weights of 2.0.0 are the checkpoint of step 8,000 of 30,000, the best of
+30 validation scores (section 1), not the last one.
 
 Not decisions, but blockers (checklist, section 4 (c)): the app that can open the file is only on this branch and needs
 a real merge first; the owner wants the simulated live experiment to finish before anything is pushed; gate 4 (blind
@@ -58,6 +61,12 @@ Plus the tuned post-processing defaults in the header: foreground threshold 0.5 
 0.4 and 0.5 (1.0.0 and 2.0.0). The 2.0.0 training scenes are the same 6,000 synthetic scenes (same
 `config_sha256` `02a172689ae7ed5a84d9ab4c92c79292983534390ae23ee620ba03b3235ebd90` in both headers) plus 15 real frames of DeepBacs E. coli brightfield (fields pos0, pos1,
 pos8; human instance masks; CC BY 4.0), mixed into 15 percent of the training crops.
+
+**Which checkpoint.** The kit exports the checkpoint with the best validation score (`tune` loads `checkpoints/best.pt`).
+For 1.0.0 that is its last step (30,000, validation mAP 0.7942 on 64 synthetic scenes). For 2.0.0 it is step
+8,000 of 30,000, the best of 30 scores (mAP 0.3709 on the 4 real validation frames); the 22,000 steps
+after it scored 0.338 to 0.365, the last 0.343. The curve is noisy and the validation set tiny. The test frames took
+no part in the choice, so the test numbers are not affected by it.
 
 **Size.** 1.0.0 is 4,198,632 bytes, 2.0.0 is 4,047,232 bytes. The weights are the same size. The difference of
 151,400 bytes is the out-of-range reference bank (204,800 bytes for 400 x 256 sixteen-bit values against 51,200
@@ -259,7 +268,8 @@ the only measured statement of accuracy on real images.
   suitable, and a warning is not evidence that the masks are wrong.
 - **Pixel size matters.** Between 65 and 160 nm per pixel the image is used as it is; outside that range it is
   resampled, up to a factor of 4. A wrong **Pixel size (nm)** gives wrongly scaled cells.
-- **The checkpoint and the defaults rest on 4 frames of one field.** The validation field is small.
+- **The checkpoint and the defaults rest on 4 frames of one field.** The validation field is small, and the weights are
+  the checkpoint of step 8,000 of 30,000, picked from a noisy score curve.
 
 ## Licence and data
 
@@ -374,7 +384,7 @@ compare with `62c90a571a35c2699b370f2d61846cfba375fbf0b1dbc51ebc905abd5900b3f4` 
 1. **The app that can load the file is released with it or before it, and that needs a real merge.** The file loads only
    in a webSMLM build with the learned-segmentation runtime, which is on `feat/live-segmentation` ("0.13.5
    (unreleased)" in CHANGELOG.md). That branch is not a descendant of `webSMLM_local`: they separated on
-   2026-11-01 (`d85d7c23d`); `webSMLM_local` has 21 commits this branch lacks, this branch has 165
+   2026-11-01 (`d85d7c23d`); `webSMLM_local` has 21 commits this branch lacks, this branch has 168
    that `webSMLM_local` lacks, and 9 files changed on both sides (`CHANGELOG.md`, `CLAUDE.md`, `docs/DOCUMENTATION.md`, `docs/REFACTOR_PLAN.md`, `tests/README.md`, `tests/lib/launch.mjs`, `tests/run-suite.mjs`, `tools/package.json`, `webSMLM.html`). A fast-forward is not possible; a merge needs its
    conflicts resolved and the full test suite run afterwards. The notes' "Requires webSMLM <VERSION> or newer
    (webSMLM.html sha256 <HASH>)" line is filled from that release: the version is the one in the `.pill` of `<h1>` in
