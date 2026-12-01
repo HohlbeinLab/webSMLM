@@ -90,7 +90,11 @@ await check('perturbations: none = the same array, deterministic, noise zero-mea
 });
 await check('arguments, frame indices, the plan and the readings', () => {
   const a = parseArgs(['--mode', 'watch', '--seed=7', '--fps', '0.5', '--high-perf-gpu', '--no-autostart']);
-  assert.deepEqual([a.mode, a.seed, a.fps, a.highPerf, a.autostart, a.route, a.gpu], ['watch', 7, 0.5, true, false, 'source', 'on']);
+  assert.deepEqual([a.mode, a.seed, a.fps, a.highPerf, a.autostart, a.route, a.gpu], ['watch', 7, 0.5, true, false, 'live', 'on']);
+  assert.equal(parseArgs([]).route, 'both', 'auto compares the two routes');
+  assert.equal(parseArgs(['--mode', 'watch', '--route', 'both']).route, 'live', 'watch follows one route');
+  assert.equal(parseArgs(['--route', 'source']).route, 'source');
+  assert.throws(() => parseArgs(['--route', 'nope']), /live, source or both/);
   assert.throws(() => parseArgs(['--nope']), /unknown argument/);
   assert.throws(() => parseArgs(['--fps', 'x']), /needs a number/);
   assert.throws(() => parseArgs(['--mode', 'fast']), /watch or auto/);
@@ -110,9 +114,12 @@ await check('arguments, frame indices, the plan and the readings', () => {
   assert.ok(BANDS._note.includes('BEFORE its first run'));
 });
 await check('the report renders every row and escapes text', () => {
+  const ok = (id, route) => ({ status: 'ok', id, route, kind: 'baseline', description: 'd', accuracy: { summary: { pooled: { F1_50: 0.9, mAP: 0.7 }, perFrameMean: { fgIou: 0.9, countError: 0, absCountError: 0 }, frames: 2 }, perFrame: [{ nGt: 1, nPred: 1, f1_50: 1 }, { nGt: 2, nPred: 2, f1_50: 0.9 }] },
+    timing: { fps: 2, latencyMs: { p50: 50, p95: 90, max: 100 }, sent: 2, skipped: 0, queueMax: 0, adapter: 'x', heapMB: { peak: 10 }, latencyPerFrameMs: [50, 60] } });
   const html = renderSimReport({ startedAt: 'now', seed: 1, movie: { frames: 5, pixelNm: 100, dtMin: 2, cellsFirst: 4, cellsLast: 9 }, framesStreamed: 5, stride: 1, fps: 2, model: { name: 'M<b>', version: '1', file: 'f' },
-    app: { html: 'webSMLM.html' }, circularity: 'c', bands: BANDS, notes: ['n <x>'], rows: [{ status: 'error', id: 'r1', error: 'boom <i>' }] });
+    app: { html: 'webSMLM.html' }, circularity: 'c', bands: BANDS, notes: ['n <x>'], rows: [{ status: 'error', id: 'r1', error: 'boom <i>' }, ok('baseline', 'live'), ok('baseline (source)', 'source')] });
   assert.ok(html.includes('boom &lt;i&gt;') && html.includes('M&lt;b&gt;') && !html.includes('<i>'));
+  assert.ok(html.includes('The two routes on the same frames'), 'the report puts the two routes side by side');
 });
 
 // --- B: the movie and the scorer against the kit's Python -------------------------------------------------------------------------------
@@ -236,6 +243,16 @@ else {
     assert.deepEqual(b.accuracy, a.accuracy, 'accuracy is deterministic');
     const blur = await runRow(ctx, { id: 'blur-3', kind: 'domain-shift', description: 'blur', perturb: { blurSigmaPx: 3 } });
     assert.notDeepEqual(blur.accuracy.perFrame.map(p => p.f1_50), a.accuracy.perFrame.map(p => p.f1_50));
+  });
+  await check('page: the live route (the app segments the streamed frames itself, no source image pushed) scores the same frames with the same masks as the source route', async () => {
+    const live = await runRow(ctx, row, () => {}, 'live');
+    assert.equal(live.status, 'ok');
+    assert.equal(live.route, 'live');
+    assert.equal(a.route, 'source');
+    assert.deepEqual([live.timing.sent, live.timing.scored, live.timing.skipped], [5, 5, 0]);
+    assert.deepEqual(live.accuracy.perFrame, a.accuracy.perFrame, 'live and one-shot source masks give the same scores frame by frame');
+    assert.ok(live.timing.latencyMs.n === 5 && live.timing.latencyMs.p50 > 0 && live.timing.latencyMs.p95 >= live.timing.latencyMs.p50);
+    assert.equal(live.timing.adapter, 'off (CPU)');
   });
   const info = readModelInfo(model.path);
   await check('page: the model file records its own numbers the bands refer to', () => assert.ok(info.synthF1 > 0.5 && info.synthMAP > 0.3, JSON.stringify(info)));

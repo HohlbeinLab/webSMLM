@@ -21,9 +21,12 @@
 // other number is fine; the default is 424242.
 //
 // Two clocks: the movie's biology time (--dt-min minutes per frame at generation, --stride movie frames per streamed frame) and the
-// playback rate (--fps, streamed frames per second). Routes: `source` pushes every streamed frame also as a source image through
-// window.webSMLM.liveStream.pushSourceImage (the only route of this build; a source image cannot travel over the real WebSocket protocol,
-// which carries only TIFF chunks and a stop command).
+// playback rate (--fps, streamed frames per second). Two routes (--route live|source|both; auto compares both, watch uses live):
+//   live    the app segments the newest streamed frame itself, as the chunks arrive (live mode of a streaming session: the newest wins,
+//           a frame a newer one overtakes is skipped); this is what a real Micro-Manager stream gets.
+//   source  every streamed frame is also pushed as a source image through window.webSMLM.liveStream.pushSourceImage and segmented once
+//           (a source overtaken by a newer one is skipped). A source image cannot travel over the real WebSocket protocol, which carries
+//           only TIFF chunks and a stop command, so only this harness (Playwright) can use it; it is kept to compare the two.
 //
 // Honest limits: the mock tests webSMLM's side of the protocol, not the Java plugin (see live-hardware-checklist.mjs and what it needs: a
 // Micro-Manager install with a playback or demo camera); a model scored on images made like its training data shows self-consistency, not
@@ -38,7 +41,7 @@ import { repoRoot } from '../lib/launch.mjs';
 import { writeResults } from '../lib/report.mjs';
 import { NO_PERTURB, SimSkip, describePerturb, ensureMovie, loadMovie } from '../lib/sim-movie.mjs';
 import { startMockMM } from '../lib/sim-mock-mm.mjs';
-import { appStatus, connectStream, decodeMask, findModels, openApp, prepareApp, pushSource, readModelInfo, setControls } from '../lib/sim-page.mjs';
+import { appStatus, connectStream, decodeMask, drainLive, findModels, installLiveHook, openApp, prepareApp, pushSource, readModelInfo, setControls, waitLiveIdle } from '../lib/sim-page.mjs';
 import { simReportWriter } from '../lib/sim-report.mjs';
 import { quantile, scoreFrame, summarise } from '../lib/sim-score.mjs';
 
@@ -56,7 +59,7 @@ const FLAGS = { seed: 'int', mode: 'str', route: 'str', fps: 'num', frames: 'int
 
 export function parseArgs(argv) {
   // The dashboard's inputs arrive as WEBSMLM_SIM_SEED and WEBSMLM_SIM_MODEL (a flag on the command line beats them).
-  const envSeed = process.env.WEBSMLM_SIM_SEED, o = { seed: /^\d+$/.test(envSeed || '') ? parseInt(envSeed, 10) : 424242, mode: 'auto', route: 'source', fps: 2, movieFrames: 120, frames: null, stride: null, model: process.env.WEBSMLM_SIM_MODEL || null, movie: null, html: null, gpu: 'on',
+  const envSeed = process.env.WEBSMLM_SIM_SEED, o = { seed: /^\d+$/.test(envSeed || '') ? parseInt(envSeed, 10) : 424242, mode: 'auto', route: null, fps: 2, movieFrames: 120, frames: null, stride: null, model: process.env.WEBSMLM_SIM_MODEL || null, movie: null, html: null, gpu: 'on',
     pxNm: null, dtMin: null, doublingMin: null, workers: 8, rows: null, highPerf: false, localise: false, listRows: false, help: false, autostart: true };
   for (let i = 0; i < argv.length; i++) {
     let [k, v] = argv[i].startsWith('--') ? argv[i].slice(2).split(/=(.*)/s) : [null];
@@ -69,7 +72,9 @@ export function parseArgs(argv) {
     if (k === 'no-autostart') o.autostart = false; else if (k === 'high-perf-gpu') o.highPerf = true; else o[key] = val;
   }
   if (!['watch', 'auto'].includes(o.mode)) throw new Error('--mode is watch or auto');
-  if (!['source'].includes(o.route)) throw new Error('--route is source in this build');
+  if (o.route !== null && !['live', 'source', 'both'].includes(o.route)) throw new Error('--route is live, source or both');
+  if (o.route === null) o.route = o.mode === 'watch' ? 'live' : 'both';       // auto compares both; watch follows the real path
+  if (o.mode === 'watch' && o.route === 'both') o.route = 'live';
   if (!['on', 'off'].includes(o.gpu)) throw new Error('--gpu is on or off');
   return o;
 }
@@ -117,49 +122,61 @@ const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => se
 const stats = v => ({ n: v.length, p50: quantile(v, 0.5), p95: quantile(v, 0.95), max: v.length ? Math.max(...v) : null });
 
 // Streams the movie once into a fresh page and returns the row's accuracy and timing. ctx: {movie, indices, args, modelPath, headless}.
-export async function runRow(ctx, row, log = () => {}) {
+// route: `live` (the app segments each streamed frame itself: the newest wins; a frame is "skipped" when a newer one overtook it before its mask
+// was shown) or `source` (every streamed frame is also pushed as a source image, segmented once; a source overtaken by a newer one is skipped).
+export async function runRow(ctx, row, log = () => {}, route = ctx.args.route === 'both' ? 'live' : ctx.args.route) {
   const { movie, indices, args, modelPath } = ctx;
   const fps = row.fps ?? args.fps, perturb = { ...NO_PERTURB, ...(row.perturb || {}) };
   const { browser, page } = await openApp({ html: args.html || undefined, headless: ctx.headless, highPerfGpu: args.highPerf || undefined });
-  const pending = [], heap = [];
+  const pending = [], heap = [], liveEvents = [];
   let mock = null, sampler = null;
   try {
     const px = (movie.meta.pixelNm ?? args.pxNm ?? 100) * (row.pxnmFactor ?? 1);
     await prepareApp(page, { modelPath, localise: args.localise, settings: { pxnm: Math.round(px * 100) / 100, useGpu: args.gpu === 'on', ...(row.settings || {}) } });
+    if (route === 'live') await installLiveHook(page);
     mock = await startMockMM({ movie, indices, fps, perturb, onSend: rec => {
-      pending.push({ rec, p: pushSource(page, rec.name, rec.bytes).then(r => ({ r, doneAt: performance.now() }), error => ({ error, doneAt: performance.now() })) });
+      if (route === 'source') pending.push({ rec, p: pushSource(page, rec.name, rec.bytes).then(r => ({ r, doneAt: performance.now() }), error => ({ error, doneAt: performance.now() })) });
     } });
     await connectStream(page, mock.url);
     await mock.waitConnected();
-    heap.push(await page.evaluate(() => performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null));
-    sampler = setInterval(() => page.evaluate(() => performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null).then(h => heap.push(h), () => {}), 1000);
+    const sample = () => page.evaluate(() => performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null).then(h => heap.push(h), () => {});
+    await sample();
+    sampler = setInterval(() => { sample(); if (route === 'live') drainLive(page).then(e => liveEvents.push(...e), () => {}); }, 1000);
     const t0 = performance.now();
     mock.start();
     await withTimeout(mock.done, (indices.length / fps + 60) * 1000, 'the movie to finish streaming');
-    const results = await withTimeout(Promise.all(pending.map(x => x.p)), 10 * 60 * 1000, 'the last masks');
+    let results = [];
+    if (route === 'source') results = await withTimeout(Promise.all(pending.map(x => x.p)), 10 * 60 * 1000, 'the last masks');
+    else { await waitLiveIdle(page); await wait(100); liveEvents.push(...await drainLive(page)); }
     const seconds = (performance.now() - t0) / 1000;
     await mock.stop(15000);
     clearInterval(sampler);
     const st = await appStatus(page);
+    // One outcome per streamed frame, whichever route: its latency (frame sent -> mask shown, ms) and mask, or neither when it was skipped.
+    const byFrame = new Map(liveEvents.map(e => [e.frame, e]));
+    const outcomes = mock.sent.map((rec, k) => {
+      if (route === 'live') { const e = byFrame.get(rec.i); return { rec, latency: e ? e.at - rec.sentEpoch : null, mask: e ? e.mask : null }; }
+      const res = results[k];
+      if (res.error) { log(`  ! frame ${rec.frame}: ${res.error.message}`); return { rec, latency: null, mask: null }; }
+      return res.r.mine ? { rec, latency: res.doneAt - rec.sentAt, mask: res.r.mask } : { rec, latency: null, mask: null };   // not mine: overtaken by a newer source
+    });
     const perFrame = [], scored = [], lat = [], latPerFrame = [], ack = [];
     let skipped = 0;
-    pending.forEach(({ rec }, k) => {
-      const res = results[k];
+    for (const { rec, latency, mask } of outcomes) {
       if (rec.ackAt !== null) ack.push(rec.ackAt - rec.sentAt);
-      if (res.error) { log(`  ! frame ${rec.frame}: ${res.error.message}`); skipped++; latPerFrame.push(null); return; }
-      if (!res.r.mine) { skipped++; latPerFrame.push(null); return; }        // overtaken by a newer source: the newest wins
-      lat.push(res.doneAt - rec.sentAt);
-      latPerFrame.push(res.doneAt - rec.sentAt);
-      if (res.r.mask && rec.labels) {
-        const s = scoreFrame(rec.labels, decodeMask(res.r.mask));
+      latPerFrame.push(latency);
+      if (latency === null) { skipped++; continue; }
+      lat.push(latency);
+      if (mask && rec.labels) {
+        const s = scoreFrame(rec.labels, decodeMask(mask));
         scored.push(s);
         perFrame.push({ frame: rec.frame, nGt: s.nGt, nPred: s.nPred, f1_50: s.f1_50, mAP: s.mAP, fgIou: s.fgIou, countError: s.countError });
       }
-    });
+    }
     const queue = mock.sent.map(r => r.queue);
     const first = mock.sent[0]?.sentAt, last = mock.sent[mock.sent.length - 1]?.sentAt;
     return {
-      status: 'ok', id: row.id, description: row.description, kind: row.kind, route: args.route,
+      status: 'ok', id: row.id, description: row.description, kind: row.kind, route,
       settings: { ...(row.settings || {}), pxnm: px, fps, perturb: describePerturb(perturb) },
       accuracy: { summary: summarise(scored), perFrame },
       timing: { fps, latencyMs: stats(lat), ackMs: stats(ack), latencyPerFrameMs: latPerFrame, sent: mock.sent.length, scored: perFrame.length, skipped,
@@ -177,10 +194,11 @@ export async function runRow(ctx, row, log = () => {}) {
 // --- readings against the bands -----------------------------------------------------------------------------------------------------
 
 export function computeReadings(rows, modelInfo, bands = BANDS) {
-  const ok = rows.filter(r => r.status === 'ok'), base = ok.find(r => r.kind === 'baseline');
+  const ok = rows.filter(r => r.status === 'ok');
   const add = (r, name, value, band, within) => (r.readings ||= []).push({ name, value, band, status: value === null || value === undefined || Number.isNaN(value) ? 'n/a' : within ? 'within' : 'outside' });
   for (const r of ok) {
     r.readings = [];
+    const base = ok.find(b => b.kind === 'baseline' && b.route === r.route);     // a row is read against the baseline of its own route
     const s = r.accuracy.summary, t = r.timing, period = 1000 / t.fps, B = bands.accuracy;
     if (r === base) {
       if (modelInfo.synthF1 !== null) add(r, 'F1@0.5 against the model\'s own synth-test number', s.pooled.F1_50, `>= ${(modelInfo.synthF1 - B.baseline.F1_50_within_of_model_synth_test).toFixed(3)} (recorded ${modelInfo.synthF1.toFixed(3)} - ${B.baseline.F1_50_within_of_model_synth_test})`, s.pooled.F1_50 >= modelInfo.synthF1 - B.baseline.F1_50_within_of_model_synth_test);
@@ -204,12 +222,17 @@ export async function auto(ctx, log) {
   const t0 = performance.now(), all = buildPlan(ctx.movie);
   const plan = ctx.args.rows ? all.filter(r => ctx.args.rows.split(',').includes(r.id)) : all;
   if (!plan.length) throw new Error(`--rows matches no row; the rows are ${all.map(r => r.id).join(', ')}`);
-  const rows = [];
-  for (const row of plan) {
-    log(`row ${row.id}: ${row.description}`);
-    try { rows.push(await runRow(ctx, row, log)); } catch (e) {
+  const rows = [], both = ctx.args.route === 'both';
+  // `both`: every row runs on the live route (the app segments the streamed frames itself); the baseline and the two rate rows also run on the
+  // source route (each frame pushed as a source image) so the two ways to segment a stream are compared where it matters.
+  const todo = plan.flatMap(row => both
+    ? [[row, 'live'], ...(row.kind === 'baseline' || row.kind === 'rate' ? [[{ ...row, id: `${row.id} (source)` }, 'source']] : [])]
+    : [[row, ctx.args.route]]);
+  for (const [row, route] of todo) {
+    log(`row ${row.id}${both || ctx.args.route !== 'live' ? ` [${route}]` : ''}: ${row.description}`);
+    try { rows.push(await runRow(ctx, row, log, route)); } catch (e) {
       if (e instanceof SimSkip) throw e;
-      rows.push({ status: 'error', id: row.id, description: row.description, kind: row.kind, error: e.message });
+      rows.push({ status: 'error', id: row.id, description: row.description, kind: row.kind, route, error: e.message });
       log(`  ! ${row.id} failed: ${e.message}`);
     }
     const r = rows[rows.length - 1];
@@ -225,7 +248,8 @@ export async function auto(ctx, log) {
     gpu: { seconds: rows.filter(r => r.status === 'ok' && r.timing.useGpu && !/CPU|none/.test(r.timing.adapter)).reduce((s, r) => s + r.timing.durationS, 0), adapters: [...new Set(rows.filter(r => r.status === 'ok').map(r => r.timing.adapter))] },
     notes: ['Localisation of the streamed brightfield frames is switched off (uniform box filter at its maximum threshold) unless --localise is given, so the segmentation is measured on its own.',
       'Lineage consistency is not scored: the app has no tracker across frames, so its labels carry no identity from frame to frame.',
-      'A frame whose source image was overtaken by a newer one is counted as skipped (the newest wins); the mock has no backpressure, like the plugin.',
+      'A frame is counted as skipped when a newer one overtook it before its mask was shown (live route) or when its source image was overtaken by a newer one (source route): the newest wins in both; the mock has no backpressure, like the plugin.',
+      'Latency is the wall-clock time from the frame being sent over the WebSocket to its mask being set in the page (live) or to the source-image call returning (source).',
       ...(ctx.movie.meta.simulated ? [] : ['Real frames: ground truth only where the folder has labels/.'])],
   };
   const out = writeResults('sim-experiment', data, { reportWriter: simReportWriter, durationMs: performance.now() - t0 });
@@ -266,9 +290,15 @@ export async function watch(ctx, log) {
   try {
     const px = movie.meta.pixelNm ?? args.pxNm ?? 100;
     await prepareApp(page, { modelPath, localise: args.localise, settings: { pxnm: Math.round(px * 100) / 100, useGpu: args.gpu === 'on' } });
+    // route live: the app segments each streamed frame itself (nothing to do here); route source: each frame is also pushed as a source image.
+    if (args.route === 'live') await installLiveHook(page);
+    const poll = args.route === 'live' ? setInterval(() => drainLive(page).then(ev => { for (const e of ev) { lastLat.ms = e.at - lastEpoch.get(e.frame); lastLat.name = `frame ${e.frame + 1}`; } }, () => {}), 500) : null;
+    const lastEpoch = new Map();
     mock = await startMockMM({ movie, indices, fps: args.fps, onSend: rec => {
-      pushSource(page, rec.name, rec.bytes).then(r => { lastLat.ms = performance.now() - rec.sentAt; lastLat.name = rec.name; if (!r.mine) lastLat.skippedMasks++; }, () => {});
+      lastEpoch.set(rec.i, rec.sentEpoch);
+      if (args.route === 'source') pushSource(page, rec.name, rec.bytes).then(r => { lastLat.ms = performance.now() - rec.sentAt; lastLat.name = rec.name; if (!r.mine) lastLat.skippedMasks++; }, () => {});
     } });
+    if (poll) process.once('exit', () => clearInterval(poll));
     const fs = 2 ** (movie.meta.bits || 16) - 1;
     server = createServer(async (req, res) => {
       if (req.method === 'POST' && req.url === '/cmd') {
@@ -307,7 +337,7 @@ export async function watch(ctx, log) {
 
 // --- main ----------------------------------------------------------------------------------------------------------------------------
 
-const HELP = `usage: node tests/livestream/sim-experiment.mjs [--mode watch|auto] [--seed N] [--model FILE] [--fps R] [--frames N] [--stride K]
+const HELP = `usage: node tests/livestream/sim-experiment.mjs [--mode watch|auto] [--route live|source|both] [--seed N] [--model FILE] [--fps R] [--frames N] [--stride K]
   [--movie-frames N] [--px-nm P] [--dt-min M] [--doubling-min M] [--movie DIR] [--html FILE] [--gpu on|off] [--high-perf-gpu]
   [--localise] [--rows id,id] [--list-rows] [--no-autostart]
 Do NOT use seeds 20261110 or 20261111: the models' training and validation scenes were made from the first and their test scenes from the second,

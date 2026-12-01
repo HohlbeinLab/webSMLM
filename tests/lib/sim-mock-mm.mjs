@@ -41,7 +41,8 @@ export async function startMockMM({ movie, indices, fps = 2, perturb = {}, onSen
       const idx = indices[i], f = movie.frame(idx);
       const image = perturbFrame(f.image, movie.w, movie.h, p, { frameIdx: idx, nFrames: movie.n, offset: movie.meta.offset, bits: movie.meta.bits });
       const bytes = image === f.image ? f.tiff : Buffer.from(encodeSingleFrameTiff16(image, movie.w, movie.h));
-      const rec = { i, frame: idx, name: f.name, bytes, image, labels: f.labels, sentAt: performance.now(), queue: sent.length - ackCount, ackAt: null, ack: null, perturb: { ...p } };
+      // sentEpoch: the same instant on the wall clock (ms since 1970), which the page's own performance.timeOrigin + performance.now() shares.
+      const rec = { i, frame: idx, name: f.name, bytes, image, labels: f.labels, sentAt: performance.now(), sentEpoch: performance.timeOrigin + performance.now(), queue: sent.length - ackCount, ackAt: null, ack: null, perturb: { ...p } };
       sent.push(rec);
       conn.sendBinary(bytes);
       i++;

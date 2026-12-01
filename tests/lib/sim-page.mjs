@@ -60,6 +60,24 @@ export function pushSource(page, name, bytes) {
   }, { name, b: Buffer.from(bytes).toString('base64') });
 }
 
+// The live route (the app segments the streamed frames itself): records every mask live mode shows for a frame it has computed (not a stale
+// one) with the wall-clock instant it was set, keyed by the frame's number in the stream; drainLive() hands the records over (once).
+export const installLiveHook = page => page.evaluate(() => {
+  window.__simLive = [];
+  const orig = segLiveSetShown;
+  window.segLiveSetShown = function (o, entry, r, stale) {
+    orig.apply(this, arguments);
+    if (stale) return;
+    const a = r.labels, v = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+    let s = '';
+    for (let i = 0; i < v.length; i += 0x8000) s += String.fromCharCode.apply(null, v.subarray(i, i + 0x8000));
+    window.__simLive.push({ frame: o.frame, at: performance.timeOrigin + performance.now(), mask: { b64: btoa(s), bpe: a.BYTES_PER_ELEMENT, w: entry.w, h: entry.h }, path: entry.info && entry.info.path, adapter: entry.info && entry.info.adapter });
+  };
+});
+export const drainLive = page => page.evaluate(() => { const a = window.__simLive || []; window.__simLive = []; return a; });
+// Resolves once live mode has nothing running, pending or scheduled (the last frame is shown or was overtaken).
+export const waitLiveIdle = (page, timeout = 120000) => page.waitForFunction(() => { const i = segLiveInfo(); return !i.busy && !i.pending; }, null, { timeout });
+
 // A mask returned by pushSource() as a typed label array.
 export function decodeMask(m) {
   const buf = Buffer.from(m.b64, 'base64'), ab = new ArrayBuffer(buf.length);

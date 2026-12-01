@@ -21,7 +21,10 @@ function chart(title, series, w = 440, h = 150) {
 
 export function renderSimReport(d) {
   const rows = d.rows || [], base = rows.find(r => r.status === 'ok');
-  const acc = rows.map(r => r.status !== 'ok' ? `<tr><td>${esc(r.id)}</td><td colspan="7">${esc(r.status)}: ${esc(r.error || r.reason || '')}</td></tr>` : `<tr><td>${esc(r.id)}</td><td>${esc(r.description)}</td><td>${f(r.accuracy.summary.pooled.F1_50)}</td><td>${f(r.accuracy.summary.pooled.mAP)}</td><td>${f(r.accuracy.summary.perFrameMean.fgIou)}</td><td>${f(r.accuracy.summary.perFrameMean.countError)}</td><td>${f(r.accuracy.summary.perFrameMean.absCountError)}</td><td>${r.accuracy.summary.frames}</td></tr>`).join('');
+  const acc = rows.map(r => r.status !== 'ok' ? `<tr><td>${esc(r.id)}</td><td colspan="8">${esc(r.status)}: ${esc(r.error || r.reason || '')}</td></tr>` : `<tr><td>${esc(r.id)}</td><td>${esc(r.route)}</td><td>${esc(r.description)}</td><td>${f(r.accuracy.summary.pooled.F1_50)}</td><td>${f(r.accuracy.summary.pooled.mAP)}</td><td>${f(r.accuracy.summary.perFrameMean.fgIou)}</td><td>${f(r.accuracy.summary.perFrameMean.countError)}</td><td>${f(r.accuracy.summary.perFrameMean.absCountError)}</td><td>${r.accuracy.summary.frames}</td></tr>`).join('');
+  // Both routes ran on the same frames: the rows that exist under each, side by side ("baseline" and "baseline (source)").
+  const pairs = rows.filter(r => r.status === 'ok' && r.route === 'live').map(l => [l, rows.find(s => s.status === 'ok' && s.route === 'source' && s.id === `${l.id} (source)`)]).filter(([, s]) => s);
+  const cmp = pairs.length ? `<h2>The two routes on the same frames</h2><p class="note">live = the app segments the newest streamed frame itself; source = each frame is also pushed as a source image and segmented once.</p><table><tr><th>row</th><th>route</th><th>F1@0.5</th><th>mAP</th><th>latency p50</th><th>p95</th><th>skipped / sent</th></tr>${pairs.flatMap(([l, s]) => [l, s].map(r => `<tr><td>${esc(l.id)}</td><td>${esc(r.route)}</td><td>${f(r.accuracy.summary.pooled.F1_50)}</td><td>${f(r.accuracy.summary.pooled.mAP)}</td><td>${ms(r.timing.latencyMs.p50)}</td><td>${ms(r.timing.latencyMs.p95)}</td><td>${r.timing.skipped} / ${r.timing.sent}</td></tr>`)).join('')}</table>` : '';
   const tim = rows.filter(r => r.status === 'ok').map(r => `<tr><td>${esc(r.id)}</td><td>${esc(r.route)}</td><td>${f(r.timing.fps, 2)}</td><td>${ms(r.timing.latencyMs.p50)}</td><td>${ms(r.timing.latencyMs.p95)}</td><td>${ms(r.timing.latencyMs.max)}</td><td>${r.timing.skipped} / ${r.timing.sent}</td><td>${r.timing.queueMax}</td><td>${esc(r.timing.adapter)}</td><td>${f(r.timing.heapMB.peak, 0)} MB</td></tr>`).join('');
   const bands = rows.flatMap(r => (r.readings || []).map(x => `<tr class="${x.status}"><td>${esc(r.id)}</td><td>${esc(x.name)}</td><td>${f(x.value)}</td><td>${esc(x.band)}</td><td>${esc(x.status)}</td></tr>`)).join('');
   const charts = base ? chart('cell count per frame, first row', [
@@ -35,9 +38,10 @@ body{background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif;ma
 <p class="note">${esc(d.startedAt)} · seed ${esc(d.seed)} · ${esc(d.movie.frames)} movie frames (${esc(f(d.movie.pixelNm, 1))} nm/px, ${esc(d.movie.dtMin)} min per frame, ${esc(d.movie.cellsFirst)} to ${esc(d.movie.cellsLast)} cells) · streamed ${esc(d.framesStreamed)} frames with stride ${esc(d.stride)} at ${esc(d.fps)} fps · model ${esc(d.model.name)} ${esc(d.model.version)} (${esc(d.model.file)}) · app ${esc(d.app.html)}</p>
 <p><b>Read this first.</b> ${esc(d.circularity)}</p>
 <h2>Accuracy — deterministic for a seed, model and settings</h2>
-<table><tr><th>row</th><th>what changed</th><th>F1@0.5 (pooled)</th><th>mAP (pooled)</th><th>foreground IoU</th><th>count error (signed)</th><th>count error (abs)</th><th>frames scored</th></tr>${acc}</table>
+<table><tr><th>row</th><th>route</th><th>what changed</th><th>F1@0.5 (pooled)</th><th>mAP (pooled)</th><th>foreground IoU</th><th>count error (signed)</th><th>count error (abs)</th><th>frames scored</th></tr>${acc}</table>
 <h2>Timing — varies with the machine, the GPU and the load</h2>
 <table><tr><th>row</th><th>route</th><th>fps</th><th>latency p50</th><th>p95</th><th>max</th><th>skipped / sent</th><th>queue max</th><th>adapter</th><th>heap peak</th></tr>${tim}</table>
+${cmp}
 <h2>Readings against the informational bands</h2><p class="note">${esc(d.bands._note)}</p>
 <table><tr><th>row</th><th>reading</th><th>value</th><th>band</th><th></th></tr>${bands}</table>
 <h2>First row, frame by frame</h2>${charts}
