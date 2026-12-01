@@ -60,7 +60,7 @@ const TEXT = {
   OOD: "!!! Segmentation model: this image looks unlike Tiny OOD's training images (feature distance ",
 };
 const LIVE_LINE = /^Segmentation: live — the current frame is segmented with Tiny A 1\.0\.0 as you move the Frame slider \(cache up to \d+ MB; prefetching neighbouring frames\)\.$/;
-const STATUS = /^Live: frame (\d+)\/24 · (\d+) cells tracked of (\d+) found · (CPU workers|GPU|main thread) \d+ ms · watershed \d+ ms · cached (\d+) frames \(\d+\.\d MB\)( · out of range — see log)?$/;
+const STATUS = /^Live: frame (\d+)\/24 · (\d+) cells tracked of (\d+) found · (CPU workers|GPU(?: \([^)]+\))?|main thread) \d+ ms · watershed \d+ ms · cached (\d+) frames \(\d+\.\d MB\)( · out of range — see log)?$/;
 
 const { browser, page } = await launchPage({ headless: true, http: true });
 try {
@@ -363,12 +363,15 @@ try {
     await page.evaluate(() => { $('useGpu').checked = true; $('useGpu').dispatchEvent(new Event('change')); segLiveCacheDrop(segLive.cache); });
     await page.evaluate(() => runTerminalStatement("selectSegSource('frame')"));
     await waitShown(23);
+    const gpuName = await page.evaluate(async () => gpuAdapterLabel(await getGpuEngine())), gpuStatus = await line2();
+    record('the live status line names the GPU adapter ("GPU (vendor architecture)"; plain "GPU" when the browser exposes neither)',
+      gpuStatus.includes(gpuName ? ` · GPU (${gpuName}) ` : ' · GPU ') && /\d+ ms/.test(gpuStatus), json({ gpuName, gpuStatus }));
     const g = await bitIdentity('gpu');
     if (![0, 11, 23].every(f => g.livePath[f] === 'gpu')) skip('bit identity GPU (frames 1, 12, 24)', `the GPU path was not taken (paths ${json(g.livePath)}; the model's GPU self-test or limits refused it)`);
     else for (const f of [0, 11, 23]) {
       const d1 = firstDiff(g.live[f], g.one[f].labels), d2 = firstDiff(g.live[f], g.core[f].labels);
       record(`bit identity GPU, frame ${f + 1}: live labels = one-shot = segmentWithModelCore() (${cells(g.live[f])} cells)`,
-        !d1 && !d2 && g.core[f].path === 'gpu' && / GPU \d+ ms/.test(g.one[f].lastRun), json({ oneShot: d1, core: d2, core: g.core[f].path, lastRun: g.one[f].lastRun }));
+        !d1 && !d2 && g.core[f].path === 'gpu' && / GPU(?: \([^)]+\))? \d+ ms/.test(g.one[f].lastRun), json({ oneShot: d1, core: d2, core: g.core[f].path, lastRun: g.one[f].lastRun }));
     }
     await page.evaluate(() => { $('useGpu').checked = false; $('useGpu').dispatchEvent(new Event('change')); });
   }
@@ -411,9 +414,10 @@ try {
 
   // ---- 2g. Prefetch fills the neighbours on idle; a prefetched frame equals the same frame computed on demand. ----
   await dropCache();
-  await page.evaluate(() => { window.__origPost = segPostDistanceWatershed; window.__nPost = 0; window.segPostDistanceWatershed = (...a) => { __nPost++; return __origPost(...a); }; });
+  // The distance-watershed runs in the post-processing worker (segPostRun()), so its jobs are counted at the dispatch.
+  await page.evaluate(() => { window.__origDispatch = dispatchSegWorker; window.__nPost = 0; window.dispatchSegWorker = (wk, payload, tr) => { if (payload.segPost) __nPost++; return __origDispatch(wk, payload, tr); }; });
   await scrub(12); await waitShown(12); await waitIdle();
-  const nPost = await page.evaluate(() => { window.segPostDistanceWatershed = __origPost; return __nPost; });
+  const nPost = await page.evaluate(() => { window.dispatchSegWorker = __origDispatch; return __nPost; });
   const filled = [];
   for (let f = 6; f <= 18; f++) filled.push(await cacheHas(f));
   record('prefetch: frames 9–17 (±4 around 13) are cached after idle, 7 and 19 are not',

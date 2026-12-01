@@ -88,6 +88,23 @@ try {
   record('the cell-area histogram still has all six cells with only one passing the gate', hist === 6, String(hist));
   await page.evaluate(() => drawSegShow());
 
+  // ---- 4b. A typed edit repaints once: input (coalesced to the next frame) and the change after it find the same limits. ----
+  await set(0, '');
+  const typed = await page.evaluate(async () => {
+    let n = 0; const orig = paintSegmentedMask; window.paintSegmentedMask = () => { n++; return orig(); };
+    try {
+      const el = $('segAreaMin');
+      for (const v of ['6', '60', '600']) { el.value = v; el.dispatchEvent(new Event('input')); }   // three keystrokes within one frame
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const afterInput = n;
+      el.dispatchEvent(new Event('change'));                                                          // the blur that ends the edit
+      return { afterInput, afterChange: n, shown: [...segCommittedShown()] };
+    } finally { window.paintSegmentedMask = orig; }
+  });
+  record('typing a limit repaints once per frame, and the change event that ends the edit adds no second repaint',
+    typed.afterInput === 1 && typed.afterChange === 1 && json(typed.shown) === '[6]', json(typed));
+  await set(0, '');
+
   // ---- 5. Unticked Apply segmentation: the limits rows are hidden, a stray change event does nothing. ----
   record('a limits change with Apply segmentation unticked does nothing and throws nothing', await page.evaluate(() => {
     $('applySegmentation').checked = false; $('segAreaMin').value = 7; $('segAreaMin').dispatchEvent(new Event('change')); return true; }));

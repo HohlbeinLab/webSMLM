@@ -343,7 +343,15 @@ what makes GUI and command-line use interchangeable.
   errors). `segForwardTiled()` cuts at most `maxLive` (8) tiles ahead of the finished ones. A worker reuses its
   arena for any tile no larger than it and frees it after every run (`{segFree}` from `segForwardCpu()` and the
   load's worker self-test, `segWorkerSelfTest()`); it keeps only the weights of the model it last ran, counted
-  while that model is selected.
+  while that model is selected. One more worker of the family, outside the pool, runs the post-processing
+  (`segPostRun(kind, p, tag)`, `getSegPostWorker()`): `segPost` = the model's distance-watershed (+ the label
+  areas), `segWs` = the one-shot Watershed (`hWatershedLabels()`); both stringified into `segWorkerSource()` with
+  `SEG_DW_SCALE`, so the labels are those of the main-thread functions bit for bit, and the startup self-test runs
+  the chain. One job at a time; of the jobs waiting, only the newest per tag survives (older ones resolve null =
+  superseded, `segmentWithModelCore()` then returns `{cancelled:true}`); the running job finishes and its caller
+  drops a stale result by its own `seq`/`segJob` check. The maps are copied to the worker (the cache keeps its
+  own), the labels return transferred. No pool, `_segMaxWorkers` 0 or a failed job = the same functions on the
+  main thread; `analyze()` passes no `postRunner` and stays on the main thread.
 
 - **gpu** — WebGPU engine (experimental; probed once, disabled for the session on failure or device
   loss). `runStage()` picks CPU/GPU per stage and times both for the A/B table (`logStageTable()`).
@@ -617,7 +625,11 @@ what makes GUI and command-line use interchangeable.
     shows the nearest stale mask and computes after `SEG_LIVE_DEBOUNCE_MS`; one network run at a time, prefetch
     ±`SEG_LIVE_PREFETCH` from `requestIdleCallback` with `postProcess:false`; a request's runs carry its `seq`, plus
     `segJob`/`stack`/`_sessionEpoch` per run; a run stopped by another action is retried once. `segLiveLog()`: `!!!`
-    lines once per live key. Post-processing runs on the main thread (0.2–2.6 s from 1 MP). `analyze()` ignores the key.
+    lines once per live key. Post-processing (0.2–2.6 s from 1 MP) runs on the post-processing worker (**workers**),
+    through the core's `postRunner` (`segLivePost()`, tag `live`): the mask on screen stays until the new one arrives, a
+    newer request supersedes a waiting one, and the status line says "computing…" while a job runs (`segLive.posting`,
+    counted in `segLiveInfo().pending`/`busy`). The GPU path names its adapter in the status line ("GPU (vendor
+    architecture)", `gpuAdapterLabel()`, `info.adapter`). `analyze()` ignores the key.
 
 - **pipeline** — Localize, drift and calibration are each a DOM-free `*Core(config, stack, hooks)`
   plus a thin interactive wrapper; `analyze()` calls the cores directly. New analysis logic belongs
@@ -948,6 +960,9 @@ settings-JSON code).
   `tests/cpu/test-segmodel-ui.mjs`, `tests/cpu/test-segmodel-headless.mjs` (`analyze()` and the CLI),
   `tests/cpu/test-segmodel-live.mjs` (the live source: cache units, live labels = one-shot labels bit for bit on CPU and
   GPU, scheduling, marker rule, retry, refusals, new-data clears, no detect/fit pool; GPU rows SKIP without WebGPU),
+  `tests/cpu/test-seg-area-gate.mjs` (Min./Max. cell area: display = tracking, repaint, counts, caches),
+  `tests/cpu/test-seg-post-worker.mjs` (the post-processing worker: labels bit for bit, latest wins, no-worker fallback,
+  the longest main-thread task on a 2048² mask, "computing…", the GPU name),
   `tests/io/test-live-mothermachine.mjs` (the owner's private mother-machine set through the file input and live mode;
   SKIP with a named reason when it or R_v1 is absent; `WEBSMLM_MOTHER_MACHINE_DIR`, `--model <abs>`/`WEBSMLM_SEGMODEL_FILE`),
   `tests/cpu/test-segmodel-parity.mjs` (gate 2 against the kit's reference results, CPU and GPU rows;
