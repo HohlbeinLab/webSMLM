@@ -1,7 +1,7 @@
 # Release preparation for the model 2.0.0 ("R_v2")
 
 This document covers the model file `rod-bf-unet16-2.0.0.safetensors` of run `20261130-2159-d2-r15-s1234` ("R_v2")
-**as it stands on 2026-12-01** (repository at `8ae9fd3`). It is the text to publish. `release-prep.md` stays as the
+**as it stands on 2026-12-01** (repository at `f1c3342`). It is the text to publish. `release-prep.md` stays as the
 record of 1.0.0; its file, `rod-bf-unet16-1.0.0.safetensors`, is unchanged (sha256 `26e6dff16d7f71ce2d331f7dbcd76cc82ebdd95a3e1169d923d97748e872905d`, recomputed today).
 
 Owner ruling, 2026-12-01: 2.0.0 is the model for the release; prepare it without pushing, and wait for the simulated
@@ -23,7 +23,7 @@ because a new export changes every hash in section 3. If not, publish as is: the
 | # | The point | What the files show | Options |
 |---|---|---|---|
 | 1 | The file still calls itself "candidate" | The header `name` is "Rod bacteria BF candidate" (1.0.0: "Rod bacteria BF U-Net"). The name comes from `[model] name` in the run's `config.toml`. | (a) publish under that name. (b) rename: a new export of the run under the new name gives a new file, `model_sha256`, `data_sha256`, file hash and parity cases; the check must run again. Not tried here. |
-| 2 | The default Seed dynamics (`h_min` 0.5) is the top value of the range that was tuned over | The tuning grid for `h_min` is 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5. For foreground threshold 0.5 the validation score (mAP on the 4 frames of the real validation field) rises along it: 0.1: 0.2269, 0.15: 0.3293, 0.2: 0.3711, 0.3: 0.4298, 0.4: 0.4697, 0.5: 0.5595. It was still rising at the edge. The real test frames show more splits than merges (7.71 splits against 2.36 merges per 100 cells). | (a) publish with the limitation (the user can raise **Seed dynamics (distance)** in the app; blank = the file's own value). (b) widen the grid (for example to 1.0), tune again on the same validation frames only, export: new hashes. The basis is small (4 frames of one field); **never tune on the test frames**. |
+| 2 | The default Seed dynamics (`h_min` 0.5) is the top value of the range that was tuned over | The tuning grid for `h_min` is 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5. For foreground threshold 0.5 the validation score (mAP on the 4 frames of the real validation field) rises along it: 0.1: 0.2269, 0.15: 0.3293, 0.2: 0.3711, 0.3: 0.4298, 0.4: 0.4697, 0.5: 0.5595. It was still rising at the edge. The real test frames show more splits than merges (7.71 splits against 2.36 merges per 100 cells). | (a) publish with the limitation (the user can raise **Seed dynamics (distance)** in the app; blank = the file's own value). (b) widen the grid (for example to 1.0), tune again on the same validation frames only, export: new hashes. The basis is small (4 frames of one field); **never tune on the test frames**. Larger is not automatically better: on one synthetic validation scene 22 cells were found for 53 true ones at 0.8 (14 merges), against 54 at 0.5. |
 | 3 | The out-of-range warning is weaker for a wrong pixel size than in 1.0.0 | Class N3 (synthetic scenes with the pixel size declared 8 times too large or too small): flagged 2 of 8 for 2.0.0, 6 of 8 for 1.0.0. N1 and N2 are unchanged (3 of 3 and 0 of 8 flagged). The bank has 100 windows (85 synthetic and 15 real) against 400 for 1.0.0, and the threshold is 1.068 against 1.031. The 100 was set for every arm of the experiment so that the arm with half real windows could take 50 of the 60 real windows available (board, 2026-11-27); the files do not say that this causes the N3 change. | (a) publish with it stated (it is, in "Limitations"). (b) tune again with a larger bank (`[ood] n_reference`) in the same re-export; the effect on N3 is untested. |
 
 Also known, no decision needed: the weights of 2.0.0 are the checkpoint of step 8,000 of 30,000, the best of
@@ -260,7 +260,7 @@ the only measured statement of accuracy on real images.
   as the training frames.
 - **Cells are cut apart more often than they are merged on real frames** (7.71 splits against 2.36 merges per 100
   cells on the test frames). The default **Seed dynamics (distance)** (0.5) is the top of the range that was tuned
-  over; if your cells are cut in two, raise it.
+  over; if your cells are cut in two, raise it in small steps: a large value merges touching cells (on one synthetic validation scene 0.5 found 54 cells for 53 true ones, 0.8 found 22 with 14 merges).
 - **The out-of-range warning is advice, and weak in places.** It flagged 0 of 8 simulated eukaryotic scenes, 2
   of 8 scenes with a wrongly declared pixel size (1.0.0: 6), and none of the 15 real test frames, but did flag
   one of the two Cas12a fields. A flipped image is not noticed either: on one real frame with **Invert intensity** on
@@ -384,8 +384,8 @@ compare with `62c90a571a35c2699b370f2d61846cfba375fbf0b1dbc51ebc905abd5900b3f4` 
 1. **The app that can load the file is released with it or before it, and that needs a real merge.** The file loads only
    in a webSMLM build with the learned-segmentation runtime, which is on `feat/live-segmentation` ("0.13.5
    (unreleased)" in CHANGELOG.md). That branch is not a descendant of `webSMLM_local`: they separated on
-   2026-11-01 (`d85d7c23d`); `webSMLM_local` has 21 commits this branch lacks, this branch has 168
-   that `webSMLM_local` lacks, and 9 files changed on both sides (`CHANGELOG.md`, `CLAUDE.md`, `docs/DOCUMENTATION.md`, `docs/REFACTOR_PLAN.md`, `tests/README.md`, `tests/lib/launch.mjs`, `tests/run-suite.mjs`, `tools/package.json`, `webSMLM.html`). A fast-forward is not possible; a merge needs its
+   2026-11-01 (`d85d7c23d`); `webSMLM_local` has 21 commits this branch lacks, this branch has 170
+   that `webSMLM_local` lacks, and 10 files changed on both sides (`CHANGELOG.md`, `CLAUDE.md`, `docs/DOCUMENTATION.md`, `docs/REFACTOR_PLAN.md`, `tests/README.md`, `tests/dashboard-server.mjs`, `tests/lib/launch.mjs`, `tests/run-suite.mjs`, `tools/package.json`, `webSMLM.html`). A fast-forward is not possible; a merge needs its
    conflicts resolved and the full test suite run afterwards. The notes' "Requires webSMLM <VERSION> or newer
    (webSMLM.html sha256 <HASH>)" line is filled from that release: the version is the one in the `.pill` of `<h1>` in
    `webSMLM.html` at the release commit (also the CHANGELOG.md row and `CITATION.cff`), the hash is the `git show`
