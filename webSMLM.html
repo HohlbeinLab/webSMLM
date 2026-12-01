@@ -85,27 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2787  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3810  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4038  synthetic stack generator ("Simulate movie")
-    validation       7183  ground-truth scoring for simulated data ("Compare to GT")
-    detect           8166  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8422  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           9079  super-resolution accumulation, view, colour maps, plots
-    workers         11163  frame-parallel detect/fit worker pool
-    gpu             11976  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          14638  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15258  astigmatic width-vs-z bead calibration
-    drift           15670  AIM and cross-correlation drift correction
-    locprecision    16701  NeNA and FRC
-    sSMLM           17868  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          18474  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        20582  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             21705  single-particle tracking and diffusion coefficients
-    pipeline        23820  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   24904  Micro-Manager/pycromanager bridge (experimental)
-    table           28160  localizations table, filters, histograms, clustering
-    headless API    28851  window.webSMLM.analyze()/analyzeBatch()
+    params           2788  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3811  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4039  synthetic stack generator ("Simulate movie")
+    validation       7184  ground-truth scoring for simulated data ("Compare to GT")
+    detect           8167  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8423  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           9080  super-resolution accumulation, view, colour maps, plots
+    workers         11164  frame-parallel detect/fit worker pool
+    gpu             11977  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          14639  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15259  astigmatic width-vs-z bead calibration
+    drift           15671  AIM and cross-correlation drift correction
+    locprecision    16702  NeNA and FRC
+    sSMLM           17869  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          18475  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        20583  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             21706  single-particle tracking and diffusion coefficients
+    pipeline        23857  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   24941  Micro-Manager/pycromanager bridge (experimental)
+    table           28204  localizations table, filters, histograms, clustering
+    headless API    28895  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1765,7 +1765,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-12-01k</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-12-01l</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -28093,7 +28093,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.5-dev · build 2026-12-01k — the two image panels are capped to the visible viewer height: a tall or cropped image is fitted inside instead of growing the page.`);
+log(`webSMLM v0.13.5-dev · build 2026-12-01l — live segmentation of a live-streaming session: with Apply segmentation and a model, the newest streamed frame is segmented as the chunks arrive (the newest wins; a pushed source image is still segmented once).`);
 
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
 $('themeDarkBtn').addEventListener('click', ()=>applyTheme('dark'));
