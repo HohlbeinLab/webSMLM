@@ -61,6 +61,7 @@ const ROSTER = [
   T('cpu', 'seg-source-rule', 'test-seg-source-rule.mjs'),
   T('cpu', 'seg-crop', 'test-seg-crop.mjs'),
   T('cpu', 'seg-keep-view', 'test-seg-keep-view.mjs'),
+  T('cpu', 'seg-texts', 'test-seg-texts.mjs'),
   T('cpu', 'segmodel-headless', 'test-segmodel-headless.mjs'),
   T('cpu', 'segmodel-parity', 'test-segmodel-parity.mjs'),
   T('io', 'bigtiff', 'test-bigtiff.mjs'),

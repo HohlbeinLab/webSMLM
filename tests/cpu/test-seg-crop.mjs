@@ -115,7 +115,7 @@ try {
   await page.waitForFunction(() => segSourceImage?.name === 'small.tif' && !segPending && segmentedImageLabels?.source === 'model');
   const drop = await after(async () => { await uncrop(); await committed('model', N); return page.evaluate(() => ({ src: segSourceImage, apply: $('applySegmentation').checked })); });
   record('a source image of another size than the original movie is dropped on uncrop with one !!! line saying why; Apply stays ticked and the whole image is segmented from the Data projection',
-    drop.r.src === null && drop.r.apply && drop.added.filter(x => x.startsWith('!!! Segmentation: the source image small.tif is 200×300, not the 2048×2048 of the original movie,')).length === 1, json(drop));
+    drop.r.src === null && drop.r.apply && drop.added.filter(x => x.startsWith('!!! Segmentation: the source image small.tif is 200×300, not the 2048×2048 of the original movie,') && x.endsWith("Load one of the original movie's size.")).length === 1, json(drop));
 
   // ---- 3. An imported mask of the original size is cut and restored. ----
   await page.setInputFiles('#segFile', { name: 'mask.tif', mimeType: 'image/tiff', buffer: maskFull });

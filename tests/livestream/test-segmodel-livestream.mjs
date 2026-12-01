@@ -137,7 +137,7 @@ try {
   const L4 = (await readLogLines(page)).slice(l4);
   record('the first chunk logs the mismatch and drops the source and its mask',
     L4.filter(s => s === MISMATCH).length === 1 && post.src === null && post.labels === null && post.w === W && post.h === H && !post.pending
-    && post.info === 'Source: loaded image/movie (when available)', json({ post, L4 }));
+    && post.info.startsWith('Segmenting: nothing while live streaming runs'), json({ post, L4 }));
   record('no unhandled rejection or page error on the second page', json(await unhandled(page)) === '[]' && pageErrors.length === 0, json({ unhandled: await unhandled(page), pageErrors }));
   await page.evaluate(() => webSMLM.liveStream.end());
 } finally { await browser.close(); }

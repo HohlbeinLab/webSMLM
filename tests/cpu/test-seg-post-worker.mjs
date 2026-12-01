@@ -143,7 +143,7 @@ try {
   record('2048×2048, 3 threshold changes: the longest main-thread task with the worker stays under 250 ms (the watershed alone takes ≥ 500 ms)',
     mw.longest < 250 && Math.min(...mw.ms) > 500 && mw.cells > 1000, json({ mw: { longest: mw.longest, ms: mw.ms }, mm: { longest: mm.longest, ms: mm.ms } }));
   record('the same changes with no worker block the page for the watershed (≥ 500 ms task): the worker is what removes it', mm.longest >= 500 && mm.longest > 3 * mw.longest, json({ mw: mw.longest, mm: mm.longest }));
-  record('the status line says "computing…" while a run is in flight and not after it', mw.sawComputing && !mw.computingAfter && /^Last run: \d+ cells tracked of \d+ found · CPU workers \d+ ms · watershed \d+ ms$/.test(mw.text), json({ saw: mw.sawComputing, after: mw.computingAfter, text: mw.text }));
+  record('the status line says "computing…" while a run is in flight and not after it', mw.sawComputing && !mw.computingAfter && /^Last run: \d+ cells tracked of \d+ found · CPU workers \d+ ms · cell splitting \d+ ms$/.test(mw.text), json({ saw: mw.sawComputing, after: mw.computingAfter, text: mw.text }));
 
   // ---- 6. Three quick changes: the last value wins (the labels are those of a fresh run at it) and few watersheds run. ----
   const quick = await page.evaluate(async () => {

@@ -55,11 +55,11 @@ const TEXT = {
   BACK_SRC: 'Segmentation: live per-frame segmentation is off (a source image was loaded; the model segments it once).',
   BACK_MASK: 'Segmentation: live per-frame segmentation is off (a segmentation mask was loaded).',
   NOTE: '(later frames out of range are flagged in the status line only)',
-  SRCINFO: 'Source: current frame (live) — each frame is segmented as you move the Frame slider',
+  SRCINFO: 'Segmenting: the frame shown, live (movie of 24 frames)',
   OOD: "!!! Segmentation model: this image looks unlike Tiny OOD's training images (feature distance ",
 };
 const LIVE_LINE = /^Segmentation: live — the current frame is segmented with Tiny A 1\.0\.0 as you move the Frame slider \(cache up to \d+ MB; prefetching neighbouring frames\)\.$/;
-const STATUS = /^Live: frame (\d+)\/24 · (\d+) cells tracked of (\d+) found · (CPU workers|GPU(?: \([^)]+\))?|main thread) \d+ ms · watershed \d+ ms · cached (\d+) frames \(\d+\.\d MB\)( · out of range — see log)?$/;
+const STATUS = /^Live: frame (\d+)\/24 · (\d+) cells tracked of (\d+) found · (CPU workers|GPU(?: \([^)]+\))?|main thread) \d+ ms · cell splitting \d+ ms · cached (\d+) frames \(\d+\.\d MB\)( · out of range — see log)?$/;
 
 const { browser, page } = await launchPage({ headless: true, http: true });
 try {
@@ -281,7 +281,7 @@ try {
     && !st.added.some(s => s.startsWith('Segmentation model Tiny A 1.0.0:') || s.startsWith('Segmented image:'))
     && await page.evaluate(() => segmentedImageLabels === null && !rawSegView && $('rawTitle').textContent === 'Raw frame'), json(st.added));
   const s0 = await line2(), i0 = await info();
-  record('status line 2: Live: frame 1/24 · <k> cells tracked of <m> found · CPU workers <ms> ms · watershed <ms> ms · cached <c> frames (<MB> MB)',
+  record('status line 2: Live: frame 1/24 · <k> cells tracked of <m> found · CPU workers <ms> ms · cell splitting <ms> ms · cached <c> frames (<MB> MB)',
     STATUS.test(s0) && s0.startsWith('Live: frame 1/24 ') && s0.includes(' CPU workers ') && i0.live && i0.shown.frame === 0 && !i0.shown.stale, json({ s0, i0 }));
   record('the mask is drawn over the frame on the raw panel', await colourPx() > 20, String(await colourPx()));
   const term = await page.evaluate(() => runTerminalStatement('segLiveInfo()'));
@@ -716,8 +716,8 @@ try {
   const arm = await after(() => page.evaluate(() => { startLiveStreamingSession();
     return { on: segLive.on, shown: segLive.shown, src: $('segSourceInfo').textContent, live: segLiveInfo().live, segPending }; }));
   const ARM_LINE = 'Segmentation: live per-frame segmentation is off (it is not available while live streaming is running).';
-  record('arming a live-streaming session ends live mode: mask cleared, the source line reset, one line, no run',
-    arm.r.on === false && arm.r.shown === null && arm.r.live === false && arm.r.src === 'Source: loaded image/movie (when available)'
+  record('arming a live-streaming session ends live mode: mask cleared, the info line follows the session, one line, no run',
+    arm.r.on === false && arm.r.shown === null && arm.r.live === false && arm.r.src === 'Segmenting: nothing while live streaming runs — load a source image to segment it'
     && arm.added.filter(s => s === ARM_LINE).length === 1 && !arm.r.segPending && await page.evaluate(n => _segForwardCount === n, nArm), json(arm));
   const again = await after(() => page.evaluate(() => { runAutoSegmentation(); return segLiveInfo().live; }));
   record('during the session a model run does not start live mode', again.r === false, json(again));

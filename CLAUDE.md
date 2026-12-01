@@ -635,7 +635,14 @@ what makes GUI and command-line use interchangeable.
     the network sees only the cropped size, and a crop stays active (its tool on) while a mask takes the panel. A committed
     mask replacing another for an image of the same size keeps the raw panel's zoom and pan (`drawSegmentedImage()`'s
     `keepView`: a threshold, Invert, Watershed or method change; the reconstruction panel's view was never touched); the
-    view is fitted only for a new size (new data, crop, uncrop) or when nothing was shown. The removed
+    view is fitted only for a new size (new data, crop, uncrop) or when nothing was shown. **Texts**: the info line under the
+    method row (`#segSourceInfo`, `segSourceText()`/`syncSegSourceInfo()`, called from `syncSegRows()`, `syncSegModelInfo()` and
+    `presentStack()`) says what is segmented right now by the rule (the loaded image, the Data projection with its frame count,
+    the frame shown live, a named source image; "Apply segmentation is off — it would segment …" while unticked; the crop's
+    region appended), with no static text (`_segInfoReady` keeps the startup call, which runs above the liveStreaming module,
+    from reading `liveStreamState` early); a model's status lines call its post-processing "cell splitting" (the distance-watershed
+    that cuts touching cells apart from the model's two maps), never "watershed", which is the Watershed method's word; the row's
+    tooltip says so. The removed
     `segSourceMode` key is ignored with one info line in a settings file, an autorun URL and an `analyze()` config
     (`SEG_SOURCE_LEGACY_LINE`); `selectSegSource()` remains as a shim that only says the source is automatic. The right
     panel's overlay (`srSegOverlayBtn`, `drawView()`) blends a committed mask over the reconstruction or, tagged
@@ -994,7 +1001,8 @@ settings-JSON code).
   `tests/cpu/test-seg-model-invert.mjs` (Invert intensity: off = before bit for bit, the XOR, keys, command, settings),
   `tests/cpu/test-seg-source-rule.mjs` (the automatic source rule case by case, one-frame data end to end through the right
   panel's overlay, the removed key), `tests/cpu/test-seg-crop.mjs` (crop and uncrop with a model, a source image, an imported
-  mask, the Watershed, live, and headless), `tests/cpu/test-seg-keep-view.mjs` (zoom and pan kept across parameter changes),
+  mask, the Watershed, live, and headless), `tests/cpu/test-seg-keep-view.mjs` (zoom and pan kept across parameter changes), `tests/cpu/test-seg-texts.mjs` (the info line
+  and the "cell splitting" status lines),
   `tests/io/test-live-mothermachine.mjs` (the owner's private mother-machine set through the file input and live mode;
   SKIP with a named reason when it or R_v1 is absent; `WEBSMLM_MOTHER_MACHINE_DIR`, `--model <abs>`/`WEBSMLM_SEGMODEL_FILE`),
   `tests/cpu/test-segmodel-parity.mjs` (gate 2 against the kit's reference results, CPU and GPU rows;

@@ -102,10 +102,10 @@
     smFRET          18473  sites of interest, time traces, pairing, E(S) (experimental)
     segmodel        20581  learned cell-segmentation models: file contract, graph, CPU/GPU inference
     spt             21704  single-particle tracking and diffusion coefficients
-    pipeline        23805  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   24889  Micro-Manager/pycromanager bridge (experimental)
-    table           28127  localizations table, filters, histograms, clustering
-    headless API    28818  window.webSMLM.analyze()/analyzeBatch()
+    pipeline        23820  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   24904  Micro-Manager/pycromanager bridge (experimental)
+    table           28144  localizations table, filters, histograms, clustering
+    headless API    28835  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1765,7 +1765,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-12-01f</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-12-01g</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2575,8 +2575,8 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <button id="segModelBtn" disabled title="Load a learned segmentation model (.safetensors from tools/segmodel); it is added to Segmentation method and selected">Load model</button>
           <button id="segLoadBtn" disabled style="grid-column:2" title="Load an integer-labelled segmentation image (0 = background, 1/2/3/… = cell number) — same file types as Load data">Load segm. image</button>
         </div>
-        <div id="segSourceInfo" role="status" style="font-size:11px;color:var(--muted);margin:2px 0 6px">Source: loaded image/movie (when available)</div>
-        <div id="segModelInfo" role="status" title="The selected model and its last run" style="display:none;white-space:pre-line;font-size:11px;color:var(--muted);margin:-4px 0 6px">Model: none loaded — Load model adds one</div>
+        <div id="segSourceInfo" role="status" title="What is being segmented right now. Watershed: a loaded source image, else the Data projection. A model: a loaded source image, else (one-frame data) the frame, once; else (a movie of several frames) the frame shown, live, as you move the Frame slider. A crop restricts it to the region." style="font-size:11px;color:var(--muted);margin:2px 0 6px">Segmenting: nothing loaded yet</div>
+        <div id="segModelInfo" role="status" title="The selected model and its last run: the network is the model's pass over the image; cell splitting cuts touching cells apart from the model's two maps (foreground and distance); it is not the Watershed method" style="display:none;white-space:pre-line;font-size:11px;color:var(--muted);margin:-4px 0 6px">Model: none loaded — Load model adds one</div>
         <div id="segLoadRow" style="display:none">
           <div class="btnrow" style="margin-top:2px">
           <button id="segShowBtn" disabled style="grid-column:1 / -1" title="Hold to compare the source image with localizations in the reconstruction; release to restore the segmentation overlay">Show image</button>
@@ -22695,7 +22695,6 @@ function clearSegmentationResult(restoreRaw=false){
 function clearSegmentationForNewData(){
   segLiveReset();
   segJob++; segPending=false; segSource=null; segSourceLoading=null; segSourceImage=null; segDefaultsFor=null; segModelMapCache=null;
-  $('segSourceInfo').textContent='Source: loaded image/movie (when available)';
   $('applySegmentation').checked=false;
   $('segSourceBtn').disabled=true; $('segLoadBtn').disabled=true; $('segModelBtn').disabled=true;
   syncSegRows();
@@ -22716,7 +22715,7 @@ function segCutToRect(arr, w, rect){
 function segCropCarry(rect, ow, oh){
   const carry={apply:$('applySegmentation').checked, source:null, mask:null, keepDefaults:segDefaultsFor!==null, lines:[]};
   const cw=rect ? rect.x1-rect.x0 : ow, ch=rect ? rect.y1-rect.y0 : oh, what=rect ? 'crop' : 'uncrop';
-  const drop=(thing,w,h)=>carry.lines.push(`!!! Segmentation: ${thing} is ${w}×${h}, not the ${ow}×${oh} of the original movie, so it cannot follow the ${what} — dropped. Load one of the original movie's size (it is cut with the crop) or of the ${rect?'cropped':'original'} size.`);
+  const drop=(thing,w,h)=>carry.lines.push(`!!! Segmentation: ${thing} is ${w}×${h}, not the ${ow}×${oh} of the original movie, so it cannot follow the ${what} — dropped. Load one of the original movie's size${rect ? ' (it is cut with the crop) or of the cropped size' : ''}.`);
   if(segSourceImage){
     const si=segSourceImage, full=si.full||si;
     if(full.w===ow && full.h===oh) carry.source={name:si.name, img:rect ? segCutToRect(full.img, ow, rect) : full.img, w:cw, h:ch, full:rect ? {img:full.img, w:ow, h:oh} : undefined};
@@ -22737,7 +22736,7 @@ function segRestoreAfterCrop(carry){
   if(!carry.apply) return;
   $('applySegmentation').checked=true;
   $('segSourceBtn').disabled=false; $('segLoadBtn').disabled=false; $('segModelBtn').disabled=false;
-  if(carry.source){ segSourceImage=carry.source; $('segSourceInfo').textContent=`Source: ${carry.source.name}`; }
+  if(carry.source) segSourceImage=carry.source;
   if(carry.keepDefaults) segDefaultsFor=segSourceImage||stack;   // the Watershed's settings stay (not recomputed from the new region)
   syncSegRows();
   if(carry.mask){ acceptSegmentation(carry.mask.arr, carry.mask.w, carry.mask.h, 'imported', true); if(carry.mask.full) segmentedImageLabels.full=carry.mask.full; }
@@ -22864,6 +22863,24 @@ function syncSegMethodOptions(){
   }
   sel.value=[...sel.options].some(o=>o.value===prev && !o.disabled) ? prev : 'watershed';
 }
+// What is being segmented right now, in words (the line under the buttons): the rule of runAutoSegmentation(), and the
+// crop's region when the movie is cropped.
+function segSourceText(){
+  if(liveStreamState && liveStreamState.active && !segSourceImage) return 'Segmenting: nothing while live streaming runs — load a source image to segment it';
+  if(!stack && !segSourceImage) return 'Segmenting: nothing loaded yet';
+  const region=stack && stack.cropX0!=null ? ` · cropped region x ${stack.cropX0}–${stack.cropX1}, y ${stack.cropY0}–${stack.cropY1}` : '';
+  let what;
+  if(segSourceImage) what=`source image ${segSourceImage.name}`;
+  else if(stack.n===1) what='the loaded image (frame 1 of 1)';
+  else if($('segMethod').value!=='watershed' && segSelectedModel()) what=`the frame shown, live (movie of ${stack.n} frames)`;
+  else{ const used=segSource && segSource.stack===stack ? segSource.used : Math.min(stack.n, paramValue('stackProjCap'));
+    what=`the Data projection (average of ${used===stack.n ? '' : used+' of '}${stack.n} frames)`; }
+  return ($('applySegmentation').checked ? 'Segmenting: ' : 'Apply segmentation is off — it would segment ')+what+region;
+}
+// Not before liveStreamState exists (the first syncSegRows() runs at startup, above the liveStreaming module); the markup's own
+// text is right until then.
+let _segInfoReady=false;
+function syncSegSourceInfo(){ if(_segInfoReady) $('segSourceInfo').textContent=segSourceText(); }
 // Row visibility, and the model inputs' placeholders (the model's own postprocess values).
 function syncSegRows(){
   const on=$('applySegmentation').checked, ws=$('segMethod').value==='watershed', m=segSelectedModel();
@@ -22873,17 +22890,19 @@ function syncSegRows(){
   const pp=m&&m.desc.postprocess.params;
   $('segModelFgThreshold').placeholder=pp ? `model: ${pp.fg_threshold.toFixed(2)}` : '';
   $('segModelHMin').placeholder=pp ? `model: ${pp.h_min.toFixed(2)}` : '';
+  syncSegSourceInfo();
 }
 // A model's last one-shot run as a status line (also kept in m.lastRun), counted against the Min./Max. cell area gate
 // as it is now; '' before the first run.
 function segLastRunText(m){
   const i=m.lastRunInfo, g=segAreaGate();
-  return m.lastRun=!i ? '' : `Last run: ${segCountText(segPassingIds(i.cells, g.lo, g.hi).length, i.nCells)} · ${segPathText(i.path, i.adapter)} ${Math.round(i.msNetwork)} ms · watershed ${Math.round(i.msPost)} ms`
+  return m.lastRun=!i ? '' : `Last run: ${segCountText(segPassingIds(i.cells, g.lo, g.hi).length, i.nCells)} · ${segPathText(i.path, i.adapter)} ${Math.round(i.msNetwork)} ms · cell splitting ${Math.round(i.msPost)} ms`
     +(i.resampled?` · resampled ×${+i.f.toFixed(4)}`:'')+(i.flagged?' · out of range — see log':'');
 }
 // Line 1: the selected model; line 2: the live frame while live mode is on, else its last run ("computing…" while a
 // run is in flight).
 function syncSegModelInfo(){
+  syncSegSourceInfo();
   const m=segSelectedModel(), line2=segLiveOn() ? segLiveStatus() : m && (segLastRunText(m)+(segPending ? (m.lastRun ? ' · ' : '')+'computing…' : ''));
   $('segModelInfo').textContent=!m
     ? (segModels.size ? 'Model: none selected — choose one in Segmentation method' : 'Model: none loaded — Load model adds one')
@@ -23023,7 +23042,6 @@ async function segmentWithModel(resetAreaMax=false){
 const SEG_LIVE_DEBOUNCE_MS=80;                       // a missing frame is computed once the slider has rested this long
 const SEG_LIVE_PREFETCH=4;                           // frames prefetched on each side of the frame shown
 const SEG_LIVE_STALE_MAX_FRAMES=10;                  // a missing frame shows the nearest cached mask at most this far away
-const SEG_LIVE_SOURCE_TEXT='Source: current frame (live) — each frame is segmented as you move the Frame slider';
 // The live cache's byte budget (segLiveCacheBudgetBytes()), after the movie's cache and the models.
 function segLiveBudget(){
   return _segLiveBudgetOverride ?? segLiveCacheBudgetBytes(paramValue('memBudgetGB'), (stack&&stack.residentBytes||0)+segModelsResidentBytes());
@@ -23057,7 +23075,6 @@ function segLiveStart(){
   segJob++; segPending=false;
   if(fresh && segmentedImageLabels && segmentedImageLabels.source!=='imported') clearSegmentationResult(true);
   segLive.on=true; segLive.modelKey=model.key; segLive.pendingKey=null;
-  $('segSourceInfo').textContent=SEG_LIVE_SOURCE_TEXT;
   if(fresh){
     const fgV=paramValue('segModelFgThreshold'), hV=paramValue('segModelHMin'), inv=paramValue('segModelInvert');
     logCmd({}, overrideWithFields({segModelInvert:inv, segModelFgThreshold:fgV, segModelHMin:hV}, `selectSegMethod('model:${model.key}')`));
@@ -23205,8 +23222,6 @@ function segLiveCancelTimers(){ clearTimeout(segLive.timer); segLive.timer=0; se
 function segLiveStop(redraw=true){
   const had=!!segLive.shown;
   segLive.on=false; segLive.seq++; segLiveCancelTimers(); segLive.pendingKey=null; segLive.shown=null;
-  if($('segSourceInfo').textContent===SEG_LIVE_SOURCE_TEXT)
-    $('segSourceInfo').textContent=segSourceImage ? `Source: ${segSourceImage.name}` : 'Source: loaded image/movie (when available)';
   if(redraw && had) segLiveRedraw();
   syncSegModelInfo();
 }
@@ -23245,7 +23260,7 @@ function segLiveShownIds(s){
 function segLiveStatus(){
   const s=segLive.shown, c=segLive.cache;
   return `Live: frame ${segLiveCurrentFrame()+1}/${stack.n}`
-    +(s ? ` · ${segCountText(segLiveShownIds(s).size, s.nCells)} · ${segPathText(s.path, s.adapter)} ${Math.round(s.msNetwork)} ms · watershed ${Math.round(s.msPost)} ms` : '')
+    +(s ? ` · ${segCountText(segLiveShownIds(s).size, s.nCells)} · ${segPathText(s.path, s.adapter)} ${Math.round(s.msNetwork)} ms · cell splitting ${Math.round(s.msPost)} ms` : '')
     +` · cached ${c.map.size} frames (${(c.bytes/1048576).toFixed(1)} MB)`
     +(segLive.pendingKey || segLive.posting ? ' · computing…' : '')
     +(s && s.stale ? ` · showing frame ${s.srcFrame+1}'s mask` : '')
@@ -23636,7 +23651,7 @@ async function loadSegmentationSource(file){
     segLiveEndsFor('a source image was loaded; the model segments it once');
     segSourceImage={name:file.name,img,w:image.w,h:image.h};
     setSegmentationDefaults(img,segSourceImage);
-    $('segSourceInfo').textContent=`Source: ${file.name}`;
+    syncSegSourceInfo();
     log(`Segmentation source image: ${file.name} (${image.w}×${image.h}).`);
     if($('applySegmentation').checked) await runAutoSegmentation(true);
   }catch(err){ if(job===segJob) log(`!!! Load source image failed: ${err.message}`); }
@@ -24899,6 +24914,7 @@ async function run(){
    arms a session with the sidebar's current settings.
    =========================================================================== */
 let liveStreamState=null;   // {cfg, zcal, wcal, allLocs, frameOffset, chunkCount, active, rawFrames, rawFrameBaseIdx, rawFrameCap, followLive, w, h} once armed
+_segInfoReady=true;        // segSourceText() reads it, so the Segmentation info line may follow the state from here on
 
 // True while the streaming scrubber owns the raw panel: a session is active,
 // or a stopped one left scrub-back history. initScrub() uses a narrower check
@@ -24978,6 +24994,7 @@ function startLiveStreamingSession(){
                rawFrames:[], rawFrameBaseIdx:0, rawFrameCap:null, followLive:true, w:0, h:0,
                idleTimer:null, lastChunkAt:0, chunkIntervalMs:null, renderBusy:false,
                lastSrMs:-Infinity, previewInterval:paramValue('srPreviewMs')};
+  syncSegSourceInfo();   // the segmentation line follows the session
   $('liveStreamClearBtn').disabled=false;
   // Stop ends the session (both the bridge and WebSocket paths).
   $('stopBtn').disabled=false;
@@ -25104,7 +25121,7 @@ function liveStreamCheckSegSource(){
   const s=segSourceImage, W=liveStreamState.w, H=liveStreamState.h;
   if(!s || (s.w===W && s.h===H)) return;
   segJob++; segPending=false; segSourceImage=null; segModelMapCache=null;
-  $('segSourceInfo').textContent='Source: loaded image/movie (when available)';
+  syncSegSourceInfo();
   clearSegmentationResult(false);
   log(`!!! Load source image failed: image is ${s.w}×${s.h}, but the live stream is ${W}×${H}. Use an image of the same pixel dimensions.`);
 }
@@ -25192,7 +25209,7 @@ function endLiveStreamingSession(){
   if(!liveStreamState || !liveStreamState.active) return;
   log(`Live streaming: session stopped — ${liveStreamState.frameOffset} frames, ${liveStreamState.allLocs.length.toLocaleString()} localizations accumulated. Drift correction/NeNA/FRC are available on this result now, but temporal median filtering (FTM) still isn't (no cross-chunk context) — run a full accurate Localize on the complete saved acquisition file (e.g. via tools/webSMLM-cli.mjs) if FTM matters for the final result.`);
   // Keep liveStreamState (history stays scrubbable); .active gates new chunks.
-  liveStreamState.active=false;
+  liveStreamState.active=false; syncSegSourceInfo();
   if(liveStreamState.idleTimer){ clearTimeout(liveStreamState.idleTimer); liveStreamState.idleTimer=null; }
   // Single choke point every "session ended" path runs through (Stop click,
   // WS 'close', external end()) — resets stopBtn regardless of which fired.
@@ -25908,6 +25925,7 @@ $('gtFileInput').addEventListener('change', async e=>{ const f=e.target.files[0]
 // Shows a newly set `stack` (load or rotation): scrubber, contrast, SR-panel
 // projection, frame 1; re-enables the stack actions. False if superseded.
 async function presentStack(myEpoch){
+  syncSegSourceInfo();
   rawFtmView=false; $('rawFtmBtn').textContent='Show FTM corrected';   // a new stack starts on the raw view
   initScrub();
   await estimateRawContrastRange(stack);   // Contrast slider's fixed [black,white] default, before the first frame paints
@@ -28032,7 +28050,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.5-dev · build 2026-12-01f — the raw panel keeps its zoom and pan when a segmentation parameter changes (it is fitted only for a new image size).`);
+log(`webSMLM v0.13.5-dev · build 2026-12-01g — the segmentation panel says what is being segmented (including the crop's region); a model's status lines say "cell splitting" instead of "watershed".`);
 
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
 $('themeDarkBtn').addEventListener('click', ()=>applyTheme('dark'));

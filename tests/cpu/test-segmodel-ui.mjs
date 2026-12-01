@@ -140,7 +140,7 @@ try {
   const nCells = await page.evaluate(() => segmentedImageData.length);
   record('log: the run line, then the Segmented image line (same cell count)',
     !!runLine && +runLine.match(/: (\d+) cell/)[1] === nCells && nCells > 0 && L9.includes(`Segmented image: ${nCells} cell(s), 33×29.`), json({ runLine, nCells }));
-  record('status line 2 after the run', /^Last run: \d+ cells tracked of \d+ found · (CPU workers|main thread) \d+ ms · watershed \d+ ms$/.test(info.text.split('\n')[1] || ''), json(info));
+  record('status line 2 after the run', /^Last run: \d+ cells tracked of \d+ found · (CPU workers|main thread) \d+ ms · cell splitting \d+ ms$/.test(info.text.split('\n')[1] || ''), json(info));
   await page.evaluate(() => { _segMaxWorkers = 0; _segBypassMapCache = true; });   // the map cache would skip the network
   await page.evaluate(() => runAutoSegmentation());
   const mainRun = await page.evaluate(() => { _segMaxWorkers = Infinity; _segBypassMapCache = false; return $('segModelInfo').textContent.split('\n')[1]; });
