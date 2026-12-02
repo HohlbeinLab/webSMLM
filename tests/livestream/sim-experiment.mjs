@@ -535,6 +535,15 @@ export async function watch(ctx, log, hooks = {}) {
 
 // --- watch mode through the simulated microscope ---------------------------------------------------------------------------------------
 
+// What the status line says about Live, from what Micro-Manager's own state file says: a Micro-Manager that is closed or not answering is never described as "starting".
+export function liveWord({ stopped, alive, paused, live, sent, measuredFps }) {
+  if (stopped) return 'STOPPED';
+  if (!alive) return sent ? 'NO ANSWER: Micro-Manager is closed or not responding (no more frames will come)' : 'starting (waiting for Micro-Manager)';
+  if (paused) return 'OFF';
+  if (live) return sent && measuredFps === null ? 'ON, but no new frames' : 'ON';
+  return sent ? 'OFF in Micro-Manager (someone stopped Live there)' : 'starting';
+}
+
 // The control window of the microscope route. Micro-Manager's own windows are where the microscope is operated (stage, focus, exposure, binning, ROI, lamp); this window holds what
 // is not a device: the speed of the cells' biology, restart, the frame-rate limit, Live on/off, webSMLM's Pixel size, Stop (the live ends, the webSMLM window keeps its data) and Finish.
 const controlPageScope = () => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Simulated microscope in Micro-Manager</title>
@@ -634,7 +643,7 @@ export async function watchScope(ctx, log, hooks = {}) {
       if (!src) return ['starting: opening webSMLM, making sure Micro-Manager has the simulated microscope ...'];
       const s = src.state(), sc = ctx.micro.scope, sm = ctx.micro.sample, st = s.stage;
       return [`biology ${f1(Math.min(sc.bioMin(), sm.n * sm.dtMin))} min of ${f1(sm.n * sm.dtMin)} (movie frame ${sc.frameIndex() + 1} of ${sm.n}) at ${f1(sc.o.bioMinPerSec)} min/s${sc.o.bioMinPerSec === 0 ? ' (FROZEN)' : ''}${movieEnded() ? ` - ${ENDED_TEXT}` : ''}`,
-        `Live ${stopped ? 'STOPPED' : s.paused ? 'OFF' : s.live ? 'ON' : 'starting'} · ${f1(s.measuredFps)} frames/s · ${s.sent} frames rendered${s.passedThrough ? ` · ${s.passedThrough} passed through unchanged (render server not reached)` : ''}`,
+        `Live ${liveWord({ stopped: !!stopped, alive: s.alive, paused: s.paused, live: s.live, sent: s.sent, measuredFps: s.measuredFps })} · ${f1(s.measuredFps)} frames/s · ${s.sent} frames rendered${s.passedThrough ? ` · ${s.passedThrough} passed through unchanged (render server not reached)` : ''}`,
         `stage x ${f1(st && st.x)} y ${f1(st && st.y)} um · focus z ${f1(st && st.z)} um (best ${f1(sc.o.bestFocusUm)}) · exposure ${f1(s.exposureMs)} ms · binning ${s.binning ?? 'n/a'} · ROI ${s.roi || 'n/a'}`,
         `webSMLM received ${received.size} · masks shown ${shown.size} of ${s.sent} frames rendered · last mask ${last.ms === null ? '–' : Math.round(last.ms) + ' ms after its frame was rendered'}`];
     };
@@ -662,10 +671,12 @@ export async function watchScope(ctx, log, hooks = {}) {
     if (hooks.onReady) hooks.onReady({ browser, page, ctl, src, controlUrl, end, stopLive, micro: ctx.micro });
     if (args.autostart) src.start();
     let lastLine = '';
-    let endedSaid = false;
+    let endedSaid = false, downSaid = false;
     ticker = setInterval(() => {
       const b = body(), line = `${b[0]} | ${b[1] || ''}`;
       if (line !== lastLine) { process.stdout.write(`\r${line.padEnd(130)}`); lastLine = line; }
+      const st = src && src.state();
+      if (st && !st.alive && st.sent > 0 && !stopped && !downSaid) { downSaid = true; log('\n!!! Micro-Manager has stopped answering (closed?): no more frames will come. webSMLM keeps what it has; press Stop in webSMLM or Finish here to end the run.'); } else if (st && st.alive) downSaid = false;
       if (movieEnded() && !endedSaid) { endedSaid = true; log(`\n${ENDED_TEXT}.`); } else if (!movieEnded()) endedSaid = false;
     }, 1000);
     const why = await ended;

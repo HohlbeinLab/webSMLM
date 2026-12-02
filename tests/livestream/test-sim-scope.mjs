@@ -17,7 +17,7 @@ import { startFakeMicroManager } from '../lib/sim-scope-stub.mjs';
 import { findModels } from '../lib/sim-page.mjs';
 import { onStopRequest, stopRequested } from '../lib/stop-request.mjs';
 import { isGraceful } from '../dashboard-server.mjs';
-import { buildScopePlan, frameIndices, runRow, watchScope } from './sim-experiment.mjs';
+import { buildScopePlan, frameIndices, liveWord, runRow, watchScope } from './sim-experiment.mjs';
 
 let passed = 0, skipped = 0;
 const ok = name => { passed++; console.log(`  ok   ${name}`); };
@@ -248,6 +248,20 @@ async function rig({ sensor = 64, liveMs = 15 } = {}) {
     ok('a watch run: the control window buttons (speed, freeze, jump, Live) reach the microscope; the dashboard Stop (the stop file) turns Live off, ends the stream in webSMLM, keeps every frame and its masks, and the run goes on until it is ended');
   } catch (e) { if (/executable|chromium|browser/i.test(e.message)) skip('a watch run', `no browser: ${e.message.split('\n')[0]}`); else throw e; }
   finally { delete process.env.WEBSMLM_STOP_FILE; await r.done(); }
+}
+
+// --- H: what the status line says about Live --------------------------------------------------------------------------------------------------------
+{
+  const w = o => liveWord({ stopped: false, alive: true, paused: false, live: true, sent: 10, measuredFps: 5, ...o });
+  assert.equal(w({}), 'ON');
+  assert.equal(w({ measuredFps: null }), 'ON, but no new frames');
+  assert.match(w({ alive: false }), /^NO ANSWER: Micro-Manager is closed or not responding/, 'a closed Micro-Manager is never "starting"');
+  assert.match(w({ alive: false, sent: 0 }), /^starting/, 'before the first frame it is starting');
+  assert.match(w({ live: false }), /^OFF in Micro-Manager/, 'Live stopped in Micro-Manager itself');
+  assert.equal(w({ live: false, sent: 0 }), 'starting');
+  assert.equal(w({ paused: true }), 'OFF');
+  assert.equal(w({ stopped: true, alive: false }), 'STOPPED', 'our own Stop wins');
+  ok('the Live word: ON, ON without new frames, OFF, STOPPED, and NO ANSWER for a Micro-Manager that is closed (never "starting")');
 }
 
 console.log(`\n${passed} checks passed${skipped ? `, ${skipped} skipped` : ''}.`);

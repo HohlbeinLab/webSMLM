@@ -48,7 +48,7 @@ export function startScopeSource({ micro, fps = 2, total = Infinity, mode = 'fra
     return { sent: sent.length, n: Number.isFinite(total) ? total : null, frame: last ? last.frame : null, bioMin: last ? last.bioMin : scope.bioMin(), paused, fps: fpsNow, acked: null, queue: null, skipped: 0, perturb: NO_PERTURB,
       measuredFps: recent.length > 1 ? (recent.length - 1) / ((recent[recent.length - 1].sentAt - recent[0].sentAt) / 1000) : null,
       stage: s.x === undefined ? null : { x: Number(s.x), y: Number(s.y), z: Number(s.z) }, exposureMs: s.exposureMs === undefined ? null : Number(s.exposureMs), binning: s.binning === undefined ? null : Number(s.binning), roi: s.roi || null,
-      live: s.live === 'true', passedThrough: s.passedThrough === undefined ? null : Number(s.passedThrough), errors };
+      live: s.live === 'true', alive: control.alive(5000), passedThrough: s.passedThrough === undefined ? null : Number(s.passedThrough), errors };
   };
   return {
     url, sent, skipped: [], done, state, errors,
