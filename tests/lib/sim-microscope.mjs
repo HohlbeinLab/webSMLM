@@ -5,7 +5,7 @@
 // once per frame. Every frame rendered is logged with its ground truth (labelsFor(entry)), found again by the hash of its pixels.
 //
 // What the settings do (signs and units are documented here once):
-//   stage      +X / +Y (um) move the sample's CONTENT toward +x (right) / +y (down) in the image: the view window moves -x / -y on the field. Distance in
+//   stage      the stage position at start (originX, originY) is the sample's centre. +X / +Y (um) move the sample's CONTENT toward +x (right) / +y (down) in the image: the view window moves -x / -y on the field. Distance in
 //              pixels = stage move / (fine pixel size). Whole fine pixels (the move is rounded): a move under half a pixel does nothing. Past the
 //              generated field the view is empty medium (the field's background level), so cells enter and leave at the field's edge too.
 //   focus      best focus is at bestFocusUm. Off focus the flux is blurred by a Gaussian of sigma = 0.5 x |dz| x tan(asin(NA/n)) (the geometric defocus disc),
@@ -27,7 +27,7 @@ import { join } from 'node:path';
 import { CAMERA_FUNCTIONS, DEFAULT_HTML, camera as appCamera, loadApp } from '../../tools/segmodel/node/websmlm-bridge.mjs';
 import { frameHash, readTiff } from './sim-movie.mjs';
 
-export const DEFAULTS = { sensorW: 512, sensorH: 512, refExposureMs: 10, bioMinPerSec: 2, startBioMin: 0, bestFocusUm: 0, naOverN: 0.86, blurMaxPx: 25,
+export const DEFAULTS = { sensorW: 512, sensorH: 512, refExposureMs: 10, bioMinPerSec: 2, startBioMin: 0, originX: 0, originY: 0, bestFocusUm: 0, naOverN: 0.86, blurMaxPx: 25,
   lampSteps: 10, lampNominalStep: 4, noiseBase: 1003, logMax: 600 };
 const pad5 = t => String(t).padStart(5, '0');
 
@@ -106,7 +106,7 @@ export class Microscope {
     const o = this.o, b = Math.max(1, Math.round(req.bin || 1)), sw = Math.floor(o.sensorW / b), sh = Math.floor(o.sensorH / b);
     let rw = req.rw > 0 ? req.rw : sw, rh = req.rh > 0 ? req.rh : sh, rx = req.rx || 0, ry = req.ry || 0;
     rw = Math.min(rw, sw - rx); rh = Math.min(rh, sh - ry);
-    const fx0 = Math.round(this.s.W / 2 - o.sensorW / 2 - (req.x || 0) * 1000 / this.s.pixelNm), fy0 = Math.round(this.s.H / 2 - o.sensorH / 2 - (req.y || 0) * 1000 / this.s.pixelNm);
+    const fx0 = Math.round(this.s.W / 2 - o.sensorW / 2 - ((req.x || 0) - o.originX) * 1000 / this.s.pixelNm), fy0 = Math.round(this.s.H / 2 - o.sensorH / 2 - ((req.y || 0) - o.originY) * 1000 / this.s.pixelNm);
     return { b, rx, ry, rw, rh, fx0, fy0, wf: rw * b, hf: rh * b, ox: fx0 + rx * b, oy: fy0 + ry * b };
   }
   // The expected electrons of the view (Float32Array rw x rh) before the camera: sample window, focus blur, binning, exposure, lamp.

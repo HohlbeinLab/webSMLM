@@ -88,6 +88,7 @@
     "livestream:test:sim-real-mm": "node ../tests/livestream/test-sim-real-mm.mjs",
     "livestream:test:sim-microscope": "node ../tests/livestream/test-sim-microscope.mjs",
     "livestream:test:sim-mm-chain": "node ../tests/livestream/test-sim-mm-chain.mjs",
+    "live:microscope": "node ../tests/lib/sim-microscope-run.mjs",
     "live:sim-experiment": "node ../tests/livestream/sim-experiment.mjs --mode auto",
     "live:sim-experiment:watch": "node ../tests/livestream/sim-experiment.mjs --mode watch",
     "harness:test:dashboard-inputs": "node ../tests/harness/test-dashboard-inputs.mjs",

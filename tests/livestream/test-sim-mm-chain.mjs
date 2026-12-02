@@ -3,9 +3,10 @@
 // to a copy of a real-shaped Index.json and keeps a backup, that removing it restores the other profiles untouched), the start-up script, the files written, and
 // MmControl against a fake command loop (ok, error, timeout, ids that continue across runs, the state file).
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, appendFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, appendFileSync, existsSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ensureJar, findSample } from '../lib/sim-microscope-run.mjs';
 import { MmControl, PROFILE_FILE, PROFILE_NAME, PROFILE_UUID, STARTUP_KEY, buildConfig, installProfile, profileMap, removeProfile, startupScriptText, writeChainFiles } from '../lib/sim-mm-chain.mjs';
 let passed = 0;
 const ok = name => { passed++; console.log(`  ok   ${name}`); };
@@ -101,6 +102,26 @@ const index0 = { encoding: 'UTF-8', format: 'Micro-Manager Property Map', major_
     assert.ok(Date.now() - t0 >= 390);
     ok('MmControl: the calls reach the command file tab-separated, ok / error answers, ids continue, the state file tells whether Micro-Manager is there, a silent Micro-Manager is a plain error');
   } finally { clearInterval(loop); }
+}
+// --- the sample and the jar ---------------------------------------------------------------------------------------------------------------
+{
+  const tl = join(tmp, 'timelapse'); mkdirSync(tl);
+  const mk = (name, j, age) => { const d = join(tl, name); mkdirSync(d); writeFileSync(join(d, 'timelapse.json'), JSON.stringify(j)); const t = new Date(Date.now() - age * 1000); utimesSync(join(d, 'timelapse.json'), t, t); };
+  mk('old-flux', { complete: true, params: { flux: true }, size_px: 1536 }, 500);
+  mk('new-flux', { complete: true, params: { flux: true }, size_px: 1024 }, 100);
+  mk('incomplete', { complete: false, params: { flux: true }, size_px: 1536 }, 10);
+  mk('no-flux', { complete: true, params: {}, size_px: 1536 }, 5);
+  mk('small', { complete: true, params: { flux: true }, size_px: 512 }, 1);
+  assert.equal(findSample(tl), join(tl, 'new-flux'), 'the newest complete movie with flux files and a field larger than the sensor');
+  assert.equal(findSample(join(tl, 'old-flux')), join(tl, 'old-flux'), 'a movie folder given directly is taken as it is');
+  assert.equal(findSample(join(tmp, 'nowhere')), null);
+  const plugins = join(tmp, 'mmplugins'); mkdirSync(plugins);
+  const built = join(tmp, 'built.jar'); writeFileSync(built, 'jar one');
+  assert.equal(ensureJar({ mmplugins: plugins }, join(tmp, 'missing.jar')), 'not built');
+  assert.equal(ensureJar({ mmplugins: plugins }, built), 'updated'); assert.equal(readFileSync(join(plugins, 'webSMLM_Streaming.jar'), 'utf8'), 'jar one');
+  assert.equal(ensureJar({ mmplugins: plugins }, built), 'same');
+  writeFileSync(built, 'jar two'); assert.equal(ensureJar({ mmplugins: plugins }, built, () => { throw new Error('EBUSY'); }), 'locked', 'a jar Micro-Manager holds open is reported, not forced');
+  ok('sample and jar: the newest complete flux movie larger than the sensor is found (not an incomplete, flux-less or small one); the installed jar is replaced only when it differs, and a locked one is reported');
 }
 console.log(`\n${passed} checks passed.`);
 process.exit(0);

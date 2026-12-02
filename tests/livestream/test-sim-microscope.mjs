@@ -47,6 +47,9 @@ const sub = (a, w, x, y, cw, ch) => { const o = new Float32Array(cw * ch); for (
   const edge = m.renderLam({ x: -7.4 }, 0).lam;                              // the window moves +x by 74 px: x 68 + 74 = 142 .. 206, so the last 6 columns are outside
   assert.deepEqual([edge[0], edge[57], edge[58], edge[63]], [m.s.flux(0)[68 * 200 + 142], m.s.flux(0)[68 * 200 + 199], 50, 50]);   // row 0 of the view is field row 68
   ok('stage: past the generated field the view is empty medium, at the edge only the missing part');
+  const mo = scope({ originX: 10000, originY: -50 });
+  eq(mo.renderLam({ x: 10001.0, y: -50 }, 0).lam, m.renderLam({ x: 1.0 }, 0).lam, 'positions are relative to the origin (where the stage stood at start)');
+  ok('stage: the position at start is the centre; a move is measured from it');
 }
 // --- focus ---------------------------------------------------------------------------------------------------------------------------------
 {
