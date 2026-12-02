@@ -95,9 +95,11 @@ export function findInstall(d) {
   return { dir, exe: join(dir, 'ImageJ.exe'), mmplugins: join(dir, 'mmplugins'), version };
 }
 // -> [{pid, name, since (ISO), cmd}] of the running Micro-Manager processes (ImageJ.exe, or java running ij.ImageJ / MMStudio).
+// Windows not answering (PowerShell missing, failed or timed out) THROWS with code 'MM_PROCESS_LIST_UNKNOWN': that is not "no Micro-Manager is running".
 export async function listMmProcesses(d) {
   const ps = 'Get-CimInstance Win32_Process -Filter "Name=\'javaw.exe\' OR Name=\'java.exe\' OR Name=\'ImageJ.exe\'" | ForEach-Object { "$($_.ProcessId)|$($_.Name)|$($_.CreationDate.ToString(\'o\'))|$($_.CommandLine)" }';
   const r = await d.run('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps]);
+  if (r.status !== 0) throw Object.assign(new Error(`Windows did not say which programs are running (PowerShell ${r.status === -2 ? 'timed out' : r.status === -1 ? 'did not start' : `ended with exit code ${r.status}`})`), { code: 'MM_PROCESS_LIST_UNKNOWN', status: r.status });
   return r.stdout.split(/\r?\n/).filter(l => /^\d+\|/.test(l)).map(l => { const [pid, name, since, ...c] = l.split('|'); return { pid: +pid, name, since, cmd: c.join('|') }; })
     .filter(p => /^ImageJ\.exe$/i.test(p.name) || /ij\.ImageJ|MMStudio|Micro-Manager/i.test(p.cmd));
 }
@@ -144,7 +146,8 @@ export async function mmChecks(over = {}) {
   if (!win) return [nc('mm-install', 'Micro-Manager'), nc('mm-running', 'Micro-Manager running'), nc('mm-plugin', 'webSMLM streaming plugin'), nc('mm-plugin-server', 'Plugin server'), ...common];
 
   const install = findInstall(d);
-  const procs = await listMmProcesses(d);
+  let procs = null, procsWhy = '';
+  try { procs = await listMmProcesses(d); } catch (e) { procsWhy = e.message; }          // null = unknown, which is not "not running"
   const jar = install ? await pluginJar(d, install) : null;
   let hs = await d.connect('127.0.0.1', port);
   if (hs.state === 'refused') { const h2 = await d.connect('localhost', port); if (h2.state !== 'refused') hs = h2; }
@@ -152,7 +155,9 @@ export async function mmChecks(over = {}) {
     install
       ? item('mm-install', 'Micro-Manager', true, `${install.dir} — Micro-Manager ${install.version || '2.x'}`, { dir: install.dir, version: install.version })
       : item('mm-install', 'Micro-Manager', false, 'not found in the usual places — install Micro-Manager 2.0 (micro-manager.org) or set WEBSMLM_MM_DIR to its folder'),
-    procs.length
+    procs === null
+      ? item('mm-running', 'Micro-Manager running', false, `cannot tell whether Micro-Manager is running: ${procsWhy} — open Micro-Manager yourself if it is not open, and run this check again`, { unknown: true })
+    : procs.length
       ? item('mm-running', 'Micro-Manager running', true, `running (pid ${procs[0].pid}, since ${procs[0].since.slice(11, 16)})`, { pid: procs[0].pid })
       : item('mm-running', 'Micro-Manager running', false, `not running — please open Micro-Manager${install ? ` (${install.exe})` : ''} before starting the simulated live experiment`),
     !install ? item('mm-plugin', 'webSMLM streaming plugin', false, 'needs the Micro-Manager install first')

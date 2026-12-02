@@ -64,6 +64,11 @@ try {
   const micro = state.scripts.find(x => x.name === 'live:microscope');
   assert.deepEqual(micro.inputs.map(i => i.id), ['seed'], 'the microscope alone has a Seed box and no model');
   assert.match(micro.description, /20261110/); assert.match(micro.description, /same seed gives exactly the same cells/);
+  assert.match(micro.description, /npm --prefix tools run live:microscope:uninstall/, 'the run\'s description says how to take its install back');
+  const undo = state.scripts.find(x => x.name === 'live:microscope:uninstall'), real = state.scripts.find(x => x.name === 'livestream:test:sim-mm-start');
+  assert.ok(undo && real, 'the undo command and the real Micro-Manager start check are listed');
+  assert.deepEqual([undo.manual, real.manual], [true, true], 'both need a person (Micro-Manager closed, a window opened)');
+  assert.match(undo.description, /Refuses while Micro-Manager is open/);
   assert.equal(state.scripts.find(x => x.name === NAMES[1]).manual, true, 'watch needs a human');
   assert.equal(state.scripts.find(x => x.name === NAMES[0]).manual, false);
   assert.ok(state.scripts.find(x => x.name === 'data:list').inputs === null, 'other scripts have no inputs');

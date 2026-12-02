@@ -80,7 +80,8 @@ export function installProfile({ profilesDir, cfgPath, startupScript, host, port
   writeFileSync(profileFile, JSON.stringify(profileMap({ cfgPath, startupScript, host, port, batch }), null, 2));
   return { profileFile, indexBackup: backup, added };
 }
-// The undo: our entry out of Index.json, our file deleted. Nothing else is touched.
+// The undo: our entry out of Index.json, our file and the Index.json copy deleted. Nothing else is touched. Only while Micro-Manager is closed (it rewrites Index.json when
+// it ends and would bring the entry back): uninstallChain() in sim-microscope-run.mjs checks that first, it is the one command that calls this.
 export function removeProfile({ profilesDir }) {
   const indexPath = join(profilesDir, 'Index.json');
   let removed = false;
@@ -88,8 +89,7 @@ export function removeProfile({ profilesDir }) {
     const index = JSON.parse(readFileSync(indexPath, 'utf8')), list = index.map.Profiles.array, keep = list.filter(p => !(p.UUID && p.UUID.scalar === PROFILE_UUID));
     if (keep.length !== list.length) { index.map.Profiles.array = keep; writeFileSync(indexPath, JSON.stringify(index, null, 2)); removed = true; }
   }
-  const f = join(profilesDir, PROFILE_FILE);
-  if (existsSync(f)) { unlinkSync(f); removed = true; }
+  for (const f of [join(profilesDir, PROFILE_FILE), join(profilesDir, `${PROFILE_FILE}~`), `${indexPath}.webSMLM-backup`]) if (existsSync(f)) { unlinkSync(f); removed = true; }   // "~": Micro-Manager's own copy of a profile file it saved
   return { removed };
 }
 
@@ -126,7 +126,18 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // The calls a person makes in Micro-Manager's windows, sent to the command loop in Micro-Manager. Each resolves when Micro-Manager answered "ok", rejects on
 // "error ..." or after timeoutMs. state() is the latest state.txt (null when missing or half written).
 export class MmControl {
-  constructor(root, { timeoutMs = null } = {}) { this.root = root; this.timeoutMs = timeoutMs; this.id = 0; try { this.id = Math.max(0, ...readFileSync(join(root, 'commands.txt'), 'utf8').split('\n').map(l => parseInt(l, 10)).filter(Number.isFinite)); } catch { /* no commands yet */ } }
+  // Ids continue above the highest one in commands.txt AND in commands.ack: with commands.txt deleted and the answers kept, a new "1" would read an old "1 ok" as success.
+  constructor(root, { timeoutMs = null } = {}) {
+    this.root = root; this.timeoutMs = timeoutMs;
+    const highest = f => { try { return readFileSync(join(root, f), 'utf8').split('\n').reduce((m, l) => { const n = parseInt(l, 10); return Number.isFinite(n) && n > m ? n : m; }, 0); } catch { return 0; } };   // no spread: the file can be long
+    this.id = Math.max(highest('commands.txt'), highest('commands.ack'));
+  }
+  // The text Micro-Manager's start-up wrote when it failed (state.txt then has no live= line, so state() is null): null when there is none.
+  startupError() {
+    let t; try { t = readFileSync(join(this.root, 'state.txt'), 'utf8'); } catch { return null; }
+    const m = /^startup_error=(.*)$/m.exec(t);
+    return m ? m[1].trim() : null;
+  }
   state() {
     let t;
     try { t = readFileSync(join(this.root, 'state.txt'), 'utf8'); } catch { return null; }

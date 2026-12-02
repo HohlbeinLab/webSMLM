@@ -102,6 +102,37 @@ command queue runs at a time.
 - `tests/results/` contains generated JSON, remembered local data paths, and
   latest HTML reports. It is also git-ignored.
 
+## Simulated microscope in Micro-Manager (what it puts outside the project, and how to take it back)
+
+`npm --prefix tools run live:microscope` (and the two simulated live experiments, `live:sim-experiment` and
+`live:sim-experiment:watch`) open the real Micro-Manager 2.x with a simulated microscope in it, with no click. The first run
+puts two things **outside** the project, only while Micro-Manager is closed, and says so in its log:
+
+- a Micro-Manager user profile, `webSMLM-simulation` (one profile file and one entry in
+  `%LOCALAPPDATA%\Micro-Manager\UserProfiles\Index.json`, with a copy of `Index.json` kept next to it); your own profiles are not touched;
+- the plugin jar `webSMLM_Streaming.jar` in Micro-Manager's `mmplugins` folder (a jar that was there is copied to
+  `temp/sim-microscope/jar-backup/` first; what was installed is recorded in `temp/sim-microscope/installed.json`).
+
+The hardware configuration, the command files and the logs stay in `temp/sim-microscope/`, inside the project.
+
+To take it all back, close Micro-Manager (File > Exit) and run
+
+```
+npm --prefix tools run live:microscope:uninstall
+```
+
+(also in the dashboard, "Take back the simulated microscope's install"). It removes the profile file, its `Index.json`
+entry and the copy of `Index.json`, and the jar when a run copied it there (a jar of your own that was replaced is put back; a jar
+that was never recorded, or changed since, is left and named). It **refuses while Micro-Manager is open** (Micro-Manager rewrites
+`Index.json` when it ends and would bring the profile back) and when Windows cannot say whether it is open; it never closes
+Micro-Manager. The next run puts the profile and the jar there again.
+
+If a run says it cannot tell whether Micro-Manager is open, close Micro-Manager and run again; when Windows keeps not answering
+and you know it is closed, set `WEBSMLM_MM_CLOSED=1`. If it cannot copy the jar (the `mmplugins` folder is under Program Files),
+it stops at once with the error and the remedy: give your user write access to that folder once, or copy the jar by hand while
+Micro-Manager is closed. `npm --prefix tools run livestream:test:sim-mm-start` opens the real Micro-Manager twice to check the
+start-up (old commands are not run again, a taken streaming port is reported); run it by hand, it is not in the suite.
+
 ## Running tests
 
 Package scripts work with npm or Bun. Script names are prefixed by group

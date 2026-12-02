@@ -127,6 +127,12 @@ const RUNNING = `41428|javaw.exe|2026-12-02T11:00:26.1234567+01:00|"${MM}\\jre\\
   assert.match(m['mm-install'].detail, /Program Files.*2\.0\.3/); assert.match(m['mm-running'].detail, /pid 41428, since 11:00/);
   assert.match(m['mm-plugin'].detail, /not in C:\\Program Files\\Micro-Manager-2\.0\\mmplugins.*JDK and Maven.*restart Micro-Manager/);
   ok('what this PC looks like today (installed, running, no jar, no server): the plugin item names the folder and what to do');
+  const mute = machine({ files: installed(), procs: [RUNNING] }), run0 = mute.run;                       // Windows does not answer the process question
+  mute.run = async (c, a, o) => (c === 'powershell' ? { status: -2, stdout: '' } : run0(c, a, o));
+  m = byId(await mmChecks(mute));
+  assert.deepEqual([m['mm-running'].ok, m['mm-running'].unknown], [false, true]); assert.match(m['mm-running'].detail, /cannot tell whether Micro-Manager is running: Windows did not say which programs are running \(PowerShell timed out\)/);
+  assert.equal(mmReady(Object.values(m)).ready, false);
+  ok('Windows not answering the process question: "cannot tell whether Micro-Manager is running" (not ready), never "not running"');
   m = byId(await mmChecks(machine({ files: installed({ [JAR]: jarFile }), procs: [RUNNING] })));
   assert.equal(m['mm-plugin'].ok, true); assert.match(m['mm-plugin'].detail, /sha256 [0-9a-f]{12}, built 2026-12-01 .* built after the last change to the plugin source \(2026-10-03\)/);
   assert.equal(m['mm-plugin-server'].ok, false); assert.match(m['mm-plugin-server'].detail, /nothing listens on port 8765/); assert.doesNotMatch(m['mm-plugin-server'].detail, /not installed yet/);

@@ -6,7 +6,9 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, appendFileSync, existsSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ensureJar, findSample } from '../lib/sim-microscope-run.mjs';
+import { ensureJar, findSample, openMicroManagers, uninstallChain } from '../lib/sim-microscope-run.mjs';
+import { listMmProcesses } from '../lib/mm-real.mjs';
+import { SimSkip } from '../lib/sim-movie.mjs';
 import { MmControl, PROFILE_FILE, PROFILE_NAME, PROFILE_UUID, STARTUP_KEY, buildConfig, installProfile, microManagerCommand, profileMap, removeProfile, startupScriptText, writeChainFiles } from '../lib/sim-mm-chain.mjs';
 let passed = 0;
 const ok = name => { passed++; console.log(`  ok   ${name}`); };
@@ -133,8 +135,84 @@ const index0 = { encoding: 'UTF-8', format: 'Micro-Manager Property Map', major_
   assert.equal(ensureJar({ mmplugins: plugins }, join(tmp, 'missing.jar')), 'not built');
   assert.equal(ensureJar({ mmplugins: plugins }, built), 'updated'); assert.equal(readFileSync(join(plugins, 'webSMLM_Streaming.jar'), 'utf8'), 'jar one');
   assert.equal(ensureJar({ mmplugins: plugins }, built), 'same');
-  writeFileSync(built, 'jar two'); assert.equal(ensureJar({ mmplugins: plugins }, built, () => { throw new Error('EBUSY'); }), 'locked', 'a jar Micro-Manager holds open is reported, not forced');
-  ok('sample and jar: the newest complete flux movie larger than the sensor is found (not an incomplete, flux-less or small one); the installed jar is replaced only when it differs, and a locked one is reported');
+  ok('sample and jar: the newest complete flux movie larger than the sensor is found (not an incomplete, flux-less or small one); the installed jar is replaced only when it differs');
+}
+// --- finding 2: a jar that cannot be copied stops the run with the error and the remedy ---------------------------------------------------------
+{
+  const plugins = join(tmp, 'mmplugins2'); mkdirSync(plugins);
+  const built = join(tmp, 'built2.jar'); writeFileSync(built, 'jar one'); writeFileSync(join(plugins, 'webSMLM_Streaming.jar'), 'an older jar');
+  const eperm = () => { throw Object.assign(new Error("EPERM: operation not permitted, copyfile 'x' -> 'y'"), { code: 'EPERM' }); };
+  assert.throws(() => ensureJar({ mmplugins: plugins }, built, eperm), e => /could not copy the plugin jar/.test(e.message) && /EPERM: operation not permitted/.test(e.message) && e.message.includes(plugins) && /write access|by hand/.test(e.message),
+    'the error text and the remedy, not a quiet "locked"');
+  assert.equal(readFileSync(join(plugins, 'webSMLM_Streaming.jar'), 'utf8'), 'an older jar', 'nothing was changed');
+  assert.throws(() => ensureJar({ mmplugins: plugins }, built, () => { throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }); }), /EBUSY[\s\S]*close Micro-Manager/);
+  ok('jar: a copy that fails (EPERM under Program Files, EBUSY while Micro-Manager holds the jar) throws at once with the error text and what to do, and changes nothing');
+}
+// --- finding 1: one undo for everything outside the repo ------------------------------------------------------------------------------------------
+{
+  const root = join(tmp, 'undo-root'), profiles = join(tmp, 'undo-profiles'), plugins = join(tmp, 'undo-plugins'); for (const d of [root, profiles, plugins]) mkdirSync(d);
+  writeFileSync(join(profiles, 'Index.json'), JSON.stringify(index0, null, 2)); const index = readFileSync(join(profiles, 'Index.json'), 'utf8');
+  const built = join(tmp, 'undo-built.jar'); writeFileSync(built, 'our jar');
+  const running = { run: async () => ({ status: 0, stdout: '41428|javaw.exe|2026-12-02T11:00:26.1234567+01:00|javaw.exe -cp ij.jar org.micromanager.internal.MMStudio' }) };
+  const closed = { run: async () => ({ status: 0, stdout: '' }) };
+  const install = () => { ensureJar({ mmplugins: plugins }, built, undefined, root); installProfile({ profilesDir: profiles, cfgPath: 'C:\\x\\sim.cfg', startupScript: 'C:\\x\\startup.bsh' }); };
+  // (a) a jar that was not there before: the undo deletes it, the profile and its entry, and the Index.json copy
+  install();
+  assert.ok(existsSync(join(plugins, 'webSMLM_Streaming.jar')) && existsSync(join(profiles, PROFILE_FILE)));
+  writeFileSync(join(profiles, `${PROFILE_FILE}~`), 'Micro-Manager\'s own copy of the profile file');
+  await assert.rejects(uninstallChain({ deps: running, root, profilesDir: profiles, mmplugins: plugins }), /Micro-Manager is open[\s\S]*close it/, 'refuses while Micro-Manager runs');
+  assert.ok(existsSync(join(plugins, 'webSMLM_Streaming.jar')) && existsSync(join(profiles, PROFILE_FILE)), 'a refusal changes nothing');
+  await assert.rejects(uninstallChain({ deps: { run: async () => ({ status: -2, stdout: '' }) }, root, profilesDir: profiles, mmplugins: plugins }), /cannot tell whether Micro-Manager is open/, 'an unknown answer is a refusal too');
+  const lines = []; const r = await uninstallChain({ deps: closed, root, profilesDir: profiles, mmplugins: plugins, log: l => lines.push(l) });
+  assert.ok(!existsSync(join(plugins, 'webSMLM_Streaming.jar')) && !existsSync(join(profiles, PROFILE_FILE)) && !existsSync(join(profiles, `${PROFILE_FILE}~`)) && !existsSync(join(profiles, 'Index.json.webSMLM-backup')), 'jar, profile file (and Micro-Manager\'s ~ copy of it) and the Index.json copy are gone');
+  assert.equal(readFileSync(join(profiles, 'Index.json'), 'utf8'), index, 'Index.json is as it was');
+  assert.deepEqual([r.profile, r.jar], [true, 'removed']);
+  assert.ok(lines.some(l => /profile/.test(l)) && lines.some(l => /jar/.test(l)), 'it says what it did');
+  const again = await uninstallChain({ deps: closed, root, profilesDir: profiles, mmplugins: plugins }); assert.deepEqual([again.profile, again.jar], [false, 'none'], 'twice is harmless');
+  // (b) a jar of the user's own that we replaced: the undo puts it back
+  writeFileSync(join(plugins, 'webSMLM_Streaming.jar'), "the user's own jar"); install();
+  assert.equal(readFileSync(join(plugins, 'webSMLM_Streaming.jar'), 'utf8'), 'our jar');
+  assert.equal((await uninstallChain({ deps: closed, root, profilesDir: profiles, mmplugins: plugins })).jar, 'restored');
+  assert.equal(readFileSync(join(plugins, 'webSMLM_Streaming.jar'), 'utf8'), "the user's own jar");
+  // (c) a jar that is no longer the one we copied, or one we never recorded: left alone, and said so
+  rmSync(join(plugins, 'webSMLM_Streaming.jar')); install(); writeFileSync(join(plugins, 'webSMLM_Streaming.jar'), 'replaced since');
+  assert.equal((await uninstallChain({ deps: closed, root, profilesDir: profiles, mmplugins: plugins })).jar, 'changed'); assert.equal(readFileSync(join(plugins, 'webSMLM_Streaming.jar'), 'utf8'), 'replaced since');
+  const root2 = join(tmp, 'undo-root2'); mkdirSync(root2);
+  assert.equal((await uninstallChain({ deps: closed, root: root2, profilesDir: profiles, mmplugins: plugins })).jar, 'unrecorded'); assert.ok(existsSync(join(plugins, 'webSMLM_Streaming.jar')));
+  ok('undo: refuses while Micro-Manager runs (or cannot be asked); removes the profile file, its Index.json entry, the Index.json copy and a jar we put there; puts back a jar of the user\'s own; leaves a changed or unrecorded jar and says so');
+}
+// --- finding 3: ids never go back, whatever the files say -------------------------------------------------------------------------------------------
+{
+  const root = join(tmp, 'ids'); mkdirSync(root);
+  writeFileSync(join(root, 'commands.ack'), '1 ok\n2 ok\n7 ok\n');                                   // commands.txt is gone, the answers of an earlier session remain
+  const c = new MmControl(root); assert.equal(c.id, 7, 'the next id is above every answer already in commands.ack: an old "1 ok" never reads as success');
+  appendFileSync(join(root, 'commands.txt'), '9\txy\t1\t2\n');
+  assert.equal(new MmControl(root).id, 9, 'and above every command in commands.txt');
+  ok('MmControl: ids start above the highest id in commands.txt and in commands.ack, so a stale answer is never taken for a new one');
+}
+// --- finding 5: a start-up that failed says so ----------------------------------------------------------------------------------------------------
+{
+  const root = join(tmp, 'su'); mkdirSync(root);
+  const c = new MmControl(root); assert.equal(c.startupError(), null);
+  writeFileSync(join(root, 'state.txt'), 'startup_error=java.io.IOException: the webSMLM streaming server did not start on localhost:8765 (Address already in use)\nend=1\n');
+  assert.equal(c.state(), null, 'it is not a state'); assert.match(c.startupError(), /did not start on localhost:8765/);
+  writeFileSync(join(root, 'state.txt'), `alive=${Date.now()}\nx=1\ny=2\nz=0\nlive=false\nend=1\n`); assert.equal(c.startupError(), null);
+  ok('MmControl: the start-up error Micro-Manager wrote is read back (the harness stops at once instead of waiting for a state that never comes)');
+}
+// --- finding 4: "I cannot ask Windows" is not "closed" --------------------------------------------------------------------------------------------------
+{
+  const bad = status => ({ run: async () => ({ status, stdout: '' }), env: {} });
+  for (const s of [-1, -2, 1]) await assert.rejects(listMmProcesses(bad(s)), e => e.code === 'MM_PROCESS_LIST_UNKNOWN', `status ${s} is an unknown answer`);
+  assert.deepEqual(await listMmProcesses({ run: async () => ({ status: 0, stdout: '' }) }), [], 'an answer with no Micro-Manager in it is "closed"');
+  const never = new MmControl(join(tmp, 'no-state-here'));
+  const quick = { retries: 2, pauseMs: 1 };
+  await assert.rejects(openMicroManagers(bad(-2), never, quick), e => e instanceof SimSkip && /cannot tell whether Micro-Manager is open/.test(e.message) && /WEBSMLM_MM_CLOSED=1/.test(e.message));
+  assert.deepEqual(await openMicroManagers({ ...bad(-2), env: { WEBSMLM_MM_CLOSED: '1' } }, never, quick), [], 'the user said it is closed');
+  const live = join(tmp, 'alive-root'); mkdirSync(live); writeFileSync(join(live, 'state.txt'), `alive=${Date.now()}\nx=1\ny=2\nz=0\nlive=false\nend=1\n`);
+  assert.equal((await openMicroManagers(bad(-2), new MmControl(live), quick)).length, 1, 'a fresh state file is proof that it is open, whatever Windows says');
+  let calls = 0; const flaky = { run: async () => (++calls < 2 ? { status: -2, stdout: '' } : { status: 0, stdout: '' }), env: {} };
+  assert.deepEqual(await openMicroManagers(flaky, never, quick), [], 'a second try that answers is believed'); assert.equal(calls, 2);
+  ok('processes: a failed or timed-out Windows query is an unknown answer (retried, then a plain question with the way to answer it), never "closed"; a fresh state file proves it is open');
 }
 console.log(`\n${passed} checks passed.`);
 process.exit(0);
