@@ -94,7 +94,14 @@ export class Microscope {
     this.recent = new Map();                      // hash -> entry, the newest logMax
     this.noiseFrame = opts.noiseFrame || (() => this.o.noiseBase + this.count);   // test: (frameIdx) => 3 + frameIdx reproduces the kit's frame
   }
-  bioMin(at = this.now()) { return this.o.startBioMin + (at - this.t0) / 1000 * this.o.bioMinPerSec; }
+  // Biology time: the wall clock times bioMinPerSec (a person at the microscope), or, with bioPerFrame set, the number of frames rendered since restart() times that
+  // step (a scored run: the same frames whatever the machine's speed, so accuracy is repeatable and only timing varies).
+  bioMin(at = this.now()) { const o = this.o; return o.bioPerFrame != null ? o.startBioMin + this.count * o.bioPerFrame : o.startBioMin + (at - this.t0) / 1000 * o.bioMinPerSec; }
+  setSpeed(minPerSec, at = this.now()) { this.o.startBioMin = this.bioMin(at); this.t0 = at; this.o.bioMinPerSec = minPerSec; this.o.bioPerFrame = null; }   // continuous: no jump in biology time
+  jump(min, at = this.now()) { this.o.startBioMin = this.bioMin(at) + min; this.t0 = at; if (this.o.bioPerFrame != null) { this.o.startBioMin -= this.count * this.o.bioPerFrame; } }
+  // Starts the biology clock again at startBioMin; with bioPerFrame, frame k of the run is at startBioMin + k x bioPerFrame. The frame counter (and with it the noise stream) starts again, so
+  // the same row twice shows the same noise.
+  restart({ startBioMin = 0, bioPerFrame = null } = {}) { this.o.startBioMin = startBioMin; this.o.bioPerFrame = bioPerFrame; this.t0 = this.now(); this.count = 0; }
   frameIndex(bio = this.bioMin()) { return Math.max(0, Math.min(this.s.n - 1, Math.floor(bio / this.s.dtMin + 1e-9))); }
   sigmaPx(zUm) {                                  // fine pixels
     const dz = Math.abs(zUm - this.o.bestFocusUm), r = this.o.naOverN, tan = r / Math.sqrt(1 - r * r);
@@ -168,15 +175,20 @@ export function parseRequest(search) {
 
 // The render server the Java processor calls (GET /frame?x=..&y=..&z=..&exp=..&gain=..&bin=..&rx=..&ry=..&rw=..&rh=..&w=..&h=..&lamp=..): raw uint16 little-endian
 // pixels, X-Width / X-Height / X-Hash headers. Local only. onFrame(entry) runs after every frame.
-export function startMicroscopeServer(scope, { port = 8766, host = '127.0.0.1', onFrame = () => {} } = {}) {
-  const server = createServer((req, res) => {
+// fps > 0 paces the camera: a frame is answered no sooner than 1 / fps after the one before (setFps() changes it, 0 = as fast as Micro-Manager asks). listen(fn) calls fn(entry)
+// after every frame and returns the function that stops it.
+export function startMicroscopeServer(scope, { port = 8766, host = '127.0.0.1', onFrame = () => {}, fps = 0 } = {}) {
+  const listeners = new Set([onFrame]);
+  let period = fps > 0 ? 1000 / fps : 0, nextAt = 0;
+  const server = createServer(async (req, res) => {
     const u = new URL(req.url, 'http://localhost');
     if (u.pathname === '/frame') {
       try {
+        if (period) { const now = Date.now(), at = Math.max(now, nextAt); nextAt = at + period; if (at > now) await new Promise(r => setTimeout(r, at - now)); }
         const r = scope.render(parseRequest(u.search));
         res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'X-Width': r.w, 'X-Height': r.h, 'X-Hash': r.hash, 'Cache-Control': 'no-store' });
         res.end(Buffer.from(r.pixels.buffer, r.pixels.byteOffset, r.pixels.byteLength));
-        onFrame(r.entry);
+        for (const f of listeners) { try { f(r.entry); } catch { /* a listener must never break the camera */ } }
       } catch (e) { res.writeHead(500); res.end(String(e.message || e)); }
       return;
     }
@@ -185,6 +197,7 @@ export function startMicroscopeServer(scope, { port = 8766, host = '127.0.0.1', 
   });
   return new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(port, host, () => resolve({ port: server.address().port, url: `http://${host}:${server.address().port}`, close: () => new Promise(r => server.close(r)) }));
+    server.listen(port, host, () => resolve({ port: server.address().port, url: `http://${host}:${server.address().port}`, close: () => new Promise(r => { server.close(r); server.closeAllConnections && server.closeAllConnections(); }),
+      setFps: v => { period = v > 0 ? 1000 / v : 0; nextAt = 0; }, listen: fn => { listeners.add(fn); return () => listeners.delete(fn); } }));
   });
 }

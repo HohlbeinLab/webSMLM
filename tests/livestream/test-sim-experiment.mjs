@@ -487,7 +487,7 @@ if (movie8) {
 // --- F: the real route, harness side: no Micro-Manager, but the real player under Micro-Manager's own Java, a plugin double and the real page ----------------------
 console.log('F. the real route, harness side');
 await check('source: it must be named; the mock says what it is; the real chain with nothing there is a SKIP that says what to do and how to run the mock instead', async () => {
-  await assert.rejects(startSource({}, {}), /ctx.source must be "real" or "mock"/);
+  await assert.rejects(startSource({}, {}), /ctx.source must be "scope".*"real".*or "mock"/);
   const logs = [], c = await ensureChain({ source: 'mock', args: {} }, m => logs.push(m));
   assert.equal(c.label, MOCK_LABEL); assert.ok(logs.join('').includes(MOCK_LABEL));
   const none = { platform: 'win32', env: {}, exists: () => false, readdir: () => { throw new Error('x'); }, read: () => { throw new Error('x'); }, stat: () => ({ mtime: new Date() }), run: async () => ({ status: -1, stdout: '' }), connect: async () => ({ state: 'refused' }) };

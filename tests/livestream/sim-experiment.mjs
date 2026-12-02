@@ -1,19 +1,22 @@
 #!/usr/bin/env node
-// Simulated live experiment: a movie of growing and dividing rod cells (made from a seed by the kit's `timelapse` command, with the
-// training pipeline's optics and camera) is streamed into webSMLM THROUGH THE REAL MICRO-MANAGER and its webSMLM_Streaming plugin, while a
-// segmentation model segments it. Frames reach Micro-Manager by a small BeanShell player script that you run once in its Script Panel
-// (tests/lib/mm-player.bsh; sim-real-mm.mjs). Only with --mock does a test double play Micro-Manager's role, and then every window and the first
-// line of the report say "MOCK Micro-Manager, not the real one". If the real chain is not ready the run says in plain words what is missing, asks
-// (terminal and control window), waits up to --chain-wait-s seconds (default 300) and then SKIPs; it never falls back to the mock by itself.
+// Simulated live experiment: a movie of growing and dividing rod cells (made from a seed by the kit's `timelapse` command with --flux, with the training pipeline's optics and
+// camera) is shown live in the REAL Micro-Manager as a SIMULATED MICROSCOPE (tests/lib/sim-microscope.mjs: a sample larger than the sensor, an XY stage, a focus drive, exposure, gain,
+// binning, ROI, a lamp) and streamed into webSMLM by Micro-Manager's own plugin, while a segmentation model segments it. Nothing to click: the run makes the sample when it is not
+// cached, opens Micro-Manager with the simulated microscope (sim-microscope-run.mjs; it never closes Micro-Manager, and a Micro-Manager open with another configuration is only asked to
+// be closed) and connects webSMLM. Older routes, only when asked: --player (frames put in by a BeanShell player script you run once in Micro-Manager's Script Panel, tests/lib/mm-player.bsh)
+// and --mock (a test double, every window and the first line of the report say "MOCK Micro-Manager, not the real one"); --real and a --movie without flux files use the player. If the real
+// chain is not ready the run says in plain words what is missing, asks (terminal and control window), waits up to --chain-wait-s seconds (default 300) and then SKIPs; it never falls
+// back to the mock by itself.
 //
 //   node tests/livestream/sim-experiment.mjs --mode watch --seed 424242 --model <file.safetensors>
 //   node tests/livestream/sim-experiment.mjs --mode auto  --seed 424242            (the dashboard's live:sim-experiment)
-//   add --mock for the test double; --no-start-mm to stop it opening Micro-Manager when that is not running (it is never closed by this run)
+//   --speed M (minutes of biology per second in watch, default 1)   --no-start-mm (do not open Micro-Manager when it is not running)   --player / --mock (the older routes)
 //
-//   --mode watch   A visible webSMLM window plus a small "Frame player for Micro-Manager" window: pause, resume, speed, skip frames, perturb the
-//                  frames (noise, brightness drift and flicker, defocus blur) or set a wrong pixel size, and change any webSMLM parameter by
-//                  hand. Nothing is scored; a status line runs in the terminal. After the last frame the stop is sent and FINISHED is shown
-//                  (windows stay open); the run ends when you close any window, press Finish, or press Ctrl+C.
+//   --mode watch   A visible webSMLM window plus a control window. Move the stage in x and y, change the focus (z), exposure, gain, binning, ROI or lamp in Micro-Manager's own windows: the
+//                  frames change as on a real microscope. The control window sets the speed of the cells' biology, freezes or restarts it, limits the frame rate, switches Live on and off and sets
+//                  webSMLM's Pixel size. Micro-Manager's contrast and brightness sliders change only the display, never the data. Nothing is scored. Stop (the control window's button, or the
+//                  dashboard's first Stop) turns Live off and ends the stream in webSMLM, which keeps every frame and its mask; the windows stay open until you close one, press Finish or Ctrl+C.
+//                  (The older routes: a "Frame player" window with pause, speed, skip and perturbations; after the last frame FINISHED is shown.)
 //   --mode auto    No human: a fixed plan of rows (the model's defaults, thresholds, Invert, GPU on/off, pixel size +-20 %, slow and fast frame
 //                  rates, perturbations that move the data away from the training distribution), every row on a fresh page. Per frame
 //                  scores against the ground truth (instance F1@0.5, mAP, foreground IoU, count error), and latency (frame sent to mask
@@ -49,6 +52,9 @@ import { NO_PERTURB, SimSkip, describePerturb, ensureDeepbacs, ensureMovie, load
 import { mmChecks } from '../lib/mm-real.mjs';
 import { startMockMM } from '../lib/sim-mock-mm.mjs';
 import { DEFAULT_ROOT, ensureRealChain, startDetached, startRealMM } from '../lib/sim-real-mm.mjs';
+import { ensureSample, startMicroscope } from '../lib/sim-microscope-run.mjs';
+import { PLUGIN_WS, startScopeSource } from '../lib/sim-scope-source.mjs';
+import { onStopRequest, stopRequested } from '../lib/stop-request.mjs';
 import { appStatus, connectStream, decodeMask, drainArrivals, drainLive, findModels, installArrivalHook, installLiveHook, openApp, prepareApp, pushSource, readModelInfo, setControls, waitLiveIdle, waitStreamOpen } from '../lib/sim-page.mjs';
 import { simReportWriter } from '../lib/sim-report.mjs';
 import { quantile, scoreFrame, summarise } from '../lib/sim-score.mjs';
@@ -66,12 +72,12 @@ export const CIRCULARITY_REAL = 'These are real frames (not made by the training
   + 'the model file records for the same kind of frames, not as a general score.';
 const FLAGS = { seed: 'int', mode: 'str', route: 'str', fps: 'num', frames: 'int', stride: 'int', 'movie-frames': 'int', model: 'str', movie: 'str', real: 'str', html: 'str',
   gpu: 'str', 'px-nm': 'num', 'dt-min': 'num', 'doubling-min': 'num', workers: 'int', rows: 'str', 'high-perf-gpu': 'bool', localise: 'bool',
-  'list-rows': 'bool', help: 'bool', 'no-autostart': 'bool', headless: 'bool', mock: 'bool', 'no-start-mm': 'bool', 'chain-wait-s': 'int' };
+  'list-rows': 'bool', help: 'bool', 'no-autostart': 'bool', headless: 'bool', mock: 'bool', player: 'bool', speed: 'num', 'no-start-mm': 'bool', 'chain-wait-s': 'int' };
 
 export function parseArgs(argv) {
   // The dashboard's inputs arrive as WEBSMLM_SIM_SEED and WEBSMLM_SIM_MODEL (a flag on the command line beats them).
-  const envSeed = process.env.WEBSMLM_SIM_SEED, o = { seed: /^\d+$/.test(envSeed || '') ? parseInt(envSeed, 10) : 424242, mode: 'auto', route: null, fps: 2, movieFrames: 120, frames: null, stride: null, model: process.env.WEBSMLM_SIM_MODEL || null, movie: null, html: null, gpu: 'on',
-    pxNm: null, dtMin: null, doublingMin: null, workers: 8, rows: null, highPerf: false, localise: false, listRows: false, help: false, autostart: true, headless: false, mock: false, startMm: true, chainWaitS: 300 };
+  const envSeed = process.env.WEBSMLM_SIM_SEED, o = { seed: /^\d+$/.test(envSeed || '') ? parseInt(envSeed, 10) : 424242, mode: 'auto', route: null, fps: 2, movieFrames: null, frames: null, stride: null, model: process.env.WEBSMLM_SIM_MODEL || null, movie: null, html: null, gpu: 'on',
+    pxNm: null, dtMin: null, doublingMin: null, workers: 8, rows: null, highPerf: false, localise: false, listRows: false, help: false, autostart: true, headless: false, mock: false, player: false, speed: 1, startMm: true, chainWaitS: 300 };
   for (let i = 0; i < argv.length; i++) {
     let [k, v] = argv[i].startsWith('--') ? argv[i].slice(2).split(/=(.*)/s) : [null];
     if (!(k in FLAGS)) throw new Error(`unknown argument ${argv[i]} (see --help)`);
@@ -80,11 +86,13 @@ export function parseArgs(argv) {
     const val = FLAGS[k] === 'int' ? parseInt(v, 10) : FLAGS[k] === 'num' ? Number(v) : v;
     if ((FLAGS[k] === 'int' || FLAGS[k] === 'num') && !Number.isFinite(val)) throw new Error(`--${k} needs a number, got "${v}"`);
     const key = k.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+    if (k === 'fps') o.fpsSet = true;
     if (k === 'no-autostart') o.autostart = false; else if (k === 'no-start-mm') o.startMm = false; else if (k === 'high-perf-gpu') o.highPerf = true; else o[key] = val;
   }
   if (!['watch', 'auto'].includes(o.mode)) throw new Error('--mode is watch or auto');
   if (o.real !== undefined && !['deepbacs', 'deepbacs-px79', 'mothermachine'].includes(o.real)) throw new Error('--real is deepbacs, deepbacs-px79 or mothermachine');
   if (o.real !== undefined && o.movie) throw new Error('--real and --movie are alternatives: choose one');
+  if (o.mock && o.player) throw new Error('--mock and --player are alternatives: choose one');
   if (o.route !== null && !['live', 'source', 'both'].includes(o.route)) throw new Error('--route is live, source or both');
   if (o.route === null) o.route = o.mode === 'watch' ? 'live' : 'both';       // auto compares both; watch follows the real path
   if (o.mode === 'watch' && o.route === 'both') o.route = 'live';
@@ -132,6 +140,29 @@ export function buildPlan(movie) {
   ];
 }
 
+// The plan through the simulated microscope: the setting, pixel-size and rate rows of buildPlan(), and, in place of the perturbations the harness laid on frames, what a person
+// changes at a microscope, done through Micro-Manager's own core: focus, exposure, binning and lamp before the row (setup), the stage and the focus moving during it (actions at a
+// frame number). Every frame is scored against the labels the microscope model cut for exactly that view (labelsFor), so a moved stage or a defocus never makes the ground truth wrong.
+export function buildScopePlan(movie) {
+  const row = (id, description, kind, spec = {}) => ({ id, description, kind, ...spec });
+  const o = m => m.scope.o;
+  const z = dz => ({ cmd: 'z', args: m => [o(m).bestFocusUm + dz] });
+  const walk = (at, dx, dy) => ({ at, cmd: 'xy', args: m => [o(m).originX + dx, o(m).originY + dy] });
+  const sweep = (at, dz) => ({ at, cmd: 'z', args: m => [o(m).bestFocusUm + dz] });
+  return [
+    ...buildPlan(movie).filter(r => !r.perturb),
+    row('defocus-0.15', 'focus 0.15 um off best focus (Micro-Manager\'s Z stage)', 'microscope', { setup: [z(0.15)] }),
+    row('defocus-0.3', 'focus 0.3 um off best focus', 'microscope', { setup: [z(0.3)] }),
+    row('defocus-0.6', 'focus 0.6 um off best focus', 'microscope', { setup: [z(0.6)] }),
+    row('exposure-quarter', 'exposure 0.25 x the reference (a darker image, more noise relative to the signal)', 'microscope', { setup: [{ cmd: 'exposure', args: m => [o(m).refExposureMs / 4] }] }),
+    row('exposure-double', 'exposure 2 x the reference (a brighter image)', 'microscope', { setup: [{ cmd: 'exposure', args: m => [o(m).refExposureMs * 2] }] }),
+    row('lamp-dim', 'lamp preset Dim (less light)', 'microscope', { setup: [{ cmd: 'config', args: ['Lamp', 'Dim'] }] }),
+    row('binning-2', '2 x 2 binning (a 256 px frame, a pixel twice as large: Pixel size is set to that)', 'microscope', { setup: [{ cmd: 'binning', args: [2] }], pxnmFactor: 2 }),
+    row('stage-walk', 'the stage moves +10 um in x every 15 frames (cells enter and leave the view)', 'microscope', { actions: [walk(15, 10, 0), walk(30, 20, 0), walk(45, 30, 0)] }),
+    row('focus-sweep', 'the focus steps 0.1 um every 10 frames (sharp to blurred)', 'microscope', { actions: [10, 20, 30, 40, 50].map((k, j) => sweep(k, 0.1 * (j + 1))) }),
+  ];
+}
+
 // --- one row -------------------------------------------------------------------------------------------------------------------------
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -141,9 +172,13 @@ const stats = v => ({ n: v.length, p50: quantile(v, 0.5), p95: quantile(v, 0.95)
 // --- the stream source: the REAL Micro-Manager (the default) or, only with --mock, a test double --------------------------------------------------------
 
 export const MOCK_LABEL = 'MOCK Micro-Manager, not the real one';
-const needSource = ctx => { if (ctx.source !== 'real' && ctx.source !== 'mock') throw new Error('ctx.source must be "real" or "mock": nothing here falls back to the mock by itself'); return ctx.source; };
+const needSource = ctx => { if (!['scope', 'real', 'mock'].includes(ctx.source)) throw new Error('ctx.source must be "scope" (the simulated microscope in the real Micro-Manager), "real" (its frame player) or "mock": nothing here falls back to the mock by itself'); return ctx.source; };
 export async function startSource(ctx, opts) {
   const { movie, indices } = ctx;
+  if (needSource(ctx) === 'scope') {      // Micro-Manager's Live asks the microscope model for every frame; a scored row's biology time advances one streamed frame per frame
+    const row = opts.row || {};
+    return startScopeSource({ micro: ctx.micro, fps: opts.fps, total: indices.length, mode: 'frames', bioPerFrame: ctx.stride * (movie.meta.dtMin || 1), startBioMin: 0, setup: row.setup || [], actions: row.actions || [], onSend: opts.onSend, url: ctx.pluginUrl || PLUGIN_WS });
+  }
   return needSource(ctx) === 'mock' ? startMockMM({ movie, indices, ...opts }) : startRealMM({ movie, indices, root: ctx.mmRoot || DEFAULT_ROOT, ...(ctx.pluginUrl ? { url: ctx.pluginUrl } : {}), ...opts });   // pluginUrl: a test's plugin double
 }
 // Connects the page to the source and waits until it is open: the mock sees the page connect; the real plugin does not tell this side, so the page is asked.
@@ -154,6 +189,15 @@ export async function connectSource(ctx, page, src) {
 // Once per run: says which source is used, and for the real one brings the chain to ready (opens Micro-Manager when it is not running, asks for what only the
 // owner can do, waits a bounded time) or throws a SimSkip naming what is missing. -> {kind, label, ...} for the report and the control window.
 export async function ensureChain(ctx, log, ask = () => {}) {
+  if (needSource(ctx) === 'scope') {
+    if (ctx.chain) return ctx.chain;                 // once per run: the rows and the watch window share one Micro-Manager and one render server
+    const args = ctx.args, waitS = args.chainWaitS ?? 300;
+    ctx.micro = await startMicroscope({ sampleDir: ctx.movie.dir, speed: args.speed, launch: args.startMm !== false, live: false, log, ask, waitMs: waitS * 1000, deps: ctx.chainDeps });
+    const v = ctx.micro.install.version || '2.x';
+    ctx.chain = { kind: 'scope', label: `simulated microscope in the real Micro-Manager ${v} (${ctx.micro.attached ? 'attached to the open one' : 'opened by this run'})`, mmVersion: v, attached: ctx.micro.attached,
+      sample: { dir: basename(ctx.micro.sample.dir), field: [ctx.micro.sample.W, ctx.micro.sample.H], pixelNm: ctx.micro.sample.pixelNm, frames: ctx.micro.sample.n, dtMin: ctx.micro.sample.dtMin, sensor: [ctx.micro.scope.o.sensorW, ctx.micro.scope.o.sensorH] } };
+    return ctx.chain;
+  }
   if (needSource(ctx) === 'mock') { log(`${MOCK_LABEL} (--mock): a test double, the real chain is not used`); return { kind: 'mock', label: MOCK_LABEL }; }
   const args = ctx.args, root = ctx.mmRoot || DEFAULT_ROOT;
   if (args.startMm !== false && process.platform === 'win32') {
@@ -172,6 +216,9 @@ export async function ensureChain(ctx, log, ask = () => {}) {
 
 // Pairs each frame that was sent with the arrival that has the same pixels (the hash), so a lost or reordered frame cannot shift the others; a frame without a
 // hash (it cannot be decoded here) is paired by order. -> rec => arrival | null
+// Ends the render server of a scope run (Micro-Manager itself is never closed by this code).
+export async function stopChain(ctx) { if (ctx.micro) { const m = ctx.micro; ctx.micro = null; ctx.chain = null; await m.stop().catch(() => {}); } }
+
 export function matchArrival(arrivals) {
   const byHash = new Map(arrivals.filter(a => a.hash).map(a => [a.hash, a]));
   return rec => (rec.hash ? byHash.get(rec.hash) : arrivals[rec.i]) || null;
@@ -192,7 +239,7 @@ export async function runRow(ctx, row, log = () => {}, route = ctx.args.route ==
     if (route === 'live') await installLiveHook(page);
     await installArrivalHook(page);
     if (ctx.pageSetup) await ctx.pageSetup(page);       // a test's hook into the page (e.g. to slow the network down)
-    src = await startSource(ctx, { fps, perturb, onSend: rec => {
+    src = await startSource(ctx, { fps, perturb, row, onSend: rec => {
       if (route === 'source') pending.push({ rec, p: pushSource(page, rec.name, rec.bytes).then(r => ({ r, doneAt: performance.now() }), error => ({ error, doneAt: performance.now() })) });
     } });
     await connectSource(ctx, page, src);
@@ -244,7 +291,7 @@ export async function runRow(ctx, row, log = () => {}, route = ctx.args.route ==
       settings: { ...(row.settings || {}), pxnm: px, fps, perturb: describePerturb(perturb) },
       accuracy: { summary: summarise(scored), perFrame },
       timing: { fps, latencyMs: stats(lat), arrivalMs: stats(arr), ackMs: stats(ack), latencyPerFrameMs: latPerFrame, received: arrivals.length, lost, sent: src.sent.length, scored: perFrame.length, skipped,
-        queueMax: queue.length ? Math.max(...queue) : (ctx.source === 'real' ? null : 0), queueMean: queue.length ? queue.reduce((a, b) => a + b, 0) / queue.length : null, adapter: st.adapter, useGpu: st.useGpu,
+        queueMax: queue.length ? Math.max(...queue) : (ctx.source === 'mock' ? 0 : null), queueMean: queue.length ? queue.reduce((a, b) => a + b, 0) / queue.length : null, adapter: st.adapter, useGpu: st.useGpu,
         heapMB: { start: heap[0] ?? null, peak: Math.max(...heap.filter(x => x !== null), 0), end: heap[heap.length - 1] ?? null }, durationS: seconds,
         achievedFps: first !== undefined && last > first ? (src.sent.length - 1) / ((last - first) / 1000) : null, segInfo: st.segInfo },
     };
@@ -284,11 +331,20 @@ export function computeReadings(rows, modelInfo, bands = BANDS, refSet = 'synth-
   return rows;
 }
 
+// What the report says about the simulated microscope as the source (the notes of an auto run through it).
+const scopeNotes = chain => [`Source: ${chain.label}. Micro-Manager's Live asked the microscope model (tests/lib/sim-microscope.mjs) for every frame through its Java processor: the sample is the kit's growing-cell movie as electrons before the camera (field ${chain.sample.field.join(' x ')} px at ${chain.sample.pixelNm.toFixed(1)} nm/px, ${chain.sample.frames} frames of ${chain.sample.dtMin} min), seen through a ${chain.sample.sensor.join(' x ')} px sensor with the training pipeline's camera model (a new noise stream per frame).`,
+  `Every scored row sets Micro-Manager's own devices through its core (stage, focus, exposure, binning, lamp preset) before or during the stream, and puts them back afterwards. Ground truth is cut from the same view as the image (the labels of the frame the stage and binning showed), so a moved stage or a defocus never makes it wrong. Biology time advances one streamed frame per frame (the same frames in every row, whatever the machine's speed); accuracy is repeatable, timing is not.`,
+  `Latency starts when the render server answered Micro-Manager (the frame leaves the microscope model), so it includes the processor, Live, the plugin's TIFF encoding and the WebSocket; arrivalMs is the part up to the page receiving the frame. Frames are matched to the microscope's log by their pixels (a hash), so a frame lost on the way is counted as lost.`,
+  `Acks and queue depth are between the plugin and the page and cannot be read from outside: they are not reported. The plugin's TIFF carries no pixel size: the Pixel size field was set by the harness (with 2 x 2 binning, twice the sample's pixel). Not modelled: fluorescence, the objective turret, motion during a frame, the contrast change of phase-contrast brightfield through focus.`];
+
 // --- auto mode -------------------------------------------------------------------------------------------------------------------------
 
 export async function auto(ctx, log) {
   const chain = await ensureChain(ctx, log);       // a SimSkip here (the real chain is not ready) is the run's SKIP, with what to do
-  const t0 = performance.now(), all = buildPlan(ctx.movie).filter(r => ctx.movie.meta.decodable || !r.perturb);   // frames that cannot be decoded cannot be perturbed
+  try { return await autoRows(ctx, log, chain); } finally { await stopChain(ctx); }
+}
+async function autoRows(ctx, log, chain) {
+  const t0 = performance.now(), all = (ctx.source === 'scope' ? buildScopePlan(ctx.movie) : buildPlan(ctx.movie)).filter(r => ctx.movie.meta.decodable || !r.perturb);   // frames that cannot be decoded cannot be perturbed
   if (!ctx.movie.meta.decodable) log('(these frames are compressed or colour TIFFs: the perturbation rows are left out)');
   const plan = ctx.args.rows ? all.filter(r => ctx.args.rows.split(',').includes(r.id)) : all;
   if (!plan.length) throw new Error(`--rows matches no row; the rows are ${all.map(r => r.id).join(', ')}`);
@@ -298,7 +354,9 @@ export async function auto(ctx, log) {
   const todo = plan.flatMap(row => both
     ? [[row, 'live'], ...(row.kind === 'baseline' || row.kind === 'rate' ? [[{ ...row, id: `${row.id} (source)` }, 'source']] : [])]
     : [[row, ctx.args.route]]);
+  let stoppedAt = null;
   for (const [row, route] of todo) {
+    if (stopRequested()) { stoppedAt = row.id; log(`\nStop: the rows from ${row.id} on are not run; the report is written from the ${rows.length} done`); break; }
     log(`row ${row.id}${both || ctx.args.route !== 'live' ? ` [${route}]` : ''}: ${row.description}`);
     try { rows.push(await runRow(ctx, row, log, route)); } catch (e) {
       if (e instanceof SimSkip) throw e;
@@ -324,15 +382,15 @@ export async function auto(ctx, log) {
       'A frame is counted as skipped when a newer one overtook it before its mask was shown (live route) or when its source image was overtaken by a newer one (source route): the newest wins in both; neither the plugin nor the mock slows down for the page.',
       ...(chain.kind === 'mock' ? [`${MOCK_LABEL}: a WebSocket server playing the plugin's role. It tests webSMLM's side of the protocol only, not Micro-Manager or the Java plugin; run without --mock for the real chain.`,
         'Latency is the wall-clock time from the frame being sent over the WebSocket to its mask being set in the page (live) or to the source-image call returning (source).']
-        : ['Source: the REAL Micro-Manager chain. The frame player script (tests/lib/mm-player.bsh) put each frame into a Micro-Manager datastore and display at the playback rate and the real webSMLM_Streaming plugin streamed it: the plugin looks for NEW displays twice a second and then sends every frame at once, so frames faster than 2 per second are not held back by that polling, but frames put in before it found the display would be lost (the player waits 1.5 s).',
+        : chain.kind === 'scope' ? scopeNotes(chain) : ['Source: the REAL Micro-Manager chain. The frame player script (tests/lib/mm-player.bsh) put each frame into a Micro-Manager datastore and display at the playback rate and the real webSMLM_Streaming plugin streamed it: the plugin looks for NEW displays twice a second and then sends every frame at once, so frames faster than 2 per second are not held back by that polling, but frames put in before it found the display would be lost (the player waits 1.5 s).',
           'Latency starts when the player put the frame into Micro-Manager (the player\'s clock), so it includes Micro-Manager, the plugin\'s TIFF encoding and the WebSocket; arrivalMs is the part up to the page receiving the frame. Frames are matched to the movie by their pixels (a hash), so a frame lost on the way is counted as lost, not mistaken for another.',
           'Acks and queue depth are between the plugin and the page and cannot be read from outside: they are not reported for the real chain. The plugin\'s TIFF carries no pixel size: the Pixel size field was set by the harness.',
           'Perturbations are made by the harness and written about 4 frames ahead of the player, so a row\'s perturbation (set before the stream starts) covers every frame.']),
-      ...(ctx.movie.meta.simulated ? [] : ['Real frames: ground truth only where the folder has labels/.'])],
+      ...(ctx.movie.meta.simulated ? [] : ['Real frames: ground truth only where the folder has labels/.']), ...(stoppedAt ? [`Stopped by you before row ${stoppedAt}: the rows from there on were not run.`] : [])],
   };
   const out = writeResults('sim-experiment', data, { reportWriter: simReportWriter, durationMs: performance.now() - t0 });
   log(`results: ${out}`);
-  return { data, bad: rows.every(r => r.status !== 'ok') };
+  return { data, bad: rows.length > 0 && rows.every(r => r.status !== 'ok') };
 }
 
 // --- watch mode -------------------------------------------------------------------------------------------------------------------------
@@ -475,13 +533,146 @@ export async function watch(ctx, log, hooks = {}) {
   } finally { await finish(); }
 }
 
+// --- watch mode through the simulated microscope ---------------------------------------------------------------------------------------
+
+// The control window of the microscope route. Micro-Manager's own windows are where the microscope is operated (stage, focus, exposure, binning, ROI, lamp); this window holds what
+// is not a device: the speed of the cells' biology, restart, the frame-rate limit, Live on/off, webSMLM's Pixel size, Stop (the live ends, the webSMLM window keeps its data) and Finish.
+const controlPageScope = () => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Simulated microscope in Micro-Manager</title>
+<style>:root{color-scheme:light dark;--bg:#fff;--fg:#1b1b1b;--line:#bbb;--ask:#fff3cd}@media(prefers-color-scheme:dark){:root{--bg:#161616;--fg:#e8e8e8;--line:#444;--ask:#4a3b00}}
+body{background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif;margin:0;padding:16px;max-width:560px}h1{font-size:18px}fieldset{border:1px solid var(--line);margin:10px 0;padding:8px 12px}
+label{display:flex;justify-content:space-between;gap:10px;margin:5px 0}input[type=number]{width:90px}button{margin:2px 4px 2px 0;padding:4px 10px}#st{font-family:ui-monospace,monospace;white-space:pre-wrap;border:1px solid var(--line);padding:8px}
+#ask{display:none;white-space:pre-wrap;background:var(--ask);border:2px solid #c90;padding:8px;margin:8px 0;font-weight:600}p.note{margin:6px 0;font-size:13px}</style></head><body>
+<h1>Simulated microscope in Micro-Manager</h1><div id="ask"></div><div id="st">…</div>
+<fieldset><legend>Do these in Micro-Manager</legend><p class="note">Move the stage in x and y, change the focus (z), the exposure, the camera gain, the binning, the ROI or the lamp in Micro-Manager's own windows: the next frames change the way they would on a real microscope, and webSMLM segments them as they arrive.</p>
+<p class="note"><b>Contrast and brightness sliders</b> in Micro-Manager's viewer only change how the picture is shown, never the data webSMLM receives; to change the data, change the exposure, the gain or the lamp.</p></fieldset>
+<fieldset><legend>The cells (biology time)</legend>
+<label>Minutes of biology per second <input id="spd" type="number" step="0.1" min="0" value="1"><button onclick="go('speed',+spd.value)">Set</button></label>
+<button onclick="go('bioPause')">Freeze the cells</button><button onclick="go('bioResume')">Let them grow</button><button onclick="go('restart')">Start again from the first frame</button>
+<label>Jump forward, minutes <input id="jmp" type="number" step="5" value="30"><button onclick="go('jump',+jmp.value)">Jump</button></label></fieldset>
+<fieldset><legend>Live</legend><button onclick="go('liveOn')">Live on</button><button onclick="go('liveOff')">Live off</button>
+<label>Frame rate limit, frames per second (0 = as fast as possible) <input id="fps" type="number" step="1" min="0" value="5"><button onclick="go('fps',+fps.value)">Set</button></label></fieldset>
+<fieldset><legend>webSMLM</legend><label>Pixel size, times the true one <input id="pxf" type="number" step="0.05" min="0.2" value="1"><button onclick="go('pxnm',+pxf.value)">Set</button></label></fieldset>
+<fieldset><legend>Run</legend><button onclick="go('stop')">Stop the live</button> turns Live off and ends the stream in webSMLM; the webSMLM window keeps every frame and its mask (scrub back through them). <br><button onclick="go('finish')">Finish</button> ends the run and closes these windows (so does closing any window); Micro-Manager stays open</fieldset>
+<script>
+async function go(cmd,arg){await fetch('/cmd',{method:'POST',body:JSON.stringify({cmd,arg})});}
+async function tick(){try{const s=await (await fetch('/state')).json();document.getElementById('st').textContent=s.text;const a=document.getElementById('ask');a.textContent=s.ask?'PLEASE:'+String.fromCharCode(10)+s.ask:'';a.style.display=s.ask?'block':'none'}catch(e){}}
+setInterval(tick,500);tick();
+</script></body></html>`;
+
+// A watch run through the simulated microscope: webSMLM in a visible window connected to the REAL plugin in the REAL Micro-Manager, whose Live shows the sample. Nothing is scored; the
+// owner moves the stage and changes the devices in Micro-Manager. It ends when the owner says so (a closed window, Finish, Ctrl+C, a second dashboard Stop); the first Stop (a button here
+// or the dashboard's) only stops the LIVE: Micro-Manager's Live goes off, webSMLM's session ends with its frames and masks kept, and the windows stay. Micro-Manager is never closed.
+export async function watchScope(ctx, log, hooks = {}) {
+  const { movie, args, modelPath } = ctx;
+  const { browser, page } = await openApp({ html: args.html || undefined, headless: !!args.headless, highPerfGpu: args.highPerf || undefined });
+  let over = null, stopped = null, src = null, server = null, ctl = null, poll = null, ticker = null, endRun, askText = '', chain = null, cancelStop = null, savedSpeed = args.speed;
+  const ended = new Promise(r => { endRun = r; });
+  const end = why => { if (!over) { over = why; endRun(why); } };
+  const signals = ['SIGINT', 'SIGTERM', 'SIGBREAK'], onSignal = s => end(s === 'SIGINT' ? 'Ctrl+C' : s);
+  for (const s of signals) process.once(s, onSignal);
+  browser.on('disconnected', () => end('the browser closed'));
+  page.on('close', () => end('the webSMLM window was closed'));
+  const shown = new Set(), received = new Set(), last = { ms: null }, sentRecs = [], recByHash = new Map(), frameRec = new Map(), pendingEv = [];
+  const drain = async () => {
+    for (const a of await drainArrivals(page).catch(() => [])) { received.add(a.frame); const r = a.hash ? recByHash.get(a.hash) : sentRecs[a.frame]; if (r) frameRec.set(a.frame, r); }
+    pendingEv.push(...await drainLive(page).catch(() => []));
+    const keep = [];
+    for (const e of pendingEv) { const r = frameRec.get(e.frame); if (r) { shown.add(e.frame); last.ms = e.at - r.sentEpoch; } else keep.push(e); }
+    pendingEv.length = 0; pendingEv.push(...keep);
+  };
+  const quiet = p => Promise.race([Promise.resolve(p).catch(() => {}), wait(1500)]);
+  // The first Stop: Live off (the devices stay where the person put them), the page's own Stop (closes the socket, ends the session, keeps frames, masks and the reconstruction).
+  const stopLive = async why => {
+    if (stopped || over) return;
+    stopped = { why, frames: src ? src.sent.length : 0 };
+    log(`\nStop (${why}): turning Live off and ending the stream in webSMLM ...`);
+    if (src) await quiet(src.stop(5000));
+    await quiet(page.evaluate(() => { const b = document.getElementById('stopBtn'); if (b && !b.disabled) b.click(); }));
+    await wait(300); await drain();
+    log(`STOPPED: ${received.size} frames received by webSMLM, ${shown.size} masks shown. Live is off in Micro-Manager. The webSMLM window keeps every frame and its mask: scrub back through them. Close any window, press Finish, or press Stop again in the dashboard to end this run.`);
+    if (hooks.onStopped) hooks.onStopped(stopped);
+  };
+  const finish = async () => {
+    if (!over) over = 'an error';
+    clearInterval(poll); clearInterval(ticker); for (const s of signals) process.off(s, onSignal);
+    if (cancelStop) cancelStop();
+    if (src) { if (!stopped) await quiet(src.stop(3000)); src.close(); }          // the run is over: the Live it started goes off (Micro-Manager stays open)
+    server && server.close();
+    await stopChain(ctx);
+    await quiet(browser.close());
+  };
+  try {
+    const px = movie.meta.pixelNm ?? args.pxNm ?? 100;
+    server = createServer(async (req, res) => {
+      if (req.method === 'POST' && req.url === '/cmd') {
+        let body = ''; for await (const c of req) body += c;
+        const { cmd, arg } = JSON.parse(body || '{}'), sc = ctx.micro && ctx.micro.scope;
+        try {
+          if (cmd === 'finish') end('Finish was pressed in the control window');
+          else if (cmd === 'stop') await stopLive('Stop in the control window');
+          else if (cmd === 'pxnm') await setControls(page, { pxnm: Math.round(px * arg * 100) / 100 });
+          else if (sc && cmd === 'speed') { savedSpeed = arg; sc.setSpeed(arg); }
+          else if (sc && cmd === 'bioPause') { if (sc.o.bioMinPerSec > 0) savedSpeed = sc.o.bioMinPerSec; sc.setSpeed(0); }
+          else if (sc && cmd === 'bioResume') sc.setSpeed(savedSpeed > 0 ? savedSpeed : 1);
+          else if (sc && cmd === 'restart') sc.restart({ startBioMin: 0 });
+          else if (sc && cmd === 'jump') sc.jump(arg);
+          else if (src && cmd === 'liveOn') await src.resume();
+          else if (src && cmd === 'liveOff') await src.pause();
+          else if (src && cmd === 'fps') src.setFps(arg);
+        } catch (e) { log(`\n!!! control window: ${cmd} failed: ${e.message}`); }
+        res.writeHead(204); res.end(); return;
+      }
+      if (req.url === '/state') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ text: statusText(), ask: askText })); return; }
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(controlPageScope());
+    });
+    await new Promise(r => server.listen(0, '127.0.0.1', r));
+    const f1 = v => (v === null || v === undefined || Number.isNaN(v) ? 'n/a' : Number(v).toFixed(1));
+    const body = () => {
+      if (!src) return ['starting: opening webSMLM, making sure Micro-Manager has the simulated microscope ...'];
+      const s = src.state(), sc = ctx.micro.scope, sm = ctx.micro.sample, st = s.stage;
+      return [`biology ${f1(sc.bioMin())} min of ${f1(sm.n * sm.dtMin)} (movie frame ${sc.frameIndex() + 1} of ${sm.n}) at ${f1(sc.o.bioMinPerSec)} min/s${sc.o.bioMinPerSec === 0 ? ' (FROZEN)' : ''}`,
+        `Live ${stopped ? 'STOPPED' : s.paused ? 'OFF' : s.live ? 'ON' : 'starting'} · ${f1(s.measuredFps)} frames/s · ${s.sent} frames rendered${s.passedThrough ? ` · ${s.passedThrough} passed through unchanged (render server not reached)` : ''}`,
+        `stage x ${f1(st && st.x)} y ${f1(st && st.y)} um · focus z ${f1(st && st.z)} um (best ${f1(sc.o.bestFocusUm)}) · exposure ${f1(s.exposureMs)} ms · binning ${s.binning ?? 'n/a'} · ROI ${s.roi || 'n/a'}`,
+        `webSMLM received ${received.size} · masks shown ${shown.size} of ${s.sent} frames rendered · last mask ${last.ms === null ? '–' : Math.round(last.ms) + ' ms after its frame was rendered'}`];
+    };
+    const statusText = () => `source: ${chain ? chain.label : 'simulated microscope in the real Micro-Manager (checking ...)'}\n`
+      + (chain && chain.sample ? `sample: field ${chain.sample.field.join(' x ')} px at ${chain.sample.pixelNm.toFixed(1)} nm/px, sensor ${chain.sample.sensor.join(' x ')} px, ${chain.sample.frames} frames of ${chain.sample.dtMin} min\n` : '')
+      + (stopped ? `STOPPED (${stopped.why}): Live is off; webSMLM keeps its frames and masks. Close a window or press Finish to end the run.\n` : '') + body().join('\n');
+    ctl = await (await browser.newContext({ viewport: { width: 600, height: 860 } })).newPage();
+    ctl.on('close', () => end('the control window was closed'));
+    const controlUrl = `http://127.0.0.1:${server.address().port}/`;
+    await ctl.goto(controlUrl);
+    chain = await ensureChain(ctx, log, t => { askText = t; });
+    askText = '';
+    await prepareApp(page, { modelPath, localise: args.localise, settings: { pxnm: Math.round(px * 100) / 100, useGpu: args.gpu === 'on' } });
+    await installArrivalHook(page); await installLiveHook(page);
+    poll = setInterval(drain, 500);
+    const fps = args.fpsSet ? args.fps : 5;
+    await ctl.evaluate(v => { document.getElementById('fps').value = v; }, fps).catch(() => {});
+    ctx.micro.scope.restart({ startBioMin: 0 }); ctx.micro.scope.setSpeed(args.speed);
+    await ctl.evaluate(v => { document.getElementById('spd').value = v; }, args.speed).catch(() => {});
+    src = startScopeSource({ micro: ctx.micro, fps, total: Infinity, mode: 'wall', url: ctx.pluginUrl || PLUGIN_WS, onSend: rec => { sentRecs.push(rec); if (rec.hash) recByHash.set(rec.hash, rec); } });
+    await page.bringToFront();
+    await connectSource(ctx, page, src);
+    cancelStop = onStopRequest(() => stopLive('the dashboard\'s Stop'));
+    log(`${chain.label}: webSMLM is connected to the plugin; Live starts now. Move the stage and change focus, exposure, gain, binning, ROI or lamp in Micro-Manager. Control window ${controlUrl}; Stop turns Live off and keeps the data, Finish or a closed window ends the run`);
+    if (hooks.onReady) hooks.onReady({ browser, page, ctl, src, controlUrl, end, stopLive, micro: ctx.micro });
+    if (args.autostart) src.start();
+    let lastLine = '';
+    ticker = setInterval(() => { const b = body(), line = `${b[0]} | ${b[1] || ''}`; if (line !== lastLine) { process.stdout.write(`\r${line.padEnd(130)}`); lastLine = line; } }, 1000);
+    const why = await ended;
+    log(`\nthe run ends: ${why}; closing the windows`);
+  } finally { await finish(); }
+}
+
 // --- main ----------------------------------------------------------------------------------------------------------------------------
 
 const HELP = `usage: node tests/livestream/sim-experiment.mjs [--mode watch|auto] [--route live|source|both] [--seed N] [--model FILE] [--fps R] [--frames N] [--stride K]
   [--movie-frames N] [--px-nm P] [--dt-min M] [--doubling-min M] [--movie DIR] [--html FILE] [--gpu on|off] [--high-perf-gpu]
-  [--localise] [--rows id,id] [--list-rows] [--no-autostart] [--mock] [--no-start-mm] [--chain-wait-s N]
-The stream comes from the REAL Micro-Manager (its webSMLM_Streaming plugin, frames put in by tests/lib/mm-player.bsh, which you run once in its Script Panel); --mock uses a labelled test
-double instead, --no-start-mm keeps this run from opening Micro-Manager, --chain-wait-s is how long it waits for you (default 300) before it SKIPs.
+  [--localise] [--rows id,id] [--list-rows] [--no-autostart] [--speed M] [--player] [--mock] [--no-start-mm] [--chain-wait-s N]
+The stream comes from the REAL Micro-Manager showing the sample as a simulated microscope (its webSMLM_Streaming plugin streams the frames; the run opens Micro-Manager itself and
+never closes it). --speed is the minutes of biology per second in watch mode (default 1). --player uses the older BeanShell frame player (run once in the Script Panel), --mock a labelled
+test double, --no-start-mm keeps this run from opening Micro-Manager, --chain-wait-s is how long it waits for you (default 300) before it SKIPs.
 Do NOT use seeds 20261110 or 20261111: the models' training and validation scenes were made from the first and their test scenes from the second,
 so a movie made with either can repeat a scene the model saw and flatter the score. Any other number is fine (default 424242).`;
 
@@ -490,15 +681,20 @@ export async function prepare(args, log) {
   const modelPath = args.model || (models[0] && models[0].path);
   if (!modelPath || !existsSync(modelPath)) throw new SimSkip(`no segmentation model ${args.model ? `at ${args.model}` : 'found in temp/segmodel*/runs/*/export'} — pass --model <rod-bf-unet16-*.safetensors> (the model files are private and git-ignored)`);
   let dir = args.movie;
+  const useScope = !args.mock && !args.player && args.real === undefined && (!dir || existsSync(join(dir, 'flux')));      // real frames and a movie without flux files cannot go through the microscope model
   if (args.real === 'deepbacs' || args.real === 'deepbacs-px79') dir = ensureDeepbacs(args.real === 'deepbacs' ? 'px158' : 'px79');
   else if (args.real === 'mothermachine') dir = mothermachineDir();
   if (dir) { if (!existsSync(dir)) throw new SimSkip(`the movie folder ${dir} does not exist — pass --movie <folder with image/ and labels/>`); }
-  else dir = await ensureMovie({ seed: args.seed, frames: args.movieFrames, pixelNm: args.pxNm, dtMin: args.dtMin, doublingMin: args.doublingMin, workers: args.workers, log });
+  // The default: the sample of the simulated microscope (the kit's movie with the electrons before the camera, a field larger than the sensor), made here when it is not cached yet
+  // (about 20 minutes the first time), streamed through the REAL Micro-Manager. --player (its BeanShell frame player), --mock, --real and a --movie without flux files keep the older routes.
+  else if (useScope) dir = await ensureSample({ seed: args.seed, workers: args.workers, log, frames: args.movieFrames ?? undefined });
+  else dir = await ensureMovie({ seed: args.seed, frames: args.movieFrames ?? 120, pixelNm: args.pxNm, dtMin: args.dtMin, doublingMin: args.doublingMin, workers: args.workers, log });
   const movie = loadMovie(dir);
   if (!movie.meta.simulated && movie.meta.pixelNm === null && args.pxNm === null) log(`(the Pixel size of ${dir} is not known: 100 nm is used; pass --px-nm P)`);
   const frames = args.frames ?? (args.mode === 'auto' ? Math.min(60, movie.n) : movie.n);
   const stride = args.stride ?? Math.max(1, Math.floor(movie.n / frames));
-  const source = args.mock ? 'mock' : 'real';
+  const source = args.mock ? 'mock' : useScope ? 'scope' : 'real';
+  if (source === 'scope' && args.route !== 'live') { log('(through Micro-Manager only the live route exists: a source image would have to be pushed from here, the real plugin carries only chunks)'); args.route = 'live'; }
   if (source === 'real' && !movie.meta.decodable) throw new SimSkip(`the frames of ${dir || 'this movie'} are compressed or colour TIFFs, which the real Micro-Manager frame player cannot put in (it needs uncompressed single-channel frames) — run with --mock for them (a labelled test double, not the real Micro-Manager)`);
   return { movie, modelPath, modelInfo: readModelInfo(modelPath), stride, indices: frameIndices(movie.n, frames, stride), args, headless: true, source, mmRoot: DEFAULT_ROOT };
 }
@@ -508,10 +704,10 @@ export async function main(argv) {
   if (args.help) { console.log(HELP); return 0; }
   const log = (...a) => console.log(...a);
   try {
-    if (args.listRows) { for (const r of buildPlan({ meta: { bits: 16 } })) console.log(`${r.id.padEnd(18)} ${r.kind.padEnd(13)} ${r.description}`); return 0; }
+    if (args.listRows) { for (const r of (args.mock || args.player || args.real !== undefined ? buildPlan : buildScopePlan)({ meta: { bits: 16 } })) console.log(`${r.id.padEnd(18)} ${r.kind.padEnd(13)} ${r.description}`); return 0; }
     const ctx = await prepare(args, log);
     log(`movie ${ctx.movie.dir} (${ctx.movie.n} frames, ${ctx.movie.w}x${ctx.movie.h}, ${ctx.movie.meta.pixelNm ?? '?'} nm/px), model ${basename(ctx.modelPath)}, ${ctx.indices.length} frames streamed (stride ${ctx.stride}) at ${args.fps} frames/s`);
-    if (args.mode === 'watch') { await watch(ctx, log); return 0; }
+    if (args.mode === 'watch') { await (ctx.source === 'scope' ? watchScope : watch)(ctx, log); return 0; }
     const { bad } = await auto(ctx, log);
     return bad ? 1 : 0;
   } catch (e) {

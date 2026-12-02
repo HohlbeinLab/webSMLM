@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { accessSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -72,9 +73,9 @@ const SUITE_INFO = {
   'io:all': ['File loading and saving group', 'Runs all automated input/output checks.'],
   'livestream:all': ['Livestream group', 'Runs simulated livestream checks; live hardware stays manual.'],
   'validation:all': ['Built-in validation group', 'Runs validation that does not require Picasso.'],
-  'live:sim-experiment': ['Simulated live experiment (automatic, through the real Micro-Manager)', `A movie of growing and dividing cells is made from the seed with the training pipeline's optics and streamed into webSMLM through the REAL Micro-Manager and its webSMLM_Streaming plugin (not a mock), and segmented with the model (live on the streamed frames, compared with one source image per frame); a fixed plan of settings, frame rates and perturbations is scored against the ground truth (F1, mAP, latency, lost and skipped frames). Needs Micro-Manager open with the webSMLM_Streaming plugin started (Plugins > webSMLM Streaming > Start) and the frame player script running once (Tools > Script Panel > open the player.bsh path the run prints > Run); the run opens Micro-Manager itself when it is not running (and never closes it), says in plain words what is missing, waits up to 5 minutes and then reports SKIP. Uses the GPU. ${SIM_SEED_NOTE}`],
-  'live:sim-experiment:watch': ['Simulated live experiment (watch and adjust by hand, through the real Micro-Manager)', `The same stream through the REAL Micro-Manager (not a mock), with a visible webSMLM window and a "Frame player for Micro-Manager" control window (pause, speed, skip, noise, blur, wrong pixel size, Finish); nothing is scored. After the last frame it shows FINISHED and waits: close any window or press Finish to end the run. Needs Micro-Manager open with the webSMLM_Streaming plugin started (Plugins > webSMLM Streaming > Start) and the frame player script running once (Tools > Script Panel > open the player.bsh path the run prints > Run); the run opens Micro-Manager itself when it is not running (and never closes it), says in plain words what is missing, waits up to 5 minutes and then reports SKIP. Uses the GPU. ${SIM_SEED_NOTE}`],
-  'live:microscope': ['Simulated microscope in Micro-Manager (open it and keep it running)', 'Opens Micro-Manager by itself with the simulated microscope and keeps it running: a field of growing rod cells larger than one picture, Live already on. In Micro-Manager\'s own windows move the stage, change the focus, the exposure, the camera preset (binning) or the lamp preset and the picture changes like on a real microscope; the contrast and brightness sliders change only how it is shown. The webSMLM streaming server is already running (ws://localhost:8765, press Connect in webSMLM). Needs the sample (made once, about 20 minutes; the run says how). A Micro-Manager that is open with another configuration is never closed: the run asks you to close it. Stays running until you press Stop here (Micro-Manager stays open; its picture then falls back to the demo camera).'],
+  'live:sim-experiment': ['Simulated live experiment (automatic, through the real Micro-Manager)', `The growing-cell sample (made once from the seed, with the training pipeline's optics: about 20 minutes the first time) is shown live in the REAL Micro-Manager as a simulated microscope, and webSMLM segments the streamed frames with the model. A fixed plan of rows is scored against the ground truth of exactly the view each frame shows (F1, mAP, latency, lost and skipped frames): the model's settings, the pixel size, frame rates and what a person does at a microscope, done through Micro-Manager's own devices: defocus, exposure, lamp, 2 x 2 binning, the stage moving across the sample, the focus stepping. Nothing to click: the run opens Micro-Manager with the simulated microscope itself (it never closes it; a Micro-Manager that is open with another configuration is never closed, the run asks you to close it), says in plain words what is missing, waits up to 5 minutes and then reports SKIP. Stop finishes the row under way, writes the report from the rows done, and turns Live off. Uses the GPU. ${SIM_SEED_NOTE}`],
+  'live:sim-experiment:watch': ['Simulated live experiment (watch and adjust by hand, through the real Micro-Manager)', `The dataset (the growing-cell sample, made once from the seed: about 20 minutes the first time) is shown live in the REAL Micro-Manager as a simulated microscope, and webSMLM (a visible window) segments the frames as they arrive. Nothing to click: the run opens Micro-Manager with the simulated microscope itself (it never closes it; a Micro-Manager that is open with another configuration is never closed, the run asks you to close it) and connects webSMLM; it says in plain words what is missing, waits up to 5 minutes and then reports SKIP. In Micro-Manager's own windows move the stage in x and y, change the focus (z), exposure, gain, binning, ROI or lamp: the picture changes like on a real microscope. A control window sets the speed of the cells' biology, freezes or restarts them, limits the frame rate, switches Live on and off and sets webSMLM's Pixel size. Micro-Manager's contrast and brightness sliders change only how the picture is shown, never the data. Nothing is scored. Stop (here or in the control window) turns Live off and ends the stream in webSMLM, which keeps every frame and its mask; the windows stay open until you close one, press Finish or press Stop again. Uses the GPU. ${SIM_SEED_NOTE}`],
+  'live:microscope': ['Simulated microscope in Micro-Manager (open it and keep it running)', 'Opens Micro-Manager by itself with the simulated microscope and keeps it running: a field of growing rod cells larger than one picture, Live already on. In Micro-Manager\'s own windows move the stage, change the focus, the exposure, the camera preset (binning) or the lamp preset and the picture changes like on a real microscope; the contrast and brightness sliders change only how it is shown. The webSMLM streaming server is already running (ws://localhost:8765, press Connect in webSMLM). Needs the sample (made once, about 20 minutes; the run says how). A Micro-Manager that is open with another configuration is never closed: the run asks you to close it. Stays running until you press Stop here: Stop turns Live off in Micro-Manager and ends the render server (Micro-Manager stays open).'],
   'validation:bench:regimes': ['Physical simulation accuracy matrix', 'Scores webSMLM against the simulator\'s ground truth across physical regimes (density, photons, background, PSF).'],
   'validation:bench:regimes:full': ['Physical simulation accuracy matrix (full)', 'The regime matrix with full-size workloads.'],
 };
@@ -118,6 +119,8 @@ function commandDatasetDependencies(command) {
   }));
 }
 
+// The scripts that can end gracefully (they watch WEBSMLM_STOP_FILE, tests/lib/stop-request.mjs): the live ones.
+export const isGraceful = name => /^live:/.test(name || '');
 export function commandStatus(exitCode, output, cancelled = false) {
   if (cancelled) return 'cancelled';
   if (exitCode !== 0) return 'fail';
@@ -468,6 +471,7 @@ export async function startDashboardServer({ host = '127.0.0.1', port = 0, open 
   const clients = new Set();
   let activeChild = null;
   let cancelled = false;
+  let activeStop = null;     // {file, asked}: the live scripts (names starting with live:) get WEBSMLM_STOP_FILE; the first Stop creates it, the second kills
   let diagnostics = { updatedAt: null, busy: true, items: [] };
   let gpuDiagnostic = { ok: null, detail: 'Not checked' };
   let runs = readRunHistory();
@@ -536,13 +540,15 @@ export async function startDashboardServer({ host = '127.0.0.1', port = 0, open 
       run.active = entry.name;
       appendLog(`\n> ${entry.display || `${entry.command} ${entry.args.join(' ')}`}`);
       broadcast();
+      activeStop = isGraceful(entry.name) ? { file: join(tmpdir(), `webSMLM-stop-${process.pid}-${Date.now()}.flag`), asked: false } : null;
+      if (activeStop) rmSync(activeStop.file, { force: true });
       const exitCode = await new Promise(resolveExit => {
         try {
           activeChild = spawn(entry.command, entry.args, {
             cwd: toolsDir,
             windowsHide: true,
             stdio: ['ignore', 'pipe', 'pipe'],
-            env: { ...process.env, WEBSMLM_TEST_NO_OPEN: '1', ...(entry.env || {}) },
+            env: { ...process.env, WEBSMLM_TEST_NO_OPEN: '1', ...(entry.env || {}), ...(activeStop ? { WEBSMLM_STOP_FILE: activeStop.file } : {}) },
           });
         } catch (error) {
           appendLog(error.message);
@@ -555,6 +561,7 @@ export async function startDashboardServer({ host = '127.0.0.1', port = 0, open 
         activeChild.on('close', code => resolveExit(code ?? -1));
       });
       activeChild = null;
+      if (activeStop) { rmSync(activeStop.file, { force: true }); activeStop = null; }
       record.durationMs = Date.now() - started;
       record.exitCode = exitCode;
       record.status = commandStatus(exitCode, record.log.join('\n'), cancelled);
@@ -700,6 +707,12 @@ export async function startDashboardServer({ host = '127.0.0.1', port = 0, open 
         }
         if (url.pathname === '/api/cancel') {
           if (!run.busy || !activeChild) return sendJson(response, 409, { error: 'No command is running.' });
+          if (activeStop && !activeStop.asked) {      // the first Stop: ask the script to stop what it started (Live off, the webSMLM window and its data stay open)
+            activeStop.asked = true;
+            writeFileSync(activeStop.file, 'stop');
+            appendLog("\nStop: asking the script to stop the live (Micro-Manager's Live goes off; a webSMLM window it opened keeps its data). Press Stop again to end it and everything it opened.");
+            return sendJson(response, 202, { ok: true, graceful: true });
+          }
           cancelled = true;
           if (process.platform === 'win32') spawn('taskkill.exe', ['/pid', String(activeChild.pid), '/t', '/f'], { windowsHide: true });
           else activeChild.kill('SIGTERM');
