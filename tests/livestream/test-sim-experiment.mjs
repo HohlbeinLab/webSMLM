@@ -8,7 +8,7 @@
 //   D  the real page (CPU only, no WebGPU): one row streamed into webSMLM with a model, scores deterministic run to run; SKIP without a model.
 // A missing dataset, tool or model prints SKIP with the reason; nothing is silently skipped.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,7 +21,8 @@ import { startMockMM } from '../lib/sim-mock-mm.mjs';
 import { findModels, readModelInfo } from '../lib/sim-page.mjs';
 import { renderSimReport } from '../lib/sim-report.mjs';
 import { THRESHOLDS, quantile, relabel, scoreFrame, summarise } from '../lib/sim-score.mjs';
-import { BANDS, buildPlan, computeReadings, frameIndices, parseArgs, runRow } from './sim-experiment.mjs';
+import { FIXTURES } from '../lib/segmodel-fixture.mjs';
+import { BANDS, buildPlan, computeReadings, frameIndices, parseArgs, runRow, watch } from './sim-experiment.mjs';
 
 const results = [], failures = [];
 const record = (id, ok, detail) => { results.push({ id, ok, detail }); if (!ok) failures.push(id); console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${id}${ok ? '' : ' — ' + detail}`); };
@@ -292,6 +293,13 @@ await check('mock: pause holds the stream, resume continues, skip drops frames, 
   c.ws.close(); mm.close();
 });
 
+await check('mock: Resume starts a stream that was never started (watch mode with --no-autostart)', async () => {
+  const mm = await startMockMM({ movie: fake, indices: [0, 1, 2], fps: 20 }), c = await client(mm);
+  mm.resume();
+  await mm.done; await sleep(100);
+  assert.equal(c.got.frames.length, 3);
+  c.ws.close(); mm.close();
+});
 // --- D: the real page, CPU only ----------------------------------------------------------------------------------------------------------------
 console.log('D. page');
 const model = findModels()[0];
@@ -350,6 +358,113 @@ else {
   await check('page: the model file records its own numbers the bands refer to', () => assert.ok(info.synthF1 > 0.5 && info.synthMAP > 0.3, JSON.stringify(info)));
 }
 
+// --- E: how a watch run ends -------------------------------------------------------------------------------------------------------------
+// The mock stays the test double here; the tiny committed fixture model segments 64 px frames on the CPU. The windows are HEADLESS pages
+// (--headless / args.headless): Playwright closes a headless page with the same 'close' event a click on a headed window's X raises,
+// but nobody clicks a real X here, so that last step is the owner's. The browser left behind is looked for by process list (Windows).
+console.log('E. the end of a watch run');
+let movie8 = null;
+try { movie8 = loadMovie(await ensureMovie({ seed: 424243, frames: 8, doublingMin: 8, workers: 2, out: join(tmp, 'movie8'), extraArgs: ['--set', 'synth.size_px=64', '--set', 'synth.margin_px=16'] })); }
+catch (e) { if (!(e instanceof SimSkip)) throw e; skip('watch run: the end of a run', e.message); }
+if (movie8) {
+  // Playwright's browsers: chrome.exe processes with a playwright profile, as {pid, ppid, profile}. null off Windows.
+  const browsers = () => {
+    if (process.platform !== 'win32') return null;
+    const r = spawnSync('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process -Filter "Name=\'chrome.exe\'" | Where-Object { $_.CommandLine -like \'*playwright_chromiumdev_profile*\' } | ForEach-Object { "$($_.ProcessId)|$($_.ParentProcessId)|$($_.CommandLine)" }'], { encoding: 'utf8' });
+    return r.stdout.split(/\r?\n/).filter(Boolean).map(l => { const [pid, ppid, ...c] = l.split('|'), m = /--user-data-dir=("[^"]+"|\S+)/.exec(c.join('|')); return { pid: +pid, ppid: +ppid, profile: m ? m[1].replace(/"/g, '') : '' }; });
+  };
+  const profileOf = ppid => { const b = browsers(); const p = b && b.find(x => x.ppid === ppid && x.profile); return p ? p.profile : null; };
+  const leftBehind = profile => (profile && browsers() ? browsers().filter(x => x.profile === profile).length : 0);
+  const watchArgs = extra => ({ fps: 20, gpu: 'off', route: 'live', html: null, highPerf: false, localise: false, pxNm: null, headless: true, autostart: true, ...extra });
+  const startWatch = async (extra) => {
+    const logs = [];
+    let ready, fin;
+    const R = new Promise(r => { ready = r; }), F = new Promise(r => { fin = r; });
+    const run = watch({ movie: movie8, indices: frameIndices(movie8.n, 8, 1), modelPath: FIXTURES.A.model, stride: 1, args: watchArgs(extra) }, m => logs.push(String(m)), { onReady: ready, onFinished: fin });
+    run.catch(() => {});
+    const h = await R;
+    return { run, h, F, logs, profile: profileOf(process.pid) };
+  };
+  const within = (p, ms, what) => Promise.race([p, sleep(ms).then(() => { throw new Error(`${what} did not happen within ${ms} ms`); })]);
+  const endedIn = async (w, ms) => { const t0 = performance.now(); await within(w.run, ms, 'the end of the run'); return performance.now() - t0; };
+  await check('watch run: after the last frame the stop is sent and FINISHED shows with numbers (terminal and control window); the windows stay open; closing the control window ends the run', async () => {
+    const w = await startWatch();
+    const f = await within(w.F, 90000, 'FINISHED');
+    assert.deepEqual([f.sent, f.shown + f.overtaken, f.stopAck], [8, 8, true]);
+    assert.ok(f.shown >= 1, 'at least one mask was shown');
+    assert.ok(w.logs.join('\n').includes(`FINISHED: 8 frames sent, ${f.shown} masks shown, ${f.overtaken} masks overtaken`), 'the terminal says FINISHED with the numbers');
+    await w.h.ctl.waitForFunction(() => /^FINISHED: 8 frames sent/.test(document.getElementById('st').textContent), null, { timeout: 5000 });
+    assert.ok(!w.h.page.isClosed() && !w.h.ctl.isClosed(), 'the windows stay open after FINISHED');
+    assert.equal(await Promise.race([w.run.then(() => 'ended'), sleep(1500).then(() => 'open')]), 'open', 'FINISHED does not end the run by itself');
+    if (process.platform === 'win32') assert.ok(leftBehind(w.profile) >= 1, 'the process list does see the run\'s browser while it is open (else "no browser left" proves nothing)');
+    await w.h.ctl.close();
+    const ms = await endedIn(w, 5000);
+    assert.equal(leftBehind(w.profile), 0, 'a browser process is left behind');
+    console.log(`       (closing the control window ended the run in ${Math.round(ms)} ms${w.profile ? '' : '; browser processes not checked on this system'})`);
+  });
+  await check('watch run: closing the webSMLM window in the middle of the stream ends the run and leaves no browser', async () => {
+    const w = await startWatch({ fps: 4 });
+    while (w.h.mock.state().sent < 2) await sleep(50);
+    await w.h.page.close();
+    const ms = await endedIn(w, 5000);
+    assert.ok(w.h.mock.state().sent < 8, 'the stream was cut short');
+    assert.equal(leftBehind(w.profile), 0, 'a browser process is left behind');
+    console.log(`       (closing the webSMLM window ended the run in ${Math.round(ms)} ms)`);
+  });
+  await check('watch run: the Finish button of the control window ends the run and leaves no browser', async () => {
+    const w = await startWatch({ fps: 4 });
+    while (w.h.mock.state().sent < 2) await sleep(50);
+    await w.h.ctl.getByRole('button', { name: 'Finish' }).click();
+    const ms = await endedIn(w, 5000);
+    assert.equal(leftBehind(w.profile), 0, 'a browser process is left behind');
+    console.log(`       (Finish ended the run in ${Math.round(ms)} ms)`);
+  });
+  // Ctrl+C itself cannot be sent from a test on Windows (Node's kill() ends the process without running handlers; CTRL_C is ignored in a new
+  // process group). Ctrl+Break (SIGBREAK) is handled by the same function as SIGINT, so a real child process gets that one, through Python's
+  // os.kill(CTRL_BREAK_EVENT), which needs a console to send it through.
+  const kitPy = process.env.WEBSMLM_SEGMODEL_VENV ? join(process.env.WEBSMLM_SEGMODEL_VENV, 'Scripts/python.exe') : join(process.env.LOCALAPPDATA || '', 'webSMLM/segmodel/venv-train/Scripts/python.exe');
+  if (process.platform !== 'win32') skip('watch run: Ctrl+Break ends a real child process in 3 s with exit code 0', 'Windows only (not checked on this system)');
+  else if (!existsSync(kitPy)) skip('watch run: Ctrl+Break ends a real child process in 3 s with exit code 0', `the kit's python ${kitPy} is missing: run python tools/segmodel/segmodel.py setup`);
+  else {
+    const cmd =[process.execPath, join(repoRoot, 'tests', 'livestream', 'sim-experiment.mjs'), '--mode', 'watch', '--headless', '--movie', movie8.dir, '--model', FIXTURES.A.model, '--fps', '20', '--frames', '8', '--gpu', 'off'];
+    const code = ['import subprocess, sys, time, threading, queue, signal, os, json',
+      'p = subprocess.Popen(json.loads(sys.argv[1]), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)',
+      'q = queue.Queue()',
+      'def rd():',
+      '    for l in p.stdout: q.put(l)',
+      '    q.put(None)',
+      'threading.Thread(target=rd, daemon=True).start()',
+      'out = []; seen = False; end = time.time() + 120',
+      'while time.time() < end:',
+      '    try: l = q.get(timeout=1)',
+      '    except queue.Empty: continue',
+      '    if l is None: break',
+      '    out.append(l)',
+      '    if "FINISHED:" in l: seen = True; break',
+      'print("READY", p.pid, flush=True)',
+      'sys.stdin.readline()',
+      't0 = time.time(); sent = True',
+      'try: os.kill(p.pid, signal.CTRL_BREAK_EVENT)',
+      'except OSError as e: sent = str(e)',
+      'try: rc = p.wait(timeout=20)',
+      'except subprocess.TimeoutExpired: p.kill(); rc = "timeout"',
+      'print(json.dumps({"rc": rc, "seconds": time.time() - t0, "finished": seen, "sent": sent, "tail": "".join(out)[-500:]}))'].join('\n');
+    const py = spawn(kitPy, ['-I', '-c', code, JSON.stringify(cmd)], { stdio: ['pipe', 'pipe', 'inherit'] });
+    let buf = '', profile = null;
+    py.stdout.on('data', d => { buf += d; const m = /READY (\d+)/.exec(buf); if (m && profile === null) { profile = profileOf(+m[1]) || ''; py.stdin.write('go\n'); } });
+    await within(new Promise(r => py.on('close', r)), 150000, 'the child process');
+    const res = JSON.parse(buf.trim().split(/\r?\n/).pop());
+    if (res.sent !== true) skip('watch run: Ctrl+Break ends a real child process in 3 s with exit code 0', `no console to send Ctrl+Break through (${res.sent}): run this test from a terminal`);
+    else await check('watch run: Ctrl+Break ends a real child process (the CLI) within 3 s with exit code 0 and leaves no browser', () => {
+      assert.ok(res.finished, `the run never reached FINISHED: ${res.tail}`);
+      assert.ok(profile && leftBehind(profile) === 0, `the child's browser (profile ${profile}) was found while it ran and is gone now`);
+      assert.equal(res.rc, 0, `exit code ${res.rc}: ${res.tail}`);
+      assert.ok(res.seconds < 3, `ended in ${res.seconds.toFixed(1)} s`);
+      assert.equal(leftBehind(profile), 0, 'a browser process is left behind');
+      console.log(`       (Ctrl+Break ended the child process in ${res.seconds.toFixed(2)} s, exit code 0)`);
+    });
+  }
+}
 const out = writeResults('test-sim-experiment', { results }, { reportWriter: () => ({ reportPath: '' }) });
 console.log(`\n${results.filter(r => r.ok && !r.skipped).length} ok, ${results.filter(r => r.skipped).length} skipped, ${failures.length} failed — ${out}`);
 process.exit(failures.length ? 1 : 0);

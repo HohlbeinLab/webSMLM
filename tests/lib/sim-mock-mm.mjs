@@ -60,7 +60,7 @@ export async function startMockMM({ movie, indices, fps = 2, perturb = {}, onSen
     })),
     start() { if (started) return; started = true; paused = false; anchorMs = performance.now(); anchorI = i; pump(); },
     pause() { paused = true; },
-    resume() { if (!paused) return; paused = false; anchorMs = performance.now(); anchorI = i; if (gate) { const g = gate; gate = null; g(); } },
+    resume() { if (!started) return api.start(); if (!paused) return; paused = false; anchorMs = performance.now(); anchorI = i; if (gate) { const g = gate; gate = null; g(); } },
     setFps(x) { rate = Math.max(0.01, +x); anchorMs = performance.now(); anchorI = i; },
     skip(n) { const k = Math.max(0, Math.min(n | 0, indices.length - i)); for (let j = 0; j < k; j++) skipped.push(indices[i + j]); i += k; anchorMs = performance.now(); anchorI = i; },
     setPerturb(q) { p = { ...q }; },

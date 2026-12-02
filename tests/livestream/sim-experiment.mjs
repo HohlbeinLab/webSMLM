@@ -8,7 +8,8 @@
 //
 //   --mode watch   A visible webSMLM window plus a small "mock Micro-Manager" window: pause, resume, speed, skip frames, perturb the
 //                  frames (noise, brightness drift and flicker, defocus blur) or set a wrong pixel size, and change any webSMLM parameter by
-//                  hand. Nothing is scored; a status line runs in the terminal. Stop with Ctrl+C.
+//                  hand. Nothing is scored; a status line runs in the terminal. After the last frame the stop is sent and FINISHED is shown
+//                  (windows stay open); the run ends when you close any window, press Finish, or press Ctrl+C.
 //   --mode auto    No human: a fixed plan of rows (the model's defaults, thresholds, Invert, GPU on/off, pixel size +-20 %, slow and fast frame
 //                  rates, perturbations that move the data away from the training distribution), every row on a fresh page. Per frame
 //                  scores against the ground truth (instance F1@0.5, mAP, foreground IoU, count error), and latency (frame sent to mask
@@ -58,12 +59,12 @@ export const CIRCULARITY_REAL = 'These are real frames (not made by the training
   + 'the model file records for the same kind of frames, not as a general score.';
 const FLAGS = { seed: 'int', mode: 'str', route: 'str', fps: 'num', frames: 'int', stride: 'int', 'movie-frames': 'int', model: 'str', movie: 'str', real: 'str', html: 'str',
   gpu: 'str', 'px-nm': 'num', 'dt-min': 'num', 'doubling-min': 'num', workers: 'int', rows: 'str', 'high-perf-gpu': 'bool', localise: 'bool',
-  'list-rows': 'bool', help: 'bool', 'no-autostart': 'bool' };
+  'list-rows': 'bool', help: 'bool', 'no-autostart': 'bool', headless: 'bool' };
 
 export function parseArgs(argv) {
   // The dashboard's inputs arrive as WEBSMLM_SIM_SEED and WEBSMLM_SIM_MODEL (a flag on the command line beats them).
   const envSeed = process.env.WEBSMLM_SIM_SEED, o = { seed: /^\d+$/.test(envSeed || '') ? parseInt(envSeed, 10) : 424242, mode: 'auto', route: null, fps: 2, movieFrames: 120, frames: null, stride: null, model: process.env.WEBSMLM_SIM_MODEL || null, movie: null, html: null, gpu: 'on',
-    pxNm: null, dtMin: null, doublingMin: null, workers: 8, rows: null, highPerf: false, localise: false, listRows: false, help: false, autostart: true };
+    pxNm: null, dtMin: null, doublingMin: null, workers: 8, rows: null, highPerf: false, localise: false, listRows: false, help: false, autostart: true, headless: false };
   for (let i = 0; i < argv.length; i++) {
     let [k, v] = argv[i].startsWith('--') ? argv[i].slice(2).split(/=(.*)/s) : [null];
     if (!(k in FLAGS)) throw new Error(`unknown argument ${argv[i]} (see --help)`);
@@ -296,31 +297,51 @@ label{display:flex;justify-content:space-between;gap:10px;margin:5px 0}input[typ
 <label>Defocus blur, sigma px <input id="blur" type="number" step="0.5" min="0" value="0"></label>
 <button onclick="go('perturb',{noise:+noise.value,drift:+drift.value,flick:+flick.value,blur:+blur.value})">Apply</button></fieldset>
 <fieldset><legend>webSMLM</legend><label>Pixel size, times the true one <input id="pxf" type="number" step="0.05" min="0.2" value="1"><button onclick="go('pxnm',+pxf.value)">Set</button></label></fieldset>
+<fieldset><legend>Run</legend><button onclick="go('finish')">Finish</button> ends the run and closes the windows (so does closing any window)</fieldset>
 <script>
 async function go(cmd,arg){await fetch('/cmd',{method:'POST',body:JSON.stringify({cmd,arg})});}
 async function tick(){try{const s=await (await fetch('/state')).json();document.getElementById('st').textContent=s.text}catch(e){}}
 setInterval(tick,500);tick();
 </script></body></html>`;
 
-export async function watch(ctx, log) {
+// How a watch run ends. The movie plays to its last frame; the run then FINISHES: the stop is sent as the plugin sends it, the page
+// answers, and the control window and the terminal say so with numbers. The windows stay open to look at. The run itself ENDS only
+// when the owner says so (closing ANY window, Finish in the control window, Ctrl+C) or the dashboard's Stop kills the process tree:
+// every one of them closes the browser and returns, so no browser outlives the run and the dashboard row does not stay "running".
+// hooks (for tests): onReady({browser, page, ctl, mock, controlUrl, end}) once the stream is connected, before it starts;
+// onFinished(summary) when FINISHED is reached.
+const finishedText = f => `FINISHED: ${f.sent} frames sent, ${f.shown} masks shown, ${f.overtaken} masks overtaken (a newer frame came first), last mask `
+  + `${f.lastMs === null ? '–' : Math.round(f.lastMs) + ' ms after its frame was sent'}. The stop was sent and the page ${f.stopAck ? 'answered stopAck' : 'did not answer'}. `
+  + 'The windows stay open: close any window or press Finish to end this run.';
+export async function watch(ctx, log, hooks = {}) {
   const { movie, indices, args, modelPath } = ctx;
-  const { browser, page } = await openApp({ html: args.html || undefined, headless: false, highPerfGpu: args.highPerf || undefined });
-  const lastLat = { ms: null, name: null, skippedMasks: 0 };
-  let mock = null, server = null, ended = false;
-  const finish = async () => { if (ended) return; ended = true; try { if (mock) { await mock.stop(5000); mock.close(); } } catch { /* gone */ } server && server.close(); await browser.close().catch(() => {}); };
-  browser.on('disconnected', () => { ended = true; });
+  const { browser, page } = await openApp({ html: args.html || undefined, headless: !!args.headless, highPerfGpu: args.highPerf || undefined });
+  let over = null, finished = null, mock = null, server = null, ctl = null, poll = null, ticker = null, endRun;
+  const ended = new Promise(r => { endRun = r; });
+  const end = why => { if (!over) { over = why; endRun(why); } };
+  const signals = ['SIGINT', 'SIGTERM', 'SIGBREAK'], onSignal = s => end(s === 'SIGINT' ? 'Ctrl+C' : s);   // SIGBREAK: Windows only
+  for (const s of signals) process.once(s, onSignal);
+  browser.on('disconnected', () => end('the browser closed'));
+  page.on('close', () => end('the webSMLM window was closed'));
+  const shown = new Set(), last = { ms: null, name: null }, lastEpoch = new Map(), pending = [];
+  const drain = async () => { for (const e of await drainLive(page).catch(() => [])) { shown.add(e.frame); last.ms = e.at - lastEpoch.get(e.frame); last.name = `frame ${e.frame + 1}`; } };
+  const quiet = p => Promise.race([Promise.resolve(p).catch(() => {}), wait(1500)]);   // closing never takes the run hostage
+  const finish = async () => {
+    if (!over) over = 'an error';
+    clearInterval(poll); clearInterval(ticker); for (const s of signals) process.off(s, onSignal);
+    if (mock) { if (!finished) await quiet(mock.stop(1000)); mock.close(); }
+    server && server.close();
+    await quiet(browser.close());
+  };
   try {
     const px = movie.meta.pixelNm ?? args.pxNm ?? 100;
     await prepareApp(page, { modelPath, localise: args.localise, settings: { pxnm: Math.round(px * 100) / 100, useGpu: args.gpu === 'on' } });
     // route live: the app segments each streamed frame itself (nothing to do here); route source: each frame is also pushed as a source image.
-    if (args.route === 'live') await installLiveHook(page);
-    const poll = args.route === 'live' ? setInterval(() => drainLive(page).then(ev => { for (const e of ev) { lastLat.ms = e.at - lastEpoch.get(e.frame); lastLat.name = `frame ${e.frame + 1}`; } }, () => {}), 500) : null;
-    const lastEpoch = new Map();
+    if (args.route === 'live') { await installLiveHook(page); poll = setInterval(drain, 500); }
     mock = await startMockMM({ movie, indices, fps: args.fps, onSend: rec => {
       lastEpoch.set(rec.i, rec.sentEpoch);
-      if (args.route === 'source') pushSource(page, rec.name, rec.bytes).then(r => { lastLat.ms = performance.now() - rec.sentAt; lastLat.name = rec.name; if (!r.mine) lastLat.skippedMasks++; }, () => {});
+      if (args.route === 'source') pending.push(pushSource(page, rec.name, rec.bytes).then(r => { last.ms = performance.now() - rec.sentAt; last.name = rec.name; if (r.mine) shown.add(rec.i); }, () => {}));
     } });
-    if (poll) process.once('exit', () => clearInterval(poll));
     const fs = 2 ** (movie.meta.bits || 16) - 1;
     server = createServer(async (req, res) => {
       if (req.method === 'POST' && req.url === '/cmd') {
@@ -329,31 +350,51 @@ export async function watch(ctx, log) {
         if (cmd === 'pause') mock.pause(); else if (cmd === 'resume') mock.resume(); else if (cmd === 'fps') mock.setFps(arg); else if (cmd === 'skip') mock.skip(arg);
         else if (cmd === 'perturb') mock.setPerturb({ noiseSd: arg.noise / 100 * fs, brightnessDriftPct: arg.drift, flickerPct: arg.flick, blurSigmaPx: arg.blur, seed: 1 });
         else if (cmd === 'pxnm') await setControls(page, { pxnm: Math.round(px * arg * 100) / 100 });
+        else if (cmd === 'finish') end('Finish was pressed in the control window');
         res.writeHead(204); res.end(); return;
       }
       if (req.url === '/state') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ text: statusText() })); return; }
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(CONTROL_PAGE);
     });
     await new Promise(r => server.listen(0, '127.0.0.1', r));
-    const statusText = () => {
+    const body = () => {
       const s = mock.state();
-      return `frame ${s.sent}/${s.n} (movie frame ${s.frame}${s.bioMin === null ? '' : `, ${s.bioMin.toFixed(0)} min of biology`})\nstreaming ${s.paused ? 'PAUSED' : `at ${s.fps} frames/s`} · acked ${s.acked} · queue ${s.queue} · skipped by you ${s.skipped}\n`
-        + `last mask ${lastLat.ms === null ? '–' : Math.round(lastLat.ms) + ' ms after its frame was sent'} · masks overtaken ${lastLat.skippedMasks}\nperturbation: ${describePerturb(s.perturb)}`;
+      return [`frame ${s.sent}/${s.n} (movie frame ${s.frame}${s.bioMin === null ? '' : `, ${s.bioMin.toFixed(0)} min of biology`})`,
+        `streaming ${s.paused ? 'PAUSED' : `at ${s.fps} frames/s`} · acked ${s.acked} · queue ${s.queue} · skipped by you ${s.skipped}`,
+        `masks shown ${shown.size} of ${s.sent} frames sent · last mask ${last.ms === null ? '–' : Math.round(last.ms) + ' ms after its frame was sent'}`,
+        `perturbation: ${describePerturb(s.perturb)}`];
     };
-    const ctl = await (await browser.newContext({ viewport: { width: 560, height: 720 } })).newPage();
-    await ctl.goto(`http://127.0.0.1:${server.address().port}/`);
+    const statusText = () => (finished ? `${finishedText(finished)}\n` : '') + body().join('\n');
+    ctl = await (await browser.newContext({ viewport: { width: 560, height: 720 } })).newPage();
+    ctl.on('close', () => end('the control window was closed'));
+    const controlUrl = `http://127.0.0.1:${server.address().port}/`;
+    await ctl.goto(controlUrl);
     await page.bringToFront();
     await connectStream(page, mock.url);
     await mock.waitConnected();
-    log(`watching: ${indices.length} frames at ${args.fps} frames/s (stride ${ctx.stride}); control window open; Ctrl+C to stop`);
+    log(`watching: ${indices.length} frames at ${args.fps} frames/s (stride ${ctx.stride}); control window ${controlUrl}; close any window, press Finish or Ctrl+C to end the run`);
+    if (hooks.onReady) hooks.onReady({ browser, page, ctl, mock, controlUrl, end });
+    // The end of the movie: every ack in (the ack follows the frame's request), the last mask shown or overtaken (30 s at most), then the stop.
+    const play = async () => {
+      await mock.done;
+      if (over) return;
+      const t0 = performance.now(), left = () => Math.max(1, 30000 - (performance.now() - t0));
+      while (!over && mock.state().acked < mock.sent.length && left() > 1) await wait(100);
+      if (args.route === 'live') await waitLiveIdle(page, left()).catch(() => {}); else await Promise.race([Promise.all(pending), wait(left())]);
+      await wait(100); await drain();
+      if (over) return;
+      const stopAck = await mock.stop(5000);
+      if (over) return;
+      finished = { sent: mock.sent.length, shown: shown.size, overtaken: mock.sent.length - shown.size, lastMs: last.ms, lastName: last.name, stopAck: !!stopAck, skippedByYou: mock.skipped.length };
+      log(`\n${finishedText(finished)}`);
+      if (hooks.onFinished) hooks.onFinished(finished);
+    };
     if (args.autostart) mock.start();
-    process.on('SIGINT', async () => { await finish(); process.exit(0); });
+    play().catch(e => log(`\n!!! the end of the stream failed: ${e.message}`));
     let lastLine = '';
-    while (!ended) {
-      await wait(1000);
-      const st = statusText().split('\n'); const line = `${st[0]} | ${st[1]}`;
-      if (line !== lastLine) { process.stdout.write(`\r${line.padEnd(120)}`); lastLine = line; }
-    }
+    ticker = setInterval(() => { const b = body(), line = `${b[0]} | ${b[1]}`; if (!finished && line !== lastLine) { process.stdout.write(`\r${line.padEnd(120)}`); lastLine = line; } }, 1000);
+    const why = await ended;
+    log(`\nthe run ends: ${why}; closing the windows`);
   } finally { await finish(); }
 }
 
