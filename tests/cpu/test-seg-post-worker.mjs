@@ -125,7 +125,7 @@ try {
     let prev = segmentedImageLabels;
     if (!$('applySegmentation').checked) { $('applySegmentation').checked = true; $('applySegmentation').dispatchEvent(new Event('change')); await idle(prev); }
     tasks.length = 0;
-    const out = { wall: [], sawComputing: false, ms: [] }, poll = setInterval(() => { if ($('segModelInfo').textContent.includes('computing…')) out.sawComputing = true; }, 10);
+    const out = { wall: [], sawComputing: false, ms: [] }, poll = setInterval(() => { if (segModelInfoText().includes('computing…')) out.sawComputing = true; }, 10);
     for (const v of thresholds) {
       prev = segmentedImageLabels; const t0 = performance.now();
       $('segModelFgThreshold').value = v; $('segModelFgThreshold').dispatchEvent(new Event('change'));
@@ -133,8 +133,8 @@ try {
       out.ms.push(Math.round(segSelectedModel().lastRunInfo.msPost));
     }
     clearInterval(poll); po.disconnect(); _segMaxWorkers = Infinity;
-    out.longest = Math.max(0, ...tasks); out.tasks = tasks; out.cells = segmentedImageData.length; out.computingAfter = $('segModelInfo').textContent.includes('computing…');
-    out.text = $('segModelInfo').textContent.split('\n')[1];
+    out.longest = Math.max(0, ...tasks); out.tasks = tasks; out.cells = segmentedImageData.length; out.computingAfter = segModelInfoText().includes('computing…');
+    out.text = segModelInfoText().split('\n')[1];
     return out;
   }, { maxWorkers, thresholds });
   const mw = await measure(Infinity, ['0.5', '0.6', '0.7']);

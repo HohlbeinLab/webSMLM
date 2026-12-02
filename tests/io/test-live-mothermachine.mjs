@@ -87,7 +87,7 @@ else {
     const lines = () => readLogLines(page);
     const tickApply = on => page.evaluate(on => { $('applySegmentation').checked = on; $('applySegmentation').dispatchEvent(new Event('change')); }, on);
     const info = () => page.evaluate(() => segLiveInfo());
-    const line2 = () => page.evaluate(() => $('segModelInfo').textContent.split('\n')[1] || '');
+    const line2 = () => page.evaluate(() => segModelInfoText().split('\n')[1] || '');
     const scrub = f => page.evaluate(f => showFrame(f), f);
     // State waits only: the requested frame is the shown one, computed (not a stale neighbour), nothing pending.
     const waitShown = f => page.waitForFunction(f => { const s = segLive.shown; return !!s && s.frame === f && !s.stale && !segLiveInfo().pending; }, f, { timeout: 60000 });
@@ -202,7 +202,7 @@ else {
       for (const f of SWEEP) {
         await scrub(f); await waitShown(f);
         frames.push(await page.evaluate(() => { const s = segLive.shown; return { frame: s.frame, cells: s.nCells, flagged: s.ood.flagged, score: s.ood.score, threshold: s.ood.threshold,
-          path: s.path, msNetwork: s.msNetwork, msPost: s.msPost, status: $('segModelInfo').textContent.split('\n')[1] || '' }; }));
+          path: s.path, msNetwork: s.msNetwork, msPost: s.msPost, status: segModelInfoText().split('\n')[1] || '' }; }));
       }
       // Drain over as many frames as the control may need (up to 20), so a long task ending right at the end of the sweep is read.
       const longest = await page.evaluate(async () => {

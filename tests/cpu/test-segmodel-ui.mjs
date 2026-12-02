@@ -37,7 +37,7 @@ const options = () => page.evaluate(() => [...$('segMethod').options].map(o => [
 const visible = ids => page.evaluate(ids => Object.fromEntries(ids.map(id => [id, $(id).style.display !== 'none'])), ids);
 const COMMON = ['segLoadRow', 'segAreaMinRow', 'segAreaMaxRow'];
 const WATERSHED = ['segHMinRow', 'segThresholdRow', 'segPeakFloodingRow', 'segInvertRow'];
-const MODEL = ['segModelInfo', 'segModelFgRow', 'segModelHMinRow'];
+const MODEL = ['segModelFgRow', 'segModelHMinRow'];
 const allRows = [...COMMON, ...WATERSHED, ...MODEL];
 const shown = (v, ids) => ids.every(id => v[id]), hidden = (v, ids) => ids.every(id => !v[id]);
 const REFUSE_NONE = '!!! Segmentation model: no model selected — click Load model and choose a .safetensors file.';
@@ -132,7 +132,7 @@ try {
   await waitModelRun();
   const vModel = await visible(allRows);
   record('rows with Apply ticked and a model', shown(vModel, [...COMMON, ...MODEL]) && hidden(vModel, WATERSHED), json(vModel));
-  const info = await page.evaluate(() => ({ text: $('segModelInfo').textContent, fg: $('segModelFgThreshold').placeholder, h: $('segModelHMin').placeholder }));
+  const info = await page.evaluate(() => ({ text: segModelInfoText(), fg: $('segModelFgThreshold').placeholder, h: $('segModelHMin').placeholder }));
   record('status line 1 and the threshold placeholders',
     info.text.split('\n')[0] === `Model: Tiny A 1.0.0 · 65–160 nm/px · 0.01 M parameters · ${keyA}` && info.fg === 'model: 0.80' && info.h === 'model: 0.20', json(info));
   const L9 = await lines();
@@ -143,7 +143,7 @@ try {
   record('status line 2 after the run', /^Last run: \d+ cells tracked of \d+ found · (CPU workers|main thread) \d+ ms · cell splitting \d+ ms$/.test(info.text.split('\n')[1] || ''), json(info));
   await page.evaluate(() => { _segMaxWorkers = 0; _segBypassMapCache = true; });   // the map cache would skip the network
   await page.evaluate(() => runAutoSegmentation());
-  const mainRun = await page.evaluate(() => { _segMaxWorkers = Infinity; _segBypassMapCache = false; return $('segModelInfo').textContent.split('\n')[1]; });
+  const mainRun = await page.evaluate(() => { _segMaxWorkers = Infinity; _segBypassMapCache = false; return segModelInfoText().split('\n')[1]; });
   record('with no workers the run and status line say main thread', /^Last run: \d+ cells tracked of \d+ found · main thread \d+ ms/.test(mainRun), mainRun);
 
   // 10. Refusals instead of a watershed run.
@@ -337,7 +337,7 @@ try {
     await page.setInputFiles('#segSourceFile', { name, mimeType: 'image/tiff', buffer: caseTiff(c) });
     await page.waitForFunction(n => segSourceImage?.name === n && !segPending, name);
   };
-  const line2 = () => page.evaluate(() => $('segModelInfo').textContent.split('\n')[1] || '');
+  const line2 = () => page.evaluate(() => segModelInfoText().split('\n')[1] || '');
   const lastCmd = () => page.evaluate(() => { const e = logHistory.filter(e => e.type === 'cmd').at(-1);
     return { js: e.jsOverride || jsCommandFor(e.config), config: e.config, hasFile: e.config.file !== undefined, hasSource: e.config.segmentationSource !== undefined }; });
   // Fires a control change and waits for its run: a new mask? its source? network runs?

@@ -119,7 +119,7 @@ export const appStatus = page => page.evaluate(async () => {
     else { const e = await getGpuEngine(); adapter = e && e.available ? gpuAdapterLabel(e) || 'GPU' : 'none (CPU)'; }
   } catch { adapter = 'unknown'; }
   return { heapMB: performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null, adapter, useGpu: !!paramValue('useGpu'),
-    segInfo: (document.getElementById('segModelInfo') || {}).textContent || '', frames: liveStreamState ? liveStreamState.frameOffset : 0,
+    segInfo: typeof segModelInfoText === 'function' ? segModelInfoText() : '', frames: liveStreamState ? liveStreamState.frameOffset : 0,
     pxnm: paramValue('pxnm') };
 });
 

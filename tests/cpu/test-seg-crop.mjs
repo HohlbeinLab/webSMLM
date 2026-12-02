@@ -98,7 +98,7 @@ try {
   await page.waitForFunction(() => segSourceImage?.name === 'src.tif' && !segPending && segmentedImageLabels?.source === 'model');
   const fullSrc = await mask();
   await crop(RECT); await committed('model', cw);
-  const s2 = await page.evaluate(() => ({ name: segSourceImage.name, w: segSourceImage.w, h: segSourceImage.h, full: segSourceImage.full && [segSourceImage.full.w, segSourceImage.full.h], info: $('segSourceInfo').textContent }));
+  const s2 = await page.evaluate(() => ({ name: segSourceImage.name, w: segSourceImage.w, h: segSourceImage.h, full: segSourceImage.full && [segSourceImage.full.w, segSourceImage.full.h], info: segSourceText() }));
   const m2 = await mask();
   record('a source image of the original size is cut with the crop (same rectangle), keeps its name, and the model segments the cut image',
     s2.name === 'src.tif' && s2.w === cw && s2.h === ch && json(s2.full) === json([N, N]) && m2.w === cw && same(m2.labels, await coreOn('src', RECT)), json(s2));

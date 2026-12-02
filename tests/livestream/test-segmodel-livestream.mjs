@@ -134,7 +134,7 @@ try {
   record('before any chunk the source is accepted whatever its size and segmented', pre.name === 'ood.tif' && pre.session === null && pre.source === 'model' && r4.w === oodA.w && r4.accepted === true, json({ pre, r4 }));
   const l4 = (await readLogLines(page)).length;
   await pushChunk(page, 0);
-  const post = await page.evaluate(() => ({ src: segSourceImage, labels: segmentedImageLabels, w: liveStreamState.w, h: liveStreamState.h, pending: segPending, info: $('segSourceInfo').textContent }));
+  const post = await page.evaluate(() => ({ src: segSourceImage, labels: segmentedImageLabels, w: liveStreamState.w, h: liveStreamState.h, pending: segPending, info: segSourceText() }));
   const L4 = (await readLogLines(page)).slice(l4);
   record('the first chunk logs the mismatch and drops the source and its mask',
     L4.filter(s => s === MISMATCH).length === 1 && post.src === null && post.labels === null && post.w === W && post.h === H && !post.pending

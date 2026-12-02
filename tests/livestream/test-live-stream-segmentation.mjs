@@ -87,10 +87,10 @@ const release = page => page.evaluate(() => { __release(); window.segmentWithMod
 let { browser, page } = await setup();
 try {
   // 1. The first chunk's frame.
-  const l0 = (await readLogLines(page)).length;
+  const l0 = (await readLogLines(page)).length, tStart = Date.now();
   await push(page, [0]);
   await shown(page, 0);
-  const i1 = await info(page), st1 = await page.evaluate(() => ({ status: $('segModelInfo').textContent.split('\n')[1], src: $('segSourceInfo').textContent, n: _segForwardCount, base: liveStreamState.rawFrameBaseIdx }));
+  const i1 = await info(page), st1 = await page.evaluate(() => ({ status: segModelInfoText().split('\n')[1], src: segSourceText(), n: _segForwardCount, base: liveStreamState.rawFrameBaseIdx }));
   const L1 = await logs(page, l0);
   record('a session with Apply and a model: the first chunk\'s frame is segmented live, one network run, stream mode, no source image',
     i1.live && i1.stream && i1.shown.frame === 0 && !i1.shown.stale && st1.n === 1 && i1.cachedFrames === 1 && await page.evaluate(() => segSourceImage === null), json({ i1, st1 }));
@@ -114,7 +114,7 @@ try {
   await hold(page);
   await push(page, [6]);
   await page.evaluate(() => __started);
-  const stale = await page.evaluate(() => { const i = segLiveInfo(); return { shown: i.shown, pending: i.pending, status: $('segModelInfo').textContent.split('\n')[1] }; });
+  const stale = await page.evaluate(() => { const i = segLiveInfo(); return { shown: i.shown, pending: i.pending, status: segModelInfoText().split('\n')[1] }; });
   record('while the newest frame computes, the nearest older mask shows as stale and the status line says so',
     stale.shown && stale.shown.stale === true && stale.shown.frame === 6 && stale.shown.srcFrame === 5 && stale.pending && /computing…/.test(stale.status) && /showing frame 6's mask/.test(stale.status), json(stale));
   await push(page, [7]); await push(page, [8]);
@@ -123,6 +123,10 @@ try {
   const i4 = await info(page);
   record('frames 8 and 9 arrived while frame 7 ran: the newest (frame 9) is shown, frame 8 was skipped (never cached)',
     i4.shown.frame === 8 && await page.evaluate(() => !segLive.cache.map.has(segLiveKey(segSelectedModel(), 7, paramValue('pxnm'), segLive.rev, false))), json(i4));
+
+  // The stream's status goes to the log at most once per 10 s, never once per mask.
+  const liveLines = (await logs(page, l0)).filter(s => /^Live \(stream\): frame /.test(s)).length, secs = (Date.now() - tStart) / 1000;
+  record('a stream logs its live frame line at most once per 10 s, not once per mask', liveLines >= 1 && liveLines <= 1 + Math.floor(secs / 10) && (await runs(page)) > liveLines, json({ liveLines, secs, runs: await runs(page) }));
 
   // 4. Thresholds re-post-process from the cache, no network.
   const n5 = await runs(page);
@@ -147,7 +151,7 @@ try {
   // 6. Apply unticked and ticked again.
   const n7 = await runs(page);
   await page.evaluate(() => { $('applySegmentation').checked = false; $('applySegmentation').dispatchEvent(new Event('change')); });
-  const off = await page.evaluate(() => ({ live: segLiveInfo().live, shown: segLiveInfo().shown, src: $('segSourceInfo').textContent }));
+  const off = await page.evaluate(() => ({ live: segLiveInfo().live, shown: segLiveInfo().shown, src: segSourceText() }));
   await push(page, [10]);
   record('Apply unticked: live mode off, the mask gone, the info line says what it would segment, a chunk runs nothing',
     off.live === false && off.shown === null && off.src === 'Apply segmentation is off — it would segment the newest streamed frame, live (stream of 10 frames so far)' && (await runs(page)) === n7, json({ off, runs: await runs(page) }));
@@ -157,7 +161,7 @@ try {
 
   // 7. The Watershed has no live mode in a session.
   await page.evaluate(() => selectSegMethod('watershed'));
-  const ws = await page.evaluate(() => ({ live: segLiveInfo().live, src: $('segSourceInfo').textContent }));
+  const ws = await page.evaluate(() => ({ live: segLiveInfo().live, src: segSourceText() }));
   record('the Watershed selected: no live mode, the info line says what to do',
     ws.live === false && ws.src === 'Segmenting: nothing while live streaming runs with the Watershed — choose a model, or load a source image to segment it', json(ws));
   await page.evaluate(() => selectSegMethod('model:' + [...segModels.keys()][0]));

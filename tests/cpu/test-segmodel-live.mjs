@@ -210,7 +210,7 @@ try {
   const freshLive = async () => { await reloadMovie(); await tickApply(true); await waitShown(0); await waitIdle(); };
   const fire = (id, value, ev = 'change') => page.evaluate(({ id, value, ev }) => { $(id).value = value; $(id).dispatchEvent(new Event(ev)); }, { id, value, ev });
   const info = () => page.evaluate(() => segLiveInfo());
-  const line2 = () => page.evaluate(() => $('segModelInfo').textContent.split('\n')[1] || '');
+  const line2 = () => page.evaluate(() => segModelInfoText().split('\n')[1] || '');
   const scrub = f => page.evaluate(f => showFrame(f), f);
   const waitShown = f => page.waitForFunction(f => { const s = segLive.shown; return !!s && s.frame === f && !s.stale && !segLiveInfo().pending; }, f, { timeout: 60000 });
   const waitNotPending = () => page.waitForFunction(() => !segLiveInfo().pending, null, { timeout: 60000 });
@@ -281,7 +281,7 @@ try {
   record('start (Apply ticked with a model on a 24-frame movie, no control): one runnable command (Invert intensity and thresholds, selectSegMethod), and no selectSegSource command',
     c.at(-1) === `$('segModelInvert').checked=false; $('segModelFgThreshold').value=0; $('segModelHMin').value=0;\nselectSegMethod('model:${keyA}')` && !c.some(x => /selectSegSource/.test(x)), json(c.slice(-2)));
   record('start: the live line once, the source line, no per-frame info line and no committed mask',
-    st.added.filter(s => LIVE_LINE.test(s)).length === 1 && await page.evaluate(() => $('segSourceInfo').textContent) === TEXT.SRCINFO
+    st.added.filter(s => LIVE_LINE.test(s)).length === 1 && await page.evaluate(() => segSourceText()) === TEXT.SRCINFO
     && !st.added.some(s => s.startsWith('Segmentation model Tiny A 1.0.0:') || s.startsWith('Segmented image:'))
     && await page.evaluate(() => segmentedImageLabels === null && !rawSegView && $('rawTitle').textContent === 'Raw frame'), json(st.added));
   const s0 = await line2(), i0 = await info();
@@ -574,7 +574,7 @@ try {
     const areas = new Map(), first = new Map();
     for (let i = 0; i < labels.length; i++) { const v = labels[i]; if (v > 0) { areas.set(v, (areas.get(v) || 0) + 1); if (!first.has(v)) first.set(v, i); } }
     const sorted = [...areas.values()].sort((a, b) => a - b), mid = sorted[sorted.length >> 1];
-    const nets0 = _segForwardCount, status = () => $('segModelInfo').textContent.split('\n')[1];
+    const nets0 = _segForwardCount, status = () => segModelInfoText().split('\n')[1];
     const set = (lo, hi) => { $('segAreaMin').value = lo; $('segAreaMax').value = hi; $('segAreaMax').dispatchEvent(new Event('change')); };
     const overlayPx = () => { const cv = document.createElement('canvas'); cv.width = 200; cv.height = 200; const ctx = cv.getContext('2d'); drawSegLiveOverlay(ctx, 200, 200);
       const d = ctx.getImageData(0, 0, 200, 200).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++; return n; };
@@ -721,7 +721,7 @@ try {
   const nArm = await page.evaluate(() => _segForwardCount);
   const arm = await after(() => page.evaluate(() => { startLiveStreamingSession();
     const i = segLiveInfo();
-    return { on: segLive.on, shown: segLive.shown, src: $('segSourceInfo').textContent, live: i.live, stream: i.stream, cached: i.cachedFrames, segPending }; }));
+    return { on: segLive.on, shown: segLive.shown, src: segSourceText(), live: i.live, stream: i.stream, cached: i.cachedFrames, segPending }; }));
   const ARM_LINE = /^Segmentation: live — the newest streamed frame is segmented with Tiny A 1\.0\.0 as the chunks arrive \(a frame that a newer one overtakes is skipped; cache up to \d+ MB\)\.$/;
   record('arming a live-streaming session moves live mode to the stream: the movie\'s mask and cache are gone, the info line follows the session, one line, no run',
     arm.r.on === true && arm.r.shown === null && arm.r.live === true && arm.r.stream === true && arm.r.cached === 0 && arm.r.src === 'Segmenting: the newest streamed frame, live (no frames yet)'

@@ -30,7 +30,7 @@ try {
     $('useGpu').checked = false; $('useGpu').dispatchEvent(new Event('change'));
     $('segAreaMin').value = 0;
   });
-  const info = () => page.evaluate(() => $('segSourceInfo').textContent);
+  const info = () => page.evaluate(() => segSourceText());
   const load = (buf, n) => page.evaluate(() => { window.__old = stack; }).then(() => page.setInputFiles('#file', { name: 'movie.tif', mimeType: 'image/tiff', buffer: buf }))
     .then(() => page.waitForFunction(n => stack && stack !== window.__old && stack.n === n && !$('runBtn').disabled, n));
   const tick = on => page.evaluate(on => { $('applySegmentation').checked = on; $('applySegmentation').dispatchEvent(new Event('change')); }, on);
@@ -44,10 +44,21 @@ try {
   await tick(true);
   await page.waitForFunction(() => segmentedImageLabels?.source === 'model' && !segPending, null, { timeout: 60000 });
   record('model + one-frame data: "Segmenting: the loaded image (frame 1 of 1)"', (await info()) === 'Segmenting: the loaded image (frame 1 of 1)', await info());
-  const run1 = await page.evaluate(() => ({ text: $('segModelInfo').textContent.split('\n')[1], title: $('segModelInfo').title, lastRun: segSelectedModel().lastRun }));
+  const run1 = await page.evaluate(() => ({ text: segModelInfoText().split('\n')[1], title: $('segMethod').closest('label').title, lastRun: segSelectedModel().lastRun }));
   record('the model\'s status line says "cell splitting N ms", not "watershed N ms", and its tooltip says what that is',
     /^Last run: \d+ cells tracked of \d+ found · (CPU workers|main thread) \d+ ms · cell splitting \d+ ms$/.test(run1.text) && !/watershed/i.test(run1.text) && run1.lastRun === run1.text
     && /cell splitting cuts touching cells apart from the model's two maps/.test(run1.title) && /not the Watershed method/.test(run1.title), json(run1));
+  // The status lines are LOG lines, once per change, not panel text.
+  const logN = () => page.evaluate(() => { const t = logHistory.filter(e => e.type === 'log').map(e => e.text);
+    return { gone: !document.getElementById('segSourceInfo') && !document.getElementById('segModelInfo'),
+      seg: t.filter(x => x === 'Segmenting: the loaded image (frame 1 of 1)').length, run: t.filter(x => x.startsWith('Last run: ')).length,
+      model: t.filter(x => x.startsWith('Model: ')).length, loaded: t.filter(x => x.startsWith('Segmentation model loaded: ')).length, all: t.length }; });
+  const L1 = await logN();
+  record('the status lines are log lines: no status element in the panel; "Segmenting: ..." and "Last run: ..." each logged once; no "Model:" line after a fresh load (its "loaded" line says it)',
+    L1.gone && L1.seg === 1 && L1.run === 1 && L1.model === 0 && L1.loaded === 1, json(L1));
+  await page.evaluate(() => { for (let i = 0; i < 6; i++) { syncSegRows(); syncSegModelInfo(); } });
+  const L2 = await logN();
+  record('repeated syncs of the same state add no log line', L2.all === L1.all, json({ L1, L2 }));
   await page.evaluate(() => selectSegMethod('watershed'));
   await page.waitForFunction(() => segmentedImageLabels?.source === 'watershed' && !segPending, null, { timeout: 60000 });
   record('Watershed + one-frame data: the same loaded image', (await info()) === 'Segmenting: the loaded image (frame 1 of 1)', await info());
@@ -61,8 +72,10 @@ try {
   await page.evaluate(k => selectSegMethod('model:' + k), keyA);
   await page.waitForFunction(() => segLiveInfo().live && segLive.shown && !segLiveInfo().pending, null, { timeout: 60000 });
   record('model + three frames: "Segmenting: the frame shown, live (movie of 3 frames)"', (await info()) === 'Segmenting: the frame shown, live (movie of 3 frames)', await info());
-  const live = await page.evaluate(() => ({ text: $('segModelInfo').textContent.split('\n')[1] }));
+  const live = await page.evaluate(() => ({ text: segModelInfoText().split('\n')[1] }));
   record('the live status line says "cell splitting N ms"', /^Live: frame 1\/3 · \d+ cells tracked of \d+ found · (CPU workers|main thread) \d+ ms · cell splitting \d+ ms · cached \d+ frames/.test(live.text) && !/watershed/i.test(live.text), json(live));
+  const L3 = await page.evaluate(() => { const t = logHistory.filter(e => e.type === 'log').map(e => e.text); return { model: t.filter(x => x.startsWith('Model: ')).length, live: t.filter(x => /^Live: frame /.test(x)).length }; });
+  record('choosing the model again logs "Model: ..." once; live mode logs its frame line, not one line per mask', L3.model === 1 && L3.live >= 1 && L3.live <= 2, json(L3));
   // A crop adds its region; an uncrop takes it away.
   await page.evaluate(() => applyCropToRaw(8, 16, 72, 80));
   await page.waitForFunction(() => segLiveInfo().live && segLive.shown && segLive.shown.w === 64, null, { timeout: 60000 });
