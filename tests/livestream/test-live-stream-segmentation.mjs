@@ -177,11 +177,26 @@ try {
     && (await runs(page)) === n8, json({ src, L8, n8, now: await runs(page) }));
   record('no unhandled rejection or page error on the first page', json(await unhandled(page)) === '[]' && pageErrors.length === 0, json({ unhandled: await unhandled(page), pageErrors }));
 
-  // 9. The session ends; a new one starts with an empty cache and numbers its frames from 0; Clear does the same.
+  // 9. Stop keeps the retained frames: their masks stay, live mode goes on for them while they are scrubbed. A new session starts with an empty cache and
+  // numbers its frames from 0; Clear does the same.
+  await page.evaluate(() => { segSourceImage = null; segmentedImageLabels = null; segModelMapCache = null; segLiveStart(); });   // the source image belonged to the session; without one the newest frame is segmented live
+  await shown(page, 11);
+  const before = await page.evaluate(() => ({ rev: segLive.rev, cached: segLiveInfo().cachedFrames }));
   await page.evaluate(() => webSMLM.liveStream.end());
-  const ended = await page.evaluate(() => ({ live: segLiveInfo().live, cached: segLiveInfo().cachedFrames, rev: segLive.rev }));
-  record('Stop ends the session: live mode off, the streamed frames\' masks dropped', ended.live === false && ended.cached === 0, json(ended));
-  await page.evaluate(() => { segSourceImage = null; segmentedImageLabels = null; });   // the source image belonged to the old session; a new session without one segments live
+  const ended = await page.evaluate(() => ({ live: segLiveInfo().live, stream: segLiveInfo().stream, cached: segLiveInfo().cachedFrames, shown: segLiveInfo().shown && segLiveInfo().shown.frame, rev: segLive.rev, src: segSourceText(), kept: liveStreamKept() }));
+  record('Stop keeps the retained frames\' masks: live mode stays on for them, the newest frame\'s mask stays shown, the info line says the stream is stopped',
+    ended.live && ended.stream && ended.kept && ended.cached === before.cached && ended.shown === 11 && ended.rev === before.rev && /^Segmenting: the frame shown of the stopped stream, live as you scrub \(\d+ of 12 frames kept\)$/.test(ended.src), json({ before, ended }));
+  const nStop = await runs(page);
+  await scrubTo(3); await shown(page, 3);
+  const nComputed = await runs(page), same3 = same(await liveLabels(page), await coreLabels(page, 3)), n3 = await runs(page);   // the reference run counts as one
+  record('after Stop, scrubbing to a retained frame that was never segmented computes it, and its mask is the core run, bit for bit', nComputed === nStop + 1 && same3, json({ nStop, nComputed, same3 }));
+  await scrubTo(11); await shown(page, 11);
+  record('after Stop, scrubbing back to a cached frame shows its mask at once: no run', (await runs(page)) === n3, json({ n3, now: await runs(page) }));
+  await page.evaluate(() => { $('segModelFgThreshold').value = '0.4'; $('segModelFgThreshold').dispatchEvent(new Event('change')); });
+  await page.waitForFunction(() => { const i = segLiveInfo(); return i.shown && i.shown.frame === 11 && !i.pending && segLive.shown.fgV === 0.4; });
+  record('after Stop, a threshold change re-posts the retained frame from its cached maps: no network run', (await runs(page)) === n3, json({ n3, now: await runs(page) }));
+  await page.evaluate(() => { $('segModelFgThreshold').value = ''; $('segModelFgThreshold').dispatchEvent(new Event('change')); });
+  await page.waitForFunction(() => { const i = segLiveInfo(); return i.shown && i.shown.frame === 11 && !i.pending && segLive.shown.fgV === 0; });
   await push(page, [13]);
   await shown(page, 0);
   const again = await page.evaluate(() => ({ rev: segLive.rev, cached: segLiveInfo().cachedFrames, frame: segLiveInfo().shown.frame, offset: liveStreamState.frameOffset }));
@@ -192,7 +207,15 @@ try {
   await push(page, [15]); await shown(page, 0);
   record('Clear: frame numbers and the cache start again, live mode goes on with the next chunk', cleared.cached === 0 && cleared.offset === 0 && cleared.live && cleared.stream && (await info(page)).shown.frame === 0, json({ cleared, now: await info(page) }));
   record('no unhandled rejection or page error through the session changes', json(await unhandled(page)) === '[]' && pageErrors.length === 0, json({ unhandled: await unhandled(page), pageErrors }));
+  // 9b. A fresh load ends the stopped session's hold: from then on the movie's frames are segmented, not the stream's.
   await page.evaluate(() => webSMLM.liveStream.end());
+  const heldAtEnd = await page.evaluate(() => liveStreamKept());
+  await page.evaluate(async b => { await loadFiles([__mk('movie.tif', b)]); }, b64(tiff([0, 1, 2])));
+  const fresh = await page.evaluate(() => ({ kept: liveStreamKept(), live: segLiveInfo().live, apply: $('applySegmentation').checked }));
+  await page.evaluate(() => { $('applySegmentation').checked = true; $('applySegmentation').dispatchEvent(new Event('change')); });
+  await page.waitForFunction(() => { const i = segLiveInfo(); return i.live && !i.stream && i.shown && i.shown.frame === 0 && !i.shown.stale && !i.pending; }, null, { timeout: 60000 });
+  record('a fresh load ends the stopped session\'s hold: its frames no longer own the live mask, and Apply ticked again segments the loaded movie, not the stream',
+    heldAtEnd === true && fresh.kept === false && fresh.live === false && fresh.apply === false && await page.evaluate(() => segLiveSrc().stream === false && segLiveSrc().n === 3), json({ heldAtEnd, fresh }));
   await browser.close();
 
   // 10. A frame that has left the ring: Budget raw movies 0 keeps one frame.

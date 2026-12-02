@@ -102,10 +102,10 @@
     smFRET          18473  sites of interest, time traces, pairing, E(S) (experimental)
     segmodel        20581  learned cell-segmentation models: file contract, graph, CPU/GPU inference
     spt             21704  single-particle tracking and diffusion coefficients
-    pipeline        23885  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   24969  Micro-Manager/pycromanager bridge (experimental)
-    table           28232  localizations table, filters, histograms, clustering
-    headless API    28923  window.webSMLM.analyze()/analyzeBatch()
+    pipeline        23889  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   24973  Micro-Manager/pycromanager bridge (experimental)
+    table           28237  localizations table, filters, histograms, clustering
+    headless API    28928  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1765,7 +1765,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-12-02a</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.5-dev · build 2026-12-02b</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -22865,8 +22865,9 @@ function syncSegMethodOptions(){
 // What is being segmented right now, in words (the line under the buttons): the rule of runAutoSegmentation(), and the
 // crop's region when the movie is cropped.
 function segSourceText(){
-  if(liveStreamState && liveStreamState.active && !segSourceImage){
-    const n=liveStreamState.frameOffset||0, what=`the newest streamed frame, live (${n ? `stream of ${n} frame${n===1 ? '' : 's'} so far` : 'no frames yet'})`;
+  if(liveStreamState && (liveStreamState.active || liveStreamKept()) && !segSourceImage){
+    const n=liveStreamState.frameOffset||0, what=liveStreamState.active ? `the newest streamed frame, live (${n ? `stream of ${n} frame${n===1 ? '' : 's'} so far` : 'no frames yet'})`
+      : `the frame shown of the stopped stream, live as you scrub (${liveStreamState.rawFrames.length} of ${n} frames kept)`;
     if(!$('applySegmentation').checked) return `Apply segmentation is off — it would segment ${what}`;
     return segSelectedModel() ? `Segmenting: ${what}` : 'Segmenting: nothing while live streaming runs with the Watershed — choose a model, or load a source image to segment it';
   }
@@ -23083,9 +23084,12 @@ function segLiveBudget(){
 // keeps: a frame's number is its place in the whole acquisition, so frames older than the ring are gone) or, without a
 // session, the loaded movie; null when there is neither. `token` names the source for the runs in flight (a new session or a
 // new movie replaces it); frame(i) resolves the frame's pixels, null for one that has left the ring.
+// A stopped streaming session whose retained frames are still on the raw panel (until Clear, a new session or a fresh load): they keep
+// their masks and are segmented as they are scrubbed, like the session's own (endLiveStreamingSession() sets `kept`, initScrub() clears it).
+function liveStreamKept(){ const s=liveStreamState; return !!(s && !s.active && s.kept && s.rawFrames.length); }
 function segLiveSrc(){
   const ls=liveStreamState;
-  if(ls && ls.active){
+  if(ls && (ls.active || liveStreamKept())){
     const w=ls.w||0, h=ls.h||0, ring=ls.rawFrames||[];
     return {stream:true, token:ls, n:ls.frameOffset||0, w, h, resident:ring.length*w*h*2,
       async frame(i){ const k=i-(ls.rawFrameBaseIdx||0); return k>=0 && k<ring.length ? ring[k] : null; }};
@@ -23100,7 +23104,7 @@ function segLiveResident(){ const s=segLiveSrc(); return s ? s.resident : 0; }
 // loaded (a one-frame movie is segmented once, committed). The one place the live source is decided.
 function segLiveWanted(){
   if(!$('applySegmentation').checked || !segSelectedModel() || segSourceImage) return false;
-  return (liveStreamState && liveStreamState.active) ? true : !!stack && stack.n>1;
+  return (liveStreamState && (liveStreamState.active || liveStreamKept())) ? true : !!stack && stack.n>1;
 }
 // Live mode is on while segLiveWanted() holds and the model it started with is still the selected method.
 function segLiveOn(){
@@ -25275,9 +25279,9 @@ refreshLiveStreamEnabledUI();
 function endLiveStreamingSession(){
   if(!liveStreamState || !liveStreamState.active) return;
   log(`Live streaming: session stopped — ${liveStreamState.frameOffset} frames, ${liveStreamState.allLocs.length.toLocaleString()} localizations accumulated. Drift correction/NeNA/FRC are available on this result now, but temporal median filtering (FTM) still isn't (no cross-chunk context) — run a full accurate Localize on the complete saved acquisition file (e.g. via tools/webSMLM-cli.mjs) if FTM matters for the final result.`);
-  // Keep liveStreamState (history stays scrubbable); .active gates new chunks.
-  liveStreamState.active=false;
-  segLiveReset();   // the streamed frames' masks go with the session (a loaded movie's live mode starts again with its next Apply or slider move)
+  // Keep liveStreamState (history stays scrubbable); .active gates new chunks. The retained frames keep their masks and live mode
+  // goes on for them while they are scrubbed (liveStreamKept()); a new session, Clear or a fresh load ends that (segLiveReset()).
+  liveStreamState.active=false; liveStreamState.kept=true;
   syncSegSourceInfo();
   if(liveStreamState.idleTimer){ clearTimeout(liveStreamState.idleTimer); liveStreamState.idleTimer=null; }
   // Single choke point every "session ended" path runs through (Stop click,
@@ -26177,6 +26181,7 @@ function initScrub(){
   const row=$('scrubRow'), s=$('scrub');
   // Only an active session keeps the panel; a fresh load always reclaims it.
   const liveStreamOwnsIt = liveStreamState && liveStreamState.active;   // the streaming scrubber (#liveStreamScrubRow) owns the raw panel while a session is active
+  if(liveStreamState && !liveStreamState.active) liveStreamState.kept=false;   // the stopped session's frames no longer own the panel or the live mask
   if(stack && stack.n>1 && !liveStreamOwnsIt){ row.style.display='flex'; s.max=stack.n-1; s.value=0;
     $('scrubNum').max=stack.n; $('scrubNum').value=1; $('scrubTotal').textContent=` / ${stack.n}`;
     // A fresh stack load reclaims the shared raw-panel scrubber row from any previous
@@ -28121,7 +28126,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.5-dev · build 2026-12-02a — the segmentation status lines (what is segmented, the model, its last run) are in this log now, not in the sidebar; live segmentation of a live-streaming session: with Apply segmentation and a model, the newest streamed frame is segmented as the chunks arrive (the newest wins; a pushed source image is still segmented once).`);
+log(`webSMLM v0.13.5-dev · build 2026-12-02b — Stop on a live-streaming session keeps the streamed frames and their masks: scrubbing back through the retained frames still segments them (until Clear, a new session or a fresh load). The segmentation status lines (what is segmented, the model, its last run) are in this log; with Apply segmentation and a model, the newest streamed frame is segmented as the chunks arrive (the newest wins; a pushed source image is still segmented once).`);
 
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
 $('themeDarkBtn').addEventListener('click', ()=>applyTheme('dark'));
