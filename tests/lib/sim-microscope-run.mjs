@@ -1,7 +1,7 @@
 // Starts the whole simulated microscope in the real Micro-Manager, with no click: the sample (the kit's --flux movie), the microscope model and its render server, our
 // hardware configuration and dedicated profile, the current plugin jar in mmplugins, and Micro-Manager itself (opened detached, never closed by this code). When it
 // returns, Micro-Manager's command loop answers, the streaming server is up, and Live is on: the frames the viewer shows are the simulated microscope's.
-//   node tests/lib/sim-microscope-run.mjs [--sample DIR] [--make-sample] [--speed MIN_PER_S] [--no-launch]     (npm --prefix tools run live:microscope)
+//   node tests/lib/sim-microscope-run.mjs [--seed N] [--sample DIR] [--speed MIN_PER_S] [--no-launch]     (npm --prefix tools run live:microscope; the dashboard's Seed box is WEBSMLM_SIM_SEED)
 // Things only the owner can do are asked for in plain words (ask) and waited for, a bounded time: closing a Micro-Manager that was opened with another
 // configuration (it is never closed from here), and nothing else.
 import { copyFileSync, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
@@ -20,7 +20,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // (the sensor is 512 px, so the stage has somewhere to go), 24 founder cells. About 20 minutes the first time (3 GB under temp/), then it is found again by its hash.
 export const SAMPLE_OPTS = { frames: 150, dtMin: 1, doublingMin: 30, extraArgs: ['--founders', '24', '--flux', '--set', 'synth.size_px=1280'] };
 export const ensureSample = ({ seed = 424242, workers = 8, log = () => {}, frames } = {}) => ensureMovie({ seed, workers, log, ...SAMPLE_OPTS, frames: frames ?? SAMPLE_OPTS.frames });
-export const SAMPLE_REMEDY = 'python tools/segmodel/segmodel.py timelapse --seed 424242 --frames 150 --dt-min 1 --doubling-min 30 --founders 24 --flux --set synth.size_px=1280   (about 20 minutes, 3 GB under temp/; or add --make-sample)';
+export const SAMPLE_REMEDY = 'python tools/segmodel/segmodel.py timelapse --seed 424242 --frames 150 --dt-min 1 --doubling-min 30 --founders 24 --flux --set synth.size_px=1280   (about 20 minutes, 3 GB under temp/; the scripts make it themselves from their seed)';
 export const JAR = join(repoRoot, 'tools', 'micromanager_plugin', 'webSMLM_Streaming', 'target', 'webSMLM_Streaming.jar');
 const sha = f => createHash('sha256').update(readFileSync(f)).digest('hex');
 
@@ -96,10 +96,12 @@ export async function startMicroscope({ sampleDir, root = MICROSCOPE_ROOT, speed
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const a = process.argv.slice(2), get = k => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : undefined; };
   try {
+    // The sample comes from the seed (the dashboard's Seed box reaches this as WEBSMLM_SIM_SEED), made the first time and found again by its hash: the same number gives the same
+    // cells here and in tests/livestream/sim-experiment.mjs (watch and auto), which ask ensureSample() the same way.
+    const seedText = get('--seed') ?? (/^\d+$/.test(process.env.WEBSMLM_SIM_SEED || '') ? process.env.WEBSMLM_SIM_SEED : '424242'), seed = Number(seedText);
+    if (!/^\d+$/.test(seedText) || !Number.isSafeInteger(seed)) throw new Error(`--seed needs a whole number, got "${seedText}"`);
     let sampleDir = get('--sample');
-    if (!sampleDir && !findSample() && a.includes('--make-sample')) {
-      sampleDir = await ensureSample({ log: console.log });
-    }
+    if (!sampleDir) { console.log(`sample for seed ${seed} (made now when it is not there yet: about 20 minutes the first time):`); sampleDir = await ensureSample({ seed, log: console.log }); }
     const m = await startMicroscope({ sampleDir, speed: Number(get('--speed') || 1), launch: !a.includes('--no-launch'), log: console.log, ask: t => t && console.log(`\nPLEASE: ${t}\n`) });
     console.log('\nThe simulated microscope runs. Move the stage, change focus, exposure, binning or the lamp in Micro-Manager and watch the picture. Stop (or Ctrl+C) turns Live off and ends the render server; Micro-Manager stays open.');
     await new Promise(r => { onStopRequest(r); process.once('SIGINT', r); process.once('SIGTERM', r); });

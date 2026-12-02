@@ -33,6 +33,14 @@ const ok = (name) => { passed++; console.log(`  ok   ${name}`); };
   ok('a seed that is not a whole number, a model not in the list and a path trick are refused with the sentence to show');
   assert.equal(resolveScriptInputs(NAMES[0], { seed: 20261110 }, fakeModels).env.WEBSMLM_SIM_SEED, '20261110', 'a hint, not a refusal: the page warns, the generator warns');
   ok('seeds 20261110 and 20261111 are allowed (warned about, never refused)');
+  // The simulated microscope alone has the same Seed box and no model: the same number reaches all three scripts the same way.
+  const m = resolveScriptInputs('live:microscope', { seed: '17' }, fakeModels), w = resolveScriptInputs(NAMES[1], { seed: '17' }, fakeModels);
+  assert.deepEqual(m.env, { WEBSMLM_SIM_SEED: '17' }, 'a seed and no model');
+  assert.equal(m.env.WEBSMLM_SIM_SEED, w.env.WEBSMLM_SIM_SEED, 'the same number reaches the microscope and the watch run');
+  assert.deepEqual(resolveScriptInputs('live:microscope', {}, fakeModels).env, { WEBSMLM_SIM_SEED: '424242' }, 'the same default seed');
+  assert.deepEqual(SCRIPT_INPUTS['live:microscope'].map(i => i.id), ['seed']);
+  assert.throws(() => resolveScriptInputs('live:microscope', { seed: '1.5' }, fakeModels), /Seed must be a whole number/);
+  ok('live:microscope has the Seed box (no model), with the same default and the same validation as the simulated live experiments');
 }
 
 // --- the server -------------------------------------------------------------------------------------------------------------------------
@@ -53,6 +61,9 @@ try {
     assert.equal(s.inputs[0].default, 424242);
     assert.equal(s.group, 'live');
   }
+  const micro = state.scripts.find(x => x.name === 'live:microscope');
+  assert.deepEqual(micro.inputs.map(i => i.id), ['seed'], 'the microscope alone has a Seed box and no model');
+  assert.match(micro.description, /20261110/); assert.match(micro.description, /same seed gives exactly the same cells/);
   assert.equal(state.scripts.find(x => x.name === NAMES[1]).manual, true, 'watch needs a human');
   assert.equal(state.scripts.find(x => x.name === NAMES[0]).manual, false);
   assert.ok(state.scripts.find(x => x.name === 'data:list').inputs === null, 'other scripts have no inputs');

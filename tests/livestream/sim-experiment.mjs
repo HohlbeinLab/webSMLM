@@ -627,10 +627,13 @@ export async function watchScope(ctx, log, hooks = {}) {
     });
     await new Promise(r => server.listen(0, '127.0.0.1', r));
     const f1 = v => (v === null || v === undefined || Number.isNaN(v) ? 'n/a' : Number(v).toFixed(1));
+    // The sample has a last frame (n frames of dtMin): once the biology clock has reached it the picture stays as in that frame, so the counter stops there and says so.
+    const movieEnded = () => !!(src && ctx.micro && ctx.micro.scope.o.bioMinPerSec > 0 && ctx.micro.scope.bioMin() >= (ctx.micro.sample.n - 1) * ctx.micro.sample.dtMin);
+    const ENDED_TEXT = 'THE MOVIE HAS ENDED: the cells stay as in its last frame (the sample has no more); press "Start again from the first frame" in the control window to play it again';
     const body = () => {
       if (!src) return ['starting: opening webSMLM, making sure Micro-Manager has the simulated microscope ...'];
       const s = src.state(), sc = ctx.micro.scope, sm = ctx.micro.sample, st = s.stage;
-      return [`biology ${f1(sc.bioMin())} min of ${f1(sm.n * sm.dtMin)} (movie frame ${sc.frameIndex() + 1} of ${sm.n}) at ${f1(sc.o.bioMinPerSec)} min/s${sc.o.bioMinPerSec === 0 ? ' (FROZEN)' : ''}`,
+      return [`biology ${f1(Math.min(sc.bioMin(), sm.n * sm.dtMin))} min of ${f1(sm.n * sm.dtMin)} (movie frame ${sc.frameIndex() + 1} of ${sm.n}) at ${f1(sc.o.bioMinPerSec)} min/s${sc.o.bioMinPerSec === 0 ? ' (FROZEN)' : ''}${movieEnded() ? ` - ${ENDED_TEXT}` : ''}`,
         `Live ${stopped ? 'STOPPED' : s.paused ? 'OFF' : s.live ? 'ON' : 'starting'} · ${f1(s.measuredFps)} frames/s · ${s.sent} frames rendered${s.passedThrough ? ` · ${s.passedThrough} passed through unchanged (render server not reached)` : ''}`,
         `stage x ${f1(st && st.x)} y ${f1(st && st.y)} um · focus z ${f1(st && st.z)} um (best ${f1(sc.o.bestFocusUm)}) · exposure ${f1(s.exposureMs)} ms · binning ${s.binning ?? 'n/a'} · ROI ${s.roi || 'n/a'}`,
         `webSMLM received ${received.size} · masks shown ${shown.size} of ${s.sent} frames rendered · last mask ${last.ms === null ? '–' : Math.round(last.ms) + ' ms after its frame was rendered'}`];
@@ -659,7 +662,12 @@ export async function watchScope(ctx, log, hooks = {}) {
     if (hooks.onReady) hooks.onReady({ browser, page, ctl, src, controlUrl, end, stopLive, micro: ctx.micro });
     if (args.autostart) src.start();
     let lastLine = '';
-    ticker = setInterval(() => { const b = body(), line = `${b[0]} | ${b[1] || ''}`; if (line !== lastLine) { process.stdout.write(`\r${line.padEnd(130)}`); lastLine = line; } }, 1000);
+    let endedSaid = false;
+    ticker = setInterval(() => {
+      const b = body(), line = `${b[0]} | ${b[1] || ''}`;
+      if (line !== lastLine) { process.stdout.write(`\r${line.padEnd(130)}`); lastLine = line; }
+      if (movieEnded() && !endedSaid) { endedSaid = true; log(`\n${ENDED_TEXT}.`); } else if (!movieEnded()) endedSaid = false;
+    }, 1000);
     const why = await ended;
     log(`\nthe run ends: ${why}; closing the windows`);
   } finally { await finish(); }

@@ -215,6 +215,8 @@ async function rig({ sensor = 64, liveMs = 15 } = {}) {
         await post(h.controlUrl, 'liveOff'); await sleep(200); notes.liveOff = r.fake.dev.live;
         await post(h.controlUrl, 'liveOn'); await sleep(300); notes.liveOn = r.fake.dev.live;
         notes.state = await (await fetch(h.controlUrl + 'state')).json();
+        await post(h.controlUrl, 'jump', 1000); await sleep(150); notes.ended = (await (await fetch(h.controlUrl + 'state')).json()).text;     // past the last frame of the sample
+        await post(h.controlUrl, 'restart'); await sleep(150); notes.restarted = (await (await fetch(h.controlUrl + 'state')).json()).text;
         // the first Stop: Live off, webSMLM keeps its frames and masks, the run goes on
         notes.before = await h.page.evaluate(() => liveStreamState.frameOffset);
         writeFileSync(STOP_FLAG, 'stop');            // what the dashboard's first Stop does: the run turns Live off and ends the stream, nothing is killed
@@ -234,6 +236,8 @@ async function rig({ sensor = 64, liveMs = 15 } = {}) {
     assert.ok(Math.abs(notes.jumped - 30) < 1, `a jump of 30 min moved the biology by ${notes.jumped}`);
     assert.deepEqual([notes.liveOff, notes.liveOn], [false, true], 'Live off and on from the window');
     assert.match(notes.state.text, /biology .* min of .*\n.*Live ON.*\n.*stage x .* exposure .* binning/s, notes.state.text);
+    assert.match(notes.ended, /biology 40\.0 min of 40\.0 .*THE MOVIE HAS ENDED/, 'past the last frame the counter stops at the end and says so: ' + notes.ended);
+    assert.doesNotMatch(notes.restarted, /THE MOVIE HAS ENDED/, 'Start again from the first frame plays it again');
     assert.ok(notes.after.frames >= notes.before, 'no frame lost at Stop');
     assert.equal(notes.after.active, false, 'the webSMLM session has ended');
     assert.equal(notes.after.kept, notes.after.frames, 'and keeps every frame');
