@@ -1,11 +1,9 @@
 {
   "schema": 1,
-  "about": "What the Set up button and `npm --prefix tools run setup:mm` may download. Every address, size and sha256 is pinned here, in the repository, so a changed file on the server is refused. Sample movies are never listed: they are made on the user's machine.",
+  "about": "What the Set up button and `npm --prefix tools run setup:mm` themselves download. Every address, size and sha256 is pinned here, in the repository, so a changed file on the server is refused. Who may serve a file (the hosts), who must have signed the Python installer and which repository the plugin comes from are not set here but in `TRUST` in tests/lib/mm-setup.mjs: this file cannot widen them. Sample movies are never listed: they are made on the user's machine. The kit's own downloads (PyPI packages, the inSiliScope module) are the kit's and are not covered here.",
   "python": {
     "version": "3.12.10",
     "why": "the kit that makes the sample movie needs Python 3.12",
-    "signer": "Python Software Foundation",
-    "hosts": ["www.python.org"],
     "installers": {
       "x64": {
         "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe",
@@ -21,7 +19,6 @@
   },
   "plugin": {
     "available": false,
-    "note": "No release asset has been published yet. The maintainer who makes a release runs `npm --prefix tools run plugin:release -- --tag vX.Y.Z`, which builds the jar, uploads it to that release and fills this block in; commit the result.",
-    "hosts": ["github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"]
+    "note": "No release asset has been published yet. The maintainer who makes a release runs `npm --prefix tools run plugin:release -- --tag vX.Y.Z`, which builds the jar, uploads it to that release and fills this block in; commit the result."
   }
 }

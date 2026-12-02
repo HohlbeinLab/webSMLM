@@ -5543,8 +5543,8 @@ explicit; running a test never downloads data automatically.
 Diagnostics also lists what the simulated microscope needs (Python 3.12, the kit's environment, the inSiliScope module, the sample
 movie, the streaming plugin in Micro-Manager). **Set up…** on a red row, or at the top for everything, shows in words what would be
 downloaded (from where, how big, which sha256 is required), installed and where, and how to undo it; nothing is done until you press
-**Accept**. Downloads are pinned in `tools/setup-manifest.json` and checked; sample movies are never downloaded, they are made on your
-computer. The same plan is available in a terminal as `npm --prefix tools run setup:mm`; see
+**Accept**. The files Set up itself downloads (the Python installer, the plugin release) are pinned in `tools/setup-manifest.json` and
+checked (the kit's own downloads are the kit's); sample movies are never downloaded, they are made on your computer. The same plan is available in a terminal as `npm --prefix tools run setup:mm`; see
 [`tests/README.md`](https://github.com/HohlbeinLab/webSMLM/blob/main/tests/README.md).
 
 The validation set covers a fixed-seed physical regime matrix, independent

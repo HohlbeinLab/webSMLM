@@ -7,7 +7,7 @@
 // Without --yes it asks y/N in a terminal and refuses when there is none. --yes is for the dashboard's Accept button and unattended use:
 // the plan is printed first either way, so the log says what was agreed.
 import { createInterface } from 'node:readline/promises';
-import { applySetup, formatPlan, planSetup, setupDeps, setupStatus, undoSetup, SetupError } from './mm-setup.mjs';
+import { applySetup, exitCodeFor, formatPlan, planSetup, setupDeps, setupStatus, undoSetup, SetupError } from './mm-setup.mjs';
 
 const args = process.argv.slice(2);
 const cmd = args[0] && !args[0].startsWith('-') ? args.shift() : 'plan';
@@ -35,9 +35,11 @@ try {
       ids, digest: value('digest'), log,
       confirm: async plan => { console.log(`${formatPlan(plan)}\n(plan ${plan.digest})`); return ask('Do this now?'); },
     });
-    if (r.declined) process.exitCode = flag('yes') ? 1 : 0;
+    process.exitCode = exitCodeFor('apply', r, process.stdin.isTTY);
   } else if (cmd === 'undo') {
-    await undoSetup(d, { log, confirm: async p => { console.log(p.lines.map(l => `- ${l}`).join('\n')); return ask('Take this back now?'); } });
+    const r = await undoSetup(d, { log, confirm: async p => { console.log(p.lines.map(l => `- ${l}`).join('\n')); return ask('Take this back now?'); } });
+    if (r.problems && r.problems.length) console.log(`Not everything was taken back:\n${r.problems.map(p => `- ${p}`).join('\n')}`);
+    process.exitCode = exitCodeFor('undo', r, process.stdin.isTTY);
   } else if (cmd === 'status') {
     for (const r of await setupStatus(d)) console.log(`${r.ok ? 'ok     ' : 'MISSING'} ${r.label}: ${r.detail}`);
   } else { console.error(`unknown command "${cmd}" (plan, apply, undo, status)`); process.exitCode = 2; }

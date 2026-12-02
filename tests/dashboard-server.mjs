@@ -619,15 +619,29 @@ export async function startDashboardServer({ host = '127.0.0.1', port = 0, open 
 
   const authorize = request => request.headers['x-dashboard-token'] === token;
 
+  // The page carries the token, so a request must come from this machine's own address: a Host that is not ours is a DNS-rebinding page and a foreign Origin on a POST is
+  // another site's form or script. Both are refused for every route (the commands this runs install and start things).
+  const ownHosts = () => { const p = server.address().port; return new Set([`127.0.0.1:${p}`, `localhost:${p}`, `[::1]:${p}`, `${host}:${p}`]); };
+  const foreignRequest = request => {
+    const own = ownHosts();
+    if (!own.has(String(request.headers.host || '').toLowerCase())) return 'Host';
+    const origin = request.headers.origin;
+    if (origin !== undefined && !(request.method === 'GET' || request.method === 'HEAD') && ![...own].some(h => origin === `http://${h}`)) return 'Origin';
+    return null;
+  };
+
   const server = createServer(async (request, response) => {
     const url = new URL(request.url || '/', 'http://127.0.0.1');
     try {
+      const foreign = foreignRequest(request);
+      if (foreign) return sendJson(response, 403, { error: `Refused: this dashboard only answers requests from its own address (${foreign} header).` });
       if (request.method === 'GET' && url.pathname === '/') {
         const html = readFileSync(dashboardPath, 'utf8').replace('__DASHBOARD_TOKEN__', token);
         response.writeHead(200, {
           'content-type': 'text/html; charset=utf-8',
           'cache-control': 'no-store',
-          'content-security-policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self'",
+          'x-frame-options': 'DENY',
+          'content-security-policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'",
         });
         return response.end(html);
       }

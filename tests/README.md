@@ -121,10 +121,17 @@ PyPI); the inSiliScope module (`download --only insiliscope-viewer-module`; sayi
 the sample movie (computed here, about 20 minutes and 2.4 GB); the plugin jar (a build of yours in `target/`, or the release asset
 pinned in `tools/setup-manifest.json`), copied into Micro-Manager's `mmplugins` folder while Micro-Manager is closed.
 
-What it checks: every download address, size and sha256 is pinned in `tools/setup-manifest.json`, so in the commit you cloned and
-not on a release page; only https from listed hosts, every redirect included; a download that does not match is removed; the Python
-installer's Windows code signature must be valid and name "Python Software Foundation" before it is run; the plugin jar is looked
-into (the plugin classes are there, no entry escapes its folder) before it is placed. Nothing is written or run before you accept.
+What it checks: the two files Set up downloads itself, the Python installer and the plugin release asset, are pinned in
+`tools/setup-manifest.json` (address, size, sha256), so in the commit you cloned and not on a release page. Who may serve them
+(python.org; github.com for this repository's releases) and who must have signed the installer ("Python Software Foundation") are
+fixed in the code (`TRUST` in `tests/lib/mm-setup.mjs`), so the manifest cannot widen them. Only https, every redirect included; a
+download that does not match, or that stalls, is removed. The installer's Windows code signature must be valid and name the signer,
+and the file is hashed again right before it runs; undo runs only that same file, from Set up's own downloads folder. The plugin
+jar is looked into (the plugin classes are there) and handed on; Set up does not unpack it, Micro-Manager loads it, so the hash pin
+is what protects a released jar, and a jar you built yourself is not pinned (the plan shows its sha256). Not covered: the kit's own
+downloads (the PyPI packages of `setup` are not hash-pinned; the inSiliScope module is checked by the kit against
+`tools/segmodel/datasets.toml`). Nothing is written or run before you accept, and the plan is made again after your answer and
+refused if it changed. The dashboard answers only requests whose Host is its own address and refuses a foreign Origin.
 
 What it does not do: install Micro-Manager itself (get it from micro-manager.org), give your user write access to Program Files
 (if Windows refuses it says so and changes nothing), or delete the large things on undo (the kit environment, the module and the

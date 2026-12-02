@@ -859,9 +859,15 @@ what makes GUI and command-line use interchangeable.
   sample movie is never bundled or downloaded: it is made on the user's machine** (the kit's `timelapse`). `planSetup()` lists what
   is missing in words with a `digest`; `applySetup()` asks (`confirm`) BEFORE any write, refuses a stale digest, and records what it
   did in `%LOCALAPPDATA%\webSMLM\setup\installed.json`; the dashboard's Accept posts the digest it showed (`/api/setup-apply`
-  re-checks it, the queued CLI checks it again). Every download address, size and sha256 is pinned in the manifest in the repo
-  (`secureDownload()`: https, listed hosts at every redirect, size cap, `.part` file, removed on a mismatch); the plugin jar is
-  `checkJar()`ed and then handed to `ensureJar()` of `sim-microscope-run.mjs`, so there is ONE record and ONE undo
+  re-checks it, the queued CLI checks it again, and `applySetup()` makes the plan once more after the answer and refuses a changed
+  one). The address, size and sha256 of what Set up itself downloads (the Python installer, the plugin asset) are pinned in the
+  manifest in the repo; who may serve it, who must have signed the installer and which repository the plugin comes from are
+  `TRUST` in the code, never the manifest (`secureDownload()`: https, listed hosts at every redirect, size cap, stall watchdog,
+  `.part` file, removed on a mismatch; the installer is re-hashed right before it runs; `undoSetup()` runs only the recorded
+  installer from the downloads folder whose hash matches). The kit's own downloads (PyPI, the inSiliScope module) are the kit's.
+  The dashboard refuses any request whose Host is not its own address and any POST with a foreign Origin (DNS rebinding, CSRF).
+  The plugin jar is `checkJar()`ed (a sanity check: Set up does not unpack it) and then handed to `ensureJar()` of
+  `sim-microscope-run.mjs`, so there is ONE record and ONE undo
   (`uninstallChain()`, which `undoSetup()` calls; Python is uninstalled with its own installer; the large kit directories are named,
   never deleted). The simulation scripts call `offerSetup()` (a terminal question, or only a pointer to the button without a
   terminal; the entry file `sim-microscope-run.mjs` passes its own functions in because a lazy import of itself from inside its

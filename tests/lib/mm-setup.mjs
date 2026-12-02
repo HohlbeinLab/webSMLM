@@ -10,7 +10,7 @@
 // Everything outside world goes through `deps` (fetch, run, spawnLong, fs paths), so tests need no network and install nothing.
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { REPO, findInstall, listMmProcesses, realDeps, zipEntries } from './mm-real.mjs';
 
@@ -42,15 +42,34 @@ export function setupDeps(over = {}) {
 
 // --- the manifest and the secure download --------------------------------------------------------------------------------------------------
 const HEX64 = /^[0-9a-f]{64}$/;
+// Who is trusted lives here, in code that is reviewed, and not in the manifest: the manifest can change a hash or a version, never widen the hosts, the signer or the repository.
+export const RELEASE_REPO = 'HohlbeinLab/webSMLM';
+export const TRUST = {
+  pythonHosts: ['www.python.org'],
+  pythonSigner: 'Python Software Foundation',
+  pluginHosts: ['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com'],
+  pluginUrlPrefix: `https://github.com/${RELEASE_REPO}/releases/download/`,
+};
+// The file name of a download address, which becomes a file name on disk: plain characters only, never a path.
+export function safeFileName(urlStr, what, ext) {
+  let n;
+  try { n = decodeURIComponent(new URL(urlStr).pathname.split('/').pop()); } catch { n = ''; }
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(n) || !n.toLowerCase().endsWith(ext)) throw new SetupError(`${what}: "${n}" is not a plain ${ext} file name`);
+  return n;
+}
 export function loadManifest(path = MANIFEST_PATH) {
   const m = JSON.parse(readFileSync(path, 'utf8'));
   if (m.schema !== 1) throw new SetupError(`${path}: unknown schema ${m.schema}`);
-  const entry = (what, e, hosts) => {
+  const entry = (what, e, hosts, ext) => {
     if (!e || !HEX64.test(e.sha256 || '') || !Number.isInteger(e.bytes) || e.bytes <= 0) throw new SetupError(`${path}: ${what} needs sha256 and bytes`);
     assertAllowed(e.url, hosts, `${path}: ${what}`);
+    safeFileName(e.url, `${path}: ${what}`, ext);
   };
-  for (const [arch, e] of Object.entries((m.python || {}).installers || {})) entry(`python ${arch}`, e, m.python.hosts || []);
-  if (m.plugin && m.plugin.available) entry('plugin', m.plugin, m.plugin.hosts || []);
+  for (const [arch, e] of Object.entries((m.python || {}).installers || {})) entry(`python ${arch}`, e, TRUST.pythonHosts, '.exe');
+  if (m.plugin && m.plugin.available) {
+    entry('plugin', m.plugin, TRUST.pluginHosts, '.jar');
+    if (!String(m.plugin.url).startsWith(TRUST.pluginUrlPrefix)) throw new SetupError(`${path}: plugin: the address must be a release asset of ${RELEASE_REPO} (${TRUST.pluginUrlPrefix}...)`);
+  }
   return m;
 }
 // https only, no credentials, the standard port, a host from the list.
@@ -67,7 +86,7 @@ export function hashFile(path) {
 }
 const mb = n => `${(n / 1048576).toFixed(1)} MB`;
 // Downloads url to dest only if it is exactly what the manifest says (host list at every redirect, size, sha256); a file that does not match is removed.
-export async function secureDownload({ url, sha256, bytes, dest, hosts, fetchImpl, log = () => {}, maxRedirects = 5 }) {
+export async function secureDownload({ url, sha256, bytes, dest, hosts, fetchImpl, log = () => {}, maxRedirects = 5, idleMs = 60000 }) {
   mkdirSync(dirname(dest), { recursive: true });
   const part = dest + '.part';
   rmSync(part, { force: true });
@@ -76,9 +95,10 @@ export async function secureDownload({ url, sha256, bytes, dest, hosts, fetchImp
     rmSync(dest, { force: true });
   }
   let current = url, res;
+  const ac = new AbortController();
   for (let hop = 0; ; hop++) {
     assertAllowed(current, hosts, hop ? `redirect ${hop}` : 'the download');
-    res = await fetchImpl(current, { redirect: 'manual' });
+    res = await fetchImpl(current, { redirect: 'manual', signal: ac.signal });
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get('location');
       if (!loc) throw new SetupError(`${current} answered ${res.status} without a place to go`);
@@ -96,18 +116,26 @@ export async function secureDownload({ url, sha256, bytes, dest, hosts, fetchImp
   out.on('error', e => { outErr = e; });
   const closeOut = () => new Promise(r => { if (out.closed) return r(); out.once('close', r); if (!out.destroyed) out.destroy(); });   // Windows will not delete a file that is still open
   const fail = async e => { await closeOut(); rmSync(part, { force: true }); throw e; };
+  const drained = () => new Promise(r => { const done = () => { out.off('drain', done); out.off('error', done); out.off('close', done); r(); }; out.on('drain', done); out.on('error', done); out.on('close', done); });   // a failed write never drains
+  const it = res.body[Symbol.asyncIterator]();
+  const pull = () => new Promise((resolve, reject) => {      // one chunk, or a stop when the server goes quiet
+    const t = setTimeout(() => { ac.abort(); reject(new SetupError(`no data for ${idleMs / 1000} s from ${new URL(current).hostname}: the download was stopped and removed`)); }, idleMs);
+    it.next().then(v => { clearTimeout(t); resolve(v); }, e => { clearTimeout(t); reject(e); });
+  });
   try {
-    for await (const chunk of res.body) {
+    for (;;) {
+      const { value: chunk, done } = await pull();
+      if (done) break;
       got += chunk.length;
-      if (got > bytes) await fail(new SetupError(`the server sent more than the ${bytes} bytes the manifest allows: stopped and removed`));
+      if (got > bytes) { ac.abort(); await fail(new SetupError(`the server sent more than the ${bytes} bytes the manifest allows: stopped and removed`)); }
       if (outErr) await fail(outErr);
       h.update(chunk);
-      if (!out.write(chunk)) await new Promise(r => out.once('drain', r));
+      if (!out.write(chunk)) { await drained(); if (outErr) await fail(outErr); }
       if (got / bytes >= next) { log(`  downloaded ${Math.round(100 * got / bytes)}% of ${mb(bytes)}`); next += 0.1; }
     }
     await new Promise((r, j) => out.end(e => e ? j(e) : r()));
     if (outErr) await fail(outErr);
-  } catch (e) { if (e instanceof SetupError) throw e; await fail(e); }
+  } catch (e) { await fail(e); }                    // fail() closes the file, removes the .part and rethrows e (also a stop of ours)
   const digest = h.digest('hex');
   if (got !== bytes) { rmSync(part, { force: true }); throw new SetupError(`the download is ${got} bytes, the manifest says ${bytes}: removed`); }
   if (digest !== sha256) { rmSync(part, { force: true }); throw new SetupError(`sha256 of the download is ${digest}, the manifest requires ${sha256}: refused and removed`); }
@@ -116,11 +144,32 @@ export async function secureDownload({ url, sha256, bytes, dest, hosts, fetchImp
 }
 
 // The Windows code signature of a file (Authenticode, through PowerShell): ok only when it is valid AND the signer is the one we expect. Fails closed: no answer is not ok.
+// A certificate subject ("CN=..., O=...") as [[type, value], ...]: a value may be in double quotes ("" is a quote) and then may hold commas.
+export function parseDn(s) {
+  const out = []; let i = 0;
+  while (i < s.length) {
+    while (s[i] === ' ' || s[i] === ',') i++;
+    const eq = s.indexOf('=', i);
+    if (eq < 0) break;
+    const type = s.slice(i, eq).trim().toUpperCase(); let val = ''; i = eq + 1;
+    if (s[i] === '"') {
+      for (i++; i < s.length; i++) { if (s[i] === '"') { if (s[i + 1] === '"') { val += '"'; i++; } else { i++; break; } } else val += s[i]; }
+      while (i < s.length && s[i] !== ',') i++;
+    } else {
+      for (; i < s.length && s[i] !== ','; i++) { if (s[i] === '\\' && i + 1 < s.length) i++; val += s[i]; }
+      val = val.trim();
+    }
+    out.push([type, val]);
+  }
+  return out;
+}
 export async function verifySignature(d, file, signer) {
-  const q = `'${file.replace(/'/g, "''")}'`;
-  const r = await d.run('powershell', ['-NoProfile', '-NonInteractive', '-Command', `$s = Get-AuthenticodeSignature -LiteralPath ${q}; "$($s.Status)|$($s.SignerCertificate.Subject)"`], { timeout: 60000 });
-  const [status, subject] = (r.stdout.trim().split(/\r?\n/).pop() || '').split('|');
-  return { ok: status === 'Valid' && (subject || '').split(', ').some(part => part.trim() === `O=${signer}`), status, subject: subject || '' };   // the organisation field itself, not a name that merely contains it
+  // The script travels encoded, so no quoting of the path (an apostrophe, a space) can change what PowerShell runs.
+  const script = `$s = Get-AuthenticodeSignature -LiteralPath '${file.replace(/'/g, "''")}'; [string]$s.Status + '|' + [string]$s.SignerCertificate.Subject`;
+  const r = await d.run('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { timeout: 60000 });
+  const line = r.stdout.trim().split(/\r?\n/).pop() || '', bar = line.indexOf('|');
+  const status = bar < 0 ? line : line.slice(0, bar), subject = bar < 0 ? '' : line.slice(bar + 1);
+  return { ok: status === 'Valid' && parseDn(subject).some(([t, v]) => t === 'O' && v === signer), status, subject };   // the organisation field itself, not a name that merely contains it
 }
 // A jar is a zip that holds the plugin's classes and nothing that would write outside its own folder. -> {ok, reason}
 export function checkJar(buf) {
@@ -134,15 +183,25 @@ export function checkJar(buf) {
 
 // --- the record of what this put on the machine --------------------------------------------------------------------------------------------
 const recordPath = d => join(d.stateDir, 'installed.json');
-export function readRecord(d) { try { return JSON.parse(readFileSync(recordPath(d), 'utf8')); } catch { return { schema: 1, entries: [] }; } }
-function writeRecord(d, rec) { mkdirSync(d.stateDir, { recursive: true }); writeFileSync(recordPath(d), JSON.stringify(rec, null, 2)); }
+// No file = nothing recorded yet. A file that cannot be read or is not a record is an error that says so: carrying on with an empty one would overwrite what it holds.
+export function readRecord(d) {
+  let text;
+  try { text = readFileSync(recordPath(d), 'utf8'); } catch (e) { if (e.code === 'ENOENT') return { schema: 1, entries: [] }; throw new SetupError(`cannot read ${recordPath(d)} (${e.message})`); }
+  let rec;
+  try { rec = JSON.parse(text); } catch { throw new SetupError(`${recordPath(d)} is not valid JSON: fix it or move it away (it says what Set up installed, so undo needs it)`); }
+  if (!rec || rec.schema !== 1 || !Array.isArray(rec.entries) || rec.entries.some(e => !e || typeof e.id !== 'string')) throw new SetupError(`${recordPath(d)} is not a Set up record: fix it or move it away (it says what Set up installed, so undo needs it)`);
+  return rec;
+}
+function writeRecord(d, rec) { mkdirSync(d.stateDir, { recursive: true }); const tmp = recordPath(d) + '.new'; writeFileSync(tmp, JSON.stringify(rec, null, 2)); renameSync(tmp, recordPath(d)); }
+const inside = (parent, child) => { const r = relative(resolve(parent), resolve(child)); return !!r && !r.startsWith('..') && !isAbsolute(r); };
+const downloadsDir = d => join(d.stateDir, 'downloads');
 const pythonDir = d => join(dirname(d.stateDir), 'python312');
 
 // --- Python 3.12 and the kit ---------------------------------------------------------------------------------------------------------------
 export async function findPython312(d) {
   const rec = readRecord(d).entries.find(e => e.id === 'python');
   const cands = [];
-  if (rec && rec.python && d.exists(rec.python)) cands.push([rec.python, []]);
+  if (rec && typeof rec.python === 'string' && inside(pythonDir(d), rec.python) && d.exists(rec.python)) cands.push([rec.python, []]);   // only a file in the folder Set up installed into
   if (d.env.WEBSMLM_PYTHON) cands.push([d.env.WEBSMLM_PYTHON, []]);
   cands.push(['python', []], ['python3', []]);
   if (d.platform === 'win32') cands.push(['py', ['-3.12']]);
@@ -177,6 +236,14 @@ export function kitSource(tomlText, name) {
 async function lazy(d, key, load) { return d[key] || (d[key] = await load()); }
 const findSampleDefault = async d => (await lazy(d, '_sim', () => import('./sim-microscope-run.mjs'))).findSample();
 const archKey = d => (d.arch === 'arm64' ? 'arm64' : 'x64');
+const pyLabel = ctx => (ctx.python ? ctx.python.path : 'the Python 3.12 installed in the first step');   // which interpreter runs the kit, said in the plan
+
+async function mmClosed(d) {
+  let procs;
+  try { procs = await (d.listMmProcesses || listMmProcesses)(d); }
+  catch (e) { if (e.code === 'MM_PROCESS_LIST_UNKNOWN') throw new SetupError(`I cannot tell whether Micro-Manager is open (${e.message}). Close it (File > Exit) and try again. Nothing was changed.`); throw e; }
+  if (procs.length) throw new SetupError('Micro-Manager is open: close it (File > Exit) and press Set up again. I never close it myself. Nothing was changed.');
+}
 
 // --- the steps -----------------------------------------------------------------------------------------------------------------------------
 // check(ctx) -> {needed, blocked?, reason?, detail?}; describe(ctx) -> {lines, download?, undo}; apply(ctx, log) -> {summary, ...record}
@@ -195,8 +262,8 @@ const STEPS = [
       return {
         lines: [
           `Install Python ${p.version} for your user only: no administrator rights, your PATH and file associations are not changed.`,
-          `Download: ${inst.url.split('/').pop()} (${mb(inst.bytes)}) from ${new URL(inst.url).hostname}. Required sha256: ${inst.sha256}.`,
-          `The installer's Windows code signature must also be valid and name "${p.signer}"; otherwise nothing is run.`,
+          `Download: ${inst.url} (${mb(inst.bytes)}). Required sha256: ${inst.sha256}.`,
+          `The installer's Windows code signature must also be valid and name "${TRUST.pythonSigner}"; otherwise nothing is run.`,
           `It goes into ${dir}. webSMLM's setup and scripts use this copy.`,
         ],
         download: { url: inst.url, bytes: inst.bytes, sha256: inst.sha256 },
@@ -205,18 +272,19 @@ const STEPS = [
     },
     async apply(ctx, log) {
       const d = ctx.d, p = ctx.manifest.python, inst = p.installers[archKey(d)], dir = pythonDir(d);
-      const exe = join(d.stateDir, 'downloads', inst.url.split('/').pop());
-      await secureDownload({ ...inst, dest: exe, hosts: p.hosts, fetchImpl: d.fetchImpl, log });
+      const exe = join(downloadsDir(d), safeFileName(inst.url, 'the Python installer', '.exe'));
+      await secureDownload({ ...inst, dest: exe, hosts: TRUST.pythonHosts, fetchImpl: d.fetchImpl, log });
       log("  checking the installer's code signature ...");
-      const sig = await verifySignature(d, exe, p.signer);
-      if (!sig.ok) { rmSync(exe, { force: true }); throw new SetupError(`the installer's code signature is not valid or not from ${p.signer} (${sig.status || 'no answer'}): it was not run and was removed`); }
+      const sig = await verifySignature(d, exe, TRUST.pythonSigner);
+      if (!sig.ok) { rmSync(exe, { force: true }); throw new SetupError(`the installer's code signature is not valid or not from ${TRUST.pythonSigner} (${sig.status || 'no answer'}): it was not run and was removed`); }
       log(`  signature valid: ${sig.subject.split(',')[0]}`);
+      if (await hashFile(exe) !== inst.sha256) { rmSync(exe, { force: true }); throw new SetupError('the installer file changed after it was checked: it was not run and was removed'); }   // the file that was checked is the file that runs
       log(`  installing into ${dir} (about a minute) ...`);
       const r = await d.spawnLong(exe, ['/quiet', 'InstallAllUsers=0', 'PrependPath=0', 'Include_launcher=0', 'InstallLauncherAllUsers=0', 'Include_test=0', 'Include_doc=0', 'Shortcuts=0', 'AssociateFiles=0', `TargetDir=${dir}`], { log });
       const py = join(dir, 'python.exe'), v = await d.run(py, ['--version']);
       if (r.status !== 0 || v.status !== 0 || !/Python 3\.12\./.test(v.stdout)) throw new SetupError(`the Python installer ended with code ${r.status} and ${py} does not start as Python 3.12: nothing else was changed`);
       ctx.python = { path: py, version: '3.12', via: 'installed by Set up' };
-      return { summary: `${v.stdout.trim()} installed in ${dir}`, python: py, dir, installer: exe };
+      return { summary: `${v.stdout.trim()} installed in ${dir}`, python: py, dir, installer: exe, installerSha256: inst.sha256 };
     },
   },
   {
@@ -225,7 +293,7 @@ const STEPS = [
     describe(ctx) {
       return {
         lines: [
-          "Make the kit's Python environment with: python tools/segmodel/segmodel.py setup --torch cpu.",
+          `Make the kit's Python environment with: ${pyLabel(ctx)} tools/segmodel/segmodel.py setup --torch cpu.`,
           'It downloads packages from PyPI through the kit (the default PyTorch build alone is about 2.5 GB; the CPU build used here is smaller and is enough to make the sample movie), needs 20 GB of free disk space and takes some minutes.',
           `It goes into ${venvDir(ctx.d)}. Training on a graphics card later needs "setup --recreate".`,
         ],
@@ -253,7 +321,7 @@ const STEPS = [
         lines: [
           `Fetch the inSiliScope viewer module the movie generator uses${s.size ? ` (${mb(s.size)})` : ''} from ${s.url ? new URL(s.url).hostname : 'GitHub'}; the kit checks it against sha256 ${s.sha256 || '(its own record)'} and refuses a different file.`,
           `Saying yes accepts its licence: ${s.licence || 'see the kit'} (${s.licenceUrl || 'tools/segmodel/datasets.toml'}).`,
-          `It goes into ${vendorModule(ctx.d)} in this repository.`,
+          `It goes into ${vendorModule(ctx.d)} in this repository; the kit is started with ${pyLabel(ctx)}.`,
         ],
         download: s.url ? { url: s.url, bytes: s.size, sha256: s.sha256 } : null,
         undo: `delete ${vendorModule(ctx.d)}.`,
@@ -270,10 +338,10 @@ const STEPS = [
   {
     id: 'sample', title: 'Make the sample movie on this computer', label: 'Simulated-microscope sample movie',
     async check(ctx) { const s = await (ctx.d.findSample || findSampleDefault)(ctx.d); return s ? { needed: false, detail: s } : { needed: true, reason: 'no sample movie larger than the sensor was made yet' }; },
-    describe() {
+    describe(ctx) {
       return {
         lines: [
-          "Make the simulated microscope's sample here, with the kit: 150 frames of growing and dividing rod cells, seed 424242, a field of 1280 px.",
+          `Make the simulated microscope's sample here, with the kit (started with ${pyLabel(ctx)}): 150 frames of growing and dividing rod cells, seed 424242, a field of 1280 px.`,
           'Nothing is downloaded for this step: it is computed on this computer, as the first time anyone runs it. It takes about 20 minutes (more on a slow computer) and about 2.4 GB of disk space under temp/segmodel/data/timelapse/.',
         ],
         undo: 'delete the folder under temp/segmodel/data/timelapse/ (not deleted automatically: it is large).',
@@ -310,9 +378,9 @@ const STEPS = [
       return {
         lines: [
           c.kind === 'local'
-            ? `Copy the plugin you built (${c.path}, ${c.bytes} bytes) into Micro-Manager's plugin folder ${ctx.install.mmplugins}.`
-            : `Download ${new URL(rel.url).pathname.split('/').pop()} ${rel.version || ''} (${mb(rel.bytes)}) from ${new URL(rel.url).hostname}; required sha256 ${rel.sha256}; its contents are checked (the plugin classes are there, nothing escapes its folder); then copy it into ${ctx.install.mmplugins}.`,
-          replaces ? 'It replaces the plugin jar there now (a copy of that one is kept).' : 'There is no plugin jar there now.',
+            ? `Copy the plugin you built (${c.path}, ${c.bytes} bytes, sha256 ${c.sha}) into Micro-Manager's plugin folder ${ctx.install.mmplugins}. It is a file of your own build, so nothing pins it: check that you built it.`
+            : `Download ${rel.url} ${rel.version || ''} (${mb(rel.bytes)}); required sha256 ${rel.sha256}; its contents are checked (the plugin classes are there); then copy it into ${ctx.install.mmplugins}.`,
+          replaces ? 'It replaces the plugin jar there now; the first time, a copy of that one is kept and undo puts it back.' : 'There is no plugin jar there now.',
           "When the simulation starts it also adds the webSMLM-simulation profile to Micro-Manager's user profiles (a copy of Index.json is kept first); the same undo takes it back.",
           'Micro-Manager must be closed (I never close it). It takes effect the next time Micro-Manager starts. If Windows refuses to write to that folder, I say so and change nothing.',
         ],
@@ -321,19 +389,19 @@ const STEPS = [
         undo: 'npm --prefix tools run live:microscope:uninstall restores the jar that was there before.',
       };
     },
+    preflight: ctx => mmClosed(ctx.d),       // before anything is made: a 20-minute sample first and "Micro-Manager is open" after would waste the wait
     async apply(ctx, log) {
       const d = ctx.d;
-      let procs;
-      try { procs = await (d.listMmProcesses || listMmProcesses)(d); }
-      catch (e) { if (e.code === 'MM_PROCESS_LIST_UNKNOWN') throw new SetupError(`I cannot tell whether Micro-Manager is open (${e.message}). Close it (File > Exit) and try again. Nothing was changed.`); throw e; }
-      if (procs.length) throw new SetupError('Micro-Manager is open: close it (File > Exit) and press Set up again. I never close it myself. Nothing was changed.');
+      await mmClosed(d);
       let jar = ctx.cand.kind === 'local' ? ctx.cand.path : null;
       if (!jar) {
         const rel = ctx.manifest.plugin;
-        jar = join(d.stateDir, 'downloads', new URL(rel.url).pathname.split('/').pop());
-        await secureDownload({ url: rel.url, bytes: rel.bytes, sha256: rel.sha256, dest: jar, hosts: rel.hosts, fetchImpl: d.fetchImpl, log });
+        jar = join(downloadsDir(d), safeFileName(rel.url, 'the plugin', '.jar'));
+        await secureDownload({ url: rel.url, bytes: rel.bytes, sha256: rel.sha256, dest: jar, hosts: TRUST.pluginHosts, fetchImpl: d.fetchImpl, log });
       }
-      const chk = checkJar(readFileSync(jar));
+      const buf = readFileSync(jar);
+      if (ctx.cand.kind === 'local' && createHash('sha256').update(buf).digest('hex') !== ctx.cand.sha) throw new SetupError('the jar you built changed after the plan was made: look at the plan again');
+      const chk = checkJar(buf);
       if (!chk.ok) throw new SetupError(`the plugin jar failed its check and was not installed: ${chk.reason}`);
       log('  the jar passed its check');
       const ensure = d.ensureJar || (async (install, p) => { const sim = await lazy(d, '_sim', () => import('./sim-microscope-run.mjs')), ch = await lazy(d, '_chain', () => import('./sim-mm-chain.mjs')); return sim.ensureJar(install, p, undefined, ch.MICROSCOPE_ROOT); });
@@ -352,17 +420,23 @@ function expand(ids) {
   return STEP_IDS.filter(id => want.has(id));
 }
 
-// --- plan, apply, undo ---------------------------------------------------------------------------------------------------------------------
-export async function planSetup(d, { ids = null } = {}) {
-  const ctx = { d, manifest: loadManifest(d.manifestPath) }, steps = [];
+/// --- plan, apply, undo ---------------------------------------------------------------------------------------------------------------------
+// The plan and the context its checks filled (python, install, candidates), from one pass: what apply runs is exactly what was checked.
+async function buildPlan(d, ids) {
+  const ctx = { d, manifest: loadManifest(d.manifestPath) }, steps = [], blockedIds = new Set();
   for (const id of expand(ids)) {
     const s = BY_ID[id], st = await s.check(ctx);
     if (!st.needed) continue;
-    steps.push({ id, title: s.title, blocked: !!st.blocked, reason: st.reason, ...(st.blocked ? { lines: [], undo: null } : s.describe(ctx)) });
+    const dep = (DEPENDS[id] || []).find(x => blockedIds.has(x));
+    if (dep || st.blocked) {                      // a step that needs a blocked one is blocked too (it would otherwise be offered and then fail)
+      blockedIds.add(id);
+      steps.push({ id, title: s.title, blocked: true, reason: dep ? `it needs "${BY_ID[dep].title}" first, which cannot be done now` : st.reason, lines: [], undo: null });
+    } else steps.push({ id, title: s.title, blocked: false, reason: st.reason, ...s.describe(ctx) });
   }
   const digest = createHash('sha256').update(JSON.stringify(steps.map(s => [s.id, s.blocked, s.lines, s.download || null]))).digest('hex').slice(0, 16);
-  return { steps, digest };
+  return { plan: { steps, digest }, ctx };
 }
+export async function planSetup(d, { ids = null } = {}) { return (await buildPlan(d, ids)).plan; }
 export function formatPlan(plan) {
   if (!plan.steps.length) return 'Nothing is missing: everything the simulated microscope needs is in place.';
   const out = [];
@@ -374,14 +448,16 @@ export function formatPlan(plan) {
   return out.join('\n');
 }
 export async function applySetup(d, { ids = null, confirm, log = () => {}, digest = null } = {}) {
-  const plan = await planSetup(d, { ids });
+  const { plan } = await buildPlan(d, ids);
   if (digest && plan.digest !== digest) throw new SetupError('The plan changed since you looked at it (something was installed or removed meanwhile). Look at it again.');
   const todo = plan.steps.filter(s => !s.blocked), blocked = plan.steps.filter(s => s.blocked);
   for (const s of blocked) log(`Cannot do now: ${s.title}: ${s.reason}`);
   if (!todo.length) { log(plan.steps.length ? 'Nothing can be done now.' : 'Nothing is missing.'); return { done: [], blocked }; }
   if (!(await confirm(plan))) { log('Declined: nothing was changed.'); return { declined: true, done: [], blocked }; }
-  const ctx = { d, manifest: loadManifest(d.manifestPath) }, done = [];
-  for (const id of expand(ids)) await BY_ID[id].check(ctx);          // fills ctx (python, install, candidates) the way the plan did
+  // A question can wait for hours: look again, and run only what was shown.
+  const again = await buildPlan(d, ids), ctx = again.ctx, done = [];
+  if (again.plan.digest !== plan.digest) throw new SetupError('The plan changed while you were deciding (something was installed, removed or rebuilt meanwhile). Nothing was changed: look at it again.');
+  for (const s of todo) if (BY_ID[s.id].preflight) await BY_ID[s.id].preflight(ctx);
   for (const [i, s] of todo.entries()) {
     log(`Step ${i + 1} of ${todo.length}: ${s.title}`);
     const r = await BY_ID[s.id].apply(ctx, log);
@@ -392,22 +468,35 @@ export async function applySetup(d, { ids = null, confirm, log = () => {}, diges
   log(`All ${done.length} step(s) done. The record is ${recordPath(d)}.`);
   return { done, blocked };
 }
+// -> {declined} or {python?, chain?, problems: [..]}: a problem is something that is still installed and that the person has to take care of.
 export async function undoSetup(d, { confirm, log = () => {} } = {}) {
   const rec = readRecord(d), py = rec.entries.find(e => e.id === 'python'), lines = [];
   if (py) lines.push(`Uninstall the Python that Set up installed (${py.dir}).`);
   lines.push('Take back the streaming plugin jar and the webSMLM-simulation profile (Micro-Manager must be closed): npm --prefix tools run live:microscope:uninstall.');
   lines.push('Not removed (large, yours to delete): the kit environment, the inSiliScope module and the sample movie.');
   if (!(await confirm({ lines }))) { log('Declined: nothing was changed.'); return { declined: true }; }
-  const out = {};
+  const out = { problems: [] };
   if (py) {
-    if (py.installer && d.exists(py.installer)) { const r = await d.spawnLong(py.installer, ['/uninstall', '/quiet'], { log }); out.python = r.status === 0 ? 'uninstalled' : `the uninstaller ended with code ${r.status}`; }
-    else out.python = 'the installer is gone: remove "Python 3.12" in Windows Settings > Apps';
+    // The record is a file anyone with this account can edit: it only gets to run the installer Set up itself downloaded and checked, byte for byte.
+    const inst = py.installer;
+    if (typeof inst !== 'string' || !inside(downloadsDir(d), inst)) out.python = 'the record does not point at the installer Set up downloaded: nothing was run; remove "Python 3.12" in Windows Settings > Apps';
+    else if (!d.exists(inst)) out.python = 'the installer is gone: remove "Python 3.12" in Windows Settings > Apps';
+    else if (!HEX64.test(py.installerSha256 || '') || await hashFile(inst) !== py.installerSha256) out.python = 'the installer file is not the one that was checked (or its checksum was not recorded): it was not run; remove "Python 3.12" in Windows Settings > Apps';
+    else { const r = await d.spawnLong(inst, ['/uninstall', '/quiet'], { log }); out.python = r.status === 0 ? 'uninstalled' : `the uninstaller ended with code ${r.status}`; }
     log(`Python: ${out.python}`);
-    if (out.python === 'uninstalled') { rec.entries = rec.entries.filter(e => e.id !== 'python'); writeRecord(d, rec); }
+    if (out.python === 'uninstalled') { rec.entries = rec.entries.filter(e => e.id !== 'python'); writeRecord(d, rec); } else out.problems.push(`Python: ${out.python}`);
   }
   try { const sim = await lazy(d, '_sim', () => import('./sim-microscope-run.mjs')); out.chain = await sim.uninstallChain({ deps: d, log }); }
-  catch (e) { out.chain = { error: e.message }; log(`Plugin and profile: ${e.message}`); }
+  catch (e) { out.chain = { error: e.message }; out.problems.push(`Plugin and profile: ${e.message}`); log(`Plugin and profile: ${e.message}`); }
   return out;
+}
+
+// The exit code of the command line: 0 = what was asked for is done, or the person said no at the prompt; 1 = it could not be asked (no terminal) or something could not be done.
+export function exitCodeFor(cmd, r, tty) {
+  if (r.declined) return tty ? 0 : 1;
+  if (cmd === 'apply') return r.blocked && r.blocked.length ? 1 : 0;
+  if (cmd === 'undo') return r.problems && r.problems.length ? 1 : 0;
+  return 0;
 }
 
 // Asks y/N in a terminal. false when there is none.
