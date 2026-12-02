@@ -1,0 +1,45 @@
+// A stand-in for Micro-Manager's `mm` object, for running mm-player.bsh outside Micro-Manager (tests/livestream/test-sim-real-mm.mjs runs it
+// with Micro-Manager's own Java and BeanShell). Only the calls the player makes exist. Every datastore put and display event is appended to
+// STUBROOT/put.log ("put index javaHashOfPixels width height") and STUBROOT/events.log. STUBROOT is set by the caller before this is sourced.
+logEvent(String file, String line) {
+  java.io.FileWriter w = new java.io.FileWriter(new java.io.File(STUBROOT, file), true);
+  w.write(line + "\n");
+  w.close();
+}
+makeImage(p, w, h, t) { pixels = p; width = w; height = h; time = t; return this; }
+makeStore() {
+  putImage(img) { logEvent("put.log", "put " + img.time + " " + java.util.Arrays.hashCode((short[]) img.pixels) + " " + img.width + " " + img.height); }
+  close() { logEvent("events.log", "store closed"); }
+  return this;
+}
+makeDisplay() {
+  close() { logEvent("events.log", "display closed"); }
+  return this;
+}
+makeCoordsBuilder() {
+  t = 0;
+  time(i) { t = i; return this; }
+  build() { return t; }
+  return this;
+}
+makeMetaBuilder() { build() { return "metadata"; } return this; }
+makeData() {
+  createRAMDatastore() { logEvent("events.log", "datastore created"); return makeStore(); }
+  getCoordsBuilder() { return makeCoordsBuilder(); }
+  getMetadataBuilder() { return makeMetaBuilder(); }
+  createImage(pixels, w, h, bytes, comps, coords, meta) { return makeImage(pixels, w, h, coords); }
+  return this;
+}
+makeDisplays() {
+  createDisplay(store) { logEvent("events.log", "display created"); return makeDisplay(); }
+  manage(store) { }
+  return this;
+}
+makeMM() {
+  data() { return theData; }
+  displays() { return theDisplays; }
+  return this;
+}
+theData = makeData();
+theDisplays = makeDisplays();
+mm = makeMM();

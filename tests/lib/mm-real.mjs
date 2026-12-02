@@ -117,7 +117,8 @@ export async function pluginJar(d, install) {
   return { path, name, sha12: createHash('sha256').update(buf).digest('hex').slice(0, 12), builtAt, classes: cls.length >= 4, sourceChanged,
     current: sourceChanged ? builtAt >= sourceChanged : null };
 }
-const day = x => x.toISOString().slice(0, 10), hhmm = x => x.toISOString().slice(11, 16);
+const p2 = n => String(n).padStart(2, '0');   // local time, like the Micro-Manager start time
+const day = x => `${x.getFullYear()}-${p2(x.getMonth() + 1)}-${p2(x.getDate())}`, hhmm = x => `${p2(x.getHours())}:${p2(x.getMinutes())}`;
 const pluginPort = d => parseInt(d.env.WEBSMLM_MM_PORT, 10) || DEFAULT_PORT;
 
 export async function mmChecks(over = {}) {
