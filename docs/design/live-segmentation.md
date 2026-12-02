@@ -1,9 +1,8 @@
 # Live segmentation: learned cell-segmentation models in webSMLM
 
 Status: **binding design, revision 1 (2026-11-10)** for the live-segmentation work (Phases 1–3). It
-supersedes the draft (`5b2f5eb`) and replaces §4 of the master plan. Revision 1 folds in the
-owner's decisions of 2026-11-03 and 2026-11-10, the rulings in
-`live-segmentation/progress-ledger.md`, the technical review and the builder check (§16.2); the
+supersedes the draft (`5b2f5eb`) and replaces §4 of the project brief. Revision 1 folds in the
+owner's decisions of 2026-11-03 and 2026-11-10, the rulings taken during the work, the technical review and the builder check (§16.2); the
 owner's ruling of 2026-11-27 (live per-frame segmentation: §1.2, §8.6, A8) is added to it. A
 change to anything marked binding needs the owner's approval. Section 16.1 lists what is left to
 the builder; 16.2 records the decisions; 16.3 lists what is still open.
@@ -15,7 +14,7 @@ before use.
 
 | Symbol | Meaning |
 |---|---|
-| D | Number of 2×2 max-pool steps. The network works at resolutions 0..D, and "4-level" in the master plan means D = 4. |
+| D | Number of 2×2 max-pool steps. The network works at resolutions 0..D, and "4-level" in the project brief means D = 4. |
 | c0 | Base channel count; level l has c_l = c0·2^l channels. |
 | n | Number of 3×3 convolutions per block. |
 | T-ref | The reference U-Net: per encoder level, n conv3×3+ReLU then maxpool; a bottleneck of n conv3×3+ReLU; per decoder level, upsample×2, concat[skip, up], n conv3×3+ReLU; a 1×1 head. |
@@ -76,7 +75,7 @@ models to the **Segmentation method** dropdown.
   selected model, per frame and cached (stage LIVE-1, §8.6), is in scope. Segmenting SMLM frames
   remains a non-goal. A mask per frame that feeds per-cell assignment and cell tracking, and
   segmenting all frames in the background, stay outside until the owner approves them (proposals
-  LIVE-3 and LIVE-2 in `live-segmentation/progress-ledger.md`). The other non-goals above are
+  LIVE-3 and LIVE-2). The other non-goals above are
   unchanged.
 
 ### 1.3 Anti-goals (MUST NOT happen)
@@ -105,11 +104,11 @@ spec and the Task 0.4 metrics module, `eval/metrics.py`) precedes them.
 
 | Phase | Spec sections | Delivers | Gates measured |
 |---|---|---|---|
-| 1 Runtime | §3–§12; browser tests of §14; the minimum kit that makes the fixtures (§14) | the runtime in `webSMLM.html`; docs (§15); fixtures A/B with seeded-init weights | 2 and 3 on the fixtures; 7 on this PC with a seeded-init v1-topology file |
+| 1 Runtime | §3–§12; browser tests of §14; the minimum kit that makes the fixtures (§14) | the runtime in `webSMLM.html`; docs (§15); fixtures A/B with seeded-init weights | 2 and 3 on the fixtures; 7 on the reference workstation with a seeded-init v1-topology file |
 | 2 Kit | §13; kit tests of §14 | `tools/segmodel/`; the CPU smoke run; fixtures A/B regenerated as trained models | 1 (metric unit tests) |
-| 3 Runs on this PC | §13 runs, §11.2.6, §12 | the v1 model file, its report, the ablation table (§13.10) | 2 on the v1 file, 4 (deferred), 5 (report), 6, 7 |
+| 3 Runs on the reference workstation | §13 runs, §11.2.6, §12 | the v1 model file, its report, the ablation table (§13.10) | 2 on the v1 file, 4 (deferred), 5 (report), 6, 7 |
 
-All three phases run on the owner's PC (Windows 11, NVIDIA RTX 4500 Ada 24 GB, driver CUDA 13.2,
+All three phases run on one reference workstation (Windows 11, NVIDIA RTX 4500 Ada 24 GB, driver CUDA 13.2,
 Node 24). The kit's unit tests and the CPU smoke run (§14) also run on any other machine,
 including CI-style Linux. No gate blocks a merge by itself: the checkpoint report states every
 gate, and the owner decides. The runtime has no built-in model (§16.2, A7), so it does not wait
@@ -616,7 +615,7 @@ The map tolerances follow research-d §2.9: the worst sigmoid difference observe
 the kit runs the same JS post-processing; it fails only when the browser's build differs from the
 one the kit sliced. Gate 2c is statistical because labels flip at ties: the technical review
 measured the real watershed failing a per-cell IoU ≥ 0.99 gate in 4 of 10 trials at ±2e-5 map
-noise (ledger ruling). m allows one cell for small counts, where 1 % rounds to zero. Quantisation
+noise (a ruling taken during the work). m allows one cell for small counts, where 1 % rounds to zero. Quantisation
 loss is a model metric (`metrics.quantisation`), not a runtime tolerance.
 
 ---------------------------------------------------------------------------------------------------
@@ -823,7 +822,7 @@ with a zero column on each side, 3·cin·(W+2) values), so the inner loop has no
 come from the arena's conv scratch, which §4.5 sizes for every conv of the model; only a direct
 call without an arena allocates them. The per-pixel term order is the same as the oracle, so the two are bit-identical
 (`tests/cpu/test-segmodel-conv-exact.mjs`: every conv shape of the model at its CPU tile sizes).
-On the owner's PC this is 4.8 s per 608×608 tile of the v1 topology in a Chrome worker.
+On the reference workstation this is 4.8 s per 608×608 tile of the v1 topology in a Chrome worker.
 
 `segMaxPool2`, `segUpsample2` (§4.1 formulas, local coordinates) and the output-activation pass
 complete the op set. `segForwardTile(compiled, wts, tile, EW, EH, coreRect)` is a generator
@@ -1481,7 +1480,7 @@ depend on the weights).
 
 Engine start-up and workgroup tuning (up to 1.5 s, research-d Part 3) are reported separately.
 Post-processing (`hWatershedLabels`) on 4 MP takes ≤ 2 s. The estimates behind these figures are
-in research-d Part 3: 7 GFLOP at 244×242 and 785 GFLOP effective at 2048² tiled. The owner's PC
+in research-d Part 3: 7 GFLOP at 244×242 and 785 GFLOP effective at 2048² tiled. The reference workstation
 has a discrete GPU; the integrated-GPU column is measured where one is available and otherwise
 reported as not measured. A missed target is reported in the checkpoint report with the
 numbers, not silently relaxed.
@@ -1647,7 +1646,7 @@ Rules for the baseline env:
 - **Python discovery.** In order: the current interpreter if it is 3.12; `py -3.12`;
   `python3.12`; `uv python find 3.12`. Each launcher is resolved with `shutil.which` and started by the
   resolved path (Windows cannot start a bare `python3.12`, but can start its `.exe` shim); one that
-  cannot start, or does not report 3.12, counts as absent. On this PC `py -3.12` fails and `python3.12`
+  cannot start, or does not report 3.12, counts as absent. On the reference workstation `py -3.12` fails and `python3.12`
   is uv's shim in `~/.local/bin`. Otherwise:
   `segmodel setup: Python 3.12 not found — install it from python.org (Windows: tick "py launcher") or run "uv python install 3.12", then rerun.`
 - **PyTorch selection.**
@@ -1656,7 +1655,7 @@ Rules for the baseline env:
   - `requirements/torch.toml` lists, for torch 2.15.0 (Windows and Linux cp312 wheels): `cpu`,
     `cu132` (CUDA 13.2) and `cu134` (CUDA 13.4), each with
     `https://download.pytorch.org/whl/<tag>`. Setup picks the highest tag whose CUDA version is
-    ≤ X.Y (this PC: driver CUDA 13.2 → `cu132`); none, or no nvidia-smi, gives `cpu` with a logged
+    ≤ X.Y (the reference workstation: driver CUDA 13.2 → `cu132`); none, or no nvidia-smi, gives `cpu` with a logged
     reason. `--torch cpu|<tag>` overrides.
   - It installs `torch==2.15.0` (plus the matching `torchvision` for the baseline env) in one pip
     call from that index, then the requirement file from PyPI, and then checks that
@@ -1768,7 +1767,7 @@ citation = "Cutler et al., Omnipose, Nat. Methods 19:1438 (2022)"; doi = "10.103
   `rod-bf-unet16-2.0.0`, never R_v1, which is never overwritten) and `deepbacs-ecoli-bf-test` (allowed
   use `test`: its 15 test frames, fields pos2, pos5, pos7). Those 15 frames and the two Cas12a fields are
   held out from every training and tuning step and stay the real tests. The Omnipose test sets and SC-MAPS
-  (named in the master plan): licence unverified, and SC-MAPS has no masks (research-b). Every entry but
+  (named in the project brief): licence unverified, and SC-MAPS has no masks (research-b). Every entry but
   one carries a sha256 (`epfl-dh`: existence only, logged); the two Cas12a pins and the DeepBacs zip are
   hashes of the local copies taken once (the zip's md5 is also Zenodo's, and its URL is the record's
   file link); there is no `--pin` path.
@@ -2045,7 +2044,7 @@ one single-threaded process per script per Python worker):
      rounded (as the owner's `procBrightfield` files), with `percentile_linear()`.
 7. **Write** `image.tif`, `labels.tif`, `dist.tif` and `meta.json`, and the manifest line.
 
-Generation cost, measured on this PC with 8 workers: 8.7 scenes/s at 128 px (the smoke settings) and
+Generation cost, measured on the reference workstation with 8 workers: 8.7 scenes/s at 128 px (the smoke settings) and
 0.85–0.91 scenes/s at 512 px, which puts the default 6,600 scenes at about 2 h (calculated from that
 rate). `node_workers`, then `bf_quality` = 2 are the knobs. research-e's route R4 (the native
 inSiliScope CLI, identical physics) is the fallback if a full dataset would take more than 4 h; it is not
@@ -2213,9 +2212,8 @@ configuration's three seeds beside it. "Still rises at 30 k" means that the best
 5 k steps and beats the 25 k value by ≥ 0.005; training then continues with
 `train --resume --set train.steps=60000`.
 
-Phase 3 ran the grid on this PC (a 15 k-step arm took 23 to 34 minutes, a 30 k-step finalist 41 to 50 minutes
-with the speed switches). Its results, and the shipped model (the `p1-wgap0` finalist of seed 1236), are in the
-Phase 3 checkpoint of `live-segmentation/progress-ledger.md`.
+Phase 3 ran the grid on the reference workstation (a 15 k-step arm took 23 to 34 minutes, a 30 k-step finalist 41 to 50 minutes
+with the speed switches). Its results, and the shipped model (the `p1-wgap0` finalist of seed 1236), are in §13.10 and in the run's report.
 
 ### 13.11 `tune` (validation data only)
 
@@ -2440,7 +2438,7 @@ baseline step) only stores the setting and does not run `check`, because `check`
 Browser tests use `tests/lib/launch.mjs`. It gains `launchPage({headless, args})` and the
 environment variable `WEBSMLM_TEST_WEBGPU=swiftshader`, which adds `--enable-unsafe-webgpu
 --enable-features=Vulkan --use-vulkan=swiftshader --use-webgpu-adapter=swiftshader
---disable-vulkan-surface` for a machine without a GPU. On the owner's PC the tests use the real
+--disable-vulkan-surface` for a machine without a GPU. On the reference workstation the tests use the real
 GPU; on a CI-style Linux machine without a display, run them as
 `WEBSMLM_TEST_WEBGPU=swiftshader xvfb-run -a node <test>`. GPU tests print a skip, with the
 reason, when `checkGpu()` reports no WebGPU. They write results with `writeResults()` and add
@@ -2503,7 +2501,7 @@ values: percentiles from `np.percentile` on float64 and resamples from
 | `…/test_train.py`, `test_tune.py`, `test_tune_parallel.py`, `test_throughput.py`, `test_eval.py`, `test_results.py`, `test_baselines.py`, `test_dist_targets.py` | The trainer (same-seed logs and weights, bit-exact CPU resume, the OOM ladder, interrupt and resume, blocking against async validation including a hard stop at each commit window), tune's gates and folds (`workers` > 1 writes the serial bytes), the report's throughput arithmetic, the eval pipeline and its metric blocks, the result schema, the baselines, and the numpy-only distance target. | — | kit |
 
 The kit's tests run with `python tools/segmodel/segmodel.py test` on any machine, including
-CI-style Linux (561 tests in 448 s on this PC with the smoke test on and nothing skipped; the smoke chain inside it
+CI-style Linux (561 tests in 448 s on the reference workstation with the smoke test on and nothing skipped; the smoke chain inside it
 takes 55 s, 63 s when measured with a training run on the same PC). The existing `test-watershed.mjs`, `test-watershed-ui.mjs`, `test-foundation.mjs`
 and `test-load-clears-state.mjs` are re-run after every change that touches their modules.
 
@@ -2588,7 +2586,7 @@ and `test-load-clears-state.mjs` are re-run after every change that touches thei
 **Owner, 2026-11-03.** v1 trains on synthetic data only, made with the SyMBac approach and
 inSiliScope, each dataset reproducible from a saved seed; the recipe is grounded in the
 literature; existing code is reused before new code is written; public datasets are test-only;
-training runs on the owner's PC through one command.
+training runs on the reference workstation through one command.
 
 **Owner, 2026-11-10.**
 
@@ -2598,7 +2596,7 @@ training runs on the owner's PC through one command.
 | A2 | The pixel size is dynamic: the model is trained on scenes rendered across LogU(65, 160) nm and used at native resolution inside that range; outside it the image is resampled to the nearer bound (info line), and beyond 4× refused. | §3.5, §5.4, §11.1, §13.9.3 |
 | A3 | Omnipose stays the offline comparator (academic, non-commercial use confirmed), run with its recommended settings, default and tuned. | §13.3 |
 | A4 | Real data are only the two Cas12a fields, test-only ("agreement with Fiji watershed"). All training data are synthetic: own Python geometry, inSiliScope brightfield optics and webSMLM's camera through the Node bridge. Hence no owner labels, `calibrate` or style matching; the OOD reference is synthetic; model selection and tuning use synthetic val; gate 4 is deferred. **Amended 2026-11-27 (ruling D1): this holds for the shipped model R_v1 only.** The DeepBacs E. coli bright field *training* frames (CC BY 4.0, Zenodo 5550935; fields pos0, pos1, pos4, pos8, split into train and val by field) may train a candidate model, a new file `rod-bf-unet16-2.0.0`; R_v1 is never overwritten. Its 15 *test* frames (pos2, pos5, pos7) and the two Cas12a fields are held out from every training and tuning step and stay the real tests. | §11.2.5, §13.6, §13.7, §13.10, §13.13 |
-| A5 | Training, evaluation and the browser check run on this PC (Windows 11, RTX 4500 Ada 24 GB, driver CUDA 13.2, Node 24, Playwright 1.62.1, Python 3.12 via uv). The kit's unit tests and CPU smoke run work on any machine. | §1.4, §13.4, §14 |
+| A5 | Training, evaluation and the browser check run on the reference workstation (Windows 11, RTX 4500 Ada 24 GB, driver CUDA 13.2, Node 24, Playwright 1.62.1, Python 3.12 via uv). The kit's unit tests and CPU smoke run work on any machine. | §1.4, §13.4, §14 |
 | A6 | Work stays on the local branch `feat/live-segmentation`; a pull request into `webSMLM_local` when the owner says so. | — |
 | A7 | The v1 model file is a GitHub release asset only (not committed, not embedded); loaded models are session-only; the old embedded CellField block is not synced. | §1.4, §7.2 |
 
@@ -2608,7 +2606,7 @@ training runs on the owner's PC through one command.
 |---|---|---|
 | A8 | Segmenting the current frame of a loaded movie with the selected model, per frame and cached (stage LIVE-1), is in scope; the v1 non-goal "segmenting per frame" no longer covers it. A mask per frame that feeds per-cell assignment and cell tracking (LIVE-3) and segmenting all frames in the background (LIVE-2) stay outside until the owner approves them. A live mask is a raw-panel display layer: it never goes through `acceptSegmentation()` and never replaces or clears the committed mask, the SR overlay or the tracking state. | §1.2, §8.6 |
 
-**Rulings** (`progress-ledger.md` and the orchestrator): parity as three gates (§4.6); one source
+**Rulings**: parity as three gates (§4.6); one source
 of truth in `webSMLM.html`, called through the bridge, with Python mirrors only in the training
 loader (§13.2); OOD windows reduced on the CPU from copied-back feature maps, no reduction kernel
 (§7.6, §11.2); output-activation graph rules (§4.1); level-aware halo (§4.4); scope cuts: no
@@ -2628,7 +2626,7 @@ segmentation once per source image (§10); a literature-grounded recipe with a s
 - `min_area_um2` gets no PARAMS control (§6.4).
 - The distance target is computed on the sub-pixel lattice (§6.1).
 
-**Builder-check questions** (`reviews/review-spec-builder-check.md`):
+**Builder-check questions**:
 
 | # | Question | Answer |
 |---|---|---|
@@ -2649,8 +2647,7 @@ segmentation once per source image (§10); a literature-grounded recipe with a s
    constriction of at least 80 % of the width, border cells labelled from 30 px visible, debris not
    labelled, minimum 30 px; the owner confirms or changes these before annotators start.
 2. **Gate 5 and gate 6 targets.** Numeric targets for assignment agreement and per-cell D, and the
-   final gate-6 rates (the Phase 3 numbers are in the Phase 3 checkpoint of
-   `live-segmentation/progress-ledger.md`).
+   final gate-6 rates (the Phase 3 numbers are in §13.10 and in the run's report).
 3. **Upstream inSiliScope changes.** Phase contrast (an annular condenser and a phase ring), and a
    centrosymmetric condenser source set (the pinned one puts a phase cell's in-focus image up to 0.15 px off
    its footprint along +y, §13.9.3 step 4; a fix changes the module's sha256 and so every dataset). Who makes

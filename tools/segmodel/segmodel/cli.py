@@ -384,7 +384,7 @@ def _target(step):
     if callable(target):
         return target
     mod, _, fn = target.partition(":")
-    todo = f"{target} arrives with a later task of docs/design/plans/live-segmentation-phase2.md"
+    todo = f"{target} is not available in this version of the kit"
     try:
         m = importlib.import_module(mod)
     except ModuleNotFoundError as e:

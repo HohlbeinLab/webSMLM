@@ -152,16 +152,15 @@ python tools/segmodel/segmodel.py all --config tools/segmodel/config/ablations/p
 ```
 
 This needs `setup` and the earlier steps (download, prepare, synth) to have run for the same data. All nine
-experiments have been run on this PC (2026-11-26 to 2026-11-27: 15,000 steps and one seed each, then six finalist
+experiments have been run on the reference workstation (2026-11-26 to 2026-11-27: 15,000 steps and one seed each, then six finalist
 runs, two configurations of three seeds each, at 30,000 steps). No recipe arm reached the pre-registered gain of
 0.02 mAP over the default; the shipped model is the `p1-wgap0` finalist of seed 1236 (run
-`20261127-0410-f-wgap0-s3`). The results are in the Phase 3 checkpoint of
-`docs/design/live-segmentation/progress-ledger.md`. `report --compare RUN1 RUN2 ...` puts the runs side by side.
+`20261127-0410-f-wgap0-s3`). The results are in §13.10 of `docs/design/live-segmentation.md`. `report --compare RUN1 RUN2 ...` puts the runs side by side.
 
 ### Making a run faster on one PC
 
 The defaults train exactly as before. The settings below change only how fast a run goes; set them with `--set`
-(or in an overlay file), most effective first. The numbers are measurements from this PC on 2026-11-26 (Windows 11,
+(or in an overlay file), most effective first. The numbers are measurements from the reference workstation on 2026-11-26 (Windows 11,
 24 cores, RTX 4500 Ada 24 GB, 63 GB RAM, batch 32, crop 256, bf16), not promises. One training alone ran at
 9.36 steps per second.
 
@@ -190,7 +189,7 @@ The set passed for the Phase 3 arms was
 `--set train.cudnn_benchmark=true --set train.channels_last=true --set train.num_workers=6 --set train.async_validation=true --set tune.workers=4`
 on the command line (`config/default.toml` is unchanged). Every arm of a comparison must use the same switches, and
 the default run made without them (B3 in the Phase 2 notes) is a baseline run, not an arm.
-`train.compile=true` does not work on this PC: the training environment has no Triton, and the run stops with a
+`train.compile=true` does not work on the reference workstation: the training environment has no Triton, and the run stops with a
 message that names the missing backend.
 
 The report's "Training throughput" section (and `report --compare`, as `throughput_*` columns) shows what a run
@@ -243,7 +242,7 @@ python -m segmodel.gate4 score --key ../../temp/segmodel/gate4/key/key.json \
 Its tests are `tests/test_gate4_export.py`, `test_gate4_score.py` and `test_gate4_protocol.py`; they use synthetic
 stand-in fields and annotators and never read `temp/`.
 
-## How long it takes on this PC
+## How long it takes on the reference workstation
 
 RTX 4500 Ada (24 GB), 24 processor threads. Only measured numbers are given. "B3" is the default run (30,000
 steps, blocking validation, none of the speed switches); the finalists used the switches and async validation of
@@ -268,7 +267,7 @@ graphics card (`train`) was taken with nothing else on it; the short run's row s
 
 - **`Python 3.12 not found`** (from `setup`): install Python 3.12 from python.org with "py launcher" ticked,
   or run `uv python install 3.12`, then run again. You may start the kit with any Python 3.11 or newer.
-  On this PC `py -3.12` does not work, but the `python3.12` that uv installs is found.
+  On the reference workstation `py -3.12` does not work, but the `python3.12` that uv installs is found.
 - **`no training environment at ...`**: run `python tools/segmodel/segmodel.py setup`, or point `--venv DIR` (or
   `WEBSMLM_SEGMODEL_VENV`) at a Python 3.12 environment with torch 2.15.0, numpy, scipy and safetensors.
 - **The graphics card is busy or "spilling"**: another program is using its memory (a local language-model
@@ -296,7 +295,7 @@ graphics card (`train`) was taken with nothing else on it; the short run's row s
 
 These are known and not fixed.
 
-- **Licence records.** On this PC, only the inSiliScope module has an acceptance record
+- **Licence records.** On the reference workstation, only the inSiliScope module has an acceptance record
   (`temp/segmodel/data/licences_accepted.json`). The two Cas12a fields (CC-BY-4.0), the three EPFL movies (terms
   not verified) and the Omnipose weights (NonCommercial, comparison only) are in use without a record: the kit
   needs none for files that are already on disk. If you want the records, run
@@ -320,8 +319,7 @@ These are known and not fixed.
   with the Fiji watershed masks, not accuracy. The gate 4 tooling (above) waits for annotators. The final targets
   for downstream tracking (gate 5) and for the out-of-range flags (gate 6) are yours to set.
 - **Disk.** Images are stored as 32-bit floats (about 17 GB per default dataset).
-- **Phase 3 results and decisions.** The first full run, its arms and finalists and the gates are in the Phase 3
-  checkpoint of `docs/design/live-segmentation/progress-ledger.md`, with its own list of decisions for you: whether
+- **Phase 3 results and decisions.** The first full run, its arms and finalists and the gates are in §13.10 of `docs/design/live-segmentation.md`; the decisions it left open: whether
   `p1-wgap0` (`w_gap = 0`) becomes the kit default, the `p3-flips` tie, the generator choice, the gate 6 misses on
   N2 and N3, the gate 7 CPU miss (2048 x 2048 with 4 workers, 251 s against 180 s), and uploading the model file as
   a release asset.
@@ -365,8 +363,3 @@ node tests/gpu/bench-segmodel.mjs [--full] [--model FILE]
 `--model <file.safetensors> --cases <cases.safetensors> [--json <path>]`. On a laptop with two graphics
 cards Chrome picks the integrated one; the parity test's `--adapter high` and the bench use the discrete one
 (`launchPage({highPerfGpu: true})`, or `WEBSMLM_HIGH_PERF_GPU=1`).
-
-For whoever keeps the branch: the weights half of the Phase 1 review items I-3 and M-10 (process documents in
-the pull request) is open; a few small items in the evaluation code (test hygiene and the like) are listed in
-the Phase 2 checkpoint of `docs/design/live-segmentation/progress-ledger.md`; nothing is pushed, merged or
-tagged by the kit's work, and a pull request into `webSMLM_local` is opened only when the owner says so.

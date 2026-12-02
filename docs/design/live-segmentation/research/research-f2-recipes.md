@@ -13,8 +13,7 @@ How each item was checked:
 - **[V-text]**: read in PMC full text through the PubMed tools (methods and results sections).
 - **[V-pdf]**: read in the SyMBac PDF the owner uploaded (all 16 pages, including the reference list).
 - **[V-code]**: read in source code: local read-only clones (Omnipose @3e909ad, DeLTA gitlab @04be3da =
-  v3.0.0, SyMBac @5685ae7), the installed omnipose 1.1.4/cellpose_omni in
-  /home/user/venvs/omnipose-baseline, or files fetched read-only on 2026-11-03 from raw.githubusercontent.com
+  v3.0.0, SyMBac @5685ae7), the installed omnipose 1.1.4/cellpose_omni in a local virtualenv, or files fetched read-only on 2026-11-03 from raw.githubusercontent.com
   (nnU-Net v2 `master`, StarDist `main`, micro-sam `master`, torch-em `main`). Code is a moving target:
   what it does now can differ from the paper.
 - **[S]**: from a web-search result snippet only.
@@ -323,7 +322,7 @@ matters more than size".
 | Gamma | Omnipose γ [0.5, 1.25] (paper) / triangular(0.75, 1, 2.5) (code), always; nnU-Net (0.7, 1.5) p = 0.3 (+0.1 on the inverted image); spec [0.7, 1.4] p = 0.3 | Omnipose: robustness to exposure/contrast (no number) | triangular(0.67, 1, 1.5), p = 0.5 |
 | Brightness / contrast | nnU-Net ×(0.75, 1.25) p = 0.15 each; StarDist ×U(0.6, 2) + U(−0.2, 0.2) | — | p = 0.3 each, before percentile normalisation (so normalisation partly undoes it, which is the point) |
 | Percentile-clip jitter | Omnipose: lower/upper triangular(0, 0, 0.1) %, p = 0.5 | — | yes, cheap; it matches the deployment normaliser |
-| Bit depth / quantisation | Omnipose bit shift (≥ 3 bits); spec requant8 p = 0.2 | the real Cas12a test fields are **uint8** (progress ledger) | p = 0.3: 8-bit, and 10/12-bit at random |
+| Bit depth / quantisation | Omnipose bit shift (≥ 3 bits); spec requant8 p = 0.2 | the real Cas12a test fields are **uint8** (measured on the fields) | p = 0.3: 8-bit, and 10/12-bit at random |
 | Noise | Omnipose multiplicative Gaussian var ≤ 1e-2 p = 0.5; nnU-Net var (0, 0.1) p = 0.1; DeLTA σ = 0.03; StarDist σ = 0.02·U; CP3 Poisson (gamma-scaled) 80 %; MISIC needs noise | ZHONG: noise is the largest degradation; noise augmentation fixes SNR robustness | physical **Poisson-Gaussian** in the generator (photon budget log-uniform over about 2 decades, read noise, fixed-pattern offset) + post Gaussian σ = 0.02·U, p = 0.5 |
 | Blur / defocus | Omnipose σ U(0, √2) p = 0.5; nnU-Net σ (0.5, 1) p = 0.2; DeLTA 5×5 σ = 1; CP3 σ U(1, 10)·d/30 (restoration); spec σ 0-1.5 p = 0.3 | DELTA2 added blur for "occasional out of focus frame"; DEEPBACS: defocus merges BF cells at high density | **signed defocus in the BF/phase PSF in the generator** (BF contrast changes with defocus; our modelling, unverified against data) + image blur σ U(0, 1.0) px, p = 0.3 |
 | Illumination gradient / shading | DeLTA illumination voodoo (5-pt PCHIP U(0.1, 0.9)); Omnipose OpenSimplex or ramp p = 0.5; SyMBac halo top/bottom gradient; spec illum p = 0.5, amp 0-0.3 | DELTA1/DELTA2 motivation: condenser misalignment | p = 0.5, low-frequency field, amplitude ≤ 30 % |
@@ -389,7 +388,7 @@ matters more than size".
 - **Run-to-run variance.** SCHERR20 trained 11 models per method; MICROBESEG reports the median of 5; CP2
   averaged 5 random subsets. Differences < 0.02 AP need ≥ 3 seeds.
 - **Reference masks that are algorithm output** (the Cas12a Fiji masks) measure agreement, not accuracy
-  (ledger ruling). MM3 shows trained models reproduce their training masks' bias.
+  (a ruling taken during the work). MM3 shows trained models reproduce their training masks' bias.
 
 ---
 

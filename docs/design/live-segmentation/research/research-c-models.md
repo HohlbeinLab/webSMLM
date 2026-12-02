@@ -1,6 +1,6 @@
 # Research C: models, targets, synthetic data, metrics
 
-Sources read read-only. Clones (shallow, not executed): omnipose `main` @ 3e909ad (`__version__ = "2.0.0"`, src/omnipose/__init__.py:3), DeLTA from https://gitlab.com/dunloplab/delta (note: github.com/delta-microscopy/DeLTA did not clone), SyMBac @ 5685ae7 (v0.5.2). Papers via PubMed full text (PMC9636021 Omnipose, PMC8797229 DeLTA 2.0, PMC9710168 SyMBac). www.nature.com, journals.plos.org and www.biorxiv.org do not resolve from this session (network allow-list); statements that needed them are marked UNVERIFIED. Paths below are relative to /home/user/ext/<repo>.
+Sources read read-only. Clones (shallow, not executed): omnipose `main` @ 3e909ad (`__version__ = "2.0.0"`, src/omnipose/__init__.py:3), DeLTA from https://gitlab.com/dunloplab/delta (note: github.com/delta-microscopy/DeLTA did not clone), SyMBac @ 5685ae7 (v0.5.2). Papers via PubMed full text (PMC9636021 Omnipose, PMC8797229 DeLTA 2.0, PMC9710168 SyMBac). www.nature.com, journals.plos.org and www.biorxiv.org do not resolve from this session (network allow-list); statements that needed them are marked UNVERIFIED. Paths below are relative to each repository's root.
 
 ## 1. Omnipose `bact_phase_omni`
 

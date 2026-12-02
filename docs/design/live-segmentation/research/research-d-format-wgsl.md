@@ -4,7 +4,7 @@ Date 2026-11-03. Scope: Part 1 the on-disk model format, Part 2 the WebGPU (WGSL
 design for a small U-Net, Part 3 latency estimates.
 
 Conventions:
-- `webSMLM.html:N` is a code fact in this checkout (`feat/live-segmentation` @ d85d7c2, per the SDD ledger).
+- `webSMLM.html:N` is a code fact in this checkout (`feat/live-segmentation` @ d85d7c2).
 - External facts carry a URL. Source line numbers are from the `main` branch as fetched on 2026-11-03.
 - **[verified]** means I reproduced the claim in this session with a throwaway experiment. Appendix A lists
   them. The scripts live in the session scratchpad and are not committed.
@@ -203,7 +203,7 @@ Why the sniff cannot fire on the other formats (all [verified] with `stSniff` on
 
 Hook. In `loadFiles()`, before the movie branch, route any non-CSV/JSON file that passes the sniff to a
 `loadSegModelFile(f)`. Keep the sniff out of `loadTiffFile()`, so a model can never be treated as a movie.
-Also wire a dedicated "Load model" control in the segmentation section (research-a §12 proposes
+Also wire a dedicated "Load model" control in the segmentation section (an earlier code map proposed
 `isSafetensorsFile`/`parseSafetensors` next to the other sniffers). A safetensors file that is not a webSMLM
 model gets: `!!! Load data: <name> is a safetensors file but not a webSMLM segmentation model — export it
 with the webSMLM exporter.`
@@ -378,7 +378,7 @@ Verified in Chrome 153 with SwiftShader:
 - `wg2D` is `[16,16]`, and `wg1D` tuned to 64.
 
 Consequences:
-- The "SSBO 1 GiB, 10 SSBO/stage, 32 KiB" in the SDD ledger, and research-a's "10 SSBO/stage", are adapter
+- The "SSBO 1 GiB, 10 SSBO/stage, 32 KiB" seen in an earlier run, and an earlier "10 SSBO/stage", are adapter
   figures that kernels in this engine cannot use.
 - The comment "Real adapter limits, never the spec minimums" (`webSMLM.html:11928–11929`) overstates.
   `engine.limits` are the spec defaults on every conforming browser.
@@ -882,7 +882,7 @@ Recommended tolerances:
   has one `onmessage`, and callers reassign it per dispatch (e.g. `simulateFramesParallel`,
   `webSMLM.html:11669`; runCore `21995`). Live segmentation running during a Localize Run or live
   streaming would steal each other's handlers. This is the reasoning behind the separate PSF and sim pools
-  (`webSMLM.html:11536–11545`); research-a §8 reaches the same conclusion.
+  (`webSMLM.html:11536–11545`).
 - **Worker source.**
   - `SEG_WORKER_PRELUDE = "let _segNet=null;\nlet _segScratch=null;"`.
   - `segWorkerSource()` joins `segConv2dCHW.toString()`, `segMaxPool2.toString()`,
@@ -964,7 +964,7 @@ What follows from the estimates:
 
 ## Appendix A. Verification log (this session; throwaway scripts in the scratchpad, not committed)
 
-Scratchpad root: `/tmp/claude-0/-home-user-webSMLM/29d3786e-9a19-5f42-9708-c879896382ac/scratchpad/`
+Scratchpad root: a throwaway directory (not kept).
 
 1. `exp/st_probe.py` (safetensors 0.8.0): writer padding and ordering; non-string metadata rejected; extra
    top-level keys rejected; extra tensor fields, unpadded header, leading space, misaligned F32 and duplicate
@@ -1006,4 +1006,4 @@ Scratchpad root: `/tmp/claude-0/-home-user-webSMLM/29d3786e-9a19-5f42-9708-c8798
   make a duplicate harmless rather than detected; this is acceptable.
 - **The engine comment at `webSMLM.html:11928–11929`** ("Real adapter limits") is inaccurate given
   `webSMLM.html:11921`. It should be fixed in a separate commit, outside this feature's scope, together with
-  the research-a / ledger note about 10 SSBO.
+  the earlier note about 10 SSBO.

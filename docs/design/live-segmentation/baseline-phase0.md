@@ -1,6 +1,6 @@
 # Phase 0 baseline: agreement with the Fiji watershed masks on the two Cas12a fields
 
-Task 0.4. Measured 2026-11-10 on the owner's PC (Windows 11, NVIDIA RTX 4500 Ada 24 GB, CUDA 13.2).
+Task 0.4. Measured 2026-11-10 on the reference workstation (Windows 11, NVIDIA RTX 4500 Ada 24 GB, CUDA 13.2).
 Reproduce with:
 
 ```

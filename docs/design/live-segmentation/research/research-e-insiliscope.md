@@ -1,9 +1,9 @@
 # Research E: inSiliScope with the SyMBac approach for the synthetic bacteria generator
 
 **Sources**
-- inSiliScope clone at `/home/user/ext/insiliscope`, commit 8d9dccc (VERSION 0.1.0, `VERSION:1`; core C ABI 18,
+- inSiliScope clone (local), commit 8d9dccc (VERSION 0.1.0, `VERSION:1`; core C ABI 18,
   `core/include/insiliscope/insiliscope.h:67`). Read only: nothing was built, executed, imported or modified.
-- Paths with no prefix are relative to that clone. `webSMLM:` means `/home/user/webSMLM`. "Spec" means
+- Paths with no prefix are relative to that clone. `webSMLM:` means the root of this repository. "Spec" means
   `webSMLM:docs/design/live-segmentation.md`.
 - "Paper p.N" is Hardo, Noka and Bakshi, BMC Biol 20:263 (2022), from the owner's PDF. The article is CC BY 4.0 (p.1);
   the SyMBac code is GPL-2.0 (p.15).

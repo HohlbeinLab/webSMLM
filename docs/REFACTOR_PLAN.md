@@ -572,10 +572,9 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
 - **Learned segmentation models, next steps** (the runtime and its documentation are in 0.13.7-dev; the binding
   design is `docs/design/live-segmentation.md`, the training kit's guide `tools/segmodel/README.md`):
   - *The model itself.* webSMLM ships no model file. The training kit has every command (`segmodel.py all`, from
-    setup to report), and Phase 3 ran it on the owner's PC (2026-11-26 to 2026-11-27): the v1 model
+    setup to report), and Phase 3 ran it on the reference workstation (2026-11-26 to 2026-11-27): the v1 model
     `rod-bf-unet16-1.0.0` (recipe `p1-wgap0`, seed 1236) with its report, the ablation arms of §13.10 of the
-    design and the gates measured on it. The results are in the Phase 3 checkpoint of
-    `docs/design/live-segmentation/progress-ledger.md`; the model file stays under `temp/segmodel/` for the owner
+    design and the gates measured on it. The results are in §13.10 of the design; the model file stays under `temp/segmodel/` for the owner
     to upload as a release asset, and what is left is the owner decisions listed there and below. The CPU short run
     (`tests.test_smoke`) passes in 63 s against its 10-minute limit (measured with a training run on the same PC),
     and the whole kit's 561 tests pass (448 s on a quiet PC).

@@ -90,7 +90,7 @@ class FixtureCase(unittest.TestCase):
         self.srv = Fixture()
         self.addCleanup(self.srv.server_close)
         self.addCleanup(self.srv.shutdown)
-        # The fixture is local: whatever proxy this PC sets must not catch it.
+        # The fixture is local: whatever proxy the machine sets must not catch it.
         env = mock.patch.dict(os.environ, {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"})
         env.start()
         self.addCleanup(env.stop)

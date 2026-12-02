@@ -130,7 +130,7 @@ How to read it:
 
 ## 6. The CTC mother-machine folder
 
-`C:\Users\Aun\projects\bacterial_segmentation_dataset\CTC`: **source found and verified**. It is the Zenodo record
+The mother-machine dataset (a local `CTC` folder): **source found and verified**. It is the Zenodo record
 https://zenodo.org/records/11237127 (doi 10.5281/zenodo.11237127), "Cell Tracking Dataset (E. coli growing in the Mother
 Machine)", Owen O'Connor, Jean-Baptiste Lugagne, Mary Dunlop (Boston University), published 2024-05-21. The record's
 description is word for word the folder's README (58 train, 15 val, 29 test videos, Cell Tracking Challenge format), the record's
