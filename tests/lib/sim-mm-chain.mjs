@@ -106,9 +106,17 @@ export function writeChainFiles({ root, pixelUm, simUrl = `http://127.0.0.1:${SI
   return { cfgPath, startupScript, chainProperties };
 }
 
-// Opens Micro-Manager with our profile, outside this run's process tree (a Stop or Ctrl+C of the run does not close it; nothing here ever closes it).
+// The command that opens Micro-Manager's Studio ONCE with our profile: Micro-Manager's own Java and the main class of MMJ_.jar (its manifest names it), not ImageJ.exe:
+// ImageJ's StartupMacros already runs "Micro-Manager Studio" at launch, so adding -eval to ImageJ.exe starts a second Studio, which fails ("MMCoreJ_wrap.dll already loaded
+// in another classloader") and blocks the first one's start-up with an error box. -profile <name> is MMStudio's own start-up argument (no profile prompt).
+export function microManagerCommand(install, profileName = PROFILE_NAME) {
+  return { exe: join(install.dir, 'jre', 'bin', 'javaw.exe'), cwd: install.dir,
+    args: ['-Xmx2000m', '-XX:MaxDirectMemorySize=1000g', '-XX:+UseG1GC', '-cp', 'ij.jar;plugins/Micro-Manager/*', 'org.micromanager.internal.MMStudio', '-profile', profileName] };
+}
+// Opens it outside this run's process tree (a Stop or Ctrl+C of the run does not close it; nothing here ever closes it).
 export function launchMicroManager(install, profileName = PROFILE_NAME) {
-  startDetached(join(install.dir, 'ImageJ.exe'), ['-eval', `run('Micro-Manager Studio', '-profile ${profileName}');`], install.dir);
+  const c = microManagerCommand(install, profileName);
+  startDetached(c.exe, c.args, c.cwd);
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));

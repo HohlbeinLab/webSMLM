@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, appendFile
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ensureJar, findSample } from '../lib/sim-microscope-run.mjs';
-import { MmControl, PROFILE_FILE, PROFILE_NAME, PROFILE_UUID, STARTUP_KEY, buildConfig, installProfile, profileMap, removeProfile, startupScriptText, writeChainFiles } from '../lib/sim-mm-chain.mjs';
+import { MmControl, PROFILE_FILE, PROFILE_NAME, PROFILE_UUID, STARTUP_KEY, buildConfig, installProfile, microManagerCommand, profileMap, removeProfile, startupScriptText, writeChainFiles } from '../lib/sim-mm-chain.mjs';
 let passed = 0;
 const ok = name => { passed++; console.log(`  ok   ${name}`); };
 const tmp = mkdtempSync(join(tmpdir(), 'sim-mm-chain-'));
@@ -102,6 +102,15 @@ const index0 = { encoding: 'UTF-8', format: 'Micro-Manager Property Map', major_
     assert.ok(Date.now() - t0 >= 390);
     ok('MmControl: the calls reach the command file tab-separated, ok / error answers, ids continue, the state file tells whether Micro-Manager is there, a silent Micro-Manager is a plain error');
   } finally { clearInterval(loop); }
+}
+// --- the launch command ------------------------------------------------------------------------------------------------------------------------
+{
+  const dir = join('C:', 'Program Files', 'Micro-Manager-2.0'), c = microManagerCommand({ dir });
+  assert.equal(c.exe, join(dir, 'jre', 'bin', 'javaw.exe')); assert.equal(c.cwd, dir);
+  assert.equal(c.args[c.args.indexOf('-cp') + 1], 'ij.jar;plugins/Micro-Manager/*');
+  assert.deepEqual(c.args.slice(-3), ['org.micromanager.internal.MMStudio', '-profile', PROFILE_NAME]);
+  assert.ok(!c.args.some(x => /ImageJ|-eval/.test(x)), 'not through ImageJ.exe: its start-up macro already starts one Studio, and a second one fails');
+  ok('launch: the Studio main class runs once, in Micro-Manager\'s own Java, with -profile (no ImageJ.exe -eval, which starts a second Studio and fails)');
 }
 // --- the sample and the jar ---------------------------------------------------------------------------------------------------------------
 {
