@@ -638,14 +638,20 @@ what makes GUI and command-line use interchangeable.
     first corner picked on another image size): a crop can be made and undone with the mouse with a mask shown. A committed
     mask replacing another for an image of the same size keeps the raw panel's zoom and pan (`drawSegmentedImage()`'s
     `keepView`: a threshold, Invert, Watershed or method change; the reconstruction panel's view was never touched); the
-    view is fitted only for a new size (new data, crop, uncrop) or when nothing was shown. **Texts**: the info line under the
-    method row (`#segSourceInfo`, `segSourceText()`/`syncSegSourceInfo()`, called from `syncSegRows()`, `syncSegModelInfo()` and
-    `presentStack()`) says what is segmented right now by the rule (the loaded image, the Data projection with its frame count,
-    the frame shown live, a named source image; "Apply segmentation is off — it would segment …" while unticked; the crop's
-    region appended), with no static text (`_segInfoReady` keeps the startup call, which runs above the liveStreaming module,
-    from reading `liveStreamState` early); a model's status lines call its post-processing "cell splitting" (the distance-watershed
-    that cuts touching cells apart from the model's two maps), never "watershed", which is the Watershed method's word; the row's
-    tooltip says so. The removed
+    view is fitted only for a new size (new data, crop, uncrop) or when nothing was shown. **Texts**: there is no status text in the
+    panel; the status lines are LOG lines. `segSourceText()` says what is segmented right now by the rule (the loaded image, the
+    Data projection with its frame count, the frame shown live, a named source image; "Apply segmentation is off — it would
+    segment …" while unticked; the crop's region appended), with no static text (`_segInfoReady` keeps the startup call, which runs
+    above the liveStreaming module, from reading `liveStreamState` early). `syncSegSourceInfo()` (from `syncSegRows()`,
+    `syncSegModelInfo()` and `presentStack()`) and `syncSegModelInfo()` log them through `segLogStatus()`, once per change of
+    text: `Segmenting: …` (not "nothing loaded yet", not the Apply-off wording, not the live wording, which live mode's own start
+    line says), `Model: …` (`segModelLine()`; a fresh load has its own "loaded" line, so none follows it, and choosing a model
+    again after another method says it again), `Last run: …` (`segLastRunText()`, also when Min./Max. cell area changes the
+    count) and, in live mode, `Live: …` (`segLiveStatus()`) at most once per `SEG_STATUS_LIVE_LOG_MS` (10 s) and only between
+    runs, never per mask. `segModelInfoText()` (the model line and line 2, with "computing…") and `segSourceText()` stay readable
+    for the terminal, the tests and the simulated live experiment. A model's lines call its post-processing "cell splitting"
+    (the distance-watershed that cuts touching cells apart from the model's two maps), never "watershed", which is the Watershed
+    method's word; the Segmentation method row's tooltip says so. The removed
     `segSourceMode` key is ignored with one info line in a settings file, an autorun URL and an `analyze()` config
     (`SEG_SOURCE_LEGACY_LINE`); `selectSegSource()` remains as a shim that only says the source is automatic. The right
     panel's overlay (`srSegOverlayBtn`, `drawView()`) blends a committed mask over the reconstruction or, tagged
@@ -665,8 +671,8 @@ what makes GUI and command-line use interchangeable.
     `segJob`/`stack`/`_sessionEpoch` per run; a run stopped by another action is retried once. `segLiveLog()`: `!!!`
     lines once per live key. Post-processing (0.2–2.6 s from 1 MP) runs on the post-processing worker (**workers**),
     through the core's `postRunner` (`segLivePost()`, tag `live`): the mask on screen stays until the new one arrives, a
-    newer request supersedes a waiting one, and the status line says "computing…" while a job runs (`segLive.posting`,
-    counted in `segLiveInfo().pending`/`busy`). The GPU path names its adapter in the status line ("GPU (vendor
+    newer request supersedes a waiting one, and `segModelInfoText()` says "computing…" while a job runs (`segLive.posting`,
+    counted in `segLiveInfo().pending`/`busy`). The GPU path names its adapter in the `Last run:`/`Live:` log line ("GPU (vendor
     architecture)", `gpuAdapterLabel()`, `info.adapter`). `analyze()` has no live mode.
 
 - **pipeline** — Localize, drift and calibration are each a DOM-free `*Core(config, stack, hooks)`
@@ -1045,8 +1051,8 @@ settings-JSON code).
   `tests/cpu/test-seg-model-invert.mjs` (Invert intensity: off = before bit for bit, the XOR, keys, command, settings),
   `tests/cpu/test-seg-source-rule.mjs` (the automatic source rule case by case, one-frame data end to end through the right
   panel's overlay, the removed key), `tests/cpu/test-seg-crop.mjs` (crop and uncrop with a model, a source image, an imported
-  mask, the Watershed, live, and headless), `tests/cpu/test-seg-keep-view.mjs` (zoom and pan kept across parameter changes), `tests/cpu/test-seg-texts.mjs` (the info line
-  and the "cell splitting" status lines), `tests/cpu/test-seg-crop-ui.mjs` (the real mouse: crop button and corner clicks over a
+  mask, the Watershed, live, and headless), `tests/cpu/test-seg-keep-view.mjs` (zoom and pan kept across parameter changes), `tests/cpu/test-seg-texts.mjs` (the status lines in the log, once per
+  change, and the "cell splitting" texts), `tests/cpu/test-seg-crop-ui.mjs` (the real mouse: crop button and corner clicks over a
   mask, a source image and live mode, the confirm dialog, the button's state), `tests/cpu/test-seg-panel-fit.mjs` (tall, wide, square
   frames at two viewports: panels inside the viewport, equal, whole image at fit, pixel mapping read back from the canvas, crop clicks),
   `tests/io/test-live-mothermachine.mjs` (the owner's private mother-machine set through the file input and live mode;

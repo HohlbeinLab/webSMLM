@@ -993,8 +993,7 @@ A value of 0 for `fgThreshold` or `hMin` means the model default.
   <button id="segModelBtn" disabled title="Load a learned segmentation model (.safetensors from tools/segmodel); it is added to Segmentation method and selected">Load model</button>
   <button id="segLoadBtn" disabled style="grid-column:2" title="(unchanged)">Load segm. image</button>
 </div>
-<div id="segSourceInfo" …>(unchanged)</div>
-<div id="segModelInfo" role="status" title="The selected model and its last run" style="display:none;font-size:11px;color:var(--muted);margin:-4px 0 6px">Model: none loaded — Load model adds one</div>
+<!-- build 2026-12-02a: #segSourceInfo and #segModelInfo are gone from the panel; their lines are logged once per change (§8.4) -->
 <!-- after segInvertRow, direct children of details.sim -->
 <label class="row" id="segModelFgRow" style="display:none;padding-left:40px" title="Pixels whose foreground probability reaches this value belong to cells (0–1); blank = the model's own value">Foreground threshold <input type="number" id="segModelFgThreshold" min="0" max="1" step="0.05" class="num"></label>
 <label class="row" id="segModelHMinRow" style="display:none;padding-left:40px" title="Seed dynamics on the model's distance map (0–1); larger values merge touching cells, smaller values split them; blank = the model's own value">Seed dynamics (distance) <input type="number" id="segModelHMin" min="0" max="1" step="0.01" class="num"></label>
@@ -1072,14 +1071,14 @@ Other markup changes:
 |---|---|
 | `segLoadRow`, `segAreaMinRow`, `segAreaMaxRow` | Apply ticked |
 | `segHMinRow`, `segThresholdRow`, `segPeakFloodingRow`, `segInvertRow` | Apply ticked and method = watershed |
-| `segModelInfo`, `segModelFgRow`, `segModelHMinRow` | Apply ticked and method is a model or the placeholder (the two inputs only for a real model) |
+| `segModelFgRow`, `segModelHMinRow` | Apply ticked, method is a model and a model is loaded |
 
 The lists live in three constants: `SEG_ROWS_COMMON`, `SEG_ROWS_WATERSHED` and `SEG_ROWS_MODEL`.
 `syncSegRows()` also writes the placeholders `model: <fg_threshold>` and `model: <h_min>`.
 
-### 8.4 Status line and log
+### 8.4 Status lines and log
 
-- **`segModelInfo`.** Line 1: `Model: <name> <version> · <min>–<max> nm/px · <params> M parameters · <key>`.
+- **Status lines (log lines since build 2026-12-02a).** The two panel elements are gone; `syncSegSourceInfo()`/`syncSegModelInfo()` log the same texts once per change (CLAUDE.md, spt **Texts**), the live frame line at most once per 10 s, and `segModelInfoText()`/`segSourceText()` return them. Their content: line 1: `Model: <name> <version> · <min>–<max> nm/px · <params> M parameters · <key>`.
   After a run, line 2: `Last run: <n> cells · <GPU|CPU workers|main thread> <ms> ms · watershed <ms> ms`,
   with `· resampled ×<f>` appended when §5.4 resampled, and `· out of range — see log` when §11.2
   fired.
