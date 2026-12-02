@@ -223,12 +223,16 @@ def export8(adu):
     return np.round(np.clip((adu - lo) / max(hi - lo, 1e-9), 0, 1) * 255).astype(np.float32)
 
 
+def camera_lam(t, meta):
+    """Expected electrons (photons for an EMCCD) per pixel before the camera's noise: T (1 + a g + b ramp) B."""
+    c = meta["camera"]
+    return t.astype(np.float64) * illum.field(meta["illumination"], *t.shape) * illum.background_e(c)
 def render_camera(t, meta, wb, frame=0):
     """(image float32, clipped fraction): lam_e = T (1 + a g + b ramp) B through webSMLM's camera; the clipped
     fraction counts ADU at 0 or 2^bits - 1 before the 8-bit export. `frame` is the camera's noise stream (0 for a
     still scene; a time-lapse frame t uses 3 + t: same fixed pattern, new shot and read noise)."""
     c = meta["camera"]
-    lam = t.astype(np.float64) * illum.field(meta["illumination"], *t.shape) * illum.background_e(c)
+    lam = camera_lam(t, meta)
     cam = {"type": c["type"], "bitDepth": c["bits"]}
     if c["type"] == "emccd":
         cam.update(qe=c["qe"], emGain=c["em_gain"], cic=c["cic"])

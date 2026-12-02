@@ -57,6 +57,14 @@ class TestParams(unittest.TestCase):
         self.assertEqual(m["pixel_size_nm"], 120.0)
         self.assertTrue(65.0 <= T.simulate(5, CFG, T.params(frames=2))["pixel_size_nm"] <= 160.0)
 
+    def test_flux_joins_the_parameters_only_when_asked(self):
+        self.assertNotIn("flux", T.params())                      # existing movies keep their hash
+        self.assertNotIn("flux", T.params(flux=False))
+        self.assertTrue(T.params(flux=True)["flux"])
+        cfg = config.load([], TINY)
+        h = lambda P: T.movie_hash(cfg, 424242, P, "m", "s")
+        self.assertEqual(h(T.params()), h(T.params(flux=False)))
+        self.assertNotEqual(h(T.params()), h(T.params(flux=True)))   # a movie with flux files is a movie of its own
     def test_the_hash_follows_every_input(self):
         base = T.movie_hash(CFG, 1, T.params(), "m", "s")
         self.assertEqual(base, T.movie_hash(CFG, 1, T.params(), "m", "s"))
@@ -319,6 +327,24 @@ class TestRenderedMovie(unittest.TestCase):
         diff = img1.astype(float) - img2                  # the same cells, another noise stream: noise only
         self.assertLess(abs(float(diff.mean())), 0.2 * float(diff.std()))
 
+    def test_flux_is_the_expected_electron_image_before_the_cameras_noise(self):
+        z = self.ja
+        movie = T.simulate(424242, config.load([], TINY), T.params(**z["params"]))
+        meta = T.frame_meta(movie, 1, z["camera"])
+        ids = movie["frames"][1]["id"].tolist()
+        with Bridge() as wb, IscBridge(MODULE, SRC.sha256) as ib:
+            plain = T.render_frame(meta, ids, wb, ib, 1)
+            withf = T.render_frame(meta, ids, wb, ib, 1, True)
+        self.assertEqual((len(plain), len(withf)), (4, 5))
+        for x, y in zip(plain[:3], withf[:3]):
+            self.assertTrue(np.array_equal(x, y))                  # asking for the flux changes nothing else
+        lam = withf[4]
+        self.assertEqual((lam.dtype, lam.shape), (np.float32, plain[0].shape))
+        self.assertGreaterEqual(float(lam.min()), 0.0)
+        c = z["camera"]
+        if c["type"] == "scmos":                                    # offset + electrons / gain = the image's mean
+            expect = c["offset"] + float(lam.astype(np.float64).mean()) / c["gain_e_per_adu"]
+            self.assertLess(abs(float(plain[0].mean()) - expect), 0.03 * expect)
     def test_render_optics_default_is_unchanged_and_rows_name_the_capsule_behind_each_label(self):
         cfg = config.load([], TINY)
         meta = gen.draw_scene(cfg["synth"]["seed"], 3, "train", cfg)

@@ -75,6 +75,7 @@ DEFAULTS = {"frames": 120, "dt_min": 2.0, "doubling_min": 60.0, "rate_cv": 0.15,
 def params(**kw):
     """DEFAULTS overridden by kw (None keeps the default), checked: unknown keys and out-of-range values raise
     ValueError naming the key."""
+    flux = bool(kw.pop("flux", False))        # not in DEFAULTS: it joins the parameters (and so the movie's hash) only when true
     unknown = sorted(set(kw) - set(DEFAULTS))
     if unknown:
         raise ValueError(f"unknown time-lapse parameter(s) {unknown}; known: {sorted(DEFAULTS)}")
@@ -91,6 +92,8 @@ def params(**kw):
     bad = [k for k, v in ok.items() if not v]
     if bad:
         raise ValueError("time-lapse parameter(s) out of range: " + ", ".join(f"{k}={p[k]}" for k in bad))
+    if flux:
+        p["flux"] = True
     return p
 
 
@@ -318,8 +321,8 @@ def movie_camera(S, cfg, a=0):
     return {**gen.draw_camera(S, 0, a, cfg), "export8": False}
 
 
-def render_frame(meta, ids, wb, ib, t):
-    """(image uint16, labels, tracks, clipped fraction) of frame t: the frame's capsules (rows aligned with `ids`, the
+def render_frame(meta, ids, wb, ib, t, flux=False):
+    """(image uint16, labels, tracks, clipped fraction) of frame t, plus with flux the expected-electron image (float32, before the camera's noise): the frame's capsules (rows aligned with `ids`, the
     cells' persistent ids) through the still-scene renderer; tracks is labels with each instance carrying its cell id."""
     tt, labels, _dist, _grid, rows = gen.render_optics(meta, ib, rows=True)
     adu, clipped = gen.render_camera(tt, meta, wb, NOISE_FRAME0 + t)
@@ -329,23 +332,30 @@ def render_frame(meta, ids, wb, ib, t):
     tracks = lut[labels]
     if tracks.max(initial=0) > 0xFFFF:
         raise gen.SceneError(f"frame {t}: a cell id above 65535")
-    return np.rint(adu).astype(np.uint16), labels, tracks.astype(np.uint16), float(clipped)
+    out = (np.rint(adu).astype(np.uint16), labels, tracks.astype(np.uint16), float(clipped))
+    return (*out, gen.camera_lam(tt, meta).astype(np.float32)) if flux else out
 
 
-def _write_frame(out, t, image, labels, tracks):
+def _write_frame(out, t, image, labels, tracks, flux=None):
     names = {"image": image, "labels": labels, "tracks": tracks}
     for k, a in names.items():
         imageio.write(Path(out) / k / f"{t:05d}.tif", a)
-    return {k: mf.file_sha256(Path(out) / k / f"{t:05d}.tif") for k in names}
+    sha = {k: mf.file_sha256(Path(out) / k / f"{t:05d}.tif") for k in names}
+    if flux is not None:       # raw little-endian float32, h x w: the microscope model's input (tests/lib/sim-microscope.mjs)
+        path = Path(out) / "flux" / f"{t:05d}.f32"
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(np.ascontiguousarray(flux, dtype="<f4").tobytes())
+        sha["flux"] = mf.file_sha256(path)
+    return sha
 
 
 def _frame_job(job):
-    out, t, meta, ids = job
+    out, t, meta, ids, flux = job
     if "error" in gen._W:
         raise gen.SceneError(f"a worker's bridges did not start: {gen._W['error']}")
-    image, labels, tracks, clipped = render_frame(meta, ids, gen._W["wb"], gen._W["ib"], t)
+    image, labels, tracks, clipped, *lam = render_frame(meta, ids, gen._W["wb"], gen._W["ib"], t, flux)
     return t, {"n_cells": int(labels.max(initial=0)), "clipped_frac": clipped,
-               "sha256": _write_frame(out, t, image, labels, tracks)}
+               "sha256": _write_frame(out, t, image, labels, tracks, lam[0] if lam else None)}
 
 
 def movie_hash(cfg, S, P, module_sha256, sliced_sha256):
@@ -391,10 +401,10 @@ def write_movie(out, movie, header, wb, ib, cfg, module, sha, workers=None):
     is), and the attempt is then the movie's."""
     out = Path(out)
     S, P = movie["seed"], movie["params"]
-    n = P["frames"]
+    n, flux = P["frames"], bool(P.get("flux"))
     for a in range(gen.CAMERA_REDRAWS + 1):
         camera = movie_camera(S, cfg, a)
-        image, labels, tracks, clipped = render_frame(frame_meta(movie, 0, camera), movie["frames"][0]["id"], wb, ib, 0)
+        image, labels, tracks, clipped, *lam = render_frame(frame_meta(movie, 0, camera), movie["frames"][0]["id"], wb, ib, 0, flux)
         if clipped <= cfg["synth"]["max_clip_frac"]:
             break
     else:
@@ -403,8 +413,8 @@ def write_movie(out, movie, header, wb, ib, cfg, module, sha, workers=None):
     header = {**header, "camera": camera, "camera_attempt": a, "complete": False}
     paths.atomic_write(out / "timelapse.json", json.dumps(header, indent=1) + "\n")
     records = {0: {"n_cells": int(labels.max(initial=0)), "clipped_frac": clipped,
-                   "sha256": _write_frame(out, 0, image, labels, tracks)}}
-    jobs = [(str(out), t, frame_meta(movie, t, camera), movie["frames"][t]["id"].tolist()) for t in range(1, n)]
+                   "sha256": _write_frame(out, 0, image, labels, tracks, lam[0] if lam else None)}}
+    jobs = [(str(out), t, frame_meta(movie, t, camera), movie["frames"][t]["id"].tolist(), flux) for t in range(1, n)]
     if jobs:
         k = gen.workers(cfg, len(jobs)) if workers is None else max(1, int(workers))
         k = max(1, min(k, MAX_WORKERS, len(jobs)))
@@ -471,7 +481,7 @@ def cmd_timelapse(ctx):
     if warning:
         log.warn("timelapse", warning)
     try:
-        P = params(**{k: getattr(a, k, None) for k in DEFAULTS})
+        P = params(**{k: getattr(a, k, None) for k in DEFAULTS}, flux=bool(getattr(a, "flux", False)))
         if P["pixel_nm"] is not None:
             check_pixel_nm(P["pixel_nm"], cfg)
     except ValueError as e:

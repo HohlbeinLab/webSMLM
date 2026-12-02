@@ -190,6 +190,8 @@ def _timelapse_args(t):
                    help="the focus moves this far over the movie (default 0.0: none)")
     t.add_argument("--illum-drift-deg", dest="illum_drift_deg", type=float,
                    help="the illumination ramp turns this much over the movie (default 0.0: none)")
+    t.add_argument("--flux", action="store_true", help="also write flux/NNNNN.f32, the expected electrons per pixel of every frame "
+                   "before the camera's noise (the simulated microscope's sample; the movie gets its own folder and hash)")
     t.add_argument("--workers", type=int, help="render processes (default: the [synth] node_workers rule, at most 8)")
 
 
