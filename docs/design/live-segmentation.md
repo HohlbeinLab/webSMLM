@@ -2,10 +2,13 @@
 
 Status: **binding design, revision 1 (2026-11-10)** for the live-segmentation work (Phases 1–3). It
 supersedes the draft (`5b2f5eb`) and replaces §4 of the project brief. Revision 1 folds in the
-owner's decisions of 2026-11-03 and 2026-11-10, the rulings taken during the work, the technical review and the builder check (§16.2); the
-owner's ruling of 2026-11-27 (live per-frame segmentation: §1.2, §8.6, A8) is added to it. A
-change to anything marked binding needs the owner's approval. Section 16.1 lists what is left to
+decisions of 2026-11-03 and 2026-11-10, the rulings taken during the work, the technical review and the builder check (§16.2); the
+ruling of 2026-11-27 (live per-frame segmentation: §1.2, §8.6, A8) is added to it. A
+change to anything marked binding needs the maintainers' approval. Section 16.1 lists what is left to
 the builder; 16.2 records the decisions; 16.3 lists what is still open.
+
+Citations such as `research-d §2.5` refer to research notes written while building this design; the notes are not part of the
+repository, and each section stands without them.
 
 Line numbers `webSMLM.html:N` refer to build 2026-11-01a (`d85d7c2`, 27,157 lines). Re-grep
 before use.
@@ -43,7 +46,7 @@ models to the **Segmentation method** dropdown.
 - The existing watershed turns those maps into instances.
 - Each model is one self-describing file, so a later model with the same ops and post-processing
   is a new file, not new code.
-- A local, one-command kit trains, evaluates and exports models on the owner's Windows GPU PC.
+- A local, one-command kit trains, evaluates and exports models on a Windows GPU workstation.
   v1 trains on synthetic data only; real images are test data.
 
 ### 1.1 Goals
@@ -53,7 +56,7 @@ models to the **Segmentation method** dropdown.
 | G1 | Load a model file and segment the SPT source image in the browser, offline, CPU or GPU. | §14 UI and parity tests |
 | G2 | Browser output equals the PyTorch reference in three parity gates: (a) maps within tolerance (sigmoid ≤ 1e-4 abs, p99 ≤ 2e-5); (b) identical labels from identical maps; (c) end-to-end masks with the instance count within 1 % and ≥ 99 % of cells matched one-to-one at IoU ≥ 0.95. | gate 2, §4.6 |
 | G3 | A second, different contract-1 file (other depth, width, upsampling, dtype) runs with no code change. | gate 3, fixture B |
-| G4 | Better than the tuned watershed and competitive with Omnipose on blind human annotations of the owner's brightfield. **Deferred** until annotations exist; v1 reports accuracy on synthetic test scenes (true geometry) and agreement with Fiji watershed on Cas12a. Tooling: `segmodel.gate4` (export of the blind handout, scorer with block-bootstrap intervals), protocol docs/design/live-segmentation/gate4-annotation-protocol.md. | gate 4, §13.13 |
+| G4 | Better than the tuned watershed and competitive with Omnipose on blind human annotations of real brightfield. **Deferred** until annotations exist; v1 reports accuracy on synthetic test scenes (true geometry) and agreement with Fiji watershed on Cas12a. Tooling: `segmodel.gate4` (export of the blind handout, scorer with block-bootstrap intervals), protocol tools/segmodel/segmodel/gate4/assets/gate4-annotation-protocol.md. | gate 4, §13.13 |
 | G5 | Per-cell D and molecule-to-cell assignment from webSMLM's tracker on Cas12a, with model masks against the same tracker on Fiji-watershed and Omnipose masks (only the mask varies). Report-only in v1. | gate 5, §13.13 |
 | G6 | Never silent outside the model's domain: a `!!!` warning on out-of-distribution images, and an image outside the trained pixel-size range is resampled into it; no warning on in-domain brightfield. | gate 6, §11 |
 | G7 | Interactive latency on a 244×242 field: ≤ 60 ms on a discrete GPU, ≤ 150 ms on an integrated GPU, ≤ 4 s on the CPU fallback. | gate 7, §12 |
@@ -74,7 +77,7 @@ models to the **Segmentation method** dropdown.
 - Ruling of 2026-11-27: segmenting the current frame of a loaded brightfield movie with the
   selected model, per frame and cached (stage LIVE-1, §8.6), is in scope. Segmenting SMLM frames
   remains a non-goal. A mask per frame that feeds per-cell assignment and cell tracking, and
-  segmenting all frames in the background, stay outside until the owner approves them (proposals
+  segmenting all frames in the background, stay outside until the maintainers approve them (proposals
   LIVE-3 and LIVE-2). The other non-goals above are
   unchanged.
 
@@ -98,7 +101,7 @@ models to the **Segmentation method** dropdown.
 
 ### 1.4 Phases and checkpoints
 
-The owner asked to proceed through the phases continuously, with a checkpoint report at each
+The phases run continuously, with a checkpoint report at each
 phase end (tests run, gates measured, numbers, deviations) instead of a hard stop. Phase 0 (this
 spec and the Task 0.4 metrics module, `eval/metrics.py`) precedes them.
 
@@ -111,7 +114,7 @@ spec and the Task 0.4 metrics module, `eval/metrics.py`) precedes them.
 All three phases run on one reference workstation (Windows 11, NVIDIA RTX 4500 Ada 24 GB, driver CUDA 13.2,
 Node 24). The kit's unit tests and the CPU smoke run (§14) also run on any other machine,
 including CI-style Linux. No gate blocks a merge by itself: the checkpoint report states every
-gate, and the owner decides. The runtime has no built-in model (§16.2, A7), so it does not wait
+gate, and the maintainers decide. The runtime has no built-in model (§16.2, A7), so it does not wait
 for a v1 model.
 
 ---------------------------------------------------------------------------------------------------
@@ -120,7 +123,7 @@ for a v1 model.
 
 | Approach | Accuracy on touching rods | Runtime code | Licence | Latency (244×242) | Generality | Verdict |
 |---|---|---|---|---|---|---|
-| **A. Compact U-Net (≤ 2 M params) → foreground + per-instance normalised distance → existing H-watershed** | Good. Distance minima at septa separate touching rods; the approach is standard (Naylor 2019, StarDist-style targets, BCM3D 2.0). | Small: 4 op kernels plus the existing watershed. | Own code, MIT. | GPU 5–45 ms, CPU 2–3.5 s (estimates, research-d Part 3). | Any conv/pool/upsample/concat network with the same post-processing. | **Chosen by the owner.** |
+| **A. Compact U-Net (≤ 2 M params) → foreground + per-instance normalised distance → existing H-watershed** | Good. Distance minima at septa separate touching rods; the approach is standard (Naylor 2019, StarDist-style targets, BCM3D 2.0). | Small: 4 op kernels plus the existing watershed. | Own code, MIT. | GPU 5–45 ms, CPU 2–3.5 s (estimates, research-d Part 3). | Any conv/pool/upsample/concat network with the same post-processing. | **Chosen.** |
 | B. Omnipose flow port (bact_phase_omni) | Best published on bacteria. | Large: Euler integration, clustering, flow QC. | Omnipose NonCommercial code; weights and data CC-BY-NC. Cannot ship. | Seconds (Euler integration). | Flow models only. | Rejected. Kept as the offline comparator. |
 | C. DINOSim (foundation features + prompt similarity) | Weak on dense touching rods without instance post-processing. | ViT ops (attention, layer norm, GELU, matmul): a new contract. | DINOv2 weights licence must be checked. | 100 ms–s on GPU, 30–60 s on CPU. | Broad semantics, poor instances. | Rejected for v1; REFACTOR_PLAN entry. |
 | D. Cell-TRACTR (transformer detection + tracking) | Targets tracking, which is out of scope. | Transformer ops and a decoder. | Unverified. | Heavy. | Tracking. | Rejected; REFACTOR_PLAN entry. |
@@ -1311,7 +1314,7 @@ as the live path runs it: the median of 3 runs on one thread, on the maps of a r
 the GPU, repeated periodically to the larger sizes. With R_v1 it takes 1.6 ms on a 39×337
 mother-machine frame and 7.7 ms at 244×242, 173 ms at 1024×1024 and 903 ms at 2048×2048; with
 fixture A, 21 ms at 244×242, 334 ms at 1024×1024 and 2.6 s at 2048×2048 (above the ≤ 2 s that §12
-states for 4 MP). So at the owner's frame sizes it does not block the page, and from about 1 MP
+states for 4 MP). So at typical frame sizes it does not block the page, and from about 1 MP
 each displayed frame blocks it for 0.2 to 2.6 s. A segmentation worker for it is the upgrade path
 (§16.1); it is not built.
 
@@ -1432,7 +1435,7 @@ that (gate 6 class N3).
    - Calibration: the image scores of the synthetic val scenes (`n_calibration`), computed exactly
      as in steps 1–4.
    - `threshold` = `margin` × the largest calibration score (v1: margin 1.1). No in-domain
-     synthetic image warns by design; the owner asked for silence on in-domain brightfield.
+     synthetic image warns by design; silence is wanted on in-domain brightfield.
    - **Risk.** A synthetic-only reference may place real in-domain brightfield beyond every
      synthetic window (the sim-to-real gap), so the warning may fire on real data. The report
      says so in a `!!!` line, and gate 6 measures it on the two Cas12a fields. A reference with
@@ -1448,7 +1451,7 @@ that (gate 6 class N3).
    | N2 eukaryotic brightfield | inSiliScope's own CellField world rendered in brightfield through the bridge (`bf-world`): 8 seeded scenes, two at each of 65, 100, 130 and 160 nm, followed by the generator's camera and illumination; the camera is redrawn as the generator redraws it (up to 20 redraws until the clipped fraction is within the limit, then the scene fails naming it) | flag rate | 100 % |
    | N3 mis-declared scale | 8 synth-test scenes: 4 rendered at 65 nm and declared as 520 nm (resampled ×3.25, cells about twice as wide as the widest training cell), 4 rendered at 160 nm and declared as 20 nm (×0.31, cells about half as wide as the narrowest) | flag rate | 100 % |
 
-   The targets are provisional; the owner sets the final ones (§16.3).
+   The targets are provisional; the maintainers set the final ones (§16.3).
 
 ---------------------------------------------------------------------------------------------------
 
@@ -1468,7 +1471,7 @@ source load: the bench alternates two different source images, and a test hook b
 `segModelMapCache`, so every run goes through the network. It times from the source input's
 change event to the first `requestAnimationFrame` after the mask is drawn, warm, the median of 5,
 and reports network and post-processing separately. The hardware is named in the result. The
-owner's 244×242 fields at 119 nm/px lie inside v1's range, so they run at native size
+244×242 fields at 119 nm/px lie inside v1's range, so they run at native size
 (7.0 GFLOP); in Phase 1 the bench uses a seeded-init file with the v1 topology (latency does not
 depend on the weights).
 
@@ -1562,7 +1565,7 @@ it with another Python.
 ```
 tools/segmodel/
   segmodel.py                 # entry point; stdlib only until the venv exists; inserts its own dir into sys.path (runs under python -I)
-  README.md                   # owner's guide: prerequisites, the one command, troubleshooting
+  README.md                   # guide: prerequisites, the one command, troubleshooting
   datasets.toml               # source registry (§13.6)
   config/default.toml         # every key with its default (§13.5)
   config/smoke.toml           # tiny CPU end-to-end run (§14)
@@ -1761,7 +1764,7 @@ citation = "Cutler et al., Omnipose, Nat. Methods 19:1438 (2022)"; doi = "10.103
 - **Not in v1; DeepBacs registered after it (ruling D1, 2026-11-27).** The shipped model R_v1 uses real
   data only as the two Cas12a test fields (A4), and microbeSEG is phase contrast (A1), a later candidate
   once its Zenodo licence is verified (§15). The DeepBacs E. coli bright field segmentation dataset
-  (Zenodo 5550935, CC BY 4.0, licence evidence in `live-segmentation/deepbacs-data.md`) is two sources over
+  (Zenodo 5550935, CC BY 4.0, licence record in `tools/segmodel/datasets.toml`) is two sources over
   one pinned zip, because a source has one use: `deepbacs-ecoli-bf-train` (allowed use `train`: the
   dataset's training fields pos0, pos1, pos4, pos8, for a candidate model such as
   `rod-bf-unet16-2.0.0`, never R_v1, which is never overwritten) and `deepbacs-ecoli-bf-test` (allowed
@@ -1811,21 +1814,21 @@ citation = "Cutler et al., Omnipose, Nat. Methods 19:1438 (2022)"; doi = "10.103
     `data/download_summary.json` records every source's status, and `prepare` skips a set only when its
     source is allowed missing and its files are absent.
 
-### 13.7 Owner data (later)
+### 13.7 Own data (later)
 
-v1 has no owner data (A4): no labelled images, no unlabelled real images, no defocus series.
+v1 has no own data (A4): no labelled images, no unlabelled real images, no defocus series.
 These are therefore cut from v1, together with the code that would only serve them:
-- the owner data folder and its labelled path (annotators A and B, owner splits by
+- the own-data folder and its labelled path (annotators A and B, splits by
   strain/day/slide, cell statistics from human labels);
 - `calibrate` (fitting the optics to a defocus series);
 - style matching (it needs non-test real images).
 
-They return together when owner data exist (§15): a blind labelled test set for gate 4, with a
+They return together when own data exist (§15): a blind labelled test set for gate 4, with a
 written protocol (annotators see no model or Omnipose output; images in random order; rules for
 dividing cells, edge cells, debris and minimum size, §16.3); unlabelled images for a real OOD
 reference and style matching; and a defocus series for `calibrate`. v1 keeps no hook for them.
 The gate-4 tooling now exists (`python -m segmodel.gate4 export|score`) and waits for annotators and for the
-owner's confirmation of the rules (§16.3 Q1); the owner data folder with its splits, cell statistics from
+confirmation of the rules (§16.3 Q1); the own-data folder with its splits, cell statistics from
 human labels, `calibrate` and style matching stay cut.
 
 ### 13.8 `prepare`
@@ -2009,8 +2012,7 @@ one single-threaded process per script per Python worker):
    - Zernike j = 5–11 each ~ N(0, `zernike_sigma_waves` = 0.03) waves. These are Noll indices
      (astigmatism ×2, coma ×2, trefoil ×2, primary spherical; defocus is the focus draw). The pinned
      module's options are `zern.0`…`zern.27` in OSA/ANSI order and in waves, so Noll 5–11 map to
-     `zern.3, 5, 7, 8, 6, 9, 12` (preset `None`, `bf-aberrations=1`; `meta.json` holds both). The owner
-     confirms this mapping once (§16.3).
+     `zern.3, 5, 7, 8, 6, 9, 12` (preset `None`, `bf-aberrations=1`; `meta.json` holds both). The mapping is confirmed once (§16.3).
    - The engine's condenser source points (a Fibonacci spiral, 24 at `bf_quality` 3) are not
      centrosymmetric, so a phase cell's in-focus image lies up to 0.15 px off its footprint along +y (0.10,
      0.07 and 0.15 px at NA_c 0.15, 0.3 and 0.55; at most 0.04 px for an absorbing cell or coherent light).
@@ -2041,7 +2043,7 @@ one single-threaded process per script per Python worker):
    - offset ~ U(50, 500), offset_std ~ U(0, 3); bits ∈ {16: 0.7, 12: 0.3}; PRNU ~ U(0, 1) %
      (inSiliScope notes that PRNU dominates a brightfield fixed pattern).
    - Then, with p 0.3, a "processed 8-bit" export: a linear stretch of [P0.1, P99.9] to 0–255,
-     rounded (as the owner's `procBrightfield` files), with `percentile_linear()`.
+     rounded (as the `procBrightfield` files), with `percentile_linear()`.
 7. **Write** `image.tif`, `labels.tif`, `dist.tif` and `meta.json`, and the manifest line.
 
 Generation cost, measured on the reference workstation with 8 workers: 8.7 scenes/s at 128 px (the smoke settings) and
@@ -2097,7 +2099,7 @@ built.
   cuDNN's algorithm search; `channels_last` puts the model and every input batch in the channels-last memory
   layout; `compile` runs the training forward through `torch.compile`, which needs a Triton backend and a C
   compiler: when either is missing the run stops with a `SegmodelError` that names the backend and the remedy
-  (`[train] compile=false`), never a silent fall-back to eager. The training environment on the owner's Windows PC
+  (`[train] compile=false`), never a silent fall-back to eager. The training environment on the reference workstation
   has no Triton (`requirements/train.txt` carries no triton line), so `compile` is unavailable there.
   `async_validation` is described under **Evaluation during training**, `loader_cap` under **Data loading**.
 - **Measured speed** (2026-11-26; Windows 11, 24 cores, RTX 4500 Ada 24 GB, 63 GB RAM, batch 32, crop 256, bf16;
@@ -2166,7 +2168,7 @@ the ablation arm below that decides it.
 | Ground truth | true footprint at ≥ 50 % coverage of a 4× lattice; distance on the lattice, block-averaged | SyMBac: masks from the render before the PSF at ~3×; research-f1 §4 | supported |
 | Touching masks | allowed, no forced gap | SyMBac (Omnipose variant); MM3 | supported |
 | Architecture | U-Net D 4, c0 16, 1.96 M parameters, receptive field 200 px | DeLTA 2.0 (35041653) slim [16..256] ≈ 1.94 M; BCM3D 2.0: depth 2 / 32 features, "increasing depth or initial features didn't produce superior results" | to tune: P2 |
-| Pixel size | scenes rendered across LogU(65, 160) nm; residual scale U(0.85, 1.18), p 0.5 | Cellpose 3 (39939718): undersampling halves AP; SyMBac Table 2: mixed sizes generalise; research-f2 §6 | supported (range set by the owner, A2) |
+| Pixel size | scenes rendered across LogU(65, 160) nm; residual scale U(0.85, 1.18), p 0.5 | Cellpose 3 (39939718): undersampling halves AP; SyMBac Table 2: mixed sizes generalise; research-f2 §6 | supported (range chosen, A2) |
 | Normalisation | percentile 1/99, clip [−1, 2] | Omnipose (36253643) moved to 0.01/99.99 after 1/99 clipped sparse fields | to tune: P5 |
 | Loss | BCE fg with gap weight 10 + BCE distance | U-Net w0 = 10 (UNVERIFIED, research-f2 §8); Caicedo 2019 (31313519) ×10 boundary class; StarDist distance BCE | to tune: P1 |
 | Augmentation | flips, rot90; gamma, brightness, contrast, percentile jitter, illumination, histogram warp, blur, noise, requantisation; no elastic | Omnipose: intensity, noise, gamma, clipping, magnification, bit depth; SyMBac: rotations and flips only (warps corrupt the image-object relation); Caicedo: elastic no gain. Effect sizes for bacteria unpublished | to tune: P3 |
@@ -2185,7 +2187,7 @@ factor at a time from the default, every arm of one comparison with the same spe
 arm); screening at 15 k steps with one seed; an arm wins if its synthetic-val mAP is ≥ 0.02 higher (the best cell of the run's `tune.json` grid over all synthetic val
 scenes, read with `report --compare`). Cas12a agreement is recorded for every arm but decides
 nothing (it is test data, A4); an augmentation arm that ties on synthetic val is left to the
-owner.
+maintainers.
 
 | Arm | Factor | Variants beyond the default |
 |---|---|---|
@@ -2206,7 +2208,7 @@ data to be decisive.
 
 G0, G1 and A1 change the generator: each is reported on its own synthetic val set and labelled a Cas12a
 diagnostic, and nothing is decided from them automatically (each val set comes from its own generator and
-Cas12a is test data); the generator defaults rest on the physics and the owner's decision. The shipped model is
+Cas12a is test data); the generator defaults rest on the physics and a project decision. The shipped model is
 the finalist run with the highest synthetic-val mAP (its best `tune.json` cell), with mean ± sd over its
 configuration's three seeds beside it. "Still rises at 30 k" means that the best validation lies in the last
 5 k steps and beats the 25 k value by ≥ 0.005; training then continues with
@@ -2359,9 +2361,9 @@ the pixel size p (nm). Both are relabelled to consecutive ids. Edge-touching cel
   separately, the tracks of a cell are pooled and rows are joined on (frame, x, y); the mask is read in its
   own camera-pixel grid (not stretched to the CSV's bounds), and localisations outside it are background in
   both runs. A skipped set or method (`--no-baseline`, absent masks) is recorded in `downstream/summary.json`,
-  and a run that skipped everything writes no marker. Report-only in v1; the owner sets targets later (§16.3).
+  and a run that skipped everything writes no marker. Report-only in v1; the maintainers set targets later (§16.3).
 
-**Provisional v1 targets** (the owner may revise them at the Phase 3 checkpoint):
+**Provisional v1 targets** (they may be revised at the Phase 3 checkpoint):
 - on synth-test: F1@0.5 ≥ 0.90; merges + splits ≤ 3 per 100 cells; median |Δw| ≤ 1 px;
   mAP ≥ `watershed:tuned` + 0.10 and ≥ `omnipose:tuned` − 0.05;
 - on Cas12a: agreement with Fiji watershed reported for the model, `watershed:tuned` and Omnipose,
@@ -2482,7 +2484,7 @@ values: percentiles from `np.percentile` on float64 and resamples from
 | `tests/cpu/test-segmodel-ui.mjs` (`cpu:test:segmodel-ui`) | segMethod lists Watershed plus the disabled placeholder, then a named entry after load, with the placeholder gone. Load model is enabled only with Apply. Load data routes a model with the movie and `lastResult` intact. Row visibility per method. `clearSegmentationForNewData` keeps models. Imported mask then a control change regenerates. A threshold change and an in-range Pixel size change do not re-run the network (forward counter). The `loadSegModel("name")` terminal shadow. `logCmd` lines, including the `selectSegMethod(...)` form. A recalled `selectSegMethod('model:<unknown>')`, and a `segMethod` value of `''`, refuse instead of running watershed. After Load model, a recalled `analyze({...})` still loads the movie. A settings JSON with an unknown model key → the §6.4 message and Watershed kept. Pixel size inside the range: no line; outside: the info line and a resampled run; beyond 4×: the refusal. OOD line for the above-threshold case and none for the below one. Show image/opacity unchanged. LRU eviction at 5 models. | exact strings | yes |
 | `tests/cpu/test-segmodel-headless.mjs` (`cpu:test:segmodel-headless`) | `analyze({file, segmentationModel, segmentationSource, sptTrack})` labels = the interactive run. The three throws of §9. A CLI run with `--segmentationModel --segmentationSource --out` writes `segmentation.tif` (record kind `segtif`) equal to `result.segmentation.labels`. | exact | yes |
 | `tests/livestream/test-segmodel-livestream.mjs` (`livestream:test:segmodel`) | During a session, `pushSourceImage` segments exactly once and chunks never segment. Two sources pushed back to back → only the second commits. A size mismatch is refused; a source pushed before the first chunk is checked at the first chunk. A Blob without a name is accepted as `live-source.tif`. | exact | yes |
-| `tests/cpu/test-segmodel-live.mjs` (`cpu:test:segmodel-live`) and `tests/io/test-live-mothermachine.mjs` (`io:test:live-mothermachine`) | The live tests of §8.6. The first, on a synthetic movie from the fixtures: key sensitivity, LRU order and byte budget; a live frame's labels equal the one-shot path's (first, middle and last frame, CPU and, with WebGPU, GPU); a threshold or seed-dynamics edit from the cache runs no network and equals a fresh run; prefetch and on-demand frames agree and prefetch runs no post-processing; scrubbing back to a cached frame runs no network; the four refusals; a source or mask load, and a live-streaming session arming, switch the source back; the mask only over the frame `showFrame()` drew; a stopped run is retried once; the OOD log once per key and the status flag per frame; load, rotate and crop clear the cache; the detect/fit pool is never created. The second runs the owner's private per-frame set (175 frames of 39×337) through the real file input and the same path: fixture A live on the CPU and, with WebGPU, the GPU (equal labels), then R_v1 (the out-of-range line once and the flag on each flagged frame, no main-thread task of 150 ms or more, live and cache-hit labels equal `segmentWithModelCore()`'s). | exact | yes; the second skips with a named reason when the private set or R_v1 is absent |
+| `tests/cpu/test-segmodel-live.mjs` (`cpu:test:segmodel-live`) and `tests/io/test-live-mothermachine.mjs` (`io:test:live-mothermachine`) | The live tests of §8.6. The first, on a synthetic movie from the fixtures: key sensitivity, LRU order and byte budget; a live frame's labels equal the one-shot path's (first, middle and last frame, CPU and, with WebGPU, GPU); a threshold or seed-dynamics edit from the cache runs no network and equals a fresh run; prefetch and on-demand frames agree and prefetch runs no post-processing; scrubbing back to a cached frame runs no network; the four refusals; a source or mask load, and a live-streaming session arming, switch the source back; the mask only over the frame `showFrame()` drew; a stopped run is retried once; the OOD log once per key and the status flag per frame; load, rotate and crop clear the cache; the detect/fit pool is never created. The second runs a private per-frame set (175 frames of 39×337) through the real file input and the same path: fixture A live on the CPU and, with WebGPU, the GPU (equal labels), then R_v1 (the out-of-range line once and the flag on each flagged frame, no main-thread task of 150 ms or more, live and cache-hit labels equal `segmentWithModelCore()`'s). | exact | yes; the second skips with a named reason when the private set or R_v1 is absent |
 | `tests/cpu/test-segmodel-parity.mjs` (`cpu:test:segmodel-parity`) | §13.15. Without arguments it runs on fixtures A/B. | §4.6 | yes (fixture mode) |
 | `tests/gpu/bench-segmodel.mjs` (`gpu:bench:segmodel`) | §12 latencies: source-load trigger, cache bypassed, network and post-processing timed separately, real paints, CPU workers/main/GPU, adapter info. `--full` adds 2048². | report | yes (bounded) |
 | `tools/segmodel/tests/test_registry.py` | Schema; licence acceptance (refused without the flag non-interactively; record written; re-ask on change); a train allowlist violation is refused; `websmlm-dataset` delegation names (`cas12a-segmentation`). | — | kit |
@@ -2545,7 +2547,7 @@ and `test-load-clears-state.mjs` are re-run after every change that touches thei
     upstream (research-e §2.1 option B), then a phase-contrast training set and a modality mix.
     Positive phase contrast for o = exp(+iφ) needs the ring R = γ·exp(−iπ/2) (technical review
     I19). microbeSEG then becomes a test set.
-  - Owner data: a blind labelled test set with an annotation protocol (gate 4); unlabelled
+  - Own data: a blind labelled test set with an annotation protocol (gate 4); unlabelled
     images for a real OOD reference and style matching; a defocus series for `calibrate`
     (§13.7).
   - Public test sets (DeepBacs E. coli brightfield, microbeSEG) once their licences are verified.
@@ -2557,7 +2559,7 @@ and `test-load-clears-state.mjs` are re-run after every change that touches thei
     defaults.
 - **`docs/design/README.md`**: a row for this document, marked as the binding design kept in
   sync while the work is open.
-- **`tools/segmodel/README.md`**: the owner's guide.
+- **`tools/segmodel/README.md`**: the guide.
 - **Build housekeeping**: a build-letter bump, a MODULE INDEX refresh (new `segmodel` row) and the
   version log line, per CLAUDE.md.
 
@@ -2583,28 +2585,28 @@ and `test-load-clears-state.mjs` are re-run after every change that touches thei
 
 ### 16.2 Decisions recorded
 
-**Owner, 2026-11-03.** v1 trains on synthetic data only, made with the SyMBac approach and
+**Decision, 2026-11-03.** v1 trains on synthetic data only, made with the SyMBac approach and
 inSiliScope, each dataset reproducible from a saved seed; the recipe is grounded in the
 literature; existing code is reused before new code is written; public datasets are test-only;
 training runs on the reference workstation through one command.
 
-**Owner, 2026-11-10.**
+**Decision, 2026-11-10.**
 
 | # | Decision | Where |
 |---|---|---|
 | A1 | Brightfield only in v1; phase contrast later (upstream inSiliScope annulus and phase ring). microbeSEG is dropped from v1. | §1.2, §13.6, §15 |
 | A2 | The pixel size is dynamic: the model is trained on scenes rendered across LogU(65, 160) nm and used at native resolution inside that range; outside it the image is resampled to the nearer bound (info line), and beyond 4× refused. | §3.5, §5.4, §11.1, §13.9.3 |
 | A3 | Omnipose stays the offline comparator (academic, non-commercial use confirmed), run with its recommended settings, default and tuned. | §13.3 |
-| A4 | Real data are only the two Cas12a fields, test-only ("agreement with Fiji watershed"). All training data are synthetic: own Python geometry, inSiliScope brightfield optics and webSMLM's camera through the Node bridge. Hence no owner labels, `calibrate` or style matching; the OOD reference is synthetic; model selection and tuning use synthetic val; gate 4 is deferred. **Amended 2026-11-27 (ruling D1): this holds for the shipped model R_v1 only.** The DeepBacs E. coli bright field *training* frames (CC BY 4.0, Zenodo 5550935; fields pos0, pos1, pos4, pos8, split into train and val by field) may train a candidate model, a new file `rod-bf-unet16-2.0.0`; R_v1 is never overwritten. Its 15 *test* frames (pos2, pos5, pos7) and the two Cas12a fields are held out from every training and tuning step and stay the real tests. | §11.2.5, §13.6, §13.7, §13.10, §13.13 |
+| A4 | Real data are only the two Cas12a fields, test-only ("agreement with Fiji watershed"). All training data are synthetic: own Python geometry, inSiliScope brightfield optics and webSMLM's camera through the Node bridge. Hence no own labels, `calibrate` or style matching; the OOD reference is synthetic; model selection and tuning use synthetic val; gate 4 is deferred. **Amended 2026-11-27 (ruling D1): this holds for the shipped model R_v1 only.** The DeepBacs E. coli bright field *training* frames (CC BY 4.0, Zenodo 5550935; fields pos0, pos1, pos4, pos8, split into train and val by field) may train a candidate model, a new file `rod-bf-unet16-2.0.0`; R_v1 is never overwritten. Its 15 *test* frames (pos2, pos5, pos7) and the two Cas12a fields are held out from every training and tuning step and stay the real tests. | §11.2.5, §13.6, §13.7, §13.10, §13.13 |
 | A5 | Training, evaluation and the browser check run on the reference workstation (Windows 11, RTX 4500 Ada 24 GB, driver CUDA 13.2, Node 24, Playwright 1.62.1, Python 3.12 via uv). The kit's unit tests and CPU smoke run work on any machine. | §1.4, §13.4, §14 |
-| A6 | Work stays on the local branch `feat/live-segmentation`; a pull request into `webSMLM_local` when the owner says so. | — |
+| A6 | Work stays on the local branch `feat/live-segmentation`; a pull request into `webSMLM_local` when the maintainers say so. | — |
 | A7 | The v1 model file is a GitHub release asset only (not committed, not embedded); loaded models are session-only; the old embedded CellField block is not synced. | §1.4, §7.2 |
 
-**Owner, 2026-11-27.**
+**Decision, 2026-11-27.**
 
 | # | Decision | Where |
 |---|---|---|
-| A8 | Segmenting the current frame of a loaded movie with the selected model, per frame and cached (stage LIVE-1), is in scope; the v1 non-goal "segmenting per frame" no longer covers it. A mask per frame that feeds per-cell assignment and cell tracking (LIVE-3) and segmenting all frames in the background (LIVE-2) stay outside until the owner approves them. A live mask is a raw-panel display layer: it never goes through `acceptSegmentation()` and never replaces or clears the committed mask, the SR overlay or the tracking state. | §1.2, §8.6 |
+| A8 | Segmenting the current frame of a loaded movie with the selected model, per frame and cached (stage LIVE-1), is in scope; the v1 non-goal "segmenting per frame" no longer covers it. A mask per frame that feeds per-cell assignment and cell tracking (LIVE-3) and segmenting all frames in the background (LIVE-2) stay outside until the maintainers approve them. A live mask is a raw-panel display layer: it never goes through `acceptSegmentation()` and never replaces or clears the committed mask, the SR overlay or the tracking state. | §1.2, §8.6 |
 
 **Rulings**: parity as three gates (§4.6); one source
 of truth in `webSMLM.html`, called through the bridge, with Python mirrors only in the training
@@ -2615,7 +2617,7 @@ checks by config hash and step marker; kernels and tiles sized to the WebGPU def
 segmentation once per source image (§10); a literature-grounded recipe with a short ablation grid
 (§13.10); separate data and training seeds with a manifest (§13.9.2).
 
-**Defaults chosen in this revision** (the owner may change them):
+**Defaults chosen in this revision** (they may be changed):
 - OOD threshold = 1.1 × the largest synthetic-val score, so no in-domain synthetic image warns
   (§11.2.5); gate 6 targets are provisional.
 - Gate 2c allows m = max(1, ⌊1 % of n⌋) cells, because 1 % of a small count rounds to zero.
@@ -2630,7 +2632,7 @@ segmentation once per source image (§10); a literature-grounded recipe with a s
 
 | # | Question | Answer |
 |---|---|---|
-| 1 | What owner data exist? | None (A4); v1 runs the synthetic-only path. |
+| 1 | What own data exist? | None (A4); v1 runs the synthetic-only path. |
 | 2 | Phases, checkpoints, release blocking | §1.4. |
 | 3 | OOD reference without real data | Synthetic only, gate 6 marked at risk (§11.2.5). |
 | 4 | Does gate 6 count the pixel-size warning? | There is none (A2, §11.1); gate 6 counts feature flags only, and class N3 tests mis-declared scale. An in-range error changes nothing the network sees. |
@@ -2639,20 +2641,20 @@ segmentation once per source image (§10); a literature-grounded recipe with a s
 | 7 | Micro-Manager | Out of v1; `pushSourceImage()` only; the size check moves to the first chunk (§10). |
 | 8 | Ties in the mask gate | Resolved by the three-gate parity (§4.6). |
 
-### 16.3 Open questions for the owner
+### 16.3 Open questions
 
 1. **Dividing cells in future human labels.** From what constriction depth does a dividing cell
    count as two? Are edge cells and debris labelled, and is there a minimum size? (The generator
    keeps a septum up to 80 % depth as one cell.) The annotation protocol v1 proposes: two cells at a
    constriction of at least 80 % of the width, border cells labelled from 30 px visible, debris not
-   labelled, minimum 30 px; the owner confirms or changes these before annotators start.
+   labelled, minimum 30 px; the maintainers confirm or change these before annotators start.
 2. **Gate 5 and gate 6 targets.** Numeric targets for assignment agreement and per-cell D, and the
    final gate-6 rates (the Phase 3 numbers are in §13.10 and in the run's report).
 3. **Upstream inSiliScope changes.** Phase contrast (an annular condenser and a phase ring), and a
    centrosymmetric condenser source set (the pinned one puts a phase cell's in-focus image up to 0.15 px off
    its footprint along +y, §13.9.3 step 4; a fix changes the module's sha256 and so every dataset). Who makes
    them, and when?
-4. **A real OOD reference.** If unlabelled owner brightfield images become available, may their
+4. **A real OOD reference.** If unlabelled real brightfield images become available, may their
    feature vectors ship inside the MIT-licensed model file?
 5. **Aberration indices.** The generator reads the spec's Zernike j = 5–11 as Noll indices and sets
    OSA/ANSI options `zern.3, 5, 7, 8, 6, 9, 12` (§13.9.3 step 4). Is that the set meant (astigmatism, coma,

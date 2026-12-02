@@ -1,11 +1,11 @@
-// The real Micro-Manager with the simulated microscope in it, without a click: our hardware configuration, a dedicated Micro-Manager user profile (the owner's
+// The real Micro-Manager with the simulated microscope in it, without a click: our hardware configuration, a dedicated Micro-Manager user profile (the user's
 // Default User profile is never touched) that loads it and runs a start-up script, the start-up script itself (one call into SimMicroscopeStartup.java: the webSMLM
 // streaming server, the simulated-microscope processor in the Live pipeline, Live on, and a command loop), and MmControl: the calls a person makes in Micro-Manager's
 // windows (stage, focus, exposure, binning, ROI, presets, Live, Snap) sent to that command loop, so the harness can do them too.
 //
 // Files in the root folder (temp/sim-microscope, never the frame player's temp/sim-mm: both write a state.txt): sim-microscope.cfg, chain.properties, startup.bsh (written here); commands.txt (appended here, lines
 // "id TAB command TAB argument ..."), commands.ack ("id ok" | "id error message", written by Micro-Manager), state.txt (written by Micro-Manager every 500 ms).
-// Outside the repo (only after the owner's yes, only while Micro-Manager is closed): ONE profile file and ONE entry in Index.json of
+// Outside the repo (only after the user's yes, only while Micro-Manager is closed): ONE profile file and ONE entry in Index.json of
 // %LOCALAPPDATA%/Micro-Manager/UserProfiles; installProfile() keeps a copy of Index.json first and removeProfile() undoes it.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -62,7 +62,7 @@ export function profileMap({ cfgPath, startupScript, host = 'localhost', port = 
     }) } };
 }
 
-// Adds our profile to Index.json (keeping a copy of it first, once) and writes the profile file. The owner's other profiles are left as they are.
+// Adds our profile to Index.json (keeping a copy of it first, once) and writes the profile file. The user's other profiles are left as they are.
 // -> {profileFile, indexBackup, added}. Micro-Manager must be closed (it rewrites Index.json when it ends).
 export function installProfile({ profilesDir, cfgPath, startupScript, host, port, batch }) {
   const indexPath = join(profilesDir, 'Index.json');

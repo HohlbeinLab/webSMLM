@@ -44,7 +44,7 @@ const index0 = { encoding: 'UTF-8', format: 'Micro-Manager Property Map', major_
   assert.equal(readFileSync(r.indexBackup, 'utf8'), before, 'the backup is the Index.json as it was');
   const idx = JSON.parse(readFileSync(join(dir, 'Index.json'), 'utf8')).map.Profiles.array;
   assert.deepEqual(idx.map(e => e.Name.scalar), ['Default User', PROFILE_NAME]);
-  assert.deepEqual(idx[0], index0.map.Profiles.array[0], 'the owner\'s own profile entry is unchanged');
+  assert.deepEqual(idx[0], index0.map.Profiles.array[0], 'the user\'s own profile entry is unchanged');
   assert.equal(idx[1].File.scalar, PROFILE_FILE); assert.equal(idx[1].UUID.scalar, PROFILE_UUID);
   assert.equal(JSON.parse(readFileSync(r.profileFile, 'utf8')).map.Format.scalar, 'UserProfile');
   const again = installProfile({ profilesDir: dir, cfgPath: 'C:\\y\\sim.cfg', startupScript: 'C:\\y\\startup.bsh' });

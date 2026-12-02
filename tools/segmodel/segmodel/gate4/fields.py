@@ -16,7 +16,6 @@ import tifffile
 from PIL import Image
 
 from .. import imageio, log, paths
-from ..cli import REPO
 from ..log import SegmodelError
 from ..train.norm import percentile_linear  # the kit's one percentile (a lint test forbids np.percentile elsewhere)
 
@@ -24,7 +23,7 @@ STEP = "gate4 export"
 DEFAULT_SETS = ("cas12a-targeting", "cas12a-scrambled")
 DEFAULT_SEED = 20261127
 PROTOCOL_VERSION = "v1"
-PROTOCOL_PATH = REPO / "docs" / "design" / "live-segmentation" / "gate4-annotation-protocol.md"
+PROTOCOL_PATH = Path(__file__).with_name("assets") / "gate4-annotation-protocol.md"
 MACRO_PATH = Path(__file__).with_name("assets") / "rois_to_labels.ijm"
 MIN_SIDE = 64  # px, both sides
 STRETCH_PERCENTILES = (0.5, 99.5)

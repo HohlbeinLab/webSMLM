@@ -617,7 +617,7 @@ what makes GUI and command-line use interchangeable.
   - **Gate 4 tooling** (`segmodel/gate4/`, `python -m segmodel.gate4 export|score` from `tools/segmodel`; not a pipeline step):
     `export` writes the blind handout (shuffled ids, protocol, macro) and a separate `key/key.json`; `score` reads the annotators'
     label TIFFs against each method's masks: whole-field `eval.metrics` numbers, paired block-bootstrap intervals, the two-annotator
-    ceiling, readings from the intervals only. Protocol: `docs/design/live-segmentation/gate4-annotation-protocol.md` (v1, copied
+    ceiling, readings from the intervals only. Protocol: `tools/segmodel/segmodel/gate4/assets/gate4-annotation-protocol.md` (v1, copied
     into the handout, names no field); tests `test_gate4_*.py`.
   - **Real-data sources** (`tools/segmodel/datasets.toml`, `segmodel/registry.py`): a source has one use
     (`train|test|baseline|generator|ood-negative`), `train` needs a verified licence from the allow-list.
@@ -625,8 +625,8 @@ what makes GUI and command-line use interchangeable.
     2.0.0 trains on it, R_v1 (1.0.0) is synthetic-only); the same pinned zip's 15 test frames are the second entry `deepbacs-ecoli-bf-test`
     and are held out from every training and tuning step, like the two Cas12a fields. Frames are split by field
     (`tools/segmodel/deepbacs-ecoli-bf-split.json`), never by frame; the credit a model file carries for a
-    source is `registry.attribution()`. Licence evidence, split, presentations and the baseline:
-    `docs/design/live-segmentation/deepbacs-data.md`. Test: `test_registry`, `test_deepbacs_split`.
+    source is `registry.attribution()`. The licence record and citation of each source:
+    `tools/segmodel/datasets.toml`. Test: `test_registry`, `test_deepbacs_split`.
 
 - **spt** ("(Caution!) Single-particle tracking") — trackpy-inspired linking (`linkTracks()`:
   per-frame bipartite components via union-find, Hungarian assignment, greedy above
@@ -847,7 +847,7 @@ what makes GUI and command-line use interchangeable.
   waits for the last chunk's ack before it looks for the last mask. `--real deepbacs|mothermachine` and `--movie <folder>` stream real
   frames (the 15 held-out DeepBacs test frames with their masks, written under `temp/sim-real/` as px158 (default: the presentation
   the model file's recorded DeepBacs number is for; the app reproduces it) or px79 (as given, a 2x enlargement the model over-segments);
-  the owner's private mother-machine set read in place, timing and counts only; a missing set is a SKIP with the remedy). Seeds
+  a private mother-machine set read in place, timing and counts only; a missing set is a SKIP with the remedy). Seeds
   20261110 and 20261111 made the training/validation and
   test scenes: they are hinted (help text, one warning line, dashboard), never refused. Tests:
   `tests/livestream/test-sim-experiment.mjs`, `tests/harness/test-dashboard-inputs.mjs`, `tools/segmodel/tests/test_timelapse.py`.
@@ -1145,7 +1145,7 @@ settings-JSON code).
   change, and the "cell splitting" texts), `tests/cpu/test-seg-crop-ui.mjs` (the real mouse: crop button and corner clicks over a
   mask, a source image and live mode, the confirm dialog, the button's state), `tests/cpu/test-seg-panel-fit.mjs` (tall, wide, square
   frames at two viewports: panels inside the viewport, equal, whole image at fit, pixel mapping read back from the canvas, crop clicks),
-  `tests/io/test-live-mothermachine.mjs` (the owner's private mother-machine set through the file input and live mode;
+  `tests/io/test-live-mothermachine.mjs` (a private mother-machine set through the file input and live mode;
   SKIP with a named reason when it or R_v1 is absent; `WEBSMLM_MOTHER_MACHINE_DIR`, `--model <abs>`/`WEBSMLM_SEGMODEL_FILE`),
   `tests/cpu/test-segmodel-parity.mjs` (gate 2 against the kit's reference results, CPU and GPU rows;
   `--adapter default|high|both`; also the kit's `check` mode with `--model`/`--cases`/`--json`),
@@ -1241,13 +1241,13 @@ gitignored; distribute jars via a GitHub Release asset.
 - `tools/` — `webSMLM-cli.mjs` (headless, recommended), `browser_sweep.py`/`browser-sweep.sh`
   (parameter sweeps in a visible browser), `sync_hints.mjs`, `sync_cellfield.mjs`, the livestream
   bridge, and `segmodel/` (the learned-segmentation training kit: every spec §13.1 command, from `setup` to
-  `report`, and `all` for the whole chain; its `README.md` is the owner's guide; `timelapse` makes the growing-cell movie of the
+  `report`, and `all` for the whole chain; its `README.md` is the guide; `timelapse` makes the growing-cell movie of the
   simulated live experiment and is not a pipeline step).
 - `docs/design/` — design memos written while building the simulator (PSF sampling, the Zernike
   implementation brief, a demoCam parity snapshot). Historical; not kept in sync with the code.
   (`docs/CELLFIELD_SYNC.md`, the CellField sync procedure, is current.) The exception is
   `docs/design/live-segmentation.md`, the binding design of the learned-segmentation work (**segmodel**),
-  kept in sync while that work is open; its working material is in `docs/design/live-segmentation/`.
+  kept in sync while that work is open; its working notes stay local (`docs/design/live-segmentation/` is git-ignored).
 
 ## Documentation build
 

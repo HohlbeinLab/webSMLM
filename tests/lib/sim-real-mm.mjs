@@ -119,7 +119,7 @@ export async function startRealMM({ movie, indices, fps = 2, perturb = {}, onSen
 
   const api = {
     url, root, job, sent, done,
-    // movie frames the player did not play although later ones were (skipped by the owner, or lost), and all unplayed ones once the job is over
+    // movie frames the player did not play although later ones were (skipped by the user, or lost), and all unplayed ones once the job is over
     get skipped() { const upto = closed ? count - 1 : playedMax, out = []; for (let i = 0; i <= upto; i++) if (!seenIdx.has(i)) out.push(indices[i]); return out; },
     start() { if (started) return; started = true; paused = false; writeControl(); },
     pause() { paused = true; writeControl(); },
@@ -137,7 +137,7 @@ export async function startRealMM({ movie, indices, fps = 2, perturb = {}, onSen
 
 // Starts a program that outlives this run and is NOT in its process tree (Stop in the dashboard and Ctrl+C end a run with taskkill /t, which also
 // takes down every child): `cmd /c start` makes the program a child of a cmd.exe that exits at once, so nothing links it to this run any more.
-// Used to open the owner's Micro-Manager when it is not running; this harness never closes it. Elsewhere: a plain detached spawn.
+// Used to open the user's Micro-Manager when it is not running; this harness never closes it. Elsewhere: a plain detached spawn.
 export function startDetached(exe, args = [], cwd = process.cwd()) {
   if (process.platform !== 'win32') { spawn(exe, args, { cwd, detached: true, stdio: 'ignore' }).unref(); return; }
   const q = x => `"${x}"`;
@@ -145,7 +145,7 @@ export function startDetached(exe, args = [], cwd = process.cwd()) {
 }
 
 // Brings the chain to "ready" or says exactly what is missing; never falls back to the mock by itself. `ask(text)` shows the request wherever the
-// owner looks (the harness puts it in the control window and the terminal); the loop notices by itself when the thing asked for is done.
+// user looks (the harness puts it in the control window and the terminal); the loop notices by itself when the thing asked for is done.
 // -> {ready: true, player, items} or {ready: false, problems, items, player} after waitMs.
 export async function ensureRealChain({ log = () => {}, ask = () => {}, waitMs = 300000, root = DEFAULT_ROOT, deps } = {}) {
   const player = writePlayer(root);

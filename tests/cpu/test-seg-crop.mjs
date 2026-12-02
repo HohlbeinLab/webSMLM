@@ -5,7 +5,7 @@
 // frames; Watershed: the cropped Data projection); a loaded source image or imported mask of the ORIGINAL movie's size is
 // cut with the same rectangle and restored on uncrop, one of another size is dropped with a line saying why; the
 // Min./Max. gate and Show segm. still work. Headless: analyze({crop*}) cuts segmentationSource / segmentationFile of the
-// uncropped movie's size the same way. A 2048×2048 movie (the owner's size). CPU only.
+// uncropped movie's size the same way. A 2048×2048 movie (a large size). CPU only.
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { launchPage } from '../lib/launch.mjs';

@@ -1,4 +1,4 @@
-"""Gate 4 annotation protocol (docs/design/live-segmentation/gate4-annotation-protocol.md): the one authored file the
+"""Gate 4 annotation protocol (tools/segmodel/segmodel/gate4/assets/gate4-annotation-protocol.md): the one authored file the
 annotators receive. It must hold the rules and the numbers the scorer relies on, name nothing about where the fields
 came from, be accepted by the real exporter and reach the handout byte for byte, and put in backticks only files that
 are in the handout (the annotator's own label images carry the field names). Synthetic fields in a temp dir; nothing

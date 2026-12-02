@@ -1,73 +1,19 @@
-# Model 2.0.0 ("R_v2"): comparison with 1.0.0, release notes and hashes
+# Segmentation models
 
-The model file `rod-bf-unet16-2.0.0.safetensors` of the run `20261130-2159-d2-r15-s1234`, as measured on 2026-12-01. Every
-number below was read from the file or from the run it names. The 1.0.0 file (`rod-bf-unet16-1.0.0.safetensors`) is the
-earlier, synthetic-only model; it is unchanged and is compared here.
+Learned cell-segmentation models for webSMLM, one `.safetensors` file each, kept in this folder. Load one with **Load model**
+(or drop it on **Load data**) in the single-particle-tracking section and pick it under **Segmentation method**. The app runs a
+model with its own code and never executes anything from the file. The file format is described in
+[`docs/DOCUMENTATION.md`](../../docs/DOCUMENTATION.md) ("Segmentation model file (contract 1)").
 
-## 1. 1.0.0 and 2.0.0 side by side
-
-**Same:** the network. The two files have the identical graph (31 operations) and the identical weight shapes
-(1,962,354 weights and biases), the same input description (1 channel, percentile normalisation 1 to 99, clip -1 to 2,
-reflection padding to a multiple of 16, 65 to 160 nm per pixel), the same output maps, the same 16-bit storage.
-
-**Different:** what the network learned from, how its checkpoint and defaults were picked, and the out-of-range bank.
-From the two runs' `config.toml` files (every setting that differs, apart from run name, device and an out-of-memory
-safety switch):
-
-| Setting | 1.0.0 (`20261127-0410-f-wgap0-s3`) | 2.0.0 (`20261130-2159-d2-r15-s1234`) | Meaning |
+| Model | What it segments | Size | sha256 |
 |---|---|---|---|
-| `augment.real_scale` | (not set) | [0.9, 1.1] | random scale applied to real frames |
-| `data.real_presentation` | (not set) | "px158" | real frames are resampled to 158 nm per pixel |
-| `data.test_sets` | ["synth-test", "cas12a-targeting", "cas12a-scrambled"] | ["synth-test", "deepbacs-ecoli-bf-test", "cas12a-targeting", "cas12a-scrambled"] | adds the 15 real DeepBacs test frames to the test sets |
-| `data.train_sets` | (not set) | ["deepbacs-ecoli-bf-train"] | real training source (1.0.0: none) |
-| `model.name` | "Rod bacteria BF U-Net" | "Rod bacteria BF candidate" | name written into the file |
-| `model.version` | "1.0.0" | "2.0.0" | version written into the file |
-| `ood.n_reference` | 400 | 100 | windows in the out-of-range reference bank |
-| `run.seed` | 1236 | 1234 | training seed |
-| `train.eval_subset` | 64 | 4 | how many validation items pick the checkpoint (1.0.0: 64 synthetic scenes; 2.0.0: the 4 frames of the real validation field) |
-| `train.real_ratio` | (not set) | 0.15 | share of training crops cut from real frames |
-| `train.validation_set` | (not set) | "deepbacs-ecoli-bf-train" | which data picks the checkpoint (1.0.0: synthetic validation scenes; 2.0.0: the real field pos4) |
+| [`rod-bf-unet16-2.0.0.safetensors`](rod-bf-unet16-2.0.0.safetensors) | Rod-shaped bacteria in brightfield, 65 to 160 nm per pixel; MIT licence | 4,047,232 bytes | `62c90a571a35c2699b370f2d61846cfba375fbf0b1dbc51ebc905abd5900b3f4` |
 
-Plus the tuned post-processing defaults in the header: foreground threshold 0.5 and 0.5, seed dynamics `h_min`
-0.4 and 0.5 (1.0.0 and 2.0.0). The 2.0.0 training scenes are the same 6,000 synthetic scenes (same
-`config_sha256` `02a172689ae7ed5a84d9ab4c92c79292983534390ae23ee620ba03b3235ebd90` in both headers) plus 15 real frames of DeepBacs E. coli brightfield (fields pos0, pos1,
-pos8; human instance masks; CC BY 4.0), mixed into 15 percent of the training crops.
-
-**Which checkpoint.** The kit exports the checkpoint with the best validation score (`tune` loads `checkpoints/best.pt`).
-For 1.0.0 that is its last step (30,000, validation mAP 0.7942 on 64 synthetic scenes). For 2.0.0 it is step
-8,000 of 30,000, the best of 30 scores (mAP 0.3709 on the 4 real validation frames); the 22,000 steps
-after it scored 0.338 to 0.365, the last 0.343. The curve is noisy and the validation set tiny. The test frames took
-no part in the choice, so the test numbers are not affected by it.
-
-**Size.** 1.0.0 is 4,198,632 bytes, 2.0.0 is 4,047,232 bytes. The weights are the same size. The difference of
-151,400 bytes is the out-of-range reference bank (204,800 bytes for 400 x 256 sixteen-bit values against 51,200
-bytes for 100 x 256) minus the larger header of 2.0.0 (17,168 against 14,968 bytes: more credits and test ids).
-
-**Not an exact retrain.** The synthetic-only arm of the 2.0.0 experiment (real share 0, training seed 1236 and
-`w_gap` 0 as for 1.0.0) scored 0.7565 mAP on the synthetic test, against 0.7831 for 1.0.0. The two runs
-differ in more than the real frames (table above: the data that picks the checkpoint, the validation subset, the bank).
-The files do not record which of these accounts for the gap.
-
-**How 2.0.0 was chosen** (`temp/segmodel-d2/experiments/d2/`, `selection.json`, `veto.json`). The rule was written down
-before any run (board, 2026-11-27 14:57): four shares of real crops (0, 0.15, 0.30, 0.50) times three training seeds
-(1234 to 1236), twelve runs. A share qualified when the paired difference of the validation mAP (the real validation
-field, against the synthetic-only run of the same seed) had a one-sided 95 percent lower bound (t, 2 degrees of
-freedom over the 3 seeds) above +0.020 and no seed was negative: lower bounds 0.155 for 0.15, 0.080 for 0.30,
-0.153 for 0.50, so all three qualified. The smallest qualifying share, 0.15, was taken, then its median seed (1234).
-Two checks came after the choice and both passed: a synthetic-test veto (the mean paired change of the synthetic test mAP
-at least 0 and no seed below -0.010; changes +0.0357, +0.0360, -0.0079, mean +0.0213) and, in the same record, a foreground check on the
-15 DeepBacs test frames (overlap 0.787, 0.851, 0.859 for the three seeds). The bound measures training-seed noise only: every seed is
-scored on the same 4 validation frames.
-
-## 2. Release notes text
-
-The text between the two rules is the model's release note; `<NAME>`, `<VERSION>` and `<HASH>` are filled in when it is
-published (`<NAME>` is the name in the file's header, `<HASH>` its sha256 in section 3).
+Each model has a card below: what it is, how it was trained, measured results, limits, licence and how to check the download.
 
 ---
 
-````markdown
-# <NAME> 2.0.0: a learned segmentation model for webSMLM
+## Rod bacteria BF candidate 2.0.0: a learned segmentation model for webSMLM
 
 `rod-bf-unet16-2.0.0.safetensors` (4,047,232 bytes) is a learned cell-segmentation model for **rod-shaped bacteria in
 brightfield images**, in webSMLM's model format ("contract 1"). Load it in webSMLM and it proposes an outline for each
@@ -80,9 +26,9 @@ average, 95.9 percent of a frame as cell and puts more than half of the frame in
 frames (the human outlines cover 5.0 percent; foreground overlap 0.050). 2.0.0 marks 5.2 percent
 (overlap 0.787).
 
-Requires webSMLM <VERSION> or newer (webSMLM.html sha256 <HASH>).
+Requires a webSMLM with learned segmentation models (the **Segmentation method** row of the single-particle-tracking section).
 
-## What the file is
+### What the file is
 
 One file holding a small U-Net-style network (31 operations: 2D convolutions, max pooling, upsampling and
 concatenation; 1,962,354 convolution weights and biases), its settings, and a reference for the out-of-range
@@ -92,7 +38,7 @@ loads it and runs the network with its own interpreter, on the GPU (WebGPU) when
 
 | From the file's header | Value |
 |---|---|
-| Name, id, version | <NAME>, `rod-bf-unet16`, 2.0.0 |
+| Name, id, version | Rod bacteria BF candidate, `rod-bf-unet16`, 2.0.0 |
 | Format | `webSMLM-segmodel/1`, contract 1, task "instance-segmentation" |
 | Created | 2026-12-01 04:00:51 UTC |
 | Input | 1 channel, brightfield |
@@ -104,7 +50,7 @@ loads it and runs the network with its own interpreter, on the GPU (WebGPU) when
 | Weights | 16-bit floats (biases 32-bit) |
 | Licence of the file | MIT (SPDX `MIT`; https://github.com/HohlbeinLab/webSMLM/blob/main/LICENSE) |
 
-## Trained on synthetic scenes and 15 real frames
+### Trained on synthetic scenes and 15 real frames
 
 Most of the training is synthetic: 6,000 scenes of 512 px, rod-shaped cells drawn as capsules (geometry after SyMBac,
 own code), rendered through inSiliScope's brightfield optics at pixel sizes from 65 to 160 nm, then given random
@@ -118,9 +64,9 @@ real crops (0.15) was chosen among four on validation scores only, by a rule wri
 checks on held-out data (synthetic test scenes, and the foreground on the real test frames) came after that choice and
 were passed.
 
-## How to use it in webSMLM
+### How to use it in webSMLM
 
-1. Download the file. Optionally check it (see "Check your download").
+1. Get the file from this folder (download it, or use your clone). Optionally check it (see "Check your download").
 2. Open webSMLM, set **Pixel size (nm)** at the top of the sidebar to your image's pixel size, and load your
    brightfield image with **Load data**.
 3. Open the section **(Caution!) Single-particle tracking**, tick **Apply segmentation**, and press **Load model**.
@@ -140,9 +86,9 @@ were passed.
 Headless: `analyze({segmentationModel, segmentationSource})`, or the command-line tool's `--segmentationModel` and
 `--segmentationSource`.
 
-## Measured results
+### Measured results
 
-All numbers are from one PC (Windows 11, Intel Core Ultra 9 285, NVIDIA RTX 4500 Ada and the integrated Intel
+All numbers are from one workstation (Windows 11, Intel Core Ultra 9 285, NVIDIA RTX 4500 Ada and the integrated Intel
 Xe-LPG, Chrome 158) on 2026-11-30 and 2026-12-01. "Gates" are the pass or fail checks of the design document
 `docs/design/live-segmentation.md` (section 13.13). 1.0.0 is shown beside 2.0.0 where it was measured the same way.
 
@@ -227,7 +173,7 @@ notes. Other computers will differ.
 the written protocol exist, no annotation has been made. Until it is, the real-frame numbers above (one dataset) are
 the only measured statement of accuracy on real images.
 
-## Limitations
+### Limitations
 
 - **Rod-shaped bacteria in brightfield only.** Phase contrast, fluorescence, other shapes and eukaryotic cells are
   outside what it was trained for. The real training data is one dataset of *E. coli* (15 frames from three fields);
@@ -249,7 +195,7 @@ the only measured statement of accuracy on real images.
 - **The checkpoint and the defaults rest on 4 frames of one field.** The validation field is small, and the weights are
   the checkpoint of step 8,000 of 30,000, picked from a noisy score curve.
 
-## Licence and data
+### Licence and data
 
 The file is MIT-licensed (its header says so). Its training data are synthetic scenes produced by webSMLM's own
 generator with inSiliScope's brightfield optics (code BSD-3-Clause), and 15 real frames from the DeepBacs *E. coli*
@@ -265,7 +211,7 @@ that the data were changed, is inside the file's header and repeated here:
 The two Cas12a fields and the Omnipose weights were used for testing and comparison only; Omnipose (non-commercial
 licence) is not part of this file or of webSMLM.
 
-## Check your download
+### Check your download
 
 SHA-256 of `rod-bf-unet16-2.0.0.safetensors`:
 `62c90a571a35c2699b370f2d61846cfba375fbf0b1dbc51ebc905abd5900b3f4`
@@ -278,20 +224,3 @@ shasum -a 256 rod-bf-unet16-2.0.0.safetensors                 (macOS)
 
 The two values must be identical (ignore case and spaces). webSMLM also checks the checksums stored inside the file
 when it loads it, and refuses a damaged file with a message.
-````
-
----
-
-Nothing in the notes is a new measurement: the model facts come from the file's header, the results from the run's own
-files, the experiment folder and the separate check named above.
-
-## 3. Hashes
-
-| File | Size (bytes) | sha256 |
-|---|---|---|
-| `rod-bf-unet16-2.0.0.safetensors` | 4,047,232 | `62c90a571a35c2699b370f2d61846cfba375fbf0b1dbc51ebc905abd5900b3f4` |
-| `rod-bf-unet16-1.0.0.safetensors` (the earlier model) | 4,198,632 | `26e6dff16d7f71ce2d331f7dbcd76cc82ebdd95a3e1169d923d97748e872905d` |
-
-Embedded in the model file's header (recomputed from the file: equal to the values written there): `model_sha256`
-`0f44bc3b51b128b8ae19646c0c9434ad44e124db9dba5a0df44ced3045e87826`, `data_sha256` `3b152ce92e2a3cb6b4ddf75256d283b9bd97b3955f603dd32f13f4dc58022bdf`. The header's `training_data.sha256` is `f54b27721270d637bc6b6eb023bcff62a369c0959c51a583a1c2cb27ecf33c88`; the synthetic source's
-`config_sha256` is `02a172689ae7ed5a84d9ab4c92c79292983534390ae23ee620ba03b3235ebd90` (same as 1.0.0's), the DeepBacs source's `1403909638cf83aea1747113b038217e734d1621671a72a96fd2a5e5e38354d5`.

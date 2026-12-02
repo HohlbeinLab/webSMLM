@@ -204,7 +204,7 @@ If no valid path is available, the test skips instead of failing. Suite and CI
 runs do not prompt. See `experimental_data/README.md` for source datasets and
 scientific acquisition parameters.
 
-The live-segmentation test on the owner's private mother-machine set
+The live-segmentation test on a private mother-machine set
 (`tests/io/test-live-mothermachine.mjs`) does not use the resolution order above
 or its skip rule: it reads its two inputs through its own variables and
 arguments, and skips when an input is absent but fails when it is present and
@@ -213,7 +213,7 @@ default is under `temp/`; both are read-only:
 
 - `WEBSMLM_MOTHER_MACHINE_DIR`: the folder with the 175 frames `t000.tif` …
   `t174.tif` (CTC `train/02`; default `~/projects/bacterial_segmentation_dataset/CTC/CTC/train/02`,
-  the owner's usual checkout). A folder that does not exist skips the rows with
+  the usual checkout). A folder that does not exist skips the rows with
   a named reason; one that exists but holds no frames fails.
 - The shipped segmentation model R_v1: `--model <abs>`, else
   `WEBSMLM_SEGMODEL_FILE`, else its run export under `temp/segmodel/runs/`. A

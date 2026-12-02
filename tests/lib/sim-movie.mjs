@@ -67,7 +67,7 @@ export function readTiff(buf) {
 
 // A movie folder. frame(t) -> {name, tiff (the file's own bytes: what a camera chunk carries), image (null for a TIFF readTiff() cannot
 // decode: compressed or colour; such frames can be streamed and segmented but not perturbed), labels (or null)}.
-// A folder without image/ whose .tif files lie directly in it (the owner's mother-machine set: t000.tif ...) is read in place.
+// A folder without image/ whose .tif files lie directly in it (a private mother-machine set: t000.tif ...) is read in place.
 export function loadMovie(dir) {
   const imgDir = existsSync(join(dir, 'image')) ? join(dir, 'image') : dir;
   if (!existsSync(dir)) throw new SimSkip(`${dir} does not exist`);
@@ -127,7 +127,7 @@ export function ensureDeepbacs(presentation = 'px158') {
   return out;
 }
 
-// The owner's mother-machine set (CTC train/02: t000.tif ... t174.tif, LZW RGB, 39x337 px), read in place; nothing is copied. No ground truth is
+// A private mother-machine set (CTC train/02: t000.tif ... t174.tif, LZW RGB, 39x337 px), read in place; nothing is copied. No ground truth is
 // used (the set's masks are sparse), so a run measures timing and counts only. SKIP when the folder is absent.
 export function mothermachineDir() {
   const dir = process.env.WEBSMLM_MOTHER_MACHINE_DIR || join(homedir(), 'projects', 'bacterial_segmentation_dataset', 'CTC', 'CTC', 'train', '02');

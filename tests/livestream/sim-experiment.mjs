@@ -187,7 +187,7 @@ export async function connectSource(ctx, page, src) {
   if (needSource(ctx) === 'mock') await src.waitConnected(); else await waitStreamOpen(page);
 }
 // Once per run: says which source is used, and for the real one brings the chain to ready (opens Micro-Manager when it is not running, asks for what only the
-// owner can do, waits a bounded time) or throws a SimSkip naming what is missing. -> {kind, label, ...} for the report and the control window.
+// user can do, waits a bounded time) or throws a SimSkip naming what is missing. -> {kind, label, ...} for the report and the control window.
 export async function ensureChain(ctx, log, ask = () => {}) {
   if (needSource(ctx) === 'scope') {
     if (ctx.chain) return ctx.chain;                 // once per run: the rows and the watch window share one Micro-Manager and one render server
@@ -396,7 +396,7 @@ async function autoRows(ctx, log, chain) {
 // --- watch mode -------------------------------------------------------------------------------------------------------------------------
 
 // The control window. Real source: "Frame player for Micro-Manager" (it controls the player that feeds the real Micro-Manager); mock: it says so in its title and
-// its heading. #ask shows what the owner is asked to do (open Micro-Manager, click Run on the player, ...) and is hidden when there is nothing to ask.
+// its heading. #ask shows what the user is asked to do (open Micro-Manager, click Run on the player, ...) and is hidden when there is nothing to ask.
 const controlPage = mock => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${mock ? 'MOCK Micro-Manager (not the real one)' : 'Frame player for Micro-Manager'}</title>
 <style>:root{color-scheme:light dark;--bg:#fff;--fg:#1b1b1b;--line:#bbb;--ask:#fff3cd}@media(prefers-color-scheme:dark){:root{--bg:#161616;--fg:#e8e8e8;--line:#444;--ask:#4a3b00}}
 body{background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif;margin:0;padding:16px;max-width:520px}h1{font-size:18px}fieldset{border:1px solid var(--line);margin:10px 0;padding:8px 12px}
@@ -422,7 +422,7 @@ setInterval(tick,500);tick();
 
 // How a watch run ends. The movie plays to its last frame; the run then FINISHES: the stop is sent as the plugin sends it (the mock does; the real plugin sends
 // its own when Stop is pressed in its window, which this run does not do), and the control window and the terminal say so with numbers. The windows stay open
-// to look at. The run itself ENDS only when the owner says so (closing ANY window, Finish in the control window, Ctrl+C) or the dashboard's Stop kills the
+// to look at. The run itself ENDS only when the user says so (closing ANY window, Finish in the control window, Ctrl+C) or the dashboard's Stop kills the
 // process tree: every one of them closes the browser and returns, so no browser outlives the run and the dashboard row does not stay "running". Micro-Manager,
 // which this run may have opened, is never closed.
 // hooks (for tests): onReady({browser, page, ctl, mock (the source), controlUrl, end}) once the stream is connected, before it starts; onFinished(summary).
@@ -491,7 +491,7 @@ export async function watch(ctx, log, hooks = {}) {
     ctl.on('close', () => end('the control window was closed'));
     const controlUrl = `http://127.0.0.1:${server.address().port}/`;
     await ctl.goto(controlUrl);
-    // The real chain: opens Micro-Manager if it is not running, asks (here and in the terminal) for what only the owner can do, waits a bounded time; a SimSkip ends
+    // The real chain: opens Micro-Manager if it is not running, asks (here and in the terminal) for what only the user can do, waits a bounded time; a SimSkip ends
     // the run with what is missing. The mock says what it is, in its window and in the first terminal line.
     chain = await ensureChain(ctx, log, t => { askText = t; });
     askText = '';
@@ -569,7 +569,7 @@ setInterval(tick,500);tick();
 </script></body></html>`;
 
 // A watch run through the simulated microscope: webSMLM in a visible window connected to the REAL plugin in the REAL Micro-Manager, whose Live shows the sample. Nothing is scored; the
-// owner moves the stage and changes the devices in Micro-Manager. It ends when the owner says so (a closed window, Finish, Ctrl+C, a second dashboard Stop); the first Stop (a button here
+// user moves the stage and changes the devices in Micro-Manager. It ends when the user says so (a closed window, Finish, Ctrl+C, a second dashboard Stop); the first Stop (a button here
 // or the dashboard's) only stops the LIVE: Micro-Manager's Live goes off, webSMLM's session ends with its frames and masks kept, and the windows stay. Micro-Manager is never closed.
 export async function watchScope(ctx, log, hooks = {}) {
   const { movie, args, modelPath } = ctx;

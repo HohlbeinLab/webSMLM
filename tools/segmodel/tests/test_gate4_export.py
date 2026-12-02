@@ -89,7 +89,7 @@ class TestLayoutAndKey(ExportCase):
         self.assertEqual(fields.DEFAULT_SEED, 20261127)
         self.assertEqual(fields.PROTOCOL_VERSION, "v1")
         self.assertEqual(fields.PROTOCOL_PATH.name, "gate4-annotation-protocol.md")
-        self.assertEqual(fields.PROTOCOL_PATH.parts[-4:-1], ("docs", "design", "live-segmentation"))
+        self.assertEqual(fields.PROTOCOL_PATH.parts[-3:-1], ("gate4", "assets"))
 
     def test_layout_and_key(self):
         key = self.export(images=[self.extra("xfield-1", field(9, (70, 72)))], pixel_nm=88.0)

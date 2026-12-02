@@ -54,7 +54,7 @@ if (!existsSync(MODEL)) {
 }
 
 const full = !!opt.full;
-const PXNM = 119;                                             // the owner's fields: inside v1's range, so native size
+const PXNM = 119;                                             // the reference fields: inside v1's range, so native size
 const SIZES = [{ id: '244x242', w: 244, h: 242, timed: 5, warm: 1, timeoutMs: 180000 },
   ...(full ? [{ id: '2048x2048', w: 2048, h: 2048, timed: 1, warm: 0, timeoutMs: 3600000 }] : [])];
 // §12 totals in ms; no entry = informational. gpu is keyed by the adapter selection ('high' = discrete, 'default' = integrated).

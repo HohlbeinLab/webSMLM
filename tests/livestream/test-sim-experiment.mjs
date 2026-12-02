@@ -380,7 +380,7 @@ else {
 // --- E: how a watch run ends -------------------------------------------------------------------------------------------------------------
 // The mock stays the test double here; the tiny committed fixture model segments 64 px frames on the CPU. The windows are HEADLESS pages
 // (--headless / args.headless): Playwright closes a headless page with the same 'close' event a click on a headed window's X raises,
-// but nobody clicks a real X here, so that last step is the owner's. The browser left behind is looked for by process list (Windows).
+// but nobody clicks a real X here, so that last step is the user's. The browser left behind is looked for by process list (Windows).
 console.log('E. the end of a watch run');
 let movie8 = null;
 try { movie8 = loadMovie(await ensureMovie({ seed: 424243, frames: 8, doublingMin: 8, workers: 2, out: join(tmp, 'movie8'), extraArgs: ['--set', 'synth.size_px=64', '--set', 'synth.margin_px=16'] })); }

@@ -216,7 +216,7 @@ python -m segmodel.gate4 score --key ../../temp/segmodel/gate4/key/key.json \
   replaces them with other prepared sets, `--image FILE` (repeatable, a raw 2D TIFF, all with one `--pixel-nm N`) adds
   the lab's own fields, `--seed` sets the blind order, `--protocol FILE` another protocol.
   - `handout/`: `F01.tif` and `F01.png` (the raw image, and the same stretched to 8 bit), `F02.tif`, `F02.png`, ...
-    in a seeded shuffled order, `PROTOCOL.md` (a copy of `docs/design/live-segmentation/gate4-annotation-protocol.md`,
+    in a seeded shuffled order, `PROTOCOL.md` (a copy of `segmodel/gate4/assets/gate4-annotation-protocol.md`,
     rules version v1) and `rois_to_labels.ijm` (Fiji macro: ROI Manager to label image, ends with the number of cells it drew; never run in
     Fiji so far).
   - `key/key.json`: per blind id the set, image id, source sha256, pixel size and size, plus the seed and the

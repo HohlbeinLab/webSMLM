@@ -5227,7 +5227,7 @@ axis: 512×512 at 158 nm/px, the presentation the number in the model file is fo
 they are not a time series; scored against that number, which the app reproduces),
 `--real deepbacs-px79` (the same frames as given, 1024×1024 at 79 nm/px: a 2×
 enlargement that looks unlike any native image of that pixel size, and over-segments),
-`--real mothermachine` (the owner's private mother-machine set, read in place and
+`--real mothermachine` (a private mother-machine set, read in place and
 never copied; timing and counts only) or `--movie <folder>` (`image/NNNNN.tif`,
 optionally `labels/NNNNN.tif` for scores and `movie.json` `{pixel_size_nm, dt_min}`).
 A missing set prints `SKIP` with what to do. The mock tests webSMLM's side of the

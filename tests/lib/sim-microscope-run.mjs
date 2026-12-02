@@ -2,7 +2,7 @@
 // hardware configuration and dedicated profile, the current plugin jar in mmplugins, and Micro-Manager itself (opened detached, never closed by this code). When it
 // returns, Micro-Manager's command loop answers, the streaming server is up, and Live is on: the frames the viewer shows are the simulated microscope's.
 //   node tests/lib/sim-microscope-run.mjs [--seed N] [--sample DIR] [--speed MIN_PER_S] [--no-launch]     (npm --prefix tools run live:microscope; the dashboard's Seed box is WEBSMLM_SIM_SEED)
-// Things only the owner can do are asked for in plain words (ask) and waited for, a bounded time: closing a Micro-Manager that was opened with another
+// Things only the user can do are asked for in plain words (ask) and waited for, a bounded time: closing a Micro-Manager that was opened with another
 // configuration (it is never closed from here), and nothing else.
 import { copyFileSync, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';

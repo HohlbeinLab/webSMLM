@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Live per-frame segmentation on a real movie: the owner's mother-machine set (CTC train/02, private: 175 per-frame
+// Live per-frame segmentation on a real movie: a private mother-machine set (CTC train/02, private: 175 per-frame
 // LZW-compressed RGB TIFFs, 39×337 px, read only; nothing is copied into the repo and no pixel is written to the
 // results). Rows: (1) the load through the real #file input and the RGB-to-one-channel claim, checked on sampled
 // frames; (2) a narrow-frame sweep with the committed tiny fixture model, CPU and, when WebGPU exists, GPU, the two
@@ -16,7 +16,7 @@
 // logHistory. Run the WebGPU part of row 2 under the gpu lock: a GPU the model refuses is a named skip, a sweep that
 // starts on the GPU and falls back to the CPU is a failure.
 // Usage: node tests/io/test-live-mothermachine.mjs [--model <abs>]
-// Inputs: WEBSMLM_MOTHER_MACHINE_DIR (the set's folder; the default is the owner's usual checkout location under the
+// Inputs: WEBSMLM_MOTHER_MACHINE_DIR (the set's folder; the default is the usual checkout location under the
 // home folder), --model or WEBSMLM_SEGMODEL_FILE (R_v1; the default is its run export under temp/ in this repo).
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';

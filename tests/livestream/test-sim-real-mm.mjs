@@ -4,7 +4,7 @@
 // Micro-Manager's `mm` object (tests/lib/mm-player-stub.bsh) that logs what the datastore receives. What this proves: the file protocol, the pacing,
 // pause / speed / skip, perturbations a few frames ahead, abandoning and starting the next job, the pixels that arrive (through the real ImageJ reader),
 // and the readiness check. What it cannot prove: that Micro-Manager's real datastore, display and the plugin accept the frames (that is the live
-// check with the owner, in the report). SKIP, with the remedy, when Micro-Manager's Java or jars are not found.
+// check with the user, in the report). SKIP, with the remedy, when Micro-Manager's Java or jars are not found.
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

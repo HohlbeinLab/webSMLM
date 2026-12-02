@@ -138,7 +138,7 @@ class TestPrepare(unittest.TestCase):
             with self.assertRaisesRegex(SegmodelError, "download"):
                 prepare.cmd_prepare(self.ctx)
         summary = self.work.root / "data" / "download_summary.json"
-        paths.atomic_write(summary, json.dumps({src.name: {"allowed_missing": True, "detail": "owner allowed absence"}}))
+        paths.atomic_write(summary, json.dumps({src.name: {"allowed_missing": True, "detail": "absence allowed"}}))
         self.run_prepare({src.name: src})
         self.assertEqual(prepare.load_set(self.work, src.name), [])
 
