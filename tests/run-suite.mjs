@@ -14,12 +14,16 @@ const full = args.has('--full');
 const everything = args.has('--everything');
 const benchesOnly = args.has('--benches-only');
 const testsOnly = args.has('--tests-only');
-const KNOWN_FLAGS = ['--full', '--everything', '--benches-only', '--tests-only', '--live-hardware', '--gpu', '--cpu', '--io', '--livestream', '--harness', '--validation', '--only=<a,b>'];
-const unknown = argv.filter(a => a.startsWith('--') && !a.startsWith('--only=') && !KNOWN_FLAGS.includes(a));
+const KNOWN_FLAGS = ['--full', '--everything', '--benches-only', '--tests-only', '--live-hardware', '--gpu', '--cpu', '--io', '--livestream', '--harness', '--validation', '--only=<a,b>', '--browser=<chrome|firefox|webkit>'];
+const unknown = argv.filter(a => a.startsWith('--') && !a.startsWith('--only=') && !a.startsWith('--browser=') && !KNOWN_FLAGS.includes(a));
 if (unknown.length) { console.error(`Unknown flag(s): ${unknown.join(' ')}
 Accepted: ${KNOWN_FLAGS.join(' ')}`); process.exit(1); }
 if (testsOnly && benchesOnly) { console.error('--tests-only and --benches-only are mutually exclusive.'); process.exit(1); }
 const liveHardware = args.has('--live-hardware');
+// --browser=firefox|webkit runs every browser test in Playwright's Firefox/WebKit (default: installed Chrome); the
+// launcher reads WEBSMLM_BROWSER, which the dashboard cannot set, so this flag is how it selects an engine.
+const browserArg = argv.find(a => a.startsWith('--browser='));
+if (browserArg) process.env.WEBSMLM_BROWSER = browserArg.slice('--browser='.length);
 // --only=name1,name2 — script basenames (no .mjs), e.g. --only=bench-fit,bench-render.
 // Filters the roster below to just those; omitted = every command, unchanged.
 const onlyArg = argv.find(a => a.startsWith('--only='));
@@ -39,11 +43,14 @@ const ROSTER = [
   T('gpu', 'frame-cache', 'test-frame-cache-integrity.mjs'),
   T('gpu', 'view3d', 'test-view3d.mjs'),
   T('gpu', 'viewport-gpu', 'test-viewport-gpu.mjs'),
+  T('gpu', 'point-cloud', 'test-point-cloud-gpu.mjs'),
   T('gpu', 'frc-pixelsize', 'test-frc-pixelsize.mjs'),
   T('gpu', 'sim-memory', 'test-sim-memory.mjs'),
   T('gpu', 'comet-drift', 'test-comet-drift.mjs'),
   T('gpu', 'segmodel-gpu', 'test-segmodel-gpu.mjs'),
+  T('gpu', 'dme-drift', 'test-dme-drift.mjs'),
   T('cpu', 'viewport', 'test-viewport-render.mjs'),
+  T('cpu', 'point-cloud', 'test-point-cloud.mjs'),
   T('cpu', 'cellfield-worker', 'test-cellfield-worker.mjs'),
   T('cpu', 'mle-variance', 'test-mle-vs-aperture-variance.mjs'),
   T('cpu', 'smfret-anchored-bg', 'test-smfret-anchored-bg.mjs'),
@@ -76,6 +83,7 @@ const ROSTER = [
   T('io', 'resident-bytes', 'test-resident-bytes.mjs'),
   T('io', 'segmodel-format', 'test-segmodel-format.mjs'),
   T('io', 'live-mothermachine', 'test-live-mothermachine.mjs'),
+  T('io', 'browser-fallbacks', 'test-browser-fallbacks.mjs'),
   T('livestream', 'segmodel', 'test-segmodel-livestream.mjs'),
   T('livestream', 'live-stream-segmentation', 'test-live-stream-segmentation.mjs'),
   T('livestream', 'sim-experiment', 'test-sim-experiment.mjs'),
@@ -90,11 +98,13 @@ const ROSTER = [
   T('harness', 'datasets', 'datasets.test.mjs'),
   T('harness', 'cross-report', 'test-cross-report.mjs'),
   T('harness', 'dashboard', 'test-dashboard.mjs'),
+  T('harness', 'browser-launch', 'test-browser-launch.mjs'),
     T('validation', 'self-consistency', 'test-score-self-consistency.mjs'),
   B('gpu', 'detect', 'bench-detect.mjs'),
   B('gpu', 'fit', 'bench-fit.mjs'),
   B('gpu', 'render', 'bench-render.mjs'),
   B('gpu', 'frc', 'bench-frc.mjs'),
+  B('gpu', 'dme-drift', 'bench-dme-drift.mjs'),
   B('gpu', 'simulation', 'bench-simulation.mjs', full ? ['--full'] : []),
   B('gpu', 'segmodel', 'bench-segmodel.mjs', full ? ['--full'] : []),
   B('gpu', 'stages', 'bench-gpu-stages.mjs'),

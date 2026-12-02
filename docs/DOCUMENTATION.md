@@ -72,7 +72,7 @@ below for what it does.
 | **Localize** | `runBtn` | Runs detection + fitting over the Localisation frame range (**First/Last frame**, the whole stack by default) of the loaded/simulated movie, then renders the reconstruction — the main action. Disabled until a stack is loaded. |
 | **Stop** | `stopBtn` | Requests an early stop of a running **Localize**, **Correct drift** or **3D calibration**, or ends a live-streaming session. Localize keeps whatever localizations were gathered so far (a partial result is still valid). Drift correction previews the partial curve but doesn't apply it. Calibration discards everything instead — a calibration fit needs the WHOLE configured z-range, so a partial one would be silently biased, not just smaller; press **Calibrate** again to restart with a narrower/correct frame range. |
 | **Save localisations** | `saveBtn` | Exports the current (filtered) localizations. The save dialog offers three file types and the one you choose decides: a ThunderSTORM-compatible CSV, a `.smlm` (ShareLoc) or a Picasso `.hdf5` — see [§6](#6-csv-export-format). Disabled until there are localizations. |
-| **Save plot/image** | `saveImgBtn` | Opens a chooser (if both panels have content) to export the raw/reconstruction/plot window shown. The raw frame or reconstruction always saves as a supersampled PNG. A plot (calibration/drift/NeNA/FRC/PCFO/line-profile/histogram) instead opens a save dialog offering **both** PNG and SVG as file types — pick the format in the dialog's own "Save as type" dropdown. (Browsers without a native save-file dialog, e.g. Safari/Firefox, fall back to a PNG download — SVG needs the native dialog to choose.) |
+| **Save plot/image** | `saveImgBtn` | Opens a chooser (if both panels have content) to export the raw/reconstruction/plot window shown. The raw frame or reconstruction always saves as a supersampled PNG. A plot (calibration/drift/NeNA/FRC/PCFO/line-profile/histogram) opens a save dialog offering **both** PNG and SVG where the browser provides the File System Access save picker. Browsers without that picker (Firefox, Safari) download both the PNG and the SVG instead; enable the browser's “Ask where to save each file” setting to choose the download location. |
 | **View data/filtering** | `tableBtn` | Opens the sortable, filterable localizations table — see [§5](#5-table--filter-grammar). Disabled until there are localizations; during **Live streaming** this enables as soon as any localization has arrived, same as **Correct drift**/NeNA/FRC — see [§2](#table)'s "Available during Live streaming" note for what's restricted (committing a new filter) vs. not (browsing/sorting/histograms). Loading a CSV back in (via **Load data** above) works exactly as after a Run — table, reconstruction, NeNA/FRC/drift/re-export all function on it, using only what's in the CSV plus the *current* Pixel size / Magnification controls; there's no raw frame data, so `stack` is left untouched and re-detection/live preview stay unavailable for CSV-loaded data — see [§6](#6-csv-export-format). |
 | **Quick guide** | `helpBtn` | Opens the in-app quick-reference modal (guided workflow, acknowledgements, licence). Shares its row with **View data/filtering**. |
 
@@ -291,6 +291,17 @@ dark to match the rest of the UI.
   before the crop. A crop or an uncrop keeps **Apply segmentation** ticked and
   segments the new region ([§2](#spt), *Crop and the segmentation*).
 
+  **Play** (`rawPlayBtn`, the triangle just left of `rawCropBtn`, enabled
+  whenever the crop tool is) plays the movie in real time at **Frame time
+  (s)**: each screen refresh shows the frame that is due by the clock, so
+  frames are skipped when drawing (with **Real-time update** on, re-detecting
+  and re-fitting every frame) is slower than the movie. It starts from the
+  current frame (from the first one when at the last), stops at the last
+  frame, and pauses on a second click, when you scrub (slider, frame number,
+  wheel) or when a plot, the PSF preview or a segmentation image takes the
+  panel. Editing Frame time while playing changes the speed at once.
+  Terminal: `toggleMoviePlayback()`, `playMovie()`, `stopMovie()`.
+
   **Contrast** (below the Frame scrubber, Picasso-style) is a fixed
   [black,white] ADU display range — two overlapping range-slider handles
   (`#rawBlack`/`#rawWhite`) — applied identically to every frame, rather
@@ -445,6 +456,7 @@ A representative sample (module order matches [§2](#2-module-reference)):
 | **Localize** | `run()` | no args — reads the current sidebar settings live |
 | **Stop** | `requestStop()` | ends a live-streaming session, else asks a running Localize/drift correction/3D calibration to stop |
 | Raw-panel crop tool | `applyCropToRaw(x0,y0,x1,y1)` / `uncropRaw()` | native-pixel bounds; does NOT localize |
+| Raw-panel Play | `toggleMoviePlayback()` / `playMovie()` / `stopMovie()` | real time at Frame time (s), skipping frames the display can't keep up with |
 | Rotate movie | `applyMovieRotation()` | reads `#rotateMovie`; re-wraps the loaded movie and clears all results |
 | Reconstruction-panel crop tool | `commitSrCrop(x0,y0,x1,y1)` | **nm** bounds (not px) — a `_tableFilters` clause, not a stack crop |
 | **Calibrate** | `runCalibration()` | |
@@ -479,6 +491,7 @@ A representative sample (module order matches [§2](#2-module-reference)):
 | Save calibration | `exportCalibration()` | |
 | Save plot/image | `saveImageClicked()` / `exportPanel('sr'\|'raw')` / `saveBothPanels()` | "Both windows" in the picker saves left then right in one call |
 | Redraw the reconstruction | `rerender(true)` | after changing `mag`/`lut`/`renderMode`/etc. by hand |
+| Redraw the point-cloud view | `pcRedraw()` | after changing `pcMaxPoints` by hand; `renderAs` needs `rerender(true)` |
 | Connect (live streaming) | `liveStreamWsConnect()` | |
 | Clear localizations (live streaming) | `clearLiveStreamingLocalizations()` | |
 
@@ -1147,6 +1160,57 @@ info line under the panel shows the full size and "drawn per view".
 `config.mag` to `floor(16384 / longer frame side)` (logged) and keeps the
 size check's error.
 
+**Point cloud display.** With **Render as** = Point cloud (the default is Bitmap) the
+panel is drawn from the localizations themselves at the panel's own
+resolution (one value per screen pixel) every time the view changes. The
+image rendered at the Magnification (the *bitmap*, whole-image or viewport
+as above) is still made and stays underneath: **Save plot/image**, the line
+profile, the crop tool, the tilt/rotate view and `analyze()`/the CLI use it,
+so their output is the same in both modes. The localizations are indexed
+once per set (after a Run, a filter, a drift correction): a grid of square
+cells over the field of view (1 camera pixel, or the smallest power of two
+that keeps it at about one million cells) with the localizations sorted by
+cell, so a view reads only the cells it overlaps plus a splat's reach. Each
+screen pixel holds the density per reconstruction pixel, so at one screen
+pixel per reconstruction pixel the point cloud equals the bitmap
+(*Localization precision*: the same pixel-integrated Gaussian, its σ capped
+at 6 reconstruction pixels of the current Magnification; *Fixed blur*:
+binned at the screen pixel and blurred with the same σ in nm, without the
+bitmap's mirrored image edges). Zoomed in, a localization stays a smooth
+Gaussian instead of growing blocks; zoomed out, a screen pixel shows the mean
+density under it. *Precision (fast/dithered)* is drawn as *Localization
+precision* (its grain only exists to make the bitmap cheap). Colours use the
+bitmap's display maximum, taken over the whole image, so the brightness does
+not change while you zoom. With **Use GPU acceleration** the index lives on
+the GPU and every pan or zoom step is redrawn there; without it the render
+worker redraws the view about 150 ms after it settles, and the previous
+frame is shown scaled meanwhile. **Max points drawn** (default 2 million)
+bounds the work per frame: with more localizations in view, only a fixed
+random subset of that many is drawn (each localization's rank is a hash of
+its position and frame), each weighted by in-view/drawn so the total
+brightness is unchanged, and the subset does not flicker between frames.
+The index costs about 36 bytes per localization (24 on the GPU), counted in
+the Mem readout.
+
+During a Run (and between chunks of live streaming) the reconstruction is
+updated as a point cloud only: each live update adds the new localizations
+to the index (to the GPU, or to the render worker, only the new ones are
+sent) and redraws the view, and no bitmap is rendered until the Run ends,
+so the Run is not slower than with Render as = Bitmap. The new
+localizations go to an unsorted *tail* that every frame draws by brute
+force (a tail localization counts as in view when its cell is one of the
+cells the view reads, so the in-view count, the Max points drawn subset and
+the image are those of an index built from all of them at once); once the
+tail would pass half the sorted part (or 65,536 localizations) it is sorted
+in, which over a Run costs about three times one sort of the final count.
+The brightness scale during the Run comes from the bitmap's own rule
+(Display max percentile) applied to every k-th pixel of the image (k = 1,
+i.e. exact, up to about a million pixels), accumulated from the new
+localizations only, so it follows the data smoothly; the final render
+replaces it with the bitmap's. Meanwhile Save plot/image and the line
+profile render from the point cloud. Live streaming does the same at its
+render cadence; the idle and the final render make the bitmap.
+
 The count accumulator (`acc`) is a `Uint16Array`, not `Float32Array` — a
 per-pixel hit count is always a non-negative integer, so this halves
 that buffer's footprint at no precision cost; `zacc` (a *sum* of z
@@ -1265,6 +1329,46 @@ gradient run on the GPU, one thread per localization over a spatial grid, so no 
 cap is twice as high; it matches the CPU result to well below a nanometre and is 6–17× faster
 (about 1.4 s against 23 s for 40 million pairs; each cost evaluation scales with the pair count, a run needs roughly 40–150 of them, and the log reports the time of the first); otherwise the main thread does the work, yielding to the UI. The
 progress bar covers the pair search and each length scale. Test: `tests/gpu/test-comet-drift.mjs`.
+
+**DME** (`dmeDrift()`, **experimental**, 2D), drift estimation by entropy minimization (Cnossen et al., *Opt. Express* 29, 27961
+(2021)) with a learned temporal prior. It maximises `mean_i log(1 + Σ_j exp(−|uᵢ−uⱼ|²/2))` over all pairs in different frames
+closer than 3 kernel widths (`u` = drift-corrected position / kernel width; the kernel width is the mode of the per-localization
+precision), a bound on the entropy of the corrected localizations. **Temporal model** (`driftDmeMode`): **Fixed bins** (default) is the
+classic DME: a Catmull-Rom spline with one knot per **Frames per bin** (`driftDmeFpb`; empty = about 20 000 localizations per
+bin), started from AIM and from zero drift (the start with the higher score at the coarsest kernel is continued), kernel 4 → 2 → 1
+× the precision with 4/2/1× coarser knots, L-BFGS at each level. **Learned temporal prior** adds, on top, per-segment
+Newton measurements of the drift (gradient and 2×2 curvature of the score for shifting one segment) that a small 1D
+convolutional network (42.5 k parameters, stored as int8, trained on simulated measurement sequences; weights in the generated *DME smoother
+weights* block, `tools/dme/export_smoother_weights.py`) turns into a drift curve, in 5 passes at kernel 4, 2, 1, 1, 1×. As in the
+released Python DME v2 (`dme_prior_estimate()`, 2D), the result is chosen without ground truth by a spatial cross-fit (the drift
+estimated on one half of an 8×8-tile checkerboard is scored on the other half's localizations and vice versa) among: a drift
+value per frame without a temporal prior (only with at least 30 localizations per frame), bins at the automatic frames per bin
+and a tenth of it, and the learned prior started from those bins with segments of 1, 2, 3, 6, 12, 24, 48, 96 or 192 frames
+(those with at least 30 localizations per segment and at least 24 segments). The AIM + zero multi-start runs only for the first
+fit on each half; every later fit on that half starts from the previous fit, and the final fit on all localizations starts from
+the mean of the two halves' fits at the chosen frames per bin. On dense or very precise localizations (DECODE, SIMFLUX) it tracks drift on scales of hundreds of frames that fixed bins
+average out; on sparse ones the cross-fit falls back to bins. Score kernels: a static cell grid (cell = 4 kernel widths) rebuilt
+once any frame's drift moved by more than half a kernel width, one GPU thread per localization in cell order (no pair list, no
+atomics), equal to the CPU to ~1e-5. On the GPU the grid is built on the GPU too (count per cell, prefix scan, scatter, and a
+per-cell sort that makes the order deterministic), from localizations uploaded once per run; the network runs on the GPU too. Without the GPU, at most 300 000 localizations are used
+(a deterministic share). Stop discards the run. Test: `tests/gpu/test-dme-drift.mjs`.
+
+DME runtime in Chrome (`tests/gpu/bench-dme-drift.mjs`, simulated, 10 000 frames; RTX 4060 laptop GPU / Radeon 780M
+integrated GPU):
+
+| localizations | Fixed bins | Learned temporal prior |
+|---|---|---|
+| 100 k | 0.7 / 0.7 s | 4.9 / 5.6 s |
+| 300 k | 1.4 / 1.7 s | 7.7 / 8.8 s |
+| 1 M | 6.2 / 5.5 s | 21 / 22 s |
+| 3 M | 20 / 19 s | 55 / 62 s |
+
+On the CPU, 100 k localizations take 39 s (bins) and 336 s (learned). With the grid built in JavaScript (build 2026-11-08a),
+1 M took 8 s and 37–46 s. One score evaluation of 1 M localizations now takes 16 ms (RTX 4060) or 30 ms (Radeon 780M). The
+AIM start (`aimDrift2D()`, CPU) is about half of a fixed-bins run; the learned prior runs it twice (once per checkerboard
+half). Since build 2026-11-14a the learned prior also tries the per-frame candidate and 1–3-frame segments when there are
+enough localizations; that work takes about the time saved by the single multi-start per half (Radeon 780M: 5.6 s at 100 k,
+23 s at 1 M, against 5.6 s and 22 s in the table).
 
 ### Ground-truth scoring (`validation`) {#validation}
 
@@ -3504,11 +3608,12 @@ underneath those two fields, to fill them in (running Estimate first if it hasn'
 <p>Tile size isn't a setting — it's chosen automatically from the field of view (aiming for a ~4×4 grid,
 rounded to a power of two since the noise-variance estimate needs an FFT, floored at 64px, and never below
 2×2) so there's nothing to re-tune per stack.</p>
-<p>With <b>Use GPU acceleration</b> (Memory, rotation, GPU &amp; streaming) the tile FFTs run on the GPU —
-the same numbers to f32 precision (e.g. 200 frames of a 846×1950 movie: ~37 s on the CPU, ~3 s on the
-GPU); the Log reports which path ran and how long it took. Firefox (157 on macOS) runs the GPU path
-no faster than the CPU (see the roadmap note on browser WebGPU performance): use Chrome or Safari for
-time-critical work, or sample fewer frames (50 give the same gain on clean data).</p>
+<p>With <b>Use GPU acceleration</b> (Memory, rotation, GPU &amp; streaming) the tile FFTs run on the GPU,
+up to eight frames per readback. webSMLM measures how long a GPU readback takes in your browser and
+uses the CPU instead when the readbacks would cost more than the job takes on the CPU (small jobs in
+Firefox, whose readbacks are slow). Results match to f32 precision; the Log reports which path ran and
+how long it took. If a job is slower with GPU enabled on your device, turn off <b>Use GPU
+acceleration</b> or sample fewer frames (50 can give the same gain on clean data).</p>
 <!-- /HINT:pcfo -->
 
 Implementation detail beyond the popup above: tiles are pooled and robustly
@@ -3537,6 +3642,8 @@ headless equivalent.
 |---|---|---|---|---|---|---|
 | `pxnm` | Pixel size (nm) | number | 1 | 2000 | 1 | 100 |
 | `mag` | Magnification | number (int) | 1 | 25 | 1 | 10 |
+| `renderAs` | Render as | enum | — | — | — | `bitmap` (options: `pointCloud`, `bitmap`) |
+| `pcMaxPoints` | Max points drawn (millions) | number | 0.01 | 100 | 0.5 | 2 |
 | `renderMode` | Render mode | enum | — | — | — | `fixed` (options: `precision`, `fixed`, `dither`) |
 | `useGpu` | Use GPU acceleration (experimental) | bool | — | — | — | true |
 | `rblur` | Render blur σ_render (px) | number | 0 | 1 | 0.05 | 0.25 |
@@ -3550,6 +3657,8 @@ headless equivalent.
 
 <!-- HINT:render -->
 <ul>
+  <li><b>Render as</b> — <b>Bitmap</b> (default) renders one image at the <b>Magnification</b> and enlarges it when you zoom in; <b>Point cloud</b> redraws the localizations in view at screen resolution whenever you pan or zoom, so the image stays sharp at any zoom level, at some cost per view and about 36 bytes per localization (24 on the GPU). With <b>Use GPU acceleration</b> the point cloud follows the view live; without it, it is redrawn shortly after the view settles and the previous image is shown scaled until then. At one screen pixel per reconstruction pixel both look the same, and the brightness scale is the bitmap's, taken over the whole image, so it does not change while zooming. <b>Save plot/image</b>, the line profile, the crop tool, the tilt/rotate view and command-line runs always use the bitmap. During <b>Localize</b> the reconstruction updates as a point cloud of the localizations found so far (pan and zoom work as after the Run) and no bitmap is made until the Run ends, so the Run is not slowed down; meanwhile its brightness scale is estimated from a sample of the image's pixels, and Save plot/image and the line profile use the point cloud. A point cloud draws <b>Precision (fast/dithered)</b> like <b>Localization precision</b>.</li>
+  <li><b>Max points drawn (millions)</b> (point cloud) — with more localizations in view, a fixed random subset of this many million is drawn, each weighted so the total brightness stays the same; the subset does not change while you pan, and zooming in brings back every localization once fewer are in view.</li>
   <li><b>Render mode</b> — <b>Fixed blur</b> (default) applies one uniform blur over the whole reconstruction, controlled by <b>Render blur σ_render</b> below (which only appears in this mode) — cost scales with the buffer's own area, not the number of localizations. <b>Localization precision</b> instead renders each localization as its own Gaussian, pixel-integrated so its total mass is conserved regardless of how small the fitted precision is (even a sigma well under 1 super-resolution pixel correctly concentrates almost all of its weight into the one pixel containing the true position, rather than being lost) — the more scientifically informative choice, but slower on a very large/dense dataset since cost scales with localization count. An unrealistically tiny fitted precision (most commonly from an uncalibrated Gain/Camera offset, which distorts the photon count the precision estimate is derived from) is still a sign the underlying calibration is off, even though it no longer breaks the render itself. <b>Live streaming</b> switches this to <b>Localization precision</b> automatically when a session starts (still changeable by hand afterward). <b>Precision (fast/dithered)</b> is a much faster stochastic approximation of the same per-localization-Gaussian idea, best suited to very large/dense datasets where the exact per-localization rendering gets slow — it looks grainier on sparse data, so it isn't the default either.</li>
   <li><b>Colour map</b> — Inferno/Viridis are perceptually uniform; Fire is the classic SMLM look.</li>
   <li><b>Display max</b> clips the brightest pixels so a single hot spot can't dim the rest.</li>
@@ -3783,13 +3892,15 @@ the corrected result's own precision/resolution).
 |---|---|---|---|---|---|---|
 | `samplePct` | Sampling (AIM & NeNA) % | number (int) | 5 | 100 | 5 | 100 |
 | `driftSeg` | Average # of frames | number (int) | 5 | 2000 | 5 | 100 |
-| `driftMethod` | Drift correction method | enum (`aim`, `correlation`, `comet`) | — | — | — | `aim` |
+| `driftMethod` | Drift correction method | enum (`aim`, `correlation`, `comet`, `dme`) | — | — | — | `aim` |
 | `driftCometSeg` | Frames per window | number (int) | 1 | 2000 | 1 | 5 |
 | `driftCometRadius` | Max drift (nm) | number | 20 | 5000 | 10 | 400 |
 | `driftCometMinLocs` | Min localizations per window | number (int) | 0 | 100000 | 50 | 250 |
 | `driftCometSmooth` | Smoothing (windows) | number (int) | 1 | 99 | 2 | 5 |
 | `driftCometSigma` | Final length scale (nm) | number | 0 | 50 | 0.5 | empty = auto (from the localization precision; 0 means the same) |
 | `driftCometMaxPairs` | Max pairs (millions) | number (int) | 1 | 400 | 1 | 20 |
+| `driftDmeMode` | Temporal model | enum (`learned`, `bins`) | — | — | — | `learned` |
+| `driftDmeFpb` | Frames per bin | number (int) | 0 | 20000 | 1 | empty = auto (about 20 000 localizations per bin; 0 means the same) |
 | `driftRoi` | Drift search radius (nm) | number | 10 | 1000 | 10 | 120 |
 | `driftZ` | Correct z too (3D) | bool | — | — | — | true |
 | `frc3d` | 3D shells (FSC) | bool | — | — | — | false (not yet implemented — UI placeholder) |
@@ -3800,12 +3911,13 @@ the corrected result's own precision/resolution).
 
 <!-- HINT:drift -->
 <p><b>Sampling (AIM &amp; NeNA) %</b> is a shared speed/precision trade for AIM's own shift search and NeNA — each deterministically subsamples once via its own independent random stream (100% = no change, the default; an already-small segment or dataset is never subsampled further) — useful on a large dataset where either is slow. It does <b>not</b> affect FRC: FRC's own resolution number is fundamentally a function of localization density, not just noisier with fewer points, so subsampling it would silently report the (much worse) resolution of a sparser dataset rather than a faster measurement of the real one — FRC always runs on the full loc set regardless of this setting.</p>
-<p>Three drift-estimation methods, picked by <b>Drift correction method</b> (<b>COMET</b>, below, is the third). <b>AIM</b> (adaptive intersection maximization; Ma et al., <i>Sci. Adv.</i> 2024, after <code>picasso/aim.py</code>; see <a href="https://websmlm.readthedocs.io/en/latest/content/09-references-further-reading.html" target="_blank" rel="noopener">References &amp; further reading</a>) is point-based — it needs real localizations to already exist, so <b>Localize first, then Correct drift.</b> <b>Cross correlation</b> is image-based instead: it works directly off the raw movie (no Localize needed to ESTIMATE the drift — Correct drift itself still needs existing localizations to apply the correction TO), averaging <b>Average # of frames</b> raw frames into one representative image per segment and finding each segment's own shift relative to the first by FFT cross-correlation. Both still apply the same way once estimated: corrected coordinates are used by the render and CSV, the raw coordinates are kept.</p>
+<p>Four drift-estimation methods, picked by <b>Drift correction method</b> (<b>COMET</b> and <b>DME</b>, below, are the third and fourth). <b>AIM</b> (adaptive intersection maximization; Ma et al., <i>Sci. Adv.</i> 2024, after <code>picasso/aim.py</code>; see <a href="https://websmlm.readthedocs.io/en/latest/content/09-references-further-reading.html" target="_blank" rel="noopener">References &amp; further reading</a>) is point-based — it needs real localizations to already exist, so <b>Localize first, then Correct drift.</b> <b>Cross correlation</b> is image-based instead: it works directly off the raw movie (no Localize needed to ESTIMATE the drift — Correct drift itself still needs existing localizations to apply the correction TO), averaging <b>Average # of frames</b> raw frames into one representative image per segment and finding each segment's own shift relative to the first by FFT cross-correlation. Both still apply the same way once estimated: corrected coordinates are used by the render and CSV, the raw coordinates are kept.</p>
 <ul>
   <li><b>Average # of frames</b> is shared by AIM and Cross correlation — smaller segments track faster drift more closely but are noisier to estimate.</li>
   <li><b>AIM</b>'s own settings, shown only when it's selected: <b>Search radius (nm)</b> must exceed the drift increment per segment — shrink the segment for faster drift; <b>Correct z too (3D)</b> additionally runs a 1-D z-drift correction (3D results only).</li>
   <li><b>Cross correlation</b> has no additional settings of its own — no search radius (the whole frame is searched via FFT) and no z (a raw camera frame has no separate z channel to correlate against).</li>
   <li><b>COMET</b> (experimental; Reinkensmeier et al., bioRxiv 2026) maximises the overlap of all localizations over time windows of <b>Frames per window</b>, in x, y and z at once, and stays stable with only a few tens of localizations per window, where AIM does not. <b>Max drift (nm)</b> must exceed the total drift of the whole acquisition, peak to peak (not AIM's per-segment search radius — too small a value gives a poor, noisy result and the log warns); <b>Min localizations per window</b> merges short windows until each holds that many (about 250 or more keeps the curve smooth); <b>Smoothing (windows)</b> averages the drift over that many neighbouring windows (1 = off; smooth drift gains a lot, fast drift is blurred); <b>Final length scale (nm)</b> should match the localization precision (empty, "auto", = estimated from it); <b>Max pairs (millions)</b> caps the work and memory (a random share of the localizations is used above it). Slower than AIM on the CPU (seconds rather than a fraction of a second); the GPU brings it close.</li>
+  <li><b>DME</b> (experimental; Cnossen et al., <i>Opt. Express</i> 2021) maximises a bound on the entropy of all drift-corrected localizations (2D). <b>Temporal model</b>: <b>Fixed bins</b> (default) is the classic DME (one spline knot per <b>Frames per bin</b>; empty = about 20 000 localizations per bin). <b>Learned temporal prior</b> measures the drift of short segments and smooths them with a small trained network; the segment length (1–192 frames), plain bins, or (with at least 30 localizations per frame) a drift value per frame without prior, whichever fits best, is chosen from the data by fitting one half of the field and scoring the other half, so it adapts to fast drift (vibration, steps) when the data support it and falls back to bins when they do not; on real data it can add a few nm of fast drift that the data do not support, so check it against Fixed bins. Uses the localization precision as kernel width; much faster with <b>Use GPU acceleration</b> (without it, at most 300 000 localizations are used).</li>
   <li>Each run re-estimates from scratch, so settings can be swept and compared, and any method can be tried on the same result.</li>
   <li><b>Show drift</b> plots drift vs. frame by default; a small toggle in the raw panel's own title bar ("Show x/y path") switches to a single x/y trajectory instead, coloured by frame (time) using the current reconstruction colour map.</li>
 </ul>
@@ -5520,6 +5632,7 @@ What this tool borrows from, and where to read more.
 - "Single-molecule localization microscopy," M. Lelek et al., *Nat. Rev. Methods Primers* **1**, 39 (2021). [doi:10.1038/s43586-021-00038-x](https://doi.org/10.1038/s43586-021-00038-x)
 
 **Acknowledgements**
+- Jelmer Cnossen contributed DME drift correction, ported from [qnano/drift-estimation](https://github.com/qnano/drift-estimation) with its learned temporal prior ([PR #16](https://github.com/HohlbeinLab/webSMLM/pull/16)), and the point-cloud reconstruction display, **Render as** = Point cloud ([PR #17](https://github.com/HohlbeinLab/webSMLM/pull/17)), both in v0.13.6.
 - We thank the following people for providing directly or indirectly experimental data for testing purposes: Christophe Leterrier, Kristin Grußmayer, Jonathan Jeffet (Ebenstein lab), Roman Tsukanov (Enderlein lab), Jonas Ries, Michael Schlierf, Lorenzo Olivi, Sabina Caneva, Jarno Mäkelä, Ben Tumulero, Andrey Aristov (Zimmer lab),...
 
 ---

@@ -132,6 +132,11 @@ what makes GUI and command-line use interchangeable.
     commands (`cropCmdFields()`). A crop or uncrop does not start the segmentation over: Apply segmentation stays ticked and
     the segmentation runs again on the new stack (**spt**: `segCropCarry()`, `segRestoreAfterCrop()`, `segAfterCrop()`);
     headless, `analyze({crop*})` cuts a `segmentationSource`/`segmentationFile` of the uncropped size with the crop.
+  - **Play** (`rawPlayBtn`, left of the raw crop tool; `toggleMoviePlayback()`/`playMovie()`/`stopMovie()`):
+    a rAF loop shows the frame due at **Frame time (s)** (frames skipped when `showFrame()` is slower), stops at
+    the last frame or on scrubbing. Its enabled state mirrors `rawCropBtn`'s (a MutationObserver). Every panel
+    claim (`setRawPlot(true)`, PSF preview, segmentation view) bumps `_rawPanelClaim` and stops playback;
+    `showFrame()` drops a frame whose read finished after a claim, so it never draws over the plot.
   - **FTM** (temporal median; controls in Localisation): scrub preview per frame
     (`ftmFrame()`/`ftmFrameParallel()`); Localize via `makeFtmStack()` (serial) or `runCore()`'s
     barrier-phased worker loop (FTM phase over the whole pool, then detect/fit, never both on the pool
@@ -292,6 +297,46 @@ what makes GUI and command-line use interchangeable.
     `tests/cpu/test-viewport-render.mjs` (sampler vs dense render in every mode, display max, a
     30000-px-wide panel with its zoomed patch) and `tests/gpu/test-viewport-gpu.mjs` (GPU sampler vs CPU sampler,
     resident chunks, the GPU-served panel).
+  - **Point cloud display** (`renderAs` `'pointCloud'`; default `'bitmap'` = the bitmap alone): a display
+    layer over the bitmap, which is still rendered and stays `srFull` (Save image, line profile, crop,
+    tilt/rotate view, GT view, `analyze()` use it untouched); `srFull._pc` holds the state, attached by
+    `rerenderNow()` via `pcAttach()`. Index (`_pcIndex`, one
+    at a time, `pcBuildIndex()`): `pcPackLocs()` (in-domain locs, edge-frame camera px, rank =
+    `pcRank()` hash of x/y/frame) then a counting sort by cell, cell = `pcCellSize()` (power of two ≥ 1
+    camera px, ≤ `PC_GRID_MAX_CELLS`), on the GPU (`pcGpuBuild()`: `WGSL_PC_GRID_COUNT` → `WGSL_PC_SCAN`/
+    `_ADD` → `WGSL_PC_GRID_SCATTER`, chunks of ≤ `maxStorageBufferBindingSize/16`, cellStart read back) or
+    the CPU (`pcSortCpu()`, transferred to the render worker: `pcInit`/`pcRegion`/`pcFree`, `_rwPc`). It is
+    reused while the locs array, w/h and colour field are the same and extended when the array grew
+    (`pcExtendIndex()`: only the new locs are packed and sent; see the live paragraph below); anything that moves
+    or reorders positions in place calls `pcForgetIndex()` (`driftCore()`, `rescaleLoadedCsv()`,
+    `clearAnalysisOutputs()`, `run()` after `runCore()`'s in-place sort by frame).
+    A frame (`pcFramePlan()` → `pcRenderRegion()` CPU / `pcGpuFrame()`: `WGSL_PC_SPLAT` + `WGSL_PC_COMBINE`
+    + the colour-map kernel) is the panel's backing store in device px, origin/pitch in srFull px, values =
+    density per srFull px; at pitch 1 on whole pixels it equals the bitmap ('fixed' without blurInto()'s
+    mirrored edges; 'dither' draws the 'precision' splat). Colours use the bitmap's whole-image norm
+    (`srImageNorm()`: `_srNorm` from every whole-image path, else `vp.norm`). Cap `pcMaxPoints` (millions): rank <
+    cap/V·2³² drawn, weighted V/drawn (the GPU counts drawn in `acc[2N]`). With a GPU index
+    `pcRequestFrame()` draws on every `drawView()` (one frame in flight); a CPU index draws
+    `SR_PATCH_DELAY_MS` after the view settles; `srDrawImage()` shows the last frame scaled meanwhile,
+    and viewport patches are skipped while a point cloud is attached. A failed GPU frame moves the index
+    to the main-thread CPU; a failed CPU frame drops `_pc`. Memory: `estimatePointCloudBytes()` (36 B/loc)
+    inside `estimateReconBytes()`.
+  - **Live point cloud** (a Run's previews and live streaming's cadence, `rerender(…, pcLive)`, with Render as =
+    Point cloud): `rerenderPcLive()` renders **no bitmap**; `srFull` is a placeholder `{width, height,
+    _viewport, _pcOnly, norm}` (`srDrawImage()` draws only the frame; `srViewportRegion()` serves Save image and
+    the line profile from the point cloud), so pan/zoom work as after the Run. The index grows: new locs go to
+    an unsorted tail (`G.tail`/`g.tail` with each loc's cell; the GPU writes only the new locs after the tail,
+    `pcGpuExtend()`; the render worker gets `pcAppend`), drawn by brute force with a cell-rect test
+    (`pcTailCount()`, the splat kernel's `rect`), so V, the cap subset and the frame equal a single index's;
+    folded (`pcFoldCpu()`: grid run, then tail, per cell = `pcSortCpu()` order; GPU: `pcGpuSort()` over the
+    chunks + tail + new) when the tail would pass `pcTailCap()` (max(65536, ½ grid)), and by every non-live
+    render. Display max: `pcLiveNorm()`, the bitmap's percentile over every k-th px (≤ `PC_NORM_SAMPLES`,
+    exact up to ~1 Mpx) accumulated from the new locs only (`srSampleAccumulate()`); the final render
+    replaces it with the bitmap's. Refused (memory) or a failed live CPU frame → `_pcLiveOff`, bitmap previews
+    for that loc set. Bitmap mode is unchanged. Tests: `tests/cpu/test-point-cloud.mjs` (= bitmap at pitch 1,
+    zoomed block sums, cap, grid query vs brute force, grown index = single index, panel, a live Run),
+    `tests/gpu/test-point-cloud-gpu.mjs` (GPU = CPU, chunks, grown GPU index, GPU panel, a live Run); both use
+    `tests/lib/point-cloud-run.mjs`.
   - Magnification has no size cap in the panel; `analyze()` still lowers `cfg.mag` to
     `maxMagForFrame()` since `reconstruction.png` is one canvas. `mag` min is 1.
   - **Tilt/rotate view** (`view3d`, `enterView3D()`/`setView3D()`/`exitView3D()`; results with z): a
@@ -358,13 +403,19 @@ what makes GUI and command-line use interchangeable.
 - **gpu** — WebGPU engine (experimental; probed once, disabled for the session on failure or device
   loss). `runStage()` picks CPU/GPU per stage and times both for the A/B table (`logStageTable()`).
   Fit batching: `makeGpuFitAccumulator()` (in `runCore()`) and `makeGpuFitSlotPool()` (lazy
-  persistent slots); pipelines are cached as promises with explicit layouts. Kernel sizes come from
-  the adapter's real limits; `tuneGpuWorkgroup()` measures the best workgroup size once per session.
+  persistent slots); pipelines are cached as promises with explicit layouts. `initGpuEngine()` requests the device with
+  **no `requiredLimits`**, so `engine.limits` are WebGPU's spec defaults (128 MiB per storage binding,
+  256 MiB per buffer, 256 invocations/workgroup, 8 storage buffers/stage), not the adapter's maxima:
+  every stage is sized against those and against the app's own smaller caps (`gpuBatchMb`, the `1<<22`
+  viewport chunk, PCFO's 128 MiB), so asking for more would only enlarge the render chunk and the
+  whole-image render cap — allocations the viewport path exists to avoid — while making behaviour and
+  the benchmarks device-dependent. Kernel sizes come from those granted limits;
+  `tuneGpuWorkgroup()` measures the best workgroup size once per session.
   The free-angle rotated kernel needs `maxStorageBuffersPerShaderStage ≥ 7`. `WGSL_FRC_BIN`
   dispatches 2D (loc count can exceed 65,535 workgroups in one dimension). PCFO's tile FFTs
   (`pcfoTilePointsGpu()`, stage `pcfo`: mirror fill with the tile mean removed, batched row FFTs,
-  per-tile transpose, masked power sum; several frames per submission, twiddles from a CPU table) match the CPU to ~1e-7; its jackknife is the exact
-  O(n log n) `pcfoJackknife()`. Test: `tests/gpu/test-pcfo.mjs`. The simulator's two GPU stages
+  per-tile transpose, masked power sum; up to eight frames per submission (bounded by the frame buffer's storage limit too), twiddles from a CPU table) match the CPU to ~1e-7; its jackknife is the exact
+  O(n log n) `pcfoJackknife()`. `initGpuEngine()` measures the browser's readback round trip once (`engine.readbackMs`: ~5 ms Chrome, ~100 ms Firefox) and `pcfoGpuEligible()` takes the GPU only when its readbacks (one per 8 frames) cost less than the CPU's ~25 ns per FFT sample; unmeasured keeps the GPU. Test: `tests/gpu/test-pcfo.mjs`. The simulator's two GPU stages
   (frames, PSF planes) are described under **Simulation**. WGSL strings can't share
   functions (e.g. `erfApprox()` is duplicated); no backticks or `${` in comments inside them.
   The segmentation network has its own kernels (`wgslSegConv(K,COB,CIB,TX,TY,wgMem)`, `WGSL_SEG_POOL`, `WGSL_SEG_UP`;
@@ -384,7 +435,9 @@ what makes GUI and command-line use interchangeable.
   goes in `buildCsvText()` and `smlmTableColumns()` (and `LOC_COLUMNS` to read it back). Test:
   `tests/io/test-save-loc-formats.mjs` (h5py, and Picasso when `PICASSO_PYTHON`/python3 has it).
   ThunderSTORM-compatible CSV (`buildCsvText()` returns ~5000-row `parts`, never one
-  string). Optional columns appear only when a loc carries the field (`sigma_x/y`, `angle`, `x2/y2/
+  string). Every save (`saveBlob()`, `savePlotEither()`, `pickLocSaveTarget()`/`writeLocSave()`) uses the File System Access
+  picker where it exists, else `downloadBlob()` (Firefox/Safari: CSV unless a format button was used; a plot downloads both
+  PNG and SVG); one hint, `logNoPickerHint()`. Test: `tests/io/test-browser-fallbacks.mjs`. Optional columns appear only when a loc carries the field (`sigma_x/y`, `angle`, `x2/y2/
   pairAngle`, `sx0th…`, `sx_AA/sy_AA`, `cell_id/cell_area`, `track_id/D_coeff`, `llr`). `analyze()` returns
   `csvParts` always and `csvText` only below `CSV_TEXT_MAX_CHARS`; `config.exportCsvRows` streams
   chunks via `onRecord('csv', …)` (the CLI always sets it). **The worker message protocol (16
@@ -421,6 +474,30 @@ what makes GUI and command-line use interchangeable.
     one thread per loc in cell order over a static cell grid, no pair list, no atomics; `WGSL_COMET_WINDOWS` sums each window's run of
     threads), 6–17× the CPU at 3–290 M pairs and equal to it to the sub-nm; the pair cap is ×2 there (default `driftCometMaxPairs` 20 M); the pair count is estimated from a budget of candidate checks (`cometEstimatePairs()`, `COMET_ESTIMATE_BUDGET`; a full count of millions of dense locs took minutes) and counted exactly only for the CPU's pair list; any GPU error continues
     on the CPU. Progress: grid/pair search 0–12 %, then per length scale. Test: `tests/gpu/test-comet-drift.mjs`.
+  - **DME** (`driftMethod 'dme'`, `dmeDrift()`; Cnossen et al. 2021 plus a learned temporal prior, ported from
+    github.com/qnano/drift-estimation, `dme/dme_prior.py`): 2D, kernel width = `modeUncertaintyNm()`. `driftDmeMode 'bins'` (default):
+    spline knots every `driftDmeFpb` frames (0 = `dmeRuleFpb()`, ~20 k locs/bin), AIM and zero starts through the coarsest kernel
+    (`aimDrift2D()` on the localizations; the higher score wins), kernel 4→2→1×, `cometLbfgs()` per level. `'learned'`:
+    `dmeSegmentMeasurements()` (Newton step + 2×2 curvature per segment, trust region 1.5 kernel widths, non-negative-definite
+    curvature = no measurement) → `dmeSmootherForwardGpu2()`/`dmeSmootherForwardCpu()` (Conv1d network, 32 channels, 20 blocks in
+    two dilation cycles sharing weights (`manifest.blockMap`), int8 weights in the generated `DME smoother weights` block:
+    regenerate with `tools/dme/export_smoother_weights.py`, never edit) in 5 passes. `dmeLearned()`
+    mirrors the release's `dme_prior_estimate()` (github.com/qnano/drift-estimation, `dme/dme_prior.py`; 2D only, no RCC start): a spatial
+    cross-fit on `dmeCheckerboard()` halves (balanced: a split aligned with an outer split of the same grid would empty a half)
+    picks among a drift value per frame without prior (`dmeBins()` at fpb 1, only with ≥ `DME_MIN_LOCS_PER_SEG` locs/frame), bins
+    at the rule fpb and a tenth of it, and the learned prior from those bins on each `DME_LEARNED_LFRAMES` length (1–192 frames)
+    with ≥ 30 locs/segment and ≥ 24 segments. The AIM + zero multi-start runs once per half (its first fit); each later fit on a
+    half starts from the previous one (`dmeBins()`'s `d0`), and the all-data fit from the mean of the halves' fits at the chosen
+    fpb. Score kernels `WGSL_DME_PASS1/PASS2/FRAMES` (static grid, cell 4σ, rebuilt when a
+    frame moved > σ/2, so exact; 16 B/loc per buffer). GPU grid build `WGSL_DME_GRID_COUNT/SCATTER/SORT` + `WGSL_DME_SCAN(_ADD)`
+    (atomic count, multi-level exclusive scan, scatter, per-cell insertion sort by frame-order position = deterministic), bounds
+    from per-frame min/max in O(F); localization sets live on the GPU once per run (`dmeGpuData()`, `ctx.gpuData` keyed by
+    the X array, destroyed at the end of `dmeDrift()`); `dmeBuildGrid()` is only the CPU path; `dmeEvaluator()` falls back to its CPU loop on any GPU error. CPU-only runs
+    keep at most `DME_CPU_MAX_LOCS` localizations (deterministic `mix32` share). Stop → `DmeStopped`, `d.dmeStopped`, nothing applied.
+    Learned mode returns its cross-fit table as `d.dmeChoice` ({best, candidates}).
+    Test: `tests/gpu/test-dme-drift.mjs` (GPU half skipped without an adapter; ~9 min on a laptop CPU). Bench:
+    `tests/gpu/bench-dme-drift.mjs` (1 M locs: ~6 s bins, ~21–23 s learned; one score evaluation 16 ms on an RTX 4060; the CPU
+    AIM start is ~half of a bins run — see docs/DOCUMENTATION.md, DME).
   - `drawDriftCurve()`'s green/magenta/blue palette is the app's reference pairing for two-curve plots.
 
 - **locprecision** — NeNA (Endesfelder fit, `nenaPrecision()`) and FRC (`prepareFrc()`,
@@ -735,7 +812,9 @@ what makes GUI and command-line use interchangeable.
 - **liveStreaming** (`window.webSMLM.liveStream`, experimental) — chunks from a Micro-Manager bridge
   (`tools/webSMLM-livestream-bridge.mjs` via `#liveStreamChunkInput`, or an opt-in outbound
   WebSocket) are each localized by `runCore()` and appended; the first chunk arms a session, the
-  top-level Stop ends it. No FTM. New table filters and crops are refused while streaming.
+  top-level Stop ends it. No FTM. New table filters and crops are refused while streaming. With Render as =
+  Point cloud the render cadence updates only the point cloud (`rerender(true,false,true)`, see render); the
+  idle and the final render make the bitmap.
   `liveStream.pushSourceImage(file?)` (bridge command `{"cmd":"source","nBytes":N}`) hands a brightfield
   source image to `loadSegmentationSource()`: the newest source wins, segmentation runs once per source and
   never per chunk, the size is checked against the streamed frame size (known after the first chunk), and the
@@ -940,6 +1019,17 @@ bead z-stack (`generateCalibrationStack()`, focus on the centre frame by constru
 Simulate movie logs every non-default `simulation_*` field with `runSimulation()` so a recalled
 command reproduces the movie. There is no headless generator (`analyze()` can only `scoreVsTruth`).
 
+## Browser support
+
+Chrome/Edge, Firefox (release and ESR) and Safari are supported; nothing beyond baseline web APIs is required.
+Optional capabilities degrade, never block: no WebGPU → CPU path, no File System Access picker → direct download,
+no usable Web Worker → main thread, a `DecompressionStream` that rejects `deflate-raw` → the bundled pako.
+**Banner vs Log**: a capability that is merely absent on some browsers (picker, WebGPU) goes to the Log only; a
+feature that failed and degraded (workers, GPU device loss) also shows the dismissible `#compatNotice` banner
+(`showCapabilityNotice()`). A newer web API must be feature-detected with a fallback. Cross-browser
+checks: `node tests/run-suite.mjs --browser=firefox|webkit …` (or `WEBSMLM_BROWSER`; dashboard scripts `browsers:test:firefox|webkit`) (Playwright's Firefox/WebKit; neither has WebGPU here, so GPU
+kernels skip) and `tests/harness/test-native-firefox.mjs` (release Firefox/ESR via WebDriver BiDi, Node 22+, see `tests/README.md`).
+
 ## Web Worker gotcha (read before touching detect/fit/workers)
 
 Workers are built from the main thread's own functions (`workerSource()` stringifies them), so the
@@ -1103,7 +1193,7 @@ settings-JSON code).
 - Numeric additions: validate against synthetic ground truth (extracted functions in JXA are fine
   for small inputs; JXA is ~50–100× slower than V8).
 - Interactive/visual checks: Playwright (Chromium bundled; `npx playwright install webkit` for a
-  Safari-like check). Throwaway scripts go in the scratchpad or `tools/` prefixed `_tmp_`, deleted
+  Safari-like check; `WEBSMLM_BROWSER=firefox|webkit` selects that engine in the test suite). Throwaway scripts go in the scratchpad or `tools/` prefixed `_tmp_`, deleted
   afterwards, never committed. For UI timing, measure real paints.
 
 ### `tools/micromanager_plugin/webSMLM_Streaming` (Java) — rebuild locally to test, never commit the jar
