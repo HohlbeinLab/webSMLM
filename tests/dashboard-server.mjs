@@ -8,6 +8,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DATASETS } from './lib/datasets.mjs';
 import { openInBrowser } from './lib/report.mjs';
+import { mmChecks } from './lib/mm-real.mjs';
 import { findModels, modelSha8 } from './lib/sim-models.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -400,6 +401,9 @@ async function collectDiagnostics() {
 
   let writable = true;
   try { mkdirSync(resultsDir, { recursive: true }); accessSync(resultsDir, constants.W_OK); } catch { writable = false; }
+  // The real Micro-Manager chain (install, running, plugin, plugin server) and what building the plugin needs: all optional, tests/lib/mm-real.mjs.
+  let mm;
+  try { mm = await mmChecks(); } catch (error) { mm = [{ id: 'mm-checks', label: 'Micro-Manager checks', ok: false, detail: `the checks themselves failed: ${error.message}`, optional: true }]; }
   return {
     updatedAt: new Date().toISOString(),
     items: [
@@ -413,6 +417,7 @@ async function collectDiagnostics() {
       { id: 'results', label: 'Results directory', ok: writable, detail: writable ? 'Writable' : 'Not writable' },
       { id: 'gpu-report', label: 'GPU report', ok: existsSync(join(resultsDir, 'gpu-report.html')), detail: existsSync(join(resultsDir, 'gpu-report.html')) ? 'Available' : 'Not generated yet', optional: true },
       { id: 'validation-report', label: 'Validation report', ok: existsSync(join(resultsDir, 'picasso-report.html')), detail: existsSync(join(resultsDir, 'picasso-report.html')) ? 'Available' : 'Not generated yet', optional: true },
+      ...mm,
     ],
   };
 }

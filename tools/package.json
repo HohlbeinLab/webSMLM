@@ -88,6 +88,7 @@
     "live:sim-experiment": "node ../tests/livestream/sim-experiment.mjs --mode auto",
     "live:sim-experiment:watch": "node ../tests/livestream/sim-experiment.mjs --mode watch",
     "harness:test:dashboard-inputs": "node ../tests/harness/test-dashboard-inputs.mjs",
+    "harness:test:mm-real": "node ../tests/harness/test-mm-real.mjs",
     "livestream:bench:livestream": "node ../tests/livestream/bench-livestream.mjs",
     "livestream:bench:livestream-realtime": "node ../tests/livestream/bench-livestream-realtime.mjs",
     "harness:all": "node ../tests/run-suite.mjs --harness",

@@ -82,6 +82,7 @@ const ROSTER = [
   T('cpu', 'pixel-convention', 'test-pixel-convention.mjs'),
   T('harness', 'report', 'test-report-generation.mjs'),
   T('harness', 'dashboard-inputs', 'test-dashboard-inputs.mjs'),
+  T('harness', 'mm-real', 'test-mm-real.mjs'),
   T('harness', 'datasets', 'datasets.test.mjs'),
   T('harness', 'cross-report', 'test-cross-report.mjs'),
   T('harness', 'dashboard', 'test-dashboard.mjs'),
