@@ -84,6 +84,15 @@ public class StreamingController {
         return server == null ? 0 : server.getClientCount();
     }
 
+    /** Waits until the socket server listens; null when it does, otherwise why not. start() returns before the bind, so a port in use shows up here, not as an exception from start(). */
+    public Exception awaitServerStart(long ms) throws InterruptedException {
+        StreamingWebSocketServer s;
+        synchronized (this) {
+            s = server;
+        }
+        return s == null ? new IllegalStateException("the streaming server is not started") : s.awaitStart(ms);
+    }
+
     public synchronized void start(String host, int port, int batchSize, Consumer<Integer> onClientCountChanged,
                                     Consumer<String> onProgress) throws IOException {
         if (running) {

@@ -18,6 +18,7 @@ import org.kjamartens.websmlm.streaming.StreamingController;
 import org.micromanager.PropertyMaps;
 import org.micromanager.Studio;
 import org.micromanager.data.DataManager;
+import org.micromanager.data.ProcessorConfigurator;
 
 /**
  * What Micro-Manager's start-up script calls so the simulated microscope needs no click: {@code SimMicroscopeStartup.run(mm, root)}.
@@ -36,6 +37,9 @@ public final class SimMicroscopeStartup {
     private SimMicroscopeStartup() {
     }
 
+    /** Counts of the pipeline's steps, published with every state ("pipelineSteps", "simSteps", "simStep"): after a start there is exactly one step of ours. */
+    private static volatile String pipelineInfo = "";
+
     public static synchronized void run(final Studio studio, String rootPath) {
         if (started) {
             studio.logs().logMessage("webSMLM simulated microscope: already started");
@@ -43,6 +47,8 @@ public final class SimMicroscopeStartup {
         }
         started = true;
         final File root = new File(rootPath);
+        DataManager dm = null;
+        int step = -1;
         try {
             Properties p = new Properties();
             File cfg = new File(root, "chain.properties");
@@ -63,8 +69,10 @@ public final class SimMicroscopeStartup {
             log.accept("starting from " + root + ", render server " + SimMicroscopePlugin.serverUrl);
 
             if (Boolean.parseBoolean(p.getProperty("serve", "true"))) {
+                String host = p.getProperty("host", "localhost");
+                int port = Integer.parseInt(p.getProperty("port", "8765"));
                 controller = new StreamingController(studio, log);
-                controller.start(p.getProperty("host", "localhost"), Integer.parseInt(p.getProperty("port", "8765")),
+                controller.start(host, port,
                         Integer.parseInt(p.getProperty("batch", "1")), new Consumer<Integer>() {
                             @Override
                             public void accept(Integer n) {
@@ -75,29 +83,108 @@ public final class SimMicroscopeStartup {
                             public void accept(String s) {
                             }
                         });
+                // start() returns before the socket is bound; a port that is taken is only reported afterwards, on the server's own thread.
+                Exception bind = controller.awaitServerStart(5000);
+                if (bind != null) {
+                    throw new IOException("the webSMLM streaming server did not start on " + host + ":" + port + " (" + bind
+                            + "): another program is using that port, or the webSMLM Streaming plugin was started on it from the Plugins menu");
+                }
             }
 
-            DataManager dm = studio.data();
-            SimMicroscopePlugin plugin = new SimMicroscopePlugin();
-            plugin.setContext(studio);
-            dm.addConfiguredProcessor(plugin.createConfigurator(PropertyMaps.emptyPropertyMap()), plugin);
-            int idx = dm.getApplicationPipelineConfigurators(false).size() - 1;
-            dm.setApplicationPipelineStepEnabled(idx, true);
-            dm.setLivePipelineStepEnabled(idx, true);
+            // One step of ours in the pipeline: a step that is already there (this script ran before in this session and failed after adding it, or
+            // Micro-Manager restored it) is enabled again, never added a second time.
+            dm = studio.data();
+            step = ourStep(dm);
+            if (step < 0) {
+                SimMicroscopePlugin plugin = new SimMicroscopePlugin();
+                plugin.setContext(studio);
+                dm.addConfiguredProcessor(plugin.createConfigurator(PropertyMaps.emptyPropertyMap()), plugin);
+                step = dm.getApplicationPipelineConfigurators(false).size() - 1;
+            } else {
+                log.accept("the simulated microscope was already step " + step + " of the pipeline: enabled again, not added twice");
+            }
+            dm.setApplicationPipelineStepEnabled(step, true);
+            dm.setLivePipelineStepEnabled(step, true);
             dm.notifyPipelineChanged();
-            log.accept("the simulated microscope is step " + idx + " of the pipeline, enabled for Live and Snap");
+            List<ProcessorConfigurator> steps = dm.getApplicationPipelineConfigurators(false);
+            int ours = 0;
+            for (ProcessorConfigurator c : steps) {
+                if (c instanceof SimMicroscopePlugin.Configurator) {
+                    ours++;
+                }
+            }
+            pipelineInfo = "pipelineSteps=" + steps.size() + "\nsimSteps=" + ours + "\nsimStep=" + step + "\n";
+            log.accept("the simulated microscope is step " + step + " of the pipeline, enabled for Live and Snap");
+
+            // Commands already in commands.txt belong to an earlier start: they are never run again (a replayed "live on" would override autoLive=false,
+            // replayed snaps open windows, a replayed stage move changes where the run thinks the sample's centre is). Their answers go too, so a
+            // new command that reuses an id is never read as answered by an old line.
+            int lastId = highestId(new File(root, "commands.txt"));
+            try (FileWriter ack = new FileWriter(new File(root, "commands.ack"), false)) {
+                ack.write("");
+            }
 
             if (Boolean.parseBoolean(p.getProperty("autoLive", "true"))) {
                 studio.live().setLiveModeOn(true);
             }
-            Thread t = new Thread(new Executor(studio, root, log), "webSMLM-simulated-microscope");
+            Thread t = new Thread(new Executor(studio, root, log, lastId), "webSMLM-simulated-microscope");
             t.setDaemon(true);
             t.start();
         } catch (Exception e) {
             started = false;
+            undoPartialStart(dm, step);
             studio.logs().logError(e, "webSMLM simulated microscope: start-up failed");
             writeState(root, "startup_error=" + String.valueOf(e).replace('\n', ' ') + "\nend=1\n");
         }
+    }
+
+    /** The index of our step in the application pipeline, or -1. */
+    private static int ourStep(DataManager dm) {
+        List<ProcessorConfigurator> steps = dm.getApplicationPipelineConfigurators(false);
+        for (int i = 0; i < steps.size(); i++) {
+            if (steps.get(i) instanceof SimMicroscopePlugin.Configurator) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** A start that failed must leave nothing running: the streaming server is stopped and our step (if it got that far) is switched off, so a second try starts clean. */
+    private static void undoPartialStart(DataManager dm, int step) {
+        if (controller != null) {
+            try {
+                controller.stop();
+            } catch (RuntimeException e) {
+                // already stopped
+            }
+            controller = null;
+        }
+        if (dm != null && step >= 0) {
+            try {
+                dm.setApplicationPipelineStepEnabled(step, false);
+                dm.setLivePipelineStepEnabled(step, false);
+                dm.notifyPipelineChanged();
+            } catch (RuntimeException e) {
+                // the pipeline is not there any more
+            }
+        }
+    }
+
+    /** The highest command id already in commands.txt, 0 when there is none. */
+    private static int highestId(File commands) {
+        int max = 0;
+        try {
+            for (String line : Files.readAllLines(commands.toPath(), StandardCharsets.UTF_8)) {
+                try {
+                    max = Math.max(max, Integer.parseInt(line.trim().split("\t")[0]));
+                } catch (NumberFormatException e) {
+                    // not a command line
+                }
+            }
+        } catch (IOException e) {
+            // no file yet
+        }
+        return max;
     }
 
     private static void writeState(File root, String text) {
@@ -113,13 +200,14 @@ public final class SimMicroscopeStartup {
         private final Studio studio;
         private final File root;
         private final Consumer<String> log;
-        private int lastId = 0;
+        private int lastId;
         private long lastState = 0;
 
-        Executor(Studio studio, File root, Consumer<String> log) {
+        Executor(Studio studio, File root, Consumer<String> log, int lastId) {
             this.studio = studio;
             this.root = root;
             this.log = log;
+            this.lastId = lastId;
         }
 
         @Override
@@ -248,6 +336,7 @@ public final class SimMicroscopeStartup {
             } catch (Exception e) {
                 s.append("device_error=").append(String.valueOf(e).replace('\n', ' ')).append('\n');
             }
+            s.append(pipelineInfo);
             s.append("processed=").append(SimMicroscopePlugin.PROCESSED.get()).append("\npassedThrough=").append(SimMicroscopePlugin.PASSED_THROUGH.get())
                     .append("\nlastError=").append(SimMicroscopePlugin.lastError.replace('\n', ' ')).append("\nend=1\n");
             writeState(root, s.toString());

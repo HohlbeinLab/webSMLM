@@ -4,6 +4,7 @@ import org.java_websocket.WebSocket;
 import org.java_websocket.handshake.ClientHandshake;
 import org.java_websocket.server.WebSocketServer;
 
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.util.HashMap;
@@ -11,6 +12,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -46,6 +49,9 @@ public class StreamingWebSocketServer extends WebSocketServer {
     private final Map<WebSocket, Integer> lastFramesReceived = new ConcurrentHashMap<>();
     private final Consumer<String> logger;
     private final Consumer<Integer> onClientCountChanged;
+    // Released by onStart() (listening) or by a fatal error before that (the bind failed); awaitStart() reads them.
+    private final CountDownLatch startLatch = new CountDownLatch(1);
+    private volatile Exception startFailure;
 
     public StreamingWebSocketServer(InetSocketAddress address, Consumer<String> logger,
                                      Consumer<Integer> onClientCountChanged) {
@@ -90,11 +96,25 @@ public class StreamingWebSocketServer extends WebSocketServer {
     @Override
     public void onError(WebSocket conn, Exception ex) {
         log("WebSocket error: " + ex.getMessage());
+        // A bind that fails (the port is taken) is reported here with conn == null, on the server's own thread, after start() has already returned.
+        if (conn == null && startLatch.getCount() > 0) {
+            startFailure = ex;
+            startLatch.countDown();
+        }
     }
 
     @Override
     public void onStart() {
         log("webSMLM_Streaming server listening on " + getAddress());
+        startLatch.countDown();
+    }
+
+    /** Waits until the server listens or fails to bind. Returns null when it listens, otherwise why it does not. */
+    public Exception awaitStart(long ms) throws InterruptedException {
+        if (!startLatch.await(ms, TimeUnit.MILLISECONDS)) {
+            return new IOException("it was not listening " + ms + " ms after start");
+        }
+        return startFailure;
     }
 
     /** Broadcasts one TIFF-encoded chunk to every currently connected client. */
