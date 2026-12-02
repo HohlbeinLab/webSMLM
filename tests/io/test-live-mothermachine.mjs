@@ -58,7 +58,7 @@ const wrongDir = dirExists && !frameFiles.length
 const modelReason = existsSync(MODEL) ? null
   : `shipped model R_v1: ${MODEL} not found (pass --model <abs> or set WEBSMLM_SEGMODEL_FILE to the trained rod-bf-unet16 .safetensors from the training kit's export folder)`;
 const oodPrefix = name => `!!! Segmentation model: this image looks unlike ${name}'s training images (feature distance `;
-const NOTE = '(later frames out of range are flagged in the status line only)';
+const NOTE = '(later frames out of range are flagged in the Live: log line only)';
 const OOD_SUFFIX = ' · out of range — see log';
 const firstDiff = (a, b) => {
   if (a.length !== b.length) return `length ${a.length} vs ${b.length}`;

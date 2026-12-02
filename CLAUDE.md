@@ -824,8 +824,8 @@ what makes GUI and command-line use interchangeable.
   frame source: the session's ring of raw frames (frame numbers are the acquisition's; a frame that has left the ring ends a run
   quietly) or the loaded movie. `liveStreamShowRawFrame()` draws the frame with `drawRaw(…, frameIdx)` (so the mask sits on it)
   and requests its mask; in a stream there is no debounce and no prefetch, a newer request supersedes an older one by `seq` (the
-  newest wins; the nearest older cached mask shows as stale meanwhile). A session's start, Stop and Clear call `segLiveReset()`
-  (revision bump, empty cache: frame numbers restart). A pushed source image still ends live mode with its one line and is
+  newest wins; the nearest older cached mask shows as stale meanwhile). A session's start and Clear call `segLiveReset()`
+  (revision bump, empty cache: frame numbers restart); Stop does not: the stopped session's retained frames and their masks stay the live frame source (`liveStreamKept()`) until Clear, a new session or any new data (`liveStreamEndHold()`: `initScrub()`, a CSV load, a headless result). A pushed source image still ends live mode with its one line and is
   segmented once, never per chunk: that per-time-point route stays. Test: `tests/livestream/test-live-stream-segmentation.mjs`.
 
 - **Simulated live experiment** (`tests/livestream/sim-experiment.mjs`; dashboard scripts `live:sim-experiment` and

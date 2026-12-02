@@ -54,7 +54,7 @@ const TEXT = {
   NOIMG: '!!! Segmentation model: no image to segment — load a movie or image, or click Load source image.',
   BACK_SRC: 'Segmentation: live per-frame segmentation is off (a source image was loaded; the model segments it once).',
   BACK_MASK: 'Segmentation: live per-frame segmentation is off (a segmentation mask was loaded).',
-  NOTE: '(later frames out of range are flagged in the status line only)',
+  NOTE: '(later frames out of range are flagged in the Live: log line only)',
   SRCINFO: 'Segmenting: the frame shown, live (movie of 24 frames)',
   OOD: "!!! Segmentation model: this image looks unlike Tiny OOD's training images (feature distance ",
 };

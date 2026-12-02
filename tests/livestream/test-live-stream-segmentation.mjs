@@ -218,6 +218,21 @@ try {
     heldAtEnd === true && fresh.kept === false && fresh.live === false && fresh.apply === false && await page.evaluate(() => segLiveSrc().stream === false && segLiveSrc().n === 3), json({ heldAtEnd, fresh }));
   await browser.close();
 
+  // 9c. A CSV load replaces the data without going through initScrub(): it ends the hold too.
+  ({ browser, page } = await setup(p => Promise.resolve()));
+  await push(page, [16]); await shown(page, 0);
+  await page.evaluate(() => webSMLM.liveStream.end());
+  const heldAgain = await page.evaluate(() => liveStreamKept());
+  const csv = ['frame,x [nm],y [nm],intensity [photon]', '1,100,100,500', '2,200,200,500'].join(String.fromCharCode(10));
+  await page.evaluate(async b => { await loadFiles([__mk('locs.csv', b)]); }, b64(Buffer.from(csv)));
+  const afterCsv = await page.evaluate(() => liveStreamKept());
+  await page.evaluate(() => { $('applySegmentation').checked = true; $('applySegmentation').dispatchEvent(new Event('change')); });
+  await page.waitForTimeout(600);
+  const ticked = await page.evaluate(() => ({ live: segLiveInfo().live, wanted: segLiveWanted() }));
+  record('a CSV load ends the hold of a stopped session too: ticking Apply afterwards does not start live mode on the retained stream frames',
+    heldAgain === true && afterCsv === false && ticked.live === false && ticked.wanted === false, json({ heldAgain, afterCsv, ticked }));
+  await browser.close();
+
   // 10. A frame that has left the ring: Budget raw movies 0 keeps one frame.
   ({ browser, page } = await setup(p => p.evaluate(() => { $('memgb').value = '0'; $('memgb').dispatchEvent(new Event('change')); })));
   await push(page, [0]); await shown(page, 0);

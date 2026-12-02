@@ -96,6 +96,15 @@ try {
   const lines = await page.evaluate(() => logHistory.filter(e => e.type === 'log').map(e => e.text));
   record('no dropped-file line repeats the original size twice', !lines.some(x => /of the original size\./.test(x) && /original movie's size/.test(x)), json(lines.filter(x => x.startsWith('!!!')).slice(-3)));
 
+  // The same words twice in a row: a second dataset states what is segmented again (the once-per-change memory resets with the data).
+  const sameCount = () => page.evaluate(() => logHistory.filter(e => e.type === 'log' && e.text === 'Segmenting: the loaded image (frame 1 of 1)').length);
+  await load(one, 1); await tick(true);
+  await page.waitForFunction(() => segmentedImageLabels?.source === 'model' && !segPending, null, { timeout: 60000 });
+  const firstCount = await sameCount();
+  await load(one, 1); await tick(true);
+  await page.waitForFunction(() => segmentedImageLabels?.source === 'model' && !segPending, null, { timeout: 60000 });
+  const secondCount = await sameCount();
+  record('a second dataset with the same words logs the "Segmenting: ..." line again (the once-per-change memory resets with the data)', secondCount === firstCount + 1, json({ firstCount, secondCount }));
   record('no unhandled promise rejection', json(await page.evaluate(() => window.__unhandled)) === '[]', json(await page.evaluate(() => window.__unhandled)));
 } finally { await browser.close(); }
 
