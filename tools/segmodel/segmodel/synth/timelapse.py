@@ -421,7 +421,10 @@ def write_movie(out, movie, header, wb, ib, cfg, module, sha, workers=None):
         log.info("timelapse", f"{n} frames to render in {out} with {k} workers")
         t0 = last = time.monotonic()
         try:
-            with multiprocessing.get_context("spawn").Pool(k, gen._init_worker, (str(module), sha)) as pool:
+            # A Node bridge's WebAssembly memory only grows (4 GB at most): a worker that renders a second big canvas can run out
+            # (the bridge stops with no message), so above one megapixel every frame gets a fresh worker. The frames are the same.
+            fresh = 1 if cfg["synth"]["size_px"] * cfg["synth"].get("size_py", cfg["synth"]["size_px"]) > 1024 * 1024 else None
+            with multiprocessing.get_context("spawn").Pool(k, gen._init_worker, (str(module), sha), maxtasksperchild=fresh) as pool:
                 for t, rec in pool.imap_unordered(_frame_job, jobs):
                     records[t] = rec
                     if time.monotonic() - last > 30:
