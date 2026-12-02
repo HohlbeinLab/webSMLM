@@ -3,13 +3,16 @@
 // streaming server, the simulated-microscope processor in the Live pipeline, Live on, and a command loop), and MmControl: the calls a person makes in Micro-Manager's
 // windows (stage, focus, exposure, binning, ROI, presets, Live, Snap) sent to that command loop, so the harness can do them too.
 //
-// Files in the root folder (temp/sim-mm): sim-microscope.cfg, chain.properties, startup.bsh (written here); commands.txt (appended here, lines
+// Files in the root folder (temp/sim-microscope, never the frame player's temp/sim-mm: both write a state.txt): sim-microscope.cfg, chain.properties, startup.bsh (written here); commands.txt (appended here, lines
 // "id TAB command TAB argument ..."), commands.ack ("id ok" | "id error message", written by Micro-Manager), state.txt (written by Micro-Manager every 500 ms).
 // Outside the repo (only after the owner's yes, only while Micro-Manager is closed): ONE profile file and ONE entry in Index.json of
 // %LOCALAPPDATA%/Micro-Manager/UserProfiles; installProfile() keeps a copy of Index.json first and removeProfile() undoes it.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { repoRoot } from './launch.mjs';
 import { startDetached } from './sim-real-mm.mjs';
+
+export const MICROSCOPE_ROOT = join(repoRoot, 'temp', 'sim-microscope');   // temp/ is git-ignored
 
 export const PROFILE_NAME = 'webSMLM-simulation';
 export const PROFILE_UUID = '5a7c3e21-8d4b-4f60-9b1e-0c2d6a91f347';
@@ -128,6 +131,7 @@ export class MmControl {
     let t;
     try { t = readFileSync(join(this.root, 'state.txt'), 'utf8'); } catch { return null; }
     if (!/^end=1$/m.test(t)) return null;
+    if (!/^live=/m.test(t)) return null;           // the frame player's state.txt has the same alive= and end=1 lines; only the microscope's carries live=
     return Object.fromEntries(t.split(/\r?\n/).filter(l => l.includes('=')).map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
   }
   alive(maxAgeMs = 3000, now = Date.now()) { const s = this.state(); return !!s && now - Number(s.alive) <= maxAgeMs; }

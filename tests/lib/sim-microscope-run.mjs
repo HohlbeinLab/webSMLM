@@ -11,8 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { findInstall, listMmProcesses, realDeps } from './mm-real.mjs';
 import { repoRoot } from './launch.mjs';
 import { Microscope, loadSample, startMicroscopeServer } from './sim-microscope.mjs';
-import { MmControl, SIM_PORT, installProfile, launchMicroManager, writeChainFiles } from './sim-mm-chain.mjs';
-import { DEFAULT_ROOT } from './sim-real-mm.mjs';
+import { MICROSCOPE_ROOT, MmControl, SIM_PORT, installProfile, launchMicroManager, writeChainFiles } from './sim-mm-chain.mjs';
 import { SimSkip } from './sim-movie.mjs';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -45,7 +44,7 @@ export function ensureJar(install, jar = JAR, copy = copyFileSync) {
 }
 
 // opts: {sampleDir, root, speed (biology minutes per second), launch (false: Micro-Manager is opened by hand), log, ask, waitMs}
-export async function startMicroscope({ sampleDir, root = DEFAULT_ROOT, speed = 2, launch = true, log = () => {}, ask = () => {}, waitMs = 300000, port = SIM_PORT, deps = realDeps() } = {}) {
+export async function startMicroscope({ sampleDir, root = MICROSCOPE_ROOT, speed = 2, launch = true, log = () => {}, ask = () => {}, waitMs = 300000, port = SIM_PORT, deps = realDeps() } = {}) {
   const dir = sampleDir || findSample();
   if (!dir) throw new SimSkip(`no sample for the simulated microscope (a kit movie larger than the 512 px sensor, made with --flux) — make it: ${SAMPLE_REMEDY}`);
   const sample = loadSample(dir), scope = new Microscope(sample, { bioMinPerSec: speed });
@@ -58,8 +57,8 @@ export async function startMicroscope({ sampleDir, root = DEFAULT_ROOT, speed = 
   const stop = async () => { await server.close(); };
   try {
     let procs = await listMmProcesses(deps);
-    if (procs.length && !control.alive()) {            // Micro-Manager is open, but not with our start-up script
-      const t = 'Micro-Manager is open with another configuration. Please close it (File > Exit); I never close it myself. I then open it with the simulated microscope.';
+    if (procs.length && !control.alive()) {            // Micro-Manager is open, but not with our start-up script (or with an older copy of it)
+      const t = 'Micro-Manager is open, but not with the simulated microscope (another configuration, or an older start). Please close it (File > Exit); I never close it myself. I then open it with the simulated microscope.';
       log(t); ask(t);
       for (let i = 0; i < waitMs / 2000 && procs.length; i++) { await sleep(2000); procs = await listMmProcesses(deps); }
       if (procs.length) throw new SimSkip(`Micro-Manager was still open with another configuration after ${waitMs / 1000} s — close it (File > Exit) and run again`);
@@ -78,10 +77,11 @@ export async function startMicroscope({ sampleDir, root = DEFAULT_ROOT, speed = 
     ask('');
     if (!control.alive()) throw new SimSkip(`Micro-Manager did not report in within ${waitMs / 1000} s: its start-up script did not run (see ${join(root, 'state.txt')} and the newest file in ${join(install.dir, 'CoreLogs')})`);
     const s = control.state();
+    if (![s.x, s.y, s.z].every(v => Number.isFinite(Number(v)))) throw new Error(`the state file ${join(root, 'state.txt')} has no stage position: it is not the simulated microscope's (x=${s.x} y=${s.y} z=${s.z})`);
     if (s.startup_error) throw new Error(`Micro-Manager's start-up of the simulated microscope failed: ${s.startup_error}`);
     // The stage and focus where they stand now are the sample's centre and best focus; only then does Live start.
     scope.o.originX = Number(s.x); scope.o.originY = Number(s.y); scope.o.bestFocusUm = Number(s.z);
-    log(`stage at (${s.x}, ${s.y}) um is the sample's centre, focus at ${s.z} um is best focus; exposure ${s.exposureMs} ms, binning ${s.binning}`);
+    log(`${procs.length ? 'attached to the open Micro-Manager (its simulated microscope was already running)' : 'Micro-Manager started'}: stage at (${s.x}, ${s.y}) um is the sample's centre, focus at ${s.z} um is best focus; exposure ${s.exposureMs} ms, binning ${s.binning}`);
     await control.live(true);
     log('Live is on: the picture in Micro-Manager is the simulated microscope\'s');
     return { scope, sample, server, control, install, files, stop };

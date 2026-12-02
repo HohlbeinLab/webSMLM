@@ -81,7 +81,7 @@ const index0 = { encoding: 'UTF-8', format: 'Micro-Manager Property Map', major_
       done.add(id);
       if (cmd === 'never') continue;
       appendFileSync(join(root, 'commands.ack'), cmd === 'bad' ? `${id} error java.lang.IllegalArgumentException: no such device\n` : `${id} ok\n`);
-      if (cmd === 'xy') writeFileSync(join(root, 'state.txt'), `alive=${Date.now()}\nx=${a[0]}\ny=${a[1]}\nend=1\n`);
+      if (cmd === 'xy') writeFileSync(join(root, 'state.txt'), `alive=${Date.now()}\nx=${a[0]}\ny=${a[1]}\nz=0\nlive=false\nend=1\n`);
     }
   }, 10);
   try {
@@ -89,7 +89,11 @@ const index0 = { encoding: 'UTF-8', format: 'Micro-Manager Property Map', major_
     assert.equal(c.state(), null); assert.equal(c.alive(), false);
     assert.equal(await c.moveXY(12.5, -3), true);
     assert.deepEqual(readFileSync(join(root, 'commands.txt'), 'utf8').trim().split('\n'), ['1\txy\t12.5\t-3']);
-    assert.deepEqual([c.state().x, c.state().y], ['12.5', '-3']); assert.equal(c.alive(), true); assert.equal(c.alive(3000, Date.now() + 10000), false, 'a stale state means Micro-Manager is not there');
+    assert.deepEqual([c.state().x, c.state().y], ['12.5', '-3']); assert.equal(c.alive(), true);
+    writeFileSync(join(root, 'state.txt'), `alive=${Date.now()}\njob=2\nphase=idle\nplayed=3\nversion=1\nmsg=\nend=1\n`);   // the frame player's state.txt: the same alive= and end=1 lines
+    assert.equal(c.state(), null, 'the frame player state is not a microscope state'); assert.equal(c.alive(), false);
+    writeFileSync(join(root, 'state.txt'), `alive=${Date.now()}\nx=12.5\ny=-3\nz=0\nlive=false\nend=1\n`);
+    assert.equal(c.alive(), true); assert.equal(c.alive(3000, Date.now() + 10000), false, 'a stale state means Micro-Manager is not there');
     await c.moveZ(100); await c.exposure(20); await c.binning(2); await c.roi(0, 0, 100, 100); await c.roiReset(); await c.property('White Light Shutter', 'State', 1); await c.config('Lamp', 'Bright'); await c.live(true); await c.snap();
     const lines = readFileSync(join(root, 'commands.txt'), 'utf8').trim().split('\n').map(l => l.split('\t'));
     assert.deepEqual(lines.map(l => l[1]), ['xy', 'z', 'exposure', 'binning', 'roi', 'roi', 'property', 'config', 'live', 'snap']);
