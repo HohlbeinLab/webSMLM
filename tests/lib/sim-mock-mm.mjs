@@ -9,10 +9,10 @@
 import { performance } from 'node:perf_hooks';
 import { startMiniWsServer } from './mini-ws-server.mjs';
 import { encodeSingleFrameTiff16 } from './mini-tiff.mjs';
-import { perturbFrame } from './sim-movie.mjs';
+import { frameHash, perturbFrame } from './sim-movie.mjs';
 
 // opts: {movie, indices (movie frame numbers to stream, in order), fps, perturb, onSend(record)}. onSend runs synchronously at the
-// send, with {i, frame, name, bytes (the TIFF sent), image (uint16 as sent), labels (ground truth or null), sentAt}.
+// send, with {i, frame, name, bytes (the TIFF sent), image (uint16 as sent), labels (ground truth or null), sentAt, hash (of the pixels sent)}.
 export async function startMockMM({ movie, indices, fps = 2, perturb = {}, onSend = () => {} }) {
   let conn = null, connWaiters = [];
   const sent = [], skipped = [];
@@ -43,7 +43,7 @@ export async function startMockMM({ movie, indices, fps = 2, perturb = {}, onSen
       const image = f.image === null ? null : perturbFrame(f.image, movie.w, movie.h, p, { frameIdx: idx, nFrames: movie.n, offset: movie.meta.offset, bits: movie.meta.bits });
       const bytes = image === f.image ? f.tiff : Buffer.from(encodeSingleFrameTiff16(image, movie.w, movie.h));   // 16-bit out; an 8-bit frame, perturbed, goes out as 16-bit
       // sentEpoch: the same instant on the wall clock (ms since 1970), which the page's own performance.timeOrigin + performance.now() shares.
-      const rec = { i, frame: idx, name: f.name, bytes, image, labels: f.labels, sentAt: performance.now(), sentEpoch: performance.timeOrigin + performance.now(), queue: sent.length - ackCount, ackAt: null, ack: null, perturb: { ...p } };
+      const rec = { i, frame: idx, name: f.name, bytes, image, labels: f.labels, sentAt: performance.now(), sentEpoch: performance.timeOrigin + performance.now(), queue: sent.length - ackCount, ackAt: null, ack: null, perturb: { ...p }, hash: image ? frameHash(image) : null };
       sent.push(rec);
       conn.sendBinary(bytes);
       i++;

@@ -77,6 +77,30 @@ export const installLiveHook = page => page.evaluate(() => {
   };
 });
 export const drainLive = page => page.evaluate(() => { const a = window.__simLive || []; window.__simLive = []; return a; });
+// Every frame the page received over the stream, whoever sent it: {frame (the session's frame number), at (wall clock ms when the chunk arrived), hash}.
+// hash = first 8 bytes of the SHA-1 of the frame's uint16 pixels as hex (sim-real-mm.mjs frameHash() is the same over the movie's frame), so a received
+// frame is matched to its movie frame by its pixels, never by arrival order. The hash is made after the chunk was handled and not awaited, so the
+// ack and the next chunk are not delayed by it; a record appears when its digest is done.
+export const installArrivalHook = page => page.evaluate(() => {
+  window.__simArr = [];
+  const orig = window.liveStreamPushChunkFile;
+  window.liveStreamPushChunkFile = async function (file) {
+    const at = performance.timeOrigin + performance.now();
+    const before = liveStreamState && liveStreamState.active ? liveStreamState.frameOffset : 0;
+    const r = await orig.apply(this, arguments);
+    const st = liveStreamState;
+    for (let g = before; g < st.frameOffset; g++) {
+      const fr = st.rawFrames[g - st.rawFrameBaseIdx];
+      if (!fr) { window.__simArr.push({ frame: g, at, hash: null }); continue; }
+      const u = Uint16Array.from(fr);
+      crypto.subtle.digest('SHA-1', u.buffer).then(d => window.__simArr.push({ frame: g, at, hash: [...new Uint8Array(d).slice(0, 8)].map(b => b.toString(16).padStart(2, '0')).join('') }));
+    }
+    return r;
+  };
+});
+export const drainArrivals = page => page.evaluate(() => { const a = window.__simArr || []; window.__simArr = []; return a; });
+// Resolves once the page's WebSocket to the stream source is open (the real plugin cannot tell this side that a client connected).
+export const waitStreamOpen = (page, timeout = 30000) => page.waitForFunction(() => typeof liveStreamWs !== 'undefined' && liveStreamWs && liveStreamWs.readyState === 1, null, { timeout });
 // Resolves once live mode has nothing running, pending or scheduled (the last frame is shown or was overtaken).
 export const waitLiveIdle = (page, timeout = 120000) => page.waitForFunction(() => { const i = segLiveInfo(); return !i.busy && !i.pending; }, null, { timeout });
 

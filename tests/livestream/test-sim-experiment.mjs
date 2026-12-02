@@ -12,6 +12,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { repoRoot } from '../lib/launch.mjs';
 import { writeResults } from '../lib/report.mjs';
@@ -22,7 +23,9 @@ import { findModels, readModelInfo } from '../lib/sim-page.mjs';
 import { renderSimReport } from '../lib/sim-report.mjs';
 import { THRESHOLDS, quantile, relabel, scoreFrame, summarise } from '../lib/sim-score.mjs';
 import { FIXTURES } from '../lib/segmodel-fixture.mjs';
-import { BANDS, buildPlan, computeReadings, frameIndices, parseArgs, runRow, watch } from './sim-experiment.mjs';
+import { MOCK_LABEL, BANDS, buildPlan, computeReadings, ensureChain, frameIndices, matchArrival, parseArgs, runRow, startSource, watch } from './sim-experiment.mjs';
+import { startDetached } from '../lib/sim-real-mm.mjs';
+import { findPlayerRuntime, startFakePlugin, startStubPlayer } from '../lib/sim-real-mm-stub.mjs';
 
 const results = [], failures = [];
 const record = (id, ok, detail) => { results.push({ id, ok, detail }); if (!ok) failures.push(id); console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${id}${ok ? '' : ' — ' + detail}`); };
@@ -195,6 +198,21 @@ else await check('real frames: the 15 held-out DeepBacs test frames are written 
   assert.equal(ensureDeepbacs('px79'), dir, 'made once, found afterwards');
 });
 
+await check('arguments: the real Micro-Manager is the default; --mock, --no-start-mm and --chain-wait-s are explicit', () => {
+  const d = parseArgs(['--mode', 'watch']);
+  assert.deepEqual([!!d.mock, d.startMm, d.chainWaitS, !!d.headless], [false, true, 300, false]);
+  const m = parseArgs(['--mock', '--no-start-mm', '--chain-wait-s', '20']);
+  assert.deepEqual([!!m.mock, m.startMm, m.chainWaitS], [true, false, 20]);
+  assert.throws(() => parseArgs(['--chain-wait-s', 'x']), /needs a number/);
+});
+await check('matching: a received frame is tied to its movie frame by its pixels; a lost or reordered frame shifts nothing; a frame without a hash goes by order', () => {
+  const recs = [{ i: 0, hash: 'aa' }, { i: 1, hash: 'bb' }, { i: 2, hash: 'cc' }, { i: 3, hash: 'dd' }];
+  const arr = [{ frame: 0, hash: 'aa', at: 1 }, { frame: 1, hash: 'dd', at: 2 }, { frame: 2, hash: 'bb', at: 3 }];    // cc was lost; dd arrived before bb
+  const m = matchArrival(arr);
+  assert.deepEqual(recs.map(r => (m(r) ? m(r).frame : null)), [0, 2, null, 1]);
+  const byOrder = matchArrival([{ frame: 0, hash: null }, { frame: 1, hash: null }]);
+  assert.deepEqual([byOrder({ i: 1, hash: null }).frame, byOrder({ i: 5, hash: null })], [1, null]);
+});
 // --- B: the movie and the scorer against the kit's Python -------------------------------------------------------------------------------
 console.log('B. movie');
 let movie = null;
@@ -306,13 +324,14 @@ const model = findModels()[0];
 if (!movie) skip('page: one row streamed into webSMLM with a model', 'no movie (see B)');
 else if (!model) skip('page: one row streamed into webSMLM with a model', 'no segmentation model in temp/segmodel*/runs/*/export (the model files are private and git-ignored)');
 else {
-  const ctx = { movie, indices: frameIndices(movie.n, 5, 1), modelPath: model.path, headless: true, args: { fps: 5, gpu: 'off', route: 'source', html: null, highPerf: false, localise: false, pxNm: null } };
+  const ctx = { movie, indices: frameIndices(movie.n, 5, 1), modelPath: model.path, headless: true, source: 'mock', args: { fps: 5, gpu: 'off', route: 'source', html: null, highPerf: false, localise: false, pxNm: null } };
   const row = { id: 'baseline', kind: 'baseline', description: 'test' };
   let a = null, b = null;
   await check('page: five frames stream into webSMLM over the WebSocket, every one is segmented, scored and timed (CPU, no WebGPU)', async () => {
     a = await runRow(ctx, row);
     assert.equal(a.status, 'ok');
     assert.deepEqual([a.timing.sent, a.timing.scored, a.timing.skipped], [5, 5, 0]);
+    assert.deepEqual([a.source, a.timing.received, a.timing.lost], ['mock', 5, 0], 'every frame sent was received and matched by its pixels');
     assert.ok(a.accuracy.summary.pooled.F1_50 > 0.6, `F1@0.5 ${a.accuracy.summary.pooled.F1_50}`);
     assert.ok(a.timing.latencyMs.p50 > 0 && a.timing.latencyMs.p95 >= a.timing.latencyMs.p50 && a.timing.latencyMs.n === 5);
     assert.equal(a.timing.adapter, 'off (CPU)');
@@ -380,7 +399,7 @@ if (movie8) {
     const logs = [];
     let ready, fin;
     const R = new Promise(r => { ready = r; }), F = new Promise(r => { fin = r; });
-    const run = watch({ movie: movie8, indices: frameIndices(movie8.n, 8, 1), modelPath: FIXTURES.A.model, stride: 1, args: watchArgs(extra) }, m => logs.push(String(m)), { onReady: ready, onFinished: fin });
+    const run = watch({ movie: movie8, indices: frameIndices(movie8.n, 8, 1), modelPath: FIXTURES.A.model, stride: 1, source: 'mock', args: watchArgs(extra) }, m => logs.push(String(m)), { onReady: ready, onFinished: fin });
     run.catch(() => {});
     const h = await R;
     return { run, h, F, logs, profile: profileOf(process.pid) };
@@ -392,8 +411,8 @@ if (movie8) {
     const f = await within(w.F, 90000, 'FINISHED');
     assert.deepEqual([f.sent, f.shown + f.overtaken, f.stopAck], [8, 8, true]);
     assert.ok(f.shown >= 1, 'at least one mask was shown');
-    assert.ok(w.logs.join('\n').includes(`FINISHED: 8 frames sent, ${f.shown} masks shown, ${f.overtaken} masks overtaken`), 'the terminal says FINISHED with the numbers');
-    await w.h.ctl.waitForFunction(() => /^FINISHED: 8 frames sent/.test(document.getElementById('st').textContent), null, { timeout: 5000 });
+    assert.ok(w.logs.join('\n').includes(`FINISHED: 8 frames sent, 8 received by webSMLM (0 lost on the way), ${f.shown} masks shown, ${f.overtaken} masks overtaken`), 'the terminal says FINISHED with the numbers');
+    await w.h.ctl.waitForFunction(() => /FINISHED: 8 frames sent/.test(document.getElementById('st').textContent) && /MOCK Micro-Manager, not the real one/.test(document.getElementById('st').textContent), null, { timeout: 5000 });
     assert.ok(!w.h.page.isClosed() && !w.h.ctl.isClosed(), 'the windows stay open after FINISHED');
     assert.equal(await Promise.race([w.run.then(() => 'ended'), sleep(1500).then(() => 'open')]), 'open', 'FINISHED does not end the run by itself');
     if (process.platform === 'win32') assert.ok(leftBehind(w.profile) >= 1, 'the process list does see the run\'s browser while it is open (else "no browser left" proves nothing)');
@@ -426,7 +445,7 @@ if (movie8) {
   if (process.platform !== 'win32') skip('watch run: Ctrl+Break ends a real child process in 3 s with exit code 0', 'Windows only (not checked on this system)');
   else if (!existsSync(kitPy)) skip('watch run: Ctrl+Break ends a real child process in 3 s with exit code 0', `the kit's python ${kitPy} is missing: run python tools/segmodel/segmodel.py setup`);
   else {
-    const cmd =[process.execPath, join(repoRoot, 'tests', 'livestream', 'sim-experiment.mjs'), '--mode', 'watch', '--headless', '--movie', movie8.dir, '--model', FIXTURES.A.model, '--fps', '20', '--frames', '8', '--gpu', 'off'];
+    const cmd =[process.execPath, join(repoRoot, 'tests', 'livestream', 'sim-experiment.mjs'), '--mode', 'watch', '--headless', '--movie', movie8.dir, '--model', FIXTURES.A.model, '--fps', '20', '--frames', '8', '--gpu', 'off', '--mock'];
     const code = ['import subprocess, sys, time, threading, queue, signal, os, json',
       'p = subprocess.Popen(json.loads(sys.argv[1]), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)',
       'q = queue.Queue()',
@@ -463,6 +482,67 @@ if (movie8) {
       assert.equal(leftBehind(profile), 0, 'a browser process is left behind');
       console.log(`       (Ctrl+Break ended the child process in ${res.seconds.toFixed(2)} s, exit code 0)`);
     });
+  }
+}
+// --- F: the real route, harness side: no Micro-Manager, but the real player under Micro-Manager's own Java, a plugin double and the real page ----------------------
+console.log('F. the real route, harness side');
+await check('source: it must be named; the mock says what it is; the real chain with nothing there is a SKIP that says what to do and how to run the mock instead', async () => {
+  await assert.rejects(startSource({}, {}), /ctx.source must be "real" or "mock"/);
+  const logs = [], c = await ensureChain({ source: 'mock', args: {} }, m => logs.push(m));
+  assert.equal(c.label, MOCK_LABEL); assert.ok(logs.join('').includes(MOCK_LABEL));
+  const none = { platform: 'win32', env: {}, exists: () => false, readdir: () => { throw new Error('x'); }, read: () => { throw new Error('x'); }, stat: () => ({ mtime: new Date() }), run: async () => ({ status: -1, stdout: '' }), connect: async () => ({ state: 'refused' }) };
+  const asked = [];
+  await assert.rejects(ensureChain({ source: 'real', mmRoot: join(tmp, 'mm-none'), chainDeps: none, args: { startMm: false, chainWaitS: 0.3 } }, () => {}, t => asked.push(t)),
+    e => e instanceof SimSkip && /not ready after 0\.3 s/.test(e.message) && /Tools > Script Panel/.test(e.message) && /--mock/.test(e.message) && /not the real one/.test(e.message));
+  assert.equal(asked.length, 1);
+});
+if (process.platform !== 'win32') skip('startDetached: Micro-Manager outside the run\'s process tree', 'Windows only (not checked on this system)');
+else await check('startDetached: a program started that way is not in the starting process\'s tree: killing that tree (what the dashboard Stop and Ctrl+C do) leaves it running', async () => {
+  const marker = join(tmp, 'detached.pid'), child = join(tmp, 'detached-child.cjs'), parent = join(tmp, 'detached-parent.mjs');
+  writeFileSync(child, `require('fs').writeFileSync(${JSON.stringify(marker)}, String(process.pid)); setTimeout(() => {}, 60000);`);
+  writeFileSync(parent, `import { startDetached } from ${JSON.stringify(pathToFileURL(join(repoRoot, 'tests', 'lib', 'sim-real-mm.mjs')).href)}; startDetached(${JSON.stringify(process.execPath)}, [${JSON.stringify(child)}], ${JSON.stringify(tmp)}); setTimeout(() => {}, 60000);`);
+  const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const p = spawn(process.execPath, [parent], { stdio: 'ignore' });
+  for (let i = 0; i < 100 && !existsSync(marker); i++) await sleep(100);
+  const pid = +readFileSync(marker, 'utf8');
+  try {
+    assert.ok(alive(pid) && alive(p.pid), 'both are running');
+    spawnSync('taskkill.exe', ['/pid', String(p.pid), '/t', '/f']);
+    await sleep(1000);
+    assert.ok(!alive(p.pid), 'the starting process is gone');
+    assert.ok(alive(pid), 'the detached program is still running');
+  } finally { spawnSync('taskkill.exe', ['/pid', String(pid), '/f']); }
+  await sleep(300);
+  assert.ok(!alive(pid), 'the test cleaned up its own program');
+});
+{
+  const rt = findPlayerRuntime();
+  if (!movie) skip('real route: runRow against the real player and a plugin double', 'no movie (see B)');
+  else if (rt.skip) skip('real route: runRow against the real player and a plugin double', rt.skip);
+  else {
+    const root = mkdtempSync(join(tmpdir(), 'sim-real-route-')).replace(/\\/g, '/'), stub = await startStubPlayer(root, rt);
+    const mdl = model ? model.path : FIXTURES.A.model, row = { id: 'baseline', kind: 'baseline', description: 'test' };
+    const base = { movie, indices: frameIndices(movie.n, 5, 1), modelPath: mdl, headless: true, args: { fps: 5, gpu: 'off', route: 'live', html: null, highPerf: false, localise: false, pxNm: null } };
+    try {
+      const viaMock = await runRow({ ...base, source: 'mock' }, row, () => {}, 'live');
+      await check('real route: through the real player and a plugin double, the same frames give the same masks and scores as the mock; nothing lost; no queue or acks (they are not readable)', async () => {
+        const plugin = await startFakePlugin({ root });
+        const r = await runRow({ ...base, source: 'real', mmRoot: root, pluginUrl: plugin.url }, row, () => {}, 'live');
+        plugin.close();
+        assert.deepEqual([r.source, r.timing.sent, r.timing.received, r.timing.lost, r.timing.scored], ['real', 5, 5, 0, 5]);
+        assert.deepEqual(r.accuracy.perFrame, viaMock.accuracy.perFrame, 'the real route scores the same frames the same');
+        assert.ok(r.timing.latencyMs.p50 > 0 && r.timing.arrivalMs.p50 > 0 && r.timing.arrivalMs.p50 <= r.timing.latencyMs.p50, 'arrival comes before the mask');
+        assert.deepEqual([r.timing.queueMax, r.timing.ackMs.n], [null, 0]);
+      });
+      await check('real route: a frame lost on the way is counted as lost and shifts no other frame: matching is by pixels, not by order', async () => {
+        const plugin = await startFakePlugin({ root, drop: [2] });
+        const r = await runRow({ ...base, source: 'real', mmRoot: root, pluginUrl: plugin.url }, row, () => {}, 'live');
+        plugin.close();
+        assert.deepEqual([r.timing.sent, r.timing.received, r.timing.lost], [5, 4, 1]);
+        assert.deepEqual(r.accuracy.perFrame, viaMock.accuracy.perFrame.filter(p => p.frame !== 2), 'frames 3 and 4 keep their own masks although frame 2 never arrived');
+        assert.equal(r.timing.latencyMs.n, 4);
+      });
+    } finally { await stub.stop(); rmSync(root, { recursive: true, force: true }); }
   }
 }
 const out = writeResults('test-sim-experiment', { results }, { reportWriter: () => ({ reportPath: '' }) });

@@ -1,12 +1,16 @@
 #!/usr/bin/env node
 // Simulated live experiment: a movie of growing and dividing rod cells (made from a seed by the kit's `timelapse` command, with the
-// training pipeline's optics and camera) is streamed into webSMLM over the REAL WebSocket protocol, as Micro-Manager's plugin would,
-// while a segmentation model segments it.
+// training pipeline's optics and camera) is streamed into webSMLM THROUGH THE REAL MICRO-MANAGER and its webSMLM_Streaming plugin, while a
+// segmentation model segments it. Frames reach Micro-Manager by a small BeanShell player script that you run once in its Script Panel
+// (tests/lib/mm-player.bsh; sim-real-mm.mjs). Only with --mock does a test double play Micro-Manager's role, and then every window and the first
+// line of the report say "MOCK Micro-Manager, not the real one". If the real chain is not ready the run says in plain words what is missing, asks
+// (terminal and control window), waits up to --chain-wait-s seconds (default 300) and then SKIPs; it never falls back to the mock by itself.
 //
 //   node tests/livestream/sim-experiment.mjs --mode watch --seed 424242 --model <file.safetensors>
 //   node tests/livestream/sim-experiment.mjs --mode auto  --seed 424242            (the dashboard's live:sim-experiment)
+//   add --mock for the test double; --no-start-mm to stop it opening Micro-Manager when that is not running (it is never closed by this run)
 //
-//   --mode watch   A visible webSMLM window plus a small "mock Micro-Manager" window: pause, resume, speed, skip frames, perturb the
+//   --mode watch   A visible webSMLM window plus a small "Frame player for Micro-Manager" window: pause, resume, speed, skip frames, perturb the
 //                  frames (noise, brightness drift and flicker, defocus blur) or set a wrong pixel size, and change any webSMLM parameter by
 //                  hand. Nothing is scored; a status line runs in the terminal. After the last frame the stop is sent and FINISHED is shown
 //                  (windows stay open); the run ends when you close any window, press Finish, or press Ctrl+C.
@@ -29,8 +33,9 @@
 //           (a source overtaken by a newer one is skipped). A source image cannot travel over the real WebSocket protocol, which carries
 //           only TIFF chunks and a stop command, so only this harness (Playwright) can use it; it is kept to compare the two.
 //
-// Honest limits: the mock tests webSMLM's side of the protocol, not the Java plugin (see live-hardware-checklist.mjs and what it needs: a
-// Micro-Manager install with a playback or demo camera); a model scored on images made like its training data shows self-consistency, not
+// Honest limits: with the real chain, acks and queue depth are between the plugin and the page and are not reported, perturbations act about
+// 4 frames later (they are written ahead of the player), and the movie is played from files, not by a camera. The mock tests webSMLM's side of the
+// protocol only, not Micro-Manager or the Java plugin. A model scored on images made like its training data shows self-consistency, not
 // real-world quality: the perturbed rows move the data away from that, and --movie <folder> streams real frames (a folder with image/
 // and, for scores, labels/; a missing folder is a SKIP).
 import { createServer } from 'node:http';
@@ -41,8 +46,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { repoRoot } from '../lib/launch.mjs';
 import { writeResults } from '../lib/report.mjs';
 import { NO_PERTURB, SimSkip, describePerturb, ensureDeepbacs, ensureMovie, loadMovie, mothermachineDir } from '../lib/sim-movie.mjs';
+import { mmChecks } from '../lib/mm-real.mjs';
 import { startMockMM } from '../lib/sim-mock-mm.mjs';
-import { appStatus, connectStream, decodeMask, drainLive, findModels, installLiveHook, openApp, prepareApp, pushSource, readModelInfo, setControls, waitLiveIdle } from '../lib/sim-page.mjs';
+import { DEFAULT_ROOT, ensureRealChain, startDetached, startRealMM } from '../lib/sim-real-mm.mjs';
+import { appStatus, connectStream, decodeMask, drainArrivals, drainLive, findModels, installArrivalHook, installLiveHook, openApp, prepareApp, pushSource, readModelInfo, setControls, waitLiveIdle, waitStreamOpen } from '../lib/sim-page.mjs';
 import { simReportWriter } from '../lib/sim-report.mjs';
 import { quantile, scoreFrame, summarise } from '../lib/sim-score.mjs';
 
@@ -59,12 +66,12 @@ export const CIRCULARITY_REAL = 'These are real frames (not made by the training
   + 'the model file records for the same kind of frames, not as a general score.';
 const FLAGS = { seed: 'int', mode: 'str', route: 'str', fps: 'num', frames: 'int', stride: 'int', 'movie-frames': 'int', model: 'str', movie: 'str', real: 'str', html: 'str',
   gpu: 'str', 'px-nm': 'num', 'dt-min': 'num', 'doubling-min': 'num', workers: 'int', rows: 'str', 'high-perf-gpu': 'bool', localise: 'bool',
-  'list-rows': 'bool', help: 'bool', 'no-autostart': 'bool', headless: 'bool' };
+  'list-rows': 'bool', help: 'bool', 'no-autostart': 'bool', headless: 'bool', mock: 'bool', 'no-start-mm': 'bool', 'chain-wait-s': 'int' };
 
 export function parseArgs(argv) {
   // The dashboard's inputs arrive as WEBSMLM_SIM_SEED and WEBSMLM_SIM_MODEL (a flag on the command line beats them).
   const envSeed = process.env.WEBSMLM_SIM_SEED, o = { seed: /^\d+$/.test(envSeed || '') ? parseInt(envSeed, 10) : 424242, mode: 'auto', route: null, fps: 2, movieFrames: 120, frames: null, stride: null, model: process.env.WEBSMLM_SIM_MODEL || null, movie: null, html: null, gpu: 'on',
-    pxNm: null, dtMin: null, doublingMin: null, workers: 8, rows: null, highPerf: false, localise: false, listRows: false, help: false, autostart: true, headless: false };
+    pxNm: null, dtMin: null, doublingMin: null, workers: 8, rows: null, highPerf: false, localise: false, listRows: false, help: false, autostart: true, headless: false, mock: false, startMm: true, chainWaitS: 300 };
   for (let i = 0; i < argv.length; i++) {
     let [k, v] = argv[i].startsWith('--') ? argv[i].slice(2).split(/=(.*)/s) : [null];
     if (!(k in FLAGS)) throw new Error(`unknown argument ${argv[i]} (see --help)`);
@@ -73,7 +80,7 @@ export function parseArgs(argv) {
     const val = FLAGS[k] === 'int' ? parseInt(v, 10) : FLAGS[k] === 'num' ? Number(v) : v;
     if ((FLAGS[k] === 'int' || FLAGS[k] === 'num') && !Number.isFinite(val)) throw new Error(`--${k} needs a number, got "${v}"`);
     const key = k.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-    if (k === 'no-autostart') o.autostart = false; else if (k === 'high-perf-gpu') o.highPerf = true; else o[key] = val;
+    if (k === 'no-autostart') o.autostart = false; else if (k === 'no-start-mm') o.startMm = false; else if (k === 'high-perf-gpu') o.highPerf = true; else o[key] = val;
   }
   if (!['watch', 'auto'].includes(o.mode)) throw new Error('--mode is watch or auto');
   if (o.real !== undefined && !['deepbacs', 'deepbacs-px79', 'mothermachine'].includes(o.real)) throw new Error('--real is deepbacs, deepbacs-px79 or mothermachine');
@@ -131,6 +138,45 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`timed out waiting for ${what}`)), ms))]);
 const stats = v => ({ n: v.length, p50: quantile(v, 0.5), p95: quantile(v, 0.95), max: v.length ? Math.max(...v) : null });
 
+// --- the stream source: the REAL Micro-Manager (the default) or, only with --mock, a test double --------------------------------------------------------
+
+export const MOCK_LABEL = 'MOCK Micro-Manager, not the real one';
+const needSource = ctx => { if (ctx.source !== 'real' && ctx.source !== 'mock') throw new Error('ctx.source must be "real" or "mock": nothing here falls back to the mock by itself'); return ctx.source; };
+export async function startSource(ctx, opts) {
+  const { movie, indices } = ctx;
+  return needSource(ctx) === 'mock' ? startMockMM({ movie, indices, ...opts }) : startRealMM({ movie, indices, root: ctx.mmRoot || DEFAULT_ROOT, ...(ctx.pluginUrl ? { url: ctx.pluginUrl } : {}), ...opts });   // pluginUrl: a test's plugin double
+}
+// Connects the page to the source and waits until it is open: the mock sees the page connect; the real plugin does not tell this side, so the page is asked.
+export async function connectSource(ctx, page, src) {
+  await connectStream(page, src.url);
+  if (needSource(ctx) === 'mock') await src.waitConnected(); else await waitStreamOpen(page);
+}
+// Once per run: says which source is used, and for the real one brings the chain to ready (opens Micro-Manager when it is not running, asks for what only the
+// owner can do, waits a bounded time) or throws a SimSkip naming what is missing. -> {kind, label, ...} for the report and the control window.
+export async function ensureChain(ctx, log, ask = () => {}) {
+  if (needSource(ctx) === 'mock') { log(`${MOCK_LABEL} (--mock): a test double, the real chain is not used`); return { kind: 'mock', label: MOCK_LABEL }; }
+  const args = ctx.args, root = ctx.mmRoot || DEFAULT_ROOT;
+  if (args.startMm !== false && process.platform === 'win32') {
+    const items = await mmChecks(ctx.chainDeps), inst = items.find(i => i.id === 'mm-install'), run = items.find(i => i.id === 'mm-running');
+    if (inst && inst.ok && run && !run.ok) {
+      startDetached(join(inst.dir, 'ImageJ.exe'), [], inst.dir);
+      const t = 'Micro-Manager was not running, so I opened it (it stays open when this run ends; I never close it). If it shows a start-up dialog (hardware configuration), please click OK there.';
+      log(t); ask(t);
+    }
+  }
+  const waitS = args.chainWaitS ?? 300, r = await ensureRealChain({ log, ask, waitMs: waitS * 1000, root, deps: ctx.chainDeps });   // chainDeps: a test's fake machine
+  if (!r.ready) throw new SimSkip(`the real Micro-Manager chain is not ready after ${waitS} s: ${r.problems.join(' | ')} — do that, or run with --mock (a labelled test double, not the real one)`);
+  const get = id => r.items.find(i => i.id === id), jar = get('mm-plugin').jar;
+  return { kind: 'real', label: `real Micro-Manager ${get('mm-install').version || '2.x'} + plugin ${jar ? jar.sha12 : '?'}`, mmVersion: get('mm-install').version, pluginSha12: jar ? jar.sha12 : null, player: r.player };
+}
+
+// Pairs each frame that was sent with the arrival that has the same pixels (the hash), so a lost or reordered frame cannot shift the others; a frame without a
+// hash (it cannot be decoded here) is paired by order. -> rec => arrival | null
+export function matchArrival(arrivals) {
+  const byHash = new Map(arrivals.filter(a => a.hash).map(a => [a.hash, a]));
+  return rec => (rec.hash ? byHash.get(rec.hash) : arrivals[rec.i]) || null;
+}
+
 // Streams the movie once into a fresh page and returns the row's accuracy and timing. ctx: {movie, indices, args, modelPath, headless}.
 // route: `live` (the app segments each streamed frame itself: the newest wins; a frame is "skipped" when a newer one overtook it before its mask
 // was shown) or `source` (every streamed frame is also pushed as a source image, segmented once; a source overtaken by a newer one is skipped).
@@ -138,47 +184,50 @@ export async function runRow(ctx, row, log = () => {}, route = ctx.args.route ==
   const { movie, indices, args, modelPath } = ctx;
   const fps = row.fps ?? args.fps, perturb = { ...NO_PERTURB, ...(row.perturb || {}) };
   const { browser, page } = await openApp({ html: args.html || undefined, headless: ctx.headless, highPerfGpu: args.highPerf || undefined });
-  const pending = [], heap = [], liveEvents = [];
-  let mock = null, sampler = null;
+  const pending = [], heap = [], liveEvents = [], arrivals = [];
+  let src = null, sampler = null;
   try {
     const px = (movie.meta.pixelNm ?? args.pxNm ?? 100) * (row.pxnmFactor ?? 1);
     await prepareApp(page, { modelPath, localise: args.localise, settings: { pxnm: Math.round(px * 100) / 100, useGpu: args.gpu === 'on', ...(row.settings || {}) } });
     if (route === 'live') await installLiveHook(page);
+    await installArrivalHook(page);
     if (ctx.pageSetup) await ctx.pageSetup(page);       // a test's hook into the page (e.g. to slow the network down)
-    mock = await startMockMM({ movie, indices, fps, perturb, onSend: rec => {
+    src = await startSource(ctx, { fps, perturb, onSend: rec => {
       if (route === 'source') pending.push({ rec, p: pushSource(page, rec.name, rec.bytes).then(r => ({ r, doneAt: performance.now() }), error => ({ error, doneAt: performance.now() })) });
     } });
-    await connectStream(page, mock.url);
-    await mock.waitConnected();
+    await connectSource(ctx, page, src);
     const sample = () => page.evaluate(() => performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null).then(h => heap.push(h), () => {});
     await sample();
-    sampler = setInterval(() => { sample(); if (route === 'live') drainLive(page).then(e => liveEvents.push(...e), () => {}); }, 1000);
+    sampler = setInterval(() => { sample(); drainArrivals(page).then(a => arrivals.push(...a), () => {}); if (route === 'live') drainLive(page).then(e => liveEvents.push(...e), () => {}); }, 1000);
     const t0 = performance.now();
-    mock.start();
-    await withTimeout(mock.done, (indices.length / fps + 60) * 1000, 'the movie to finish streaming');
+    src.start();
+    await withTimeout(src.done, (indices.length / fps + 60) * 1000, 'the movie to finish streaming');
+    // Every frame sent has arrived (its record appears once the page has handled the chunk and made the frame's hash, and the request for its mask follows the
+    // handling) or is lost (the real chain can lose frames, the mock cannot): only then does "idle" mean the last mask is shown or overtaken.
+    for (let i = 0; i < 600; i++) { arrivals.push(...await drainArrivals(page)); if (arrivals.length >= src.sent.length) break; await wait(100); }
     let results = [];
     if (route === 'source') results = await withTimeout(Promise.all(pending.map(x => x.p)), 10 * 60 * 1000, 'the last masks');
-    else {
-      // Every chunk acked = every chunk's frame has been requested (the ack follows the request), so idle then means the last mask is shown or overtaken.
-      for (let i = 0; i < 600 && mock.state().acked < mock.sent.length; i++) await wait(100);
-      await waitLiveIdle(page); await wait(100); liveEvents.push(...await drainLive(page));
-    }
+    else { await waitLiveIdle(page); await wait(100); liveEvents.push(...await drainLive(page)); }
     const seconds = (performance.now() - t0) / 1000;
-    await mock.stop(15000);
+    await src.stop(15000);
     clearInterval(sampler);
     const st = await appStatus(page);
     // One outcome per streamed frame, whichever route: its latency (frame sent -> mask shown, ms) and mask, or neither when it was skipped.
-    const byFrame = new Map(liveEvents.map(e => [e.frame, e]));
-    const outcomes = mock.sent.map((rec, k) => {
-      if (route === 'live') { const e = byFrame.get(rec.i); return { rec, latency: e ? e.at - rec.sentEpoch : null, mask: e ? e.mask : null }; }
+    // A received frame is matched to its movie frame by its pixels (the hash), never by arrival order; a frame that cannot be decoded here has no hash (compressed
+    // real frames, mock only) and is matched by order.
+    const byFrame = new Map(liveEvents.map(e => [e.frame, e])), arrFor = matchArrival(arrivals);
+    const outcomes = src.sent.map((rec, k) => {
+      const arrival = arrFor(rec);
+      if (route === 'live') { const e = arrival && byFrame.get(arrival.frame); return { rec, arrival, latency: e ? e.at - rec.sentEpoch : null, mask: e ? e.mask : null }; }
       const res = results[k];
-      if (res.error) { log(`  ! frame ${rec.frame}: ${res.error.message}`); return { rec, latency: null, mask: null }; }
-      return res.r.mine ? { rec, latency: res.doneAt - rec.sentAt, mask: res.r.mask } : { rec, latency: null, mask: null };   // not mine: overtaken by a newer source
+      if (res.error) { log(`  ! frame ${rec.frame}: ${res.error.message}`); return { rec, arrival, latency: null, mask: null }; }
+      return res.r.mine ? { rec, arrival, latency: res.doneAt - rec.sentAt, mask: res.r.mask } : { rec, arrival, latency: null, mask: null };   // not mine: overtaken by a newer source
     });
-    const perFrame = [], scored = [], lat = [], latPerFrame = [], ack = [];
-    let skipped = 0;
-    for (const { rec, latency, mask } of outcomes) {
+    const perFrame = [], scored = [], lat = [], latPerFrame = [], ack = [], arr = [];
+    let skipped = 0, lost = 0;
+    for (const { rec, arrival, latency, mask } of outcomes) {
       if (rec.ackAt !== null) ack.push(rec.ackAt - rec.sentAt);
+      if (arrival) arr.push(arrival.at - rec.sentEpoch); else lost++;
       latPerFrame.push(latency);
       if (latency === null) { skipped++; continue; }
       lat.push(latency);
@@ -188,20 +237,20 @@ export async function runRow(ctx, row, log = () => {}, route = ctx.args.route ==
         perFrame.push({ frame: rec.frame, nGt: s.nGt, nPred: s.nPred, f1_50: s.f1_50, mAP: s.mAP, fgIou: s.fgIou, countError: s.countError });
       }
     }
-    const queue = mock.sent.map(r => r.queue);
-    const first = mock.sent[0]?.sentAt, last = mock.sent[mock.sent.length - 1]?.sentAt;
+    const queue = src.sent.map(r => r.queue).filter(q => q !== null);   // the real chain's queue is the plugin's and the page's: not readable from here
+    const first = src.sent[0]?.sentAt, last = src.sent[src.sent.length - 1]?.sentAt;
     return {
-      status: 'ok', id: row.id, description: row.description, kind: row.kind, route,
+      status: 'ok', id: row.id, description: row.description, kind: row.kind, route, source: ctx.source,
       settings: { ...(row.settings || {}), pxnm: px, fps, perturb: describePerturb(perturb) },
       accuracy: { summary: summarise(scored), perFrame },
-      timing: { fps, latencyMs: stats(lat), ackMs: stats(ack), latencyPerFrameMs: latPerFrame, sent: mock.sent.length, scored: perFrame.length, skipped,
-        queueMax: queue.length ? Math.max(...queue) : 0, queueMean: queue.length ? queue.reduce((a, b) => a + b, 0) / queue.length : 0, adapter: st.adapter, useGpu: st.useGpu,
+      timing: { fps, latencyMs: stats(lat), arrivalMs: stats(arr), ackMs: stats(ack), latencyPerFrameMs: latPerFrame, received: arrivals.length, lost, sent: src.sent.length, scored: perFrame.length, skipped,
+        queueMax: queue.length ? Math.max(...queue) : (ctx.source === 'real' ? null : 0), queueMean: queue.length ? queue.reduce((a, b) => a + b, 0) / queue.length : null, adapter: st.adapter, useGpu: st.useGpu,
         heapMB: { start: heap[0] ?? null, peak: Math.max(...heap.filter(x => x !== null), 0), end: heap[heap.length - 1] ?? null }, durationS: seconds,
-        achievedFps: first !== undefined && last > first ? (mock.sent.length - 1) / ((last - first) / 1000) : null, segInfo: st.segInfo },
+        achievedFps: first !== undefined && last > first ? (src.sent.length - 1) / ((last - first) / 1000) : null, segInfo: st.segInfo },
     };
   } finally {
     if (sampler) clearInterval(sampler);
-    if (mock) mock.close();
+    if (src) src.close();
     await browser.close().catch(() => {});
   }
 }
@@ -238,6 +287,7 @@ export function computeReadings(rows, modelInfo, bands = BANDS, refSet = 'synth-
 // --- auto mode -------------------------------------------------------------------------------------------------------------------------
 
 export async function auto(ctx, log) {
+  const chain = await ensureChain(ctx, log);       // a SimSkip here (the real chain is not ready) is the run's SKIP, with what to do
   const t0 = performance.now(), all = buildPlan(ctx.movie).filter(r => ctx.movie.meta.decodable || !r.perturb);   // frames that cannot be decoded cannot be perturbed
   if (!ctx.movie.meta.decodable) log('(these frames are compressed or colour TIFFs: the perturbation rows are left out)');
   const plan = ctx.args.rows ? all.filter(r => ctx.args.rows.split(',').includes(r.id)) : all;
@@ -264,15 +314,20 @@ export async function auto(ctx, log) {
     .map(r => `Row ${r.id} [${r.route}]: ${r.timing.skipped} of ${r.timing.sent} frames were skipped (the newest wins): the segmentation (${r.timing.adapter}) cannot follow ${r.timing.fps} frames/s, so its accuracy covers only the ${r.timing.scored} frames that were segmented; give such a row a lower rate, for example --rows ${r.id.replace(/ \(source\)$/, '')} --fps 0.2.`);
   const h = ctx.movie.header, cells = h ? h.frame_records.map(x => x.n_cells) : [];
   const data = {
-    kind: 'sim-experiment', startedAt: new Date().toISOString(), mode: 'auto', seed: ctx.movie.meta.seed ?? ctx.args.seed, fps: ctx.args.fps, stride: ctx.stride, framesStreamed: ctx.indices.length,
+    kind: 'sim-experiment', startedAt: new Date().toISOString(), mode: 'auto', source: chain, seed: ctx.movie.meta.seed ?? ctx.args.seed, fps: ctx.args.fps, stride: ctx.stride, framesStreamed: ctx.indices.length,
     route: ctx.args.route, movie: { dir: basename(ctx.movie.dir), frames: ctx.movie.n, pixelNm: ctx.movie.meta.pixelNm, dtMin: ctx.movie.meta.dtMin, hash: ctx.movie.meta.hash ?? null, simulated: ctx.movie.meta.simulated, cellsFirst: cells[0] ?? null, cellsLast: cells[cells.length - 1] ?? null },
     model: { file: basename(ctx.modelPath), ...ctx.modelInfo }, realSet: ctx.movie.meta.simulated ? null : { label: ctx.movie.meta.label, hasTruth: ctx.movie.hasTruth, refSet: ctx.movie.meta.refSet }, app: { html: ctx.args.html ? basename(ctx.args.html) : 'webSMLM.html (working tree)' },
     circularity: ctx.movie.meta.simulated ? CIRCULARITY : CIRCULARITY_REAL, bands: BANDS, rows,
     gpu: { seconds: rows.filter(r => r.status === 'ok' && r.timing.useGpu && !/CPU|none/.test(r.timing.adapter)).reduce((s, r) => s + r.timing.durationS, 0), adapters: [...new Set(rows.filter(r => r.status === 'ok').map(r => r.timing.adapter))] },
     notes: [...lagging, 'Localisation of the streamed brightfield frames is switched off (uniform box filter at its maximum threshold) unless --localise is given, so the segmentation is measured on its own.',
       'Lineage consistency is not scored: the app has no tracker across frames, so its labels carry no identity from frame to frame.',
-      'A frame is counted as skipped when a newer one overtook it before its mask was shown (live route) or when its source image was overtaken by a newer one (source route): the newest wins in both; the mock has no backpressure, like the plugin.',
-      'Latency is the wall-clock time from the frame being sent over the WebSocket to its mask being set in the page (live) or to the source-image call returning (source).',
+      'A frame is counted as skipped when a newer one overtook it before its mask was shown (live route) or when its source image was overtaken by a newer one (source route): the newest wins in both; neither the plugin nor the mock slows down for the page.',
+      ...(chain.kind === 'mock' ? [`${MOCK_LABEL}: a WebSocket server playing the plugin's role. It tests webSMLM's side of the protocol only, not Micro-Manager or the Java plugin; run without --mock for the real chain.`,
+        'Latency is the wall-clock time from the frame being sent over the WebSocket to its mask being set in the page (live) or to the source-image call returning (source).']
+        : ['Source: the REAL Micro-Manager chain. The frame player script (tests/lib/mm-player.bsh) put each frame into a Micro-Manager datastore and display at the playback rate and the real webSMLM_Streaming plugin streamed it: the plugin looks for NEW displays twice a second and then sends every frame at once, so frames faster than 2 per second are not held back by that polling, but frames put in before it found the display would be lost (the player waits 1.5 s).',
+          'Latency starts when the player put the frame into Micro-Manager (the player\'s clock), so it includes Micro-Manager, the plugin\'s TIFF encoding and the WebSocket; arrivalMs is the part up to the page receiving the frame. Frames are matched to the movie by their pixels (a hash), so a frame lost on the way is counted as lost, not mistaken for another.',
+          'Acks and queue depth are between the plugin and the page and cannot be read from outside: they are not reported for the real chain. The plugin\'s TIFF carries no pixel size: the Pixel size field was set by the harness.',
+          'Perturbations are made by the harness and written about 4 frames ahead of the player, so a row\'s perturbation (set before the stream starts) covers every frame.']),
       ...(ctx.movie.meta.simulated ? [] : ['Real frames: ground truth only where the folder has labels/.'])],
   };
   const out = writeResults('sim-experiment', data, { reportWriter: simReportWriter, durationMs: performance.now() - t0 });
@@ -282,117 +337,139 @@ export async function auto(ctx, log) {
 
 // --- watch mode -------------------------------------------------------------------------------------------------------------------------
 
-const CONTROL_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mock Micro-Manager</title>
-<style>:root{color-scheme:light dark;--bg:#fff;--fg:#1b1b1b;--line:#bbb}@media(prefers-color-scheme:dark){:root{--bg:#161616;--fg:#e8e8e8;--line:#444}}
+// The control window. Real source: "Frame player for Micro-Manager" (it controls the player that feeds the real Micro-Manager); mock: it says so in its title and
+// its heading. #ask shows what the owner is asked to do (open Micro-Manager, click Run on the player, ...) and is hidden when there is nothing to ask.
+const controlPage = mock => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${mock ? 'MOCK Micro-Manager (not the real one)' : 'Frame player for Micro-Manager'}</title>
+<style>:root{color-scheme:light dark;--bg:#fff;--fg:#1b1b1b;--line:#bbb;--ask:#fff3cd}@media(prefers-color-scheme:dark){:root{--bg:#161616;--fg:#e8e8e8;--line:#444;--ask:#4a3b00}}
 body{background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif;margin:0;padding:16px;max-width:520px}h1{font-size:18px}fieldset{border:1px solid var(--line);margin:10px 0;padding:8px 12px}
-label{display:flex;justify-content:space-between;gap:10px;margin:5px 0}input[type=number]{width:90px}button{margin:2px 4px 2px 0;padding:4px 10px}#st{font-family:ui-monospace,monospace;white-space:pre-wrap;border:1px solid var(--line);padding:8px}</style></head><body>
-<h1>Mock Micro-Manager</h1><div id="st">…</div>
+label{display:flex;justify-content:space-between;gap:10px;margin:5px 0}input[type=number]{width:90px}button{margin:2px 4px 2px 0;padding:4px 10px}#st{font-family:ui-monospace,monospace;white-space:pre-wrap;border:1px solid var(--line);padding:8px}
+#ask{display:none;white-space:pre-wrap;background:var(--ask);border:2px solid #c90;padding:8px;margin:8px 0;font-weight:600}</style></head><body>
+<h1>${mock ? 'MOCK Micro-Manager, not the real one' : 'Frame player for Micro-Manager'}</h1><div id="ask"></div><div id="st">…</div>
 <fieldset><legend>Stream</legend><button onclick="go('pause')">Pause</button><button onclick="go('resume')">Resume</button>
 <label>Frames per second <input id="fps" type="number" step="0.1" min="0.05" value="2"><button onclick="go('fps',+fps.value)">Set</button></label>
 <label>Skip frames <input id="skip" type="number" min="1" value="10"><button onclick="go('skip',+skip.value)">Skip</button></label></fieldset>
-<fieldset><legend>Perturb the frames (new frames only)</legend>
+<fieldset><legend>Perturb the frames (new frames only${mock ? '' : ', a few frames later'})</legend>
 <label>Noise, sd in % of full scale <input id="noise" type="number" step="0.1" min="0" value="0"></label>
 <label>Brightness drift over the movie, % <input id="drift" type="number" step="5" value="0"></label>
 <label>Flicker, sd % per frame <input id="flick" type="number" step="1" min="0" value="0"></label>
 <label>Defocus blur, sigma px <input id="blur" type="number" step="0.5" min="0" value="0"></label>
 <button onclick="go('perturb',{noise:+noise.value,drift:+drift.value,flick:+flick.value,blur:+blur.value})">Apply</button></fieldset>
 <fieldset><legend>webSMLM</legend><label>Pixel size, times the true one <input id="pxf" type="number" step="0.05" min="0.2" value="1"><button onclick="go('pxnm',+pxf.value)">Set</button></label></fieldset>
-<fieldset><legend>Run</legend><button onclick="go('finish')">Finish</button> ends the run and closes the windows (so does closing any window)</fieldset>
+<fieldset><legend>Run</legend><button onclick="go('finish')">Finish</button> ends the run and closes these windows (so does closing any window); Micro-Manager stays open</fieldset>
 <script>
 async function go(cmd,arg){await fetch('/cmd',{method:'POST',body:JSON.stringify({cmd,arg})});}
-async function tick(){try{const s=await (await fetch('/state')).json();document.getElementById('st').textContent=s.text}catch(e){}}
+async function tick(){try{const s=await (await fetch('/state')).json();document.getElementById('st').textContent=s.text;const a=document.getElementById('ask');a.textContent=s.ask?'PLEASE:\\n'+s.ask:'';a.style.display=s.ask?'block':'none'}catch(e){}}
 setInterval(tick,500);tick();
 </script></body></html>`;
 
-// How a watch run ends. The movie plays to its last frame; the run then FINISHES: the stop is sent as the plugin sends it, the page
-// answers, and the control window and the terminal say so with numbers. The windows stay open to look at. The run itself ENDS only
-// when the owner says so (closing ANY window, Finish in the control window, Ctrl+C) or the dashboard's Stop kills the process tree:
-// every one of them closes the browser and returns, so no browser outlives the run and the dashboard row does not stay "running".
-// hooks (for tests): onReady({browser, page, ctl, mock, controlUrl, end}) once the stream is connected, before it starts;
-// onFinished(summary) when FINISHED is reached.
-const finishedText = f => `FINISHED: ${f.sent} frames sent, ${f.shown} masks shown, ${f.overtaken} masks overtaken (a newer frame came first), last mask `
-  + `${f.lastMs === null ? '–' : Math.round(f.lastMs) + ' ms after its frame was sent'}. The stop was sent and the page ${f.stopAck ? 'answered stopAck' : 'did not answer'}. `
+// How a watch run ends. The movie plays to its last frame; the run then FINISHES: the stop is sent as the plugin sends it (the mock does; the real plugin sends
+// its own when Stop is pressed in its window, which this run does not do), and the control window and the terminal say so with numbers. The windows stay open
+// to look at. The run itself ENDS only when the owner says so (closing ANY window, Finish in the control window, Ctrl+C) or the dashboard's Stop kills the
+// process tree: every one of them closes the browser and returns, so no browser outlives the run and the dashboard row does not stay "running". Micro-Manager,
+// which this run may have opened, is never closed.
+// hooks (for tests): onReady({browser, page, ctl, mock (the source), controlUrl, end}) once the stream is connected, before it starts; onFinished(summary).
+const finishedText = f => `FINISHED: ${f.sent} frames sent, ${f.received} received by webSMLM (${f.lost} lost on the way), ${f.shown} masks shown, ${f.overtaken} masks overtaken (a newer frame came first), last mask `
+  + `${f.lastMs === null ? '–' : Math.round(f.lastMs) + ' ms after its frame was sent'}. `
+  + (f.real ? 'No stop was sent: the real plugin sends it when Stop is pressed in its window. ' : `The stop was sent and the page ${f.stopAck ? 'answered stopAck' : 'did not answer'}. `)
   + 'The windows stay open: close any window or press Finish to end this run.';
 export async function watch(ctx, log, hooks = {}) {
   const { movie, indices, args, modelPath } = ctx;
   const { browser, page } = await openApp({ html: args.html || undefined, headless: !!args.headless, highPerfGpu: args.highPerf || undefined });
-  let over = null, finished = null, mock = null, server = null, ctl = null, poll = null, ticker = null, endRun;
+  let over = null, finished = null, src = null, server = null, ctl = null, poll = null, ticker = null, endRun, askText = '', chain = null;
   const ended = new Promise(r => { endRun = r; });
   const end = why => { if (!over) { over = why; endRun(why); } };
   const signals = ['SIGINT', 'SIGTERM', 'SIGBREAK'], onSignal = s => end(s === 'SIGINT' ? 'Ctrl+C' : s);   // SIGBREAK: Windows only
   for (const s of signals) process.once(s, onSignal);
   browser.on('disconnected', () => end('the browser closed'));
   page.on('close', () => end('the webSMLM window was closed'));
-  const shown = new Set(), last = { ms: null, name: null }, lastEpoch = new Map(), pending = [];
-  const drain = async () => { for (const e of await drainLive(page).catch(() => [])) { shown.add(e.frame); last.ms = e.at - lastEpoch.get(e.frame); last.name = `frame ${e.frame + 1}`; } };
+  // What the page received and showed. A received frame is tied to its movie frame by its pixels (hash), a mask to the frame it was made for; an event whose
+  // frame has not been matched yet waits for the next drain.
+  const shown = new Set(), received = new Set(), last = { ms: null, name: null }, sentRecs = [], recByHash = new Map(), frameRec = new Map(), pendingEv = [], pending = [];
+  const drain = async () => {
+    for (const a of await drainArrivals(page).catch(() => [])) { received.add(a.frame); const r = a.hash ? recByHash.get(a.hash) : sentRecs[a.frame]; if (r) frameRec.set(a.frame, r); }
+    pendingEv.push(...await drainLive(page).catch(() => []));
+    const keep = [];
+    for (const e of pendingEv) { const r = frameRec.get(e.frame); if (r) { shown.add(e.frame); last.ms = e.at - r.sentEpoch; last.name = `frame ${e.frame + 1}`; } else keep.push(e); }
+    pendingEv.length = 0; pendingEv.push(...keep);
+  };
   const quiet = p => Promise.race([Promise.resolve(p).catch(() => {}), wait(1500)]);   // closing never takes the run hostage
   const finish = async () => {
     if (!over) over = 'an error';
     clearInterval(poll); clearInterval(ticker); for (const s of signals) process.off(s, onSignal);
-    if (mock) { if (!finished) await quiet(mock.stop(1000)); mock.close(); }
+    if (src) { if (!finished) await quiet(src.stop(1000)); src.close(); }
     server && server.close();
     await quiet(browser.close());
   };
   try {
-    const px = movie.meta.pixelNm ?? args.pxNm ?? 100;
-    await prepareApp(page, { modelPath, localise: args.localise, settings: { pxnm: Math.round(px * 100) / 100, useGpu: args.gpu === 'on' } });
-    // route live: the app segments each streamed frame itself (nothing to do here); route source: each frame is also pushed as a source image.
-    if (args.route === 'live') { await installLiveHook(page); poll = setInterval(drain, 500); }
-    mock = await startMockMM({ movie, indices, fps: args.fps, onSend: rec => {
-      lastEpoch.set(rec.i, rec.sentEpoch);
-      if (args.route === 'source') pending.push(pushSource(page, rec.name, rec.bytes).then(r => { last.ms = performance.now() - rec.sentAt; last.name = rec.name; if (r.mine) shown.add(rec.i); }, () => {}));
-    } });
+    const px = movie.meta.pixelNm ?? args.pxNm ?? 100, mock = ctx.source === 'mock';
     const fs = 2 ** (movie.meta.bits || 16) - 1;
     server = createServer(async (req, res) => {
       if (req.method === 'POST' && req.url === '/cmd') {
         let body = ''; for await (const c of req) body += c;
         const { cmd, arg } = JSON.parse(body || '{}');
-        if (cmd === 'pause') mock.pause(); else if (cmd === 'resume') mock.resume(); else if (cmd === 'fps') mock.setFps(arg); else if (cmd === 'skip') mock.skip(arg);
-        else if (cmd === 'perturb') mock.setPerturb({ noiseSd: arg.noise / 100 * fs, brightnessDriftPct: arg.drift, flickerPct: arg.flick, blurSigmaPx: arg.blur, seed: 1 });
+        if (cmd === 'finish') end('Finish was pressed in the control window');
         else if (cmd === 'pxnm') await setControls(page, { pxnm: Math.round(px * arg * 100) / 100 });
-        else if (cmd === 'finish') end('Finish was pressed in the control window');
+        else if (src) {
+          if (cmd === 'pause') src.pause(); else if (cmd === 'resume') src.resume(); else if (cmd === 'fps') src.setFps(arg); else if (cmd === 'skip') src.skip(arg);
+          else if (cmd === 'perturb') src.setPerturb({ noiseSd: arg.noise / 100 * fs, brightnessDriftPct: arg.drift, flickerPct: arg.flick, blurSigmaPx: arg.blur, seed: 1 });
+        }
         res.writeHead(204); res.end(); return;
       }
-      if (req.url === '/state') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ text: statusText() })); return; }
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(CONTROL_PAGE);
+      if (req.url === '/state') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ text: statusText(), ask: askText })); return; }
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(controlPage(mock));
     });
     await new Promise(r => server.listen(0, '127.0.0.1', r));
+    const n = v => (v === null || v === undefined ? 'n/a' : v);
     const body = () => {
-      const s = mock.state();
+      if (!src) return ['starting: opening webSMLM and checking Micro-Manager …'];
+      const s = src.state();
       return [`frame ${s.sent}/${s.n} (movie frame ${s.frame}${s.bioMin === null ? '' : `, ${s.bioMin.toFixed(0)} min of biology`})`,
-        `streaming ${s.paused ? 'PAUSED' : `at ${s.fps} frames/s`} · acked ${s.acked} · queue ${s.queue} · skipped by you ${s.skipped}`,
-        `masks shown ${shown.size} of ${s.sent} frames sent · last mask ${last.ms === null ? '–' : Math.round(last.ms) + ' ms after its frame was sent'}`,
+        `streaming ${s.paused ? 'PAUSED' : `at ${s.fps} frames/s`} · acked ${n(s.acked)} · queue ${n(s.queue)} · skipped by you ${s.skipped}`,
+        `received ${received.size} · masks shown ${shown.size} of ${s.sent} frames sent · last mask ${last.ms === null ? '–' : Math.round(last.ms) + ' ms after its frame was sent'}`,
         `perturbation: ${describePerturb(s.perturb)}`];
     };
-    const statusText = () => (finished ? `${finishedText(finished)}\n` : '') + body().join('\n');
-    ctl = await (await browser.newContext({ viewport: { width: 560, height: 720 } })).newPage();
+    const statusText = () => `source: ${chain ? chain.label : mock ? MOCK_LABEL : 'real Micro-Manager (checking …)'}\n` + (finished ? `${finishedText(finished)}\n` : '') + body().join('\n');
+    ctl = await (await browser.newContext({ viewport: { width: 560, height: 760 } })).newPage();
     ctl.on('close', () => end('the control window was closed'));
     const controlUrl = `http://127.0.0.1:${server.address().port}/`;
     await ctl.goto(controlUrl);
+    // The real chain: opens Micro-Manager if it is not running, asks (here and in the terminal) for what only the owner can do, waits a bounded time; a SimSkip ends
+    // the run with what is missing. The mock says what it is, in its window and in the first terminal line.
+    chain = await ensureChain(ctx, log, t => { askText = t; });
+    askText = '';
+    await prepareApp(page, { modelPath, localise: args.localise, settings: { pxnm: Math.round(px * 100) / 100, useGpu: args.gpu === 'on' } });
+    // route live: the app segments each streamed frame itself (nothing to do here); route source: each frame is also pushed as a source image.
+    await installArrivalHook(page);
+    if (args.route === 'live') await installLiveHook(page);
+    poll = setInterval(drain, 500);
+    src = await startSource(ctx, { fps: args.fps, onSend: rec => {
+      sentRecs.push(rec); if (rec.hash) recByHash.set(rec.hash, rec);
+      if (args.route === 'source') pending.push(pushSource(page, rec.name, rec.bytes).then(r => { last.ms = performance.now() - rec.sentAt; last.name = rec.name; if (r.mine) shown.add(rec.i); }, () => {}));
+    } });
     await page.bringToFront();
-    await connectStream(page, mock.url);
-    await mock.waitConnected();
-    log(`watching: ${indices.length} frames at ${args.fps} frames/s (stride ${ctx.stride}); control window ${controlUrl}; close any window, press Finish or Ctrl+C to end the run`);
-    if (hooks.onReady) hooks.onReady({ browser, page, ctl, mock, controlUrl, end });
-    // The end of the movie: every ack in (the ack follows the frame's request), the last mask shown or overtaken (30 s at most), then the stop.
+    await connectSource(ctx, page, src);
+    log(`${mock ? MOCK_LABEL : chain.label}: ${indices.length} frames at ${args.fps} frames/s (stride ${ctx.stride}); control window ${controlUrl}; close any window, press Finish or Ctrl+C to end the run`);
+    if (hooks.onReady) hooks.onReady({ browser, page, ctl, mock: src, controlUrl, end });
+    // The end of the movie: every frame sent has arrived or is lost (60 s at most), the last mask shown or overtaken (30 s at most), then the stop (mock only).
     const play = async () => {
-      await mock.done;
+      await src.done;
       if (over) return;
       const t0 = performance.now(), left = () => Math.max(1, 30000 - (performance.now() - t0));
-      while (!over && mock.state().acked < mock.sent.length && left() > 1) await wait(100);
+      for (let i = 0; i < 600 && !over && received.size < src.sent.length; i++) { await drain(); await wait(100); }
       if (args.route === 'live') await waitLiveIdle(page, left()).catch(() => {}); else await Promise.race([Promise.all(pending), wait(left())]);
       await wait(100); await drain();
       if (over) return;
-      const stopAck = await mock.stop(5000);
+      const stopAck = await src.stop(5000);
       if (over) return;
-      finished = { sent: mock.sent.length, shown: shown.size, overtaken: mock.sent.length - shown.size, lastMs: last.ms, lastName: last.name, stopAck: !!stopAck, skippedByYou: mock.skipped.length };
+      const sent = src.sent.length, lost = Math.max(0, sent - received.size);
+      finished = { sent, received: received.size, lost, shown: shown.size, overtaken: args.route === 'live' ? Math.max(0, received.size - shown.size) : sent - shown.size, lastMs: last.ms, lastName: last.name, stopAck: !!stopAck, real: !mock, skippedByYou: src.skipped.length };
       log(`\n${finishedText(finished)}`);
       if (hooks.onFinished) hooks.onFinished(finished);
     };
-    if (args.autostart) mock.start();
+    if (args.autostart) src.start();
     play().catch(e => log(`\n!!! the end of the stream failed: ${e.message}`));
     let lastLine = '';
-    ticker = setInterval(() => { const b = body(), line = `${b[0]} | ${b[1]}`; if (!finished && line !== lastLine) { process.stdout.write(`\r${line.padEnd(120)}`); lastLine = line; } }, 1000);
+    ticker = setInterval(() => { const b = body(), line = `${b[0]} | ${b[1] || ''}`; if (!finished && line !== lastLine) { process.stdout.write(`\r${line.padEnd(120)}`); lastLine = line; } }, 1000);
     const why = await ended;
     log(`\nthe run ends: ${why}; closing the windows`);
   } finally { await finish(); }
@@ -402,7 +479,9 @@ export async function watch(ctx, log, hooks = {}) {
 
 const HELP = `usage: node tests/livestream/sim-experiment.mjs [--mode watch|auto] [--route live|source|both] [--seed N] [--model FILE] [--fps R] [--frames N] [--stride K]
   [--movie-frames N] [--px-nm P] [--dt-min M] [--doubling-min M] [--movie DIR] [--html FILE] [--gpu on|off] [--high-perf-gpu]
-  [--localise] [--rows id,id] [--list-rows] [--no-autostart]
+  [--localise] [--rows id,id] [--list-rows] [--no-autostart] [--mock] [--no-start-mm] [--chain-wait-s N]
+The stream comes from the REAL Micro-Manager (its webSMLM_Streaming plugin, frames put in by tests/lib/mm-player.bsh, which you run once in its Script Panel); --mock uses a labelled test
+double instead, --no-start-mm keeps this run from opening Micro-Manager, --chain-wait-s is how long it waits for you (default 300) before it SKIPs.
 Do NOT use seeds 20261110 or 20261111: the models' training and validation scenes were made from the first and their test scenes from the second,
 so a movie made with either can repeat a scene the model saw and flatter the score. Any other number is fine (default 424242).`;
 
@@ -419,7 +498,9 @@ export async function prepare(args, log) {
   if (!movie.meta.simulated && movie.meta.pixelNm === null && args.pxNm === null) log(`(the Pixel size of ${dir} is not known: 100 nm is used; pass --px-nm P)`);
   const frames = args.frames ?? (args.mode === 'auto' ? Math.min(60, movie.n) : movie.n);
   const stride = args.stride ?? Math.max(1, Math.floor(movie.n / frames));
-  return { movie, modelPath, modelInfo: readModelInfo(modelPath), stride, indices: frameIndices(movie.n, frames, stride), args, headless: true };
+  const source = args.mock ? 'mock' : 'real';
+  if (source === 'real' && !movie.meta.decodable) throw new SimSkip(`the frames of ${dir || 'this movie'} are compressed or colour TIFFs, which the real Micro-Manager frame player cannot put in (it needs uncompressed single-channel frames) — run with --mock for them (a labelled test double, not the real Micro-Manager)`);
+  return { movie, modelPath, modelInfo: readModelInfo(modelPath), stride, indices: frameIndices(movie.n, frames, stride), args, headless: true, source, mmRoot: DEFAULT_ROOT };
 }
 
 export async function main(argv) {

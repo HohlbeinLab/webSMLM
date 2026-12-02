@@ -6,14 +6,12 @@
 // and the readiness check. What it cannot prove: that Micro-Manager's real datastore, display and the plugin accept the frames (that is the live
 // check with the owner, in the report). SKIP, with the remedy, when Micro-Manager's Java or jars are not found.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { repoRoot } from '../lib/launch.mjs';
-import { findInstall, realDeps } from '../lib/mm-real.mjs';
 import { encodeSingleFrameTiff16 } from '../lib/mini-tiff.mjs';
 import { ensureRealChain, frameHash, javaHash, playerAlive, readState, startRealMM, writePlayer } from '../lib/sim-real-mm.mjs';
+import { findPlayerRuntime, startStubPlayer } from '../lib/sim-real-mm-stub.mjs';
 let passed = 0, skipped = 0;
 const ok = name => { passed++; console.log(`  ok   ${name}`); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -63,24 +61,14 @@ const fake = n => ({ n, w: W, h: H, meta: { dtMin: 2, offset: 0, bits: 16 },
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 // --- the player under Micro-Manager's own Java ----------------------------------------------------------------------------------------------
-const install = findInstall(realDeps());
-const javaExe = install && join(install.dir, 'jre', 'bin', 'java.exe');
-const bshJar = install && existsSync(join(install.dir, 'plugins', 'Micro-Manager')) && readdirSync(join(install.dir, 'plugins', 'Micro-Manager')).find(n => /^bsh-.*\.jar$/.test(n));
-if (!install || !existsSync(javaExe) || !bshJar || !existsSync(join(install.dir, 'ij.jar'))) {
+const runtime = findPlayerRuntime();
+if (runtime.skip) {
   skipped++;
-  console.log(`  SKIP the player under Micro-Manager's own Java and BeanShell: ${install ? `${install.dir} has no jre\\bin\\java.exe, bsh jar or ij.jar` : 'no Micro-Manager 2.x install found'} — install Micro-Manager 2.0 or set WEBSMLM_MM_DIR to its folder`);
+  console.log(`  SKIP the player under Micro-Manager's own Java and BeanShell: ${runtime.skip}`);
 } else {
   const root = mkdtempSync(join(tmpdir(), 'sim-real-mm-')).replace(/\\/g, '/');
-  const player = writePlayer(root);
-  writeFileSync(join(root, 'run.bsh'), `String STUBROOT = "${root}";\nsource("${repoRoot.replace(/\\/g, '/')}/tests/lib/mm-player-stub.bsh");\nsource("${player.replace(/\\/g, '/')}");\n`);
-  const jvm = spawn(javaExe, ['-Djava.awt.headless=true', '-cp', `${join(install.dir, 'plugins', 'Micro-Manager', bshJar)};${join(install.dir, 'ij.jar')}`, 'bsh.Interpreter', join(root, 'run.bsh')], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
-  let jvmOut = '';
-  jvm.stdout.on('data', d => { jvmOut += d; }); jvm.stderr.on('data', d => { jvmOut += d; });
-  const putLog = () => { try { return readFileSync(join(root, 'put.log'), 'utf8').split('\n').filter(Boolean).map(l => l.split(' ')); } catch { return []; } };
-  const events = () => { try { return readFileSync(join(root, 'events.log'), 'utf8').split('\n').filter(Boolean); } catch { return []; } };
-  const waitAlive = async () => { for (let i = 0; i < 100; i++) { if (playerAlive(root)) return; await sleep(100); } throw new Error(`the player never came up under BeanShell: ${jvmOut.slice(0, 600)}`); };
+  const stub = await startStubPlayer(root, runtime), putLog = stub.putLog, events = stub.events;
   try {
-    await waitAlive();
     // 1: a job plays, in order, at the rate, with the pixels the datastore receives equal to the movie's
     {
       const movie = fake(6), got = [];
@@ -174,9 +162,7 @@ if (!install || !existsSync(javaExe) || !bshJar || !existsSync(join(install.dir,
       ok('real player: an abandoned job leaves the player idle; the next job runs on the same player and the previous display and datastore are closed');
     }
   } finally {
-    writeFileSync(join(root, 'control.txt'), 'job=0\nquit=1\nend=1\n');
-    await sleep(500);
-    if (jvm.exitCode === null) jvm.kill();
+    await stub.stop();
     rmSync(root, { recursive: true, force: true });
   }
 }

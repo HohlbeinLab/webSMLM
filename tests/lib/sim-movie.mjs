@@ -7,10 +7,15 @@
 // truth) and, for a simulated one, timelapse.json (pixel size, biology minutes per frame, camera, lineage). A folder of
 // real frames needs only image/ and, when it has it, labels/ and a movie.json {pixel_size_nm, dt_min}.
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { repoRoot } from './launch.mjs';
+
+// The hash that decides which movie frame a received frame is: SHA-1 of the uint16 pixels (little endian), first 16 hex digits. The page computes the same
+// over a frame it received (sim-page.mjs installArrivalHook), so a frame is identified by its pixels, never by when it arrived.
+export const frameHash = a => { const u = a instanceof Uint16Array ? a : Uint16Array.from(a); return createHash('sha1').update(Buffer.from(u.buffer, u.byteOffset, u.byteLength)).digest('hex').slice(0, 16); };   // an 8-bit frame is hashed as 16-bit, as the page does
 
 // A missing dataset, tool or model: the caller prints SKIP with this reason and the remedy, never a success.
 export class SimSkip extends Error {}

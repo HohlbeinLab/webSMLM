@@ -45,6 +45,9 @@ try {
     assert.ok(s, `${name} is listed`);
     assert.equal(s.kind, 'benchmark');
     assert.match(s.description, /20261110/); assert.match(s.description, /20261111/); assert.match(s.description, /training and validation scenes/); assert.match(s.description, /test scenes/);
+    assert.match(s.description, /through the REAL Micro-Manager and its webSMLM_Streaming plugin \(not a mock\)|through the REAL Micro-Manager \(not a mock\)/, `${name} says which Micro-Manager is used`);
+    assert.match(s.description, /plugin started \(Plugins > webSMLM Streaming > Start\)/); assert.match(s.description, /frame player script running once \(Tools > Script Panel/);
+    assert.match(s.description, /opens Micro-Manager itself when it is not running \(and never closes it\)/); assert.match(s.description, /waits up to 5 minutes and then reports SKIP/);
     assert.deepEqual(s.inputs.map(i => i.id), ['seed', 'model']);
     assert.equal(s.inputs[0].default, 424242);
     assert.equal(s.group, 'live');

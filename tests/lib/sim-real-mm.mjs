@@ -13,6 +13,7 @@
 //     about `ahead` frames later; pause, speed and skip reach the player within ~50 ms.
 //   - acks and queue depth belong to the plugin and the page and cannot be read from outside: state().acked and queue are null.
 //   - nothing here can send the plugin's {"cmd":"stop"}: stop() is a no-op that returns null (the plugin sends it when Stop is pressed in its window).
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -20,16 +21,14 @@ import { performance } from 'node:perf_hooks';
 import { mmChecks, mmReady } from './mm-real.mjs';
 import { repoRoot } from './launch.mjs';
 import { encodeSingleFrameTiff16 } from './mini-tiff.mjs';
-import { perturbFrame } from './sim-movie.mjs';
+import { frameHash, perturbFrame } from './sim-movie.mjs';
 
 export const DEFAULT_ROOT = join(repoRoot, 'temp', 'sim-mm');      // temp/ is git-ignored; never commit anything under it
 export const PLUGIN_URL = 'ws://127.0.0.1:8765';
 const TEMPLATE = join(repoRoot, 'tests', 'lib', 'mm-player.bsh');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-// The hash that decides which movie frame a received frame is: SHA-1 of the uint16 pixels (little endian), first 16 hex digits. The page computes the same
-// over its received frame (sim-page.mjs installArrivalHook), so a frame is identified by its pixels, never by when it arrived.
-export const frameHash = u16 => createHash('sha1').update(Buffer.from(u16.buffer, u16.byteOffset, u16.byteLength)).digest('hex').slice(0, 16);
+export { frameHash };
 // java.util.Arrays.hashCode(short[]) of the same pixels (what the stand-in datastore logs).
 export function javaHash(u16) { let h = 1; for (let i = 0; i < u16.length; i++) h = (Math.imul(31, h) + ((u16[i] << 16) >> 16)) | 0; return h; }
 
@@ -72,7 +71,7 @@ export async function startRealMM({ movie, indices, fps = 2, perturb = {}, onSen
     const idx = indices[i], f = movie.frame(idx);
     if (f.image === null && (p.noiseSd || p.brightnessDriftPct || p.flickerPct || p.blurSigmaPx)) throw new Error('a frame can only be perturbed when it is an uncompressed single-channel TIFF (this movie\'s frames are not)');
     const image = f.image === null ? null : perturbFrame(f.image, movie.w, movie.h, p, { frameIdx: idx, nFrames: movie.n, offset: movie.meta.offset, bits: movie.meta.bits });
-    const bytes = image === f.image ? f.tiff : Buffer.from(encodeSingleFrameTiff16(image, movie.w, movie.h));
+    const bytes = image === f.image && (movie.meta.bits || 16) === 16 ? f.tiff : Buffer.from(encodeSingleFrameTiff16(image, movie.w, movie.h));   // the player puts in 16-bit frames only
     const part = join(dir, `${String(i).padStart(5, '0')}.part`);
     writeFileSync(part, bytes);
     renameSync(part, join(dir, `${String(i).padStart(5, '0')}.tif`));
@@ -134,6 +133,15 @@ export async function startRealMM({ movie, indices, fps = 2, perturb = {}, onSen
     close() { closed = true; clearInterval(timer); try { writeControl({ job: 0 }); } catch { /* gone */ } try { rmSync(dir, { recursive: true, force: true }); } catch { /* gone */ } },
   };
   return api;
+}
+
+// Starts a program that outlives this run and is NOT in its process tree (Stop in the dashboard and Ctrl+C end a run with taskkill /t, which also
+// takes down every child): `cmd /c start` makes the program a child of a cmd.exe that exits at once, so nothing links it to this run any more.
+// Used to open the owner's Micro-Manager when it is not running; this harness never closes it. Elsewhere: a plain detached spawn.
+export function startDetached(exe, args = [], cwd = process.cwd()) {
+  if (process.platform !== 'win32') { spawn(exe, args, { cwd, detached: true, stdio: 'ignore' }).unref(); return; }
+  const q = x => `"${x}"`;
+  spawn('cmd.exe', ['/d', '/s', '/c', `"start "" /D ${q(cwd)} ${q(exe)} ${args.map(q).join(' ')}"`], { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true }).unref();
 }
 
 // Brings the chain to "ready" or says exactly what is missing; never falls back to the mock by itself. `ask(text)` shows the request wherever the
