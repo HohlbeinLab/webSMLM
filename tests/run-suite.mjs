@@ -80,6 +80,7 @@ const ROSTER = [
   T('livestream', 'live-stream-segmentation', 'test-live-stream-segmentation.mjs'),
   T('livestream', 'sim-experiment', 'test-sim-experiment.mjs'),
   T('livestream', 'sim-real-mm', 'test-sim-real-mm.mjs'),
+  T('livestream', 'sim-microscope', 'test-sim-microscope.mjs'),
   T('cpu', 'pixel-convention', 'test-pixel-convention.mjs'),
   T('harness', 'report', 'test-report-generation.mjs'),
   T('harness', 'dashboard-inputs', 'test-dashboard-inputs.mjs'),
