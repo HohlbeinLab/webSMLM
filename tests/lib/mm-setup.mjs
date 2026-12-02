@@ -1,0 +1,444 @@
+// Set up what the simulated microscope needs on a user's machine, after asking: Python 3.12 (user-level, from python.org, pinned), the kit's Python
+// environment, the inSiliScope module the movie generator uses, the sample movie (made HERE: movies are never downloaded or bundled) and the
+// streaming plugin jar (a local build, or a release asset pinned in tools/setup-manifest.json), which is handed to ensureJar() of
+// sim-microscope-run.mjs so there is one record and one undo.
+//
+//   planSetup(deps, {ids})  -> {steps, digest}: what is still missing, each step in plain words (what, from where, size, sha256, where it goes, undo)
+//   applySetup(deps, {ids, confirm, log, digest})   asks (confirm(plan)) BEFORE anything is written, then does the steps and says what it did
+//   undoSetup(deps, {confirm, log})                 takes back what this put outside the repo (Python, plugin jar, profile)
+//   setupStatus(deps)       -> Diagnostics rows
+// Everything outside world goes through `deps` (fetch, run, spawnLong, fs paths), so tests need no network and install nothing.
+import { createHash } from 'node:crypto';
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { REPO, findInstall, listMmProcesses, realDeps, zipEntries } from './mm-real.mjs';
+
+export const MANIFEST_PATH = join(REPO, 'tools', 'setup-manifest.json');
+export class SetupError extends Error {}
+
+// --- the outside world ---------------------------------------------------------------------------------------------------------------------
+export function defaultStateDir(env, platform) {
+  const base = platform === 'win32' ? (env.LOCALAPPDATA || join(env.USERPROFILE || '', 'AppData', 'Local')) : (env.XDG_DATA_HOME || join(env.HOME || '', '.local', 'share'));
+  return join(base, 'webSMLM', 'setup');
+}
+// spawnLong(cmd, args, {cwd, env, log}) -> Promise<{status}>; every output line goes to log. Never rejects.
+export function spawnLong(cmd, args, { cwd, env, log = () => {} } = {}) {
+  return new Promise(res => {
+    let c;
+    try { c = spawn(cmd, args, { cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { return res({ status: -1, error: e.message }); }
+    let rest = '';
+    const feed = d => { rest += d; const parts = rest.split(/\r?\n|\r/); rest = parts.pop(); for (const l of parts) if (l.trim()) log('  ' + l); };
+    c.stdout.on('data', feed); c.stderr.on('data', feed);
+    c.on('error', e => res({ status: -1, error: e.message }));
+    c.on('close', code => { if (rest.trim()) log('  ' + rest); res({ status: code ?? -1 }); });
+  });
+}
+export function setupDeps(over = {}) {
+  const d = { ...realDeps(), arch: process.arch, repo: REPO, manifestPath: MANIFEST_PATH, fetchImpl: (...a) => fetch(...a), spawnLong, now: () => new Date(), ...over };
+  d.stateDir = over.stateDir || defaultStateDir(d.env, d.platform);
+  return d;
+}
+
+// --- the manifest and the secure download --------------------------------------------------------------------------------------------------
+const HEX64 = /^[0-9a-f]{64}$/;
+export function loadManifest(path = MANIFEST_PATH) {
+  const m = JSON.parse(readFileSync(path, 'utf8'));
+  if (m.schema !== 1) throw new SetupError(`${path}: unknown schema ${m.schema}`);
+  const entry = (what, e, hosts) => {
+    if (!e || !HEX64.test(e.sha256 || '') || !Number.isInteger(e.bytes) || e.bytes <= 0) throw new SetupError(`${path}: ${what} needs sha256 and bytes`);
+    assertAllowed(e.url, hosts, `${path}: ${what}`);
+  };
+  for (const [arch, e] of Object.entries((m.python || {}).installers || {})) entry(`python ${arch}`, e, m.python.hosts || []);
+  if (m.plugin && m.plugin.available) entry('plugin', m.plugin, m.plugin.hosts || []);
+  return m;
+}
+// https only, no credentials, the standard port, a host from the list.
+export function assertAllowed(urlStr, hosts, what = 'the download') {
+  let u;
+  try { u = new URL(urlStr); } catch { throw new SetupError(`${what}: ${urlStr} is not an address`); }
+  if (u.protocol !== 'https:') throw new SetupError(`${what}: ${u.protocol}//${u.hostname} is refused: only https is allowed`);
+  if (u.username || u.password) throw new SetupError(`${what}: an address with a user name or password is refused`);
+  if (u.port && u.port !== '443') throw new SetupError(`${what}: port ${u.port} is refused`);
+  if (!hosts.includes(u.hostname.toLowerCase())) throw new SetupError(`${what}: ${u.hostname} is not an allowed download host (${hosts.join(', ')})`);
+}
+export function hashFile(path) {
+  return new Promise((res, rej) => { const h = createHash('sha256'); createReadStream(path).on('data', c => h.update(c)).on('error', rej).on('end', () => res(h.digest('hex'))); });
+}
+const mb = n => `${(n / 1048576).toFixed(1)} MB`;
+// Downloads url to dest only if it is exactly what the manifest says (host list at every redirect, size, sha256); a file that does not match is removed.
+export async function secureDownload({ url, sha256, bytes, dest, hosts, fetchImpl, log = () => {}, maxRedirects = 5 }) {
+  mkdirSync(dirname(dest), { recursive: true });
+  const part = dest + '.part';
+  rmSync(part, { force: true });
+  if (existsSync(dest)) {
+    if (statSync(dest).size === bytes && await hashFile(dest) === sha256) { log(`already downloaded and verified: ${dest}`); return { path: dest, bytes, sha256, reused: true }; }
+    rmSync(dest, { force: true });
+  }
+  let current = url, res;
+  for (let hop = 0; ; hop++) {
+    assertAllowed(current, hosts, hop ? `redirect ${hop}` : 'the download');
+    res = await fetchImpl(current, { redirect: 'manual' });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      if (!loc) throw new SetupError(`${current} answered ${res.status} without a place to go`);
+      if (hop >= maxRedirects) throw new SetupError(`more than ${maxRedirects} redirects from ${url}`);
+      try { if (res.body && res.body.cancel) await res.body.cancel(); } catch { /* gone */ }
+      current = new URL(loc, current).href; continue;
+    }
+    if (!res.ok) throw new SetupError(`${new URL(current).hostname} answered ${res.status} for the file`);
+    break;
+  }
+  const len = res.headers.get('content-length');
+  if (len !== null && len !== undefined && Number(len) !== bytes) throw new SetupError(`the server says the file is ${len} bytes, the manifest says ${bytes}: refused`);
+  const out = createWriteStream(part), h = createHash('sha256');
+  let got = 0, next = 0.1, outErr = null;
+  out.on('error', e => { outErr = e; });
+  const closeOut = () => new Promise(r => { if (out.closed) return r(); out.once('close', r); if (!out.destroyed) out.destroy(); });   // Windows will not delete a file that is still open
+  const fail = async e => { await closeOut(); rmSync(part, { force: true }); throw e; };
+  try {
+    for await (const chunk of res.body) {
+      got += chunk.length;
+      if (got > bytes) await fail(new SetupError(`the server sent more than the ${bytes} bytes the manifest allows: stopped and removed`));
+      if (outErr) await fail(outErr);
+      h.update(chunk);
+      if (!out.write(chunk)) await new Promise(r => out.once('drain', r));
+      if (got / bytes >= next) { log(`  downloaded ${Math.round(100 * got / bytes)}% of ${mb(bytes)}`); next += 0.1; }
+    }
+    await new Promise((r, j) => out.end(e => e ? j(e) : r()));
+    if (outErr) await fail(outErr);
+  } catch (e) { if (e instanceof SetupError) throw e; await fail(e); }
+  const digest = h.digest('hex');
+  if (got !== bytes) { rmSync(part, { force: true }); throw new SetupError(`the download is ${got} bytes, the manifest says ${bytes}: removed`); }
+  if (digest !== sha256) { rmSync(part, { force: true }); throw new SetupError(`sha256 of the download is ${digest}, the manifest requires ${sha256}: refused and removed`); }
+  renameSync(part, dest);
+  return { path: dest, bytes, sha256: digest };
+}
+
+// The Windows code signature of a file (Authenticode, through PowerShell): ok only when it is valid AND the signer is the one we expect. Fails closed: no answer is not ok.
+export async function verifySignature(d, file, signer) {
+  const q = `'${file.replace(/'/g, "''")}'`;
+  const r = await d.run('powershell', ['-NoProfile', '-NonInteractive', '-Command', `$s = Get-AuthenticodeSignature -LiteralPath ${q}; "$($s.Status)|$($s.SignerCertificate.Subject)"`], { timeout: 60000 });
+  const [status, subject] = (r.stdout.trim().split(/\r?\n/).pop() || '').split('|');
+  return { ok: status === 'Valid' && (subject || '').split(', ').some(part => part.trim() === `O=${signer}`), status, subject: subject || '' };   // the organisation field itself, not a name that merely contains it
+}
+// A jar is a zip that holds the plugin's classes and nothing that would write outside its own folder. -> {ok, reason}
+export function checkJar(buf) {
+  let ents;
+  try { ents = zipEntries(buf); } catch (e) { return { ok: false, reason: `not a readable zip (${e.message})` }; }
+  if (!ents || !ents.length) return { ok: false, reason: 'the archive is empty' };
+  for (const { name } of ents) if (name.includes('\\') || name.startsWith('/') || /^[A-Za-z]:/.test(name) || name.split('/').includes('..')) return { ok: false, reason: `an entry would write outside the archive: ${name}` };
+  for (const p of ['org/kjamartens/websmlm/streaming/', 'org/kjamartens/websmlm/sim/']) if (!ents.some(e => e.name.startsWith(p) && e.name.endsWith('.class'))) return { ok: false, reason: `the plugin classes ${p}... are missing: this is not the webSMLM streaming plugin` };
+  return { ok: true };
+}
+
+// --- the record of what this put on the machine --------------------------------------------------------------------------------------------
+const recordPath = d => join(d.stateDir, 'installed.json');
+export function readRecord(d) { try { return JSON.parse(readFileSync(recordPath(d), 'utf8')); } catch { return { schema: 1, entries: [] }; } }
+function writeRecord(d, rec) { mkdirSync(d.stateDir, { recursive: true }); writeFileSync(recordPath(d), JSON.stringify(rec, null, 2)); }
+const pythonDir = d => join(dirname(d.stateDir), 'python312');
+
+// --- Python 3.12 and the kit ---------------------------------------------------------------------------------------------------------------
+export async function findPython312(d) {
+  const rec = readRecord(d).entries.find(e => e.id === 'python');
+  const cands = [];
+  if (rec && rec.python && d.exists(rec.python)) cands.push([rec.python, []]);
+  if (d.env.WEBSMLM_PYTHON) cands.push([d.env.WEBSMLM_PYTHON, []]);
+  cands.push(['python', []], ['python3', []]);
+  if (d.platform === 'win32') cands.push(['py', ['-3.12']]);
+  // As the kit finds one (env.py): python3.12 on the PATH (a bare name with a dot cannot be started on Windows, so it is resolved first), then uv's.
+  const where = await d.run(d.platform === 'win32' ? 'where' : 'which', ['python3.12']);
+  if (where.status === 0) { const p = where.stdout.split(/\r?\n/).find(l => l.trim()); if (p) cands.push([p.trim(), []]); }
+  const uv = await d.run('uv', ['python', 'find', '--system', '3.12']);
+  if (uv.status === 0 && uv.stdout.trim()) cands.push([uv.stdout.trim().split(/\r?\n/)[0], []]);
+  for (const [cmd, pre] of cands) {
+    const r = await d.run(cmd, [...pre, '-c', 'import sys; print(sys.version_info[0], sys.version_info[1]); print(sys.executable)']);
+    const m = r.status === 0 && /^3 12\s*\r?\n(.+)/.exec(r.stdout.trim());
+    if (m) return { path: m[1].trim(), version: '3.12', via: [cmd, ...pre].join(' ') };
+  }
+  return null;
+}
+const exeDir = d => (d.platform === 'win32' ? 'Scripts' : 'bin'), exeName = d => (d.platform === 'win32' ? 'python.exe' : 'python');
+const venvDir = d => d.env.WEBSMLM_SEGMODEL_VENV || join(dirname(dirname(d.stateDir)), 'webSMLM', 'segmodel', 'venv-train');
+const venvPython = d => join(venvDir(d), exeDir(d), exeName(d));
+const kitCli = d => join(d.repo, 'tools', 'segmodel', 'segmodel.py');
+const vendorModule = d => join(d.repo, 'temp', 'segmodel', 'vendor', 'insiliscope_module.js');
+const localJar = d => join(d.repo, 'tools', 'micromanager_plugin', 'webSMLM_Streaming', 'target', 'webSMLM_Streaming.jar');
+const sha256Sync = p => createHash('sha256').update(readFileSync(p)).digest('hex');
+const kitEnv = d => ({ ...d.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' });
+// The kit's own record of a source (datasets.toml): url, size, sha256, licence.
+export function kitSource(tomlText, name) {
+  const i = tomlText.indexOf(`name = "${name}"`);
+  if (i < 0) return null;
+  const end = tomlText.indexOf('[[source]]', i), block = tomlText.slice(i, end < 0 ? tomlText.length : end);
+  const get = k => (new RegExp(`^${k} = "?([^"\\r\\n]+)"?`, 'm').exec(block) || [])[1];
+  return { url: get('url'), sha256: get('sha256'), size: Number(get('size_bytes')) || null, licence: get('licence'), licenceUrl: get('licence_url') };
+}
+async function lazy(d, key, load) { return d[key] || (d[key] = await load()); }
+const findSampleDefault = async d => (await lazy(d, '_sim', () => import('./sim-microscope-run.mjs'))).findSample();
+const archKey = d => (d.arch === 'arm64' ? 'arm64' : 'x64');
+
+// --- the steps -----------------------------------------------------------------------------------------------------------------------------
+// check(ctx) -> {needed, blocked?, reason?, detail?}; describe(ctx) -> {lines, download?, undo}; apply(ctx, log) -> {summary, ...record}
+const STEPS = [
+  {
+    id: 'python', title: 'Install Python 3.12 for your user', label: 'Python 3.12 (for the sample movie)',
+    async check(ctx) {
+      ctx.python = await findPython312(ctx.d);
+      if (ctx.python) return { needed: false, detail: `${ctx.python.path} (${ctx.python.via})` };
+      if (ctx.d.platform !== 'win32') return { needed: true, blocked: true, reason: 'install Python 3.12 with your package manager (or uv python install 3.12); the automatic install is for Windows only' };
+      if (!ctx.manifest.python.installers[archKey(ctx.d)]) return { needed: true, blocked: true, reason: `there is no pinned Python installer for ${ctx.d.arch}` };
+      return { needed: true, reason: 'Python 3.12 was not found' };
+    },
+    describe(ctx) {
+      const p = ctx.manifest.python, inst = p.installers[archKey(ctx.d)], dir = pythonDir(ctx.d);
+      return {
+        lines: [
+          `Install Python ${p.version} for your user only: no administrator rights, your PATH and file associations are not changed.`,
+          `Download: ${inst.url.split('/').pop()} (${mb(inst.bytes)}) from ${new URL(inst.url).hostname}. Required sha256: ${inst.sha256}.`,
+          `The installer's Windows code signature must also be valid and name "${p.signer}"; otherwise nothing is run.`,
+          `It goes into ${dir}. webSMLM's setup and scripts use this copy.`,
+        ],
+        download: { url: inst.url, bytes: inst.bytes, sha256: inst.sha256 },
+        undo: "npm --prefix tools run setup:mm -- undo runs the installer's own uninstall.",
+      };
+    },
+    async apply(ctx, log) {
+      const d = ctx.d, p = ctx.manifest.python, inst = p.installers[archKey(d)], dir = pythonDir(d);
+      const exe = join(d.stateDir, 'downloads', inst.url.split('/').pop());
+      await secureDownload({ ...inst, dest: exe, hosts: p.hosts, fetchImpl: d.fetchImpl, log });
+      log("  checking the installer's code signature ...");
+      const sig = await verifySignature(d, exe, p.signer);
+      if (!sig.ok) { rmSync(exe, { force: true }); throw new SetupError(`the installer's code signature is not valid or not from ${p.signer} (${sig.status || 'no answer'}): it was not run and was removed`); }
+      log(`  signature valid: ${sig.subject.split(',')[0]}`);
+      log(`  installing into ${dir} (about a minute) ...`);
+      const r = await d.spawnLong(exe, ['/quiet', 'InstallAllUsers=0', 'PrependPath=0', 'Include_launcher=0', 'InstallLauncherAllUsers=0', 'Include_test=0', 'Include_doc=0', 'Shortcuts=0', 'AssociateFiles=0', `TargetDir=${dir}`], { log });
+      const py = join(dir, 'python.exe'), v = await d.run(py, ['--version']);
+      if (r.status !== 0 || v.status !== 0 || !/Python 3\.12\./.test(v.stdout)) throw new SetupError(`the Python installer ended with code ${r.status} and ${py} does not start as Python 3.12: nothing else was changed`);
+      ctx.python = { path: py, version: '3.12', via: 'installed by Set up' };
+      return { summary: `${v.stdout.trim()} installed in ${dir}`, python: py, dir, installer: exe };
+    },
+  },
+  {
+    id: 'kit-env', title: "Make the kit's Python environment", label: 'Kit environment (PyTorch, NumPy, SciPy)',
+    async check(ctx) { const v = venvPython(ctx.d); return ctx.d.exists(v) ? { needed: false, detail: v } : { needed: true, reason: "the kit's environment does not exist" }; },
+    describe(ctx) {
+      return {
+        lines: [
+          "Make the kit's Python environment with: python tools/segmodel/segmodel.py setup --torch cpu.",
+          'It downloads packages from PyPI through the kit (the default PyTorch build alone is about 2.5 GB; the CPU build used here is smaller and is enough to make the sample movie), needs 20 GB of free disk space and takes some minutes.',
+          `It goes into ${venvDir(ctx.d)}. Training on a graphics card later needs "setup --recreate".`,
+        ],
+        undo: `delete the folder ${venvDir(ctx.d)} (not deleted automatically: it is large).`,
+      };
+    },
+    async apply(ctx, log) {
+      const d = ctx.d, py = ctx.python && ctx.python.path;
+      if (!py) throw new SetupError('there is no Python 3.12 to start the kit with');
+      const r = await d.spawnLong(py, [kitCli(d), 'setup', '--torch', 'cpu'], { cwd: d.repo, env: kitEnv(d), log });
+      if (r.status !== 0 || !d.exists(venvPython(d))) throw new SetupError(`the kit's setup ended with code ${r.status}; read its last lines above (tools/segmodel/README.md lists the usual causes)`);
+      return { summary: `kit environment ready at ${venvDir(d)}` };
+    },
+  },
+  {
+    id: 'kit-module', title: 'Fetch the inSiliScope module', label: 'inSiliScope module (movie generator)',
+    async check(ctx) {
+      const f = vendorModule(ctx.d), src = kitSource(readFileSync(join(ctx.d.repo, 'tools', 'segmodel', 'datasets.toml'), 'utf8'), 'insiliscope-viewer-module');
+      ctx.module = src;
+      return ctx.d.exists(f) && (!src || !src.size || statSync(f).size === src.size) ? { needed: false, detail: f } : { needed: true, reason: 'the module is not downloaded' };
+    },
+    describe(ctx) {
+      const s = ctx.module || {};
+      return {
+        lines: [
+          `Fetch the inSiliScope viewer module the movie generator uses${s.size ? ` (${mb(s.size)})` : ''} from ${s.url ? new URL(s.url).hostname : 'GitHub'}; the kit checks it against sha256 ${s.sha256 || '(its own record)'} and refuses a different file.`,
+          `Saying yes accepts its licence: ${s.licence || 'see the kit'} (${s.licenceUrl || 'tools/segmodel/datasets.toml'}).`,
+          `It goes into ${vendorModule(ctx.d)} in this repository.`,
+        ],
+        download: s.url ? { url: s.url, bytes: s.size, sha256: s.sha256 } : null,
+        undo: `delete ${vendorModule(ctx.d)}.`,
+      };
+    },
+    async apply(ctx, log) {
+      const d = ctx.d, py = ctx.python && ctx.python.path;
+      if (!py) throw new SetupError('there is no Python 3.12 to start the kit with');
+      const r = await d.spawnLong(py, [kitCli(d), 'download', '--only', 'insiliscope-viewer-module', '--accept-licences'], { cwd: d.repo, env: kitEnv(d), log });
+      if (r.status !== 0 || !d.exists(vendorModule(d))) throw new SetupError(`the kit's download ended with code ${r.status}; read its last lines above`);
+      return { summary: `module saved in ${vendorModule(d)}` };
+    },
+  },
+  {
+    id: 'sample', title: 'Make the sample movie on this computer', label: 'Simulated-microscope sample movie',
+    async check(ctx) { const s = await (ctx.d.findSample || findSampleDefault)(ctx.d); return s ? { needed: false, detail: s } : { needed: true, reason: 'no sample movie larger than the sensor was made yet' }; },
+    describe() {
+      return {
+        lines: [
+          "Make the simulated microscope's sample here, with the kit: 150 frames of growing and dividing rod cells, seed 424242, a field of 1280 px.",
+          'Nothing is downloaded for this step: it is computed on this computer, as the first time anyone runs it. It takes about 20 minutes (more on a slow computer) and about 2.4 GB of disk space under temp/segmodel/data/timelapse/.',
+        ],
+        undo: 'delete the folder under temp/segmodel/data/timelapse/ (not deleted automatically: it is large).',
+      };
+    },
+    async apply(ctx, log) {
+      const d = ctx.d, py = ctx.python && ctx.python.path;
+      if (!py) throw new SetupError('there is no Python 3.12 to start the kit with');
+      const before = process.env.WEBSMLM_PYTHON;
+      process.env.WEBSMLM_PYTHON = py;
+      try {
+        const ensure = d.ensureSample || (await lazy(d, '_sim', () => import('./sim-microscope-run.mjs'))).ensureSample;
+        const dir = await ensure({ log: l => log('  ' + l) });
+        return { summary: `sample movie ready: ${dir}` };
+      } finally { if (before === undefined) delete process.env.WEBSMLM_PYTHON; else process.env.WEBSMLM_PYTHON = before; }
+    },
+  },
+  {
+    id: 'plugin', title: 'Install the streaming plugin into Micro-Manager', label: 'Streaming plugin in Micro-Manager',
+    async check(ctx) {
+      const d = ctx.d, install = findInstall(d);
+      if (!install) return { needed: true, blocked: true, reason: 'Micro-Manager 2.x was not found: install it from micro-manager.org (or set WEBSMLM_MM_DIR to its folder), then set up again' };
+      ctx.install = install;
+      const lj = localJar(d), rel = ctx.manifest.plugin && ctx.manifest.plugin.available ? ctx.manifest.plugin : null;
+      const cand = d.exists(lj) ? { kind: 'local', path: lj, sha: sha256Sync(lj), bytes: statSync(lj).size } : rel ? { kind: 'release', sha: rel.sha256, bytes: rel.bytes } : null;
+      if (!cand) return { needed: true, blocked: true, reason: 'there is no plugin to install yet: no release asset is published and none is built here (build it with a JDK 11+ and Maven, see the plugin README, or wait for a release)' };
+      ctx.cand = cand;
+      ctx.dst = join(install.mmplugins, 'webSMLM_Streaming.jar');
+      const have = d.exists(ctx.dst) ? sha256Sync(ctx.dst) : null;
+      return have === cand.sha ? { needed: false, detail: `${ctx.dst} is up to date` } : { needed: true, reason: have ? 'the installed plugin differs' : 'the plugin is not installed' };
+    },
+    describe(ctx) {
+      const c = ctx.cand, rel = ctx.manifest.plugin, replaces = ctx.d.exists(ctx.dst);
+      return {
+        lines: [
+          c.kind === 'local'
+            ? `Copy the plugin you built (${c.path}, ${c.bytes} bytes) into Micro-Manager's plugin folder ${ctx.install.mmplugins}.`
+            : `Download ${new URL(rel.url).pathname.split('/').pop()} ${rel.version || ''} (${mb(rel.bytes)}) from ${new URL(rel.url).hostname}; required sha256 ${rel.sha256}; its contents are checked (the plugin classes are there, nothing escapes its folder); then copy it into ${ctx.install.mmplugins}.`,
+          replaces ? 'It replaces the plugin jar there now (a copy of that one is kept).' : 'There is no plugin jar there now.',
+          "When the simulation starts it also adds the webSMLM-simulation profile to Micro-Manager's user profiles (a copy of Index.json is kept first); the same undo takes it back.",
+          'Micro-Manager must be closed (I never close it). It takes effect the next time Micro-Manager starts. If Windows refuses to write to that folder, I say so and change nothing.',
+        ],
+        download: c.kind === 'release' ? { url: rel.url, bytes: rel.bytes, sha256: rel.sha256 } : null,
+        needsMmClosed: true,
+        undo: 'npm --prefix tools run live:microscope:uninstall restores the jar that was there before.',
+      };
+    },
+    async apply(ctx, log) {
+      const d = ctx.d;
+      let procs;
+      try { procs = await (d.listMmProcesses || listMmProcesses)(d); }
+      catch (e) { if (e.code === 'MM_PROCESS_LIST_UNKNOWN') throw new SetupError(`I cannot tell whether Micro-Manager is open (${e.message}). Close it (File > Exit) and try again. Nothing was changed.`); throw e; }
+      if (procs.length) throw new SetupError('Micro-Manager is open: close it (File > Exit) and press Set up again. I never close it myself. Nothing was changed.');
+      let jar = ctx.cand.kind === 'local' ? ctx.cand.path : null;
+      if (!jar) {
+        const rel = ctx.manifest.plugin;
+        jar = join(d.stateDir, 'downloads', new URL(rel.url).pathname.split('/').pop());
+        await secureDownload({ url: rel.url, bytes: rel.bytes, sha256: rel.sha256, dest: jar, hosts: rel.hosts, fetchImpl: d.fetchImpl, log });
+      }
+      const chk = checkJar(readFileSync(jar));
+      if (!chk.ok) throw new SetupError(`the plugin jar failed its check and was not installed: ${chk.reason}`);
+      log('  the jar passed its check');
+      const ensure = d.ensureJar || (async (install, p) => { const sim = await lazy(d, '_sim', () => import('./sim-microscope-run.mjs')), ch = await lazy(d, '_chain', () => import('./sim-mm-chain.mjs')); return sim.ensureJar(install, p, undefined, ch.MICROSCOPE_ROOT); });
+      const r = await ensure(ctx.install, jar);
+      return { summary: r === 'same' ? `${ctx.dst} is already this plugin` : `plugin copied to ${ctx.dst}; it loads the next time Micro-Manager starts` };
+    },
+  },
+];
+const BY_ID = Object.fromEntries(STEPS.map(s => [s.id, s]));
+export const STEP_IDS = STEPS.map(s => s.id);
+const DEPENDS = { 'kit-env': ['python'], 'kit-module': ['kit-env'], sample: ['kit-module'] };
+function expand(ids) {
+  const want = new Set();
+  const add = id => { if (!BY_ID[id]) throw new SetupError(`unknown setup step "${id}" (known: ${STEP_IDS.join(', ')})`); (DEPENDS[id] || []).forEach(add); want.add(id); };
+  (ids && ids.length ? ids : STEP_IDS).forEach(add);
+  return STEP_IDS.filter(id => want.has(id));
+}
+
+// --- plan, apply, undo ---------------------------------------------------------------------------------------------------------------------
+export async function planSetup(d, { ids = null } = {}) {
+  const ctx = { d, manifest: loadManifest(d.manifestPath) }, steps = [];
+  for (const id of expand(ids)) {
+    const s = BY_ID[id], st = await s.check(ctx);
+    if (!st.needed) continue;
+    steps.push({ id, title: s.title, blocked: !!st.blocked, reason: st.reason, ...(st.blocked ? { lines: [], undo: null } : s.describe(ctx)) });
+  }
+  const digest = createHash('sha256').update(JSON.stringify(steps.map(s => [s.id, s.blocked, s.lines, s.download || null]))).digest('hex').slice(0, 16);
+  return { steps, digest };
+}
+export function formatPlan(plan) {
+  if (!plan.steps.length) return 'Nothing is missing: everything the simulated microscope needs is in place.';
+  const out = [];
+  plan.steps.forEach((s, i) => {
+    out.push(`${i + 1}. ${s.title}${s.blocked ? '  (cannot be done now)' : ''}`);
+    if (s.blocked) out.push(`   ${s.reason}`); else for (const l of s.lines) out.push(`   - ${l}`);
+    if (!s.blocked && s.undo) out.push(`   Undo: ${s.undo}`);
+  });
+  return out.join('\n');
+}
+export async function applySetup(d, { ids = null, confirm, log = () => {}, digest = null } = {}) {
+  const plan = await planSetup(d, { ids });
+  if (digest && plan.digest !== digest) throw new SetupError('The plan changed since you looked at it (something was installed or removed meanwhile). Look at it again.');
+  const todo = plan.steps.filter(s => !s.blocked), blocked = plan.steps.filter(s => s.blocked);
+  for (const s of blocked) log(`Cannot do now: ${s.title}: ${s.reason}`);
+  if (!todo.length) { log(plan.steps.length ? 'Nothing can be done now.' : 'Nothing is missing.'); return { done: [], blocked }; }
+  if (!(await confirm(plan))) { log('Declined: nothing was changed.'); return { declined: true, done: [], blocked }; }
+  const ctx = { d, manifest: loadManifest(d.manifestPath) }, done = [];
+  for (const id of expand(ids)) await BY_ID[id].check(ctx);          // fills ctx (python, install, candidates) the way the plan did
+  for (const [i, s] of todo.entries()) {
+    log(`Step ${i + 1} of ${todo.length}: ${s.title}`);
+    const r = await BY_ID[s.id].apply(ctx, log);
+    log(`  done: ${r.summary}`);
+    const rec = readRecord(d); rec.entries.push({ id: s.id, at: d.now().toISOString(), ...r }); writeRecord(d, rec);
+    done.push({ id: s.id, summary: r.summary });
+  }
+  log(`All ${done.length} step(s) done. The record is ${recordPath(d)}.`);
+  return { done, blocked };
+}
+export async function undoSetup(d, { confirm, log = () => {} } = {}) {
+  const rec = readRecord(d), py = rec.entries.find(e => e.id === 'python'), lines = [];
+  if (py) lines.push(`Uninstall the Python that Set up installed (${py.dir}).`);
+  lines.push('Take back the streaming plugin jar and the webSMLM-simulation profile (Micro-Manager must be closed): npm --prefix tools run live:microscope:uninstall.');
+  lines.push('Not removed (large, yours to delete): the kit environment, the inSiliScope module and the sample movie.');
+  if (!(await confirm({ lines }))) { log('Declined: nothing was changed.'); return { declined: true }; }
+  const out = {};
+  if (py) {
+    if (py.installer && d.exists(py.installer)) { const r = await d.spawnLong(py.installer, ['/uninstall', '/quiet'], { log }); out.python = r.status === 0 ? 'uninstalled' : `the uninstaller ended with code ${r.status}`; }
+    else out.python = 'the installer is gone: remove "Python 3.12" in Windows Settings > Apps';
+    log(`Python: ${out.python}`);
+    if (out.python === 'uninstalled') { rec.entries = rec.entries.filter(e => e.id !== 'python'); writeRecord(d, rec); }
+  }
+  try { const sim = await lazy(d, '_sim', () => import('./sim-microscope-run.mjs')); out.chain = await sim.uninstallChain({ deps: d, log }); }
+  catch (e) { out.chain = { error: e.message }; log(`Plugin and profile: ${e.message}`); }
+  return out;
+}
+
+// Asks y/N in a terminal. false when there is none.
+export async function askYesNo(question, { input = process.stdin, output = process.stdout } = {}) {
+  if (!input || !input.isTTY) return false;
+  const { createInterface } = await import('node:readline/promises');
+  const rl = createInterface({ input, output });
+  try { return /^y(es)?$/i.test((await rl.question(`${question} [y/N] `)).trim()); } finally { rl.close(); }
+}
+// For the simulation scripts: when something they need is missing, say what and ask once. In a terminal it asks y/N (or --yes / WEBSMLM_SETUP_YES=1 accepts for an unattended
+// run); without a terminal (the dashboard runs scripts that way) it only says where the Set up button is and changes nothing. -> {missing, applied, ...}
+export async function offerSetup(d, { ids = null, yes = false, log = () => {}, input = process.stdin, ask = askYesNo } = {}) {
+  const plan = await planSetup(d, { ids });
+  if (!plan.steps.length) return { missing: false, applied: false };
+  log(`Something the simulation needs is missing:\n${formatPlan(plan)}`);
+  if (!plan.steps.some(s => !s.blocked)) return { missing: true, applied: false };
+  const unattended = yes || d.env.WEBSMLM_SETUP_YES === '1';
+  if (!unattended && !(input && input.isTTY) && ask === askYesNo) {
+    log('There is no terminal to ask you in. Open the dashboard (npm --prefix tools run dashboard) and press Set up in Diagnostics, or run: npm --prefix tools run setup:mm -- apply');
+    return { missing: true, applied: false };
+  }
+  const r = await applySetup(d, { ids, log, confirm: async () => unattended || ask('Do this now?') });
+  return { missing: true, applied: !r.declined && r.done.length > 0, ...r };
+}
+
+// Diagnostics rows for the steps that can be set up (the plugin row is the existing mm-plugin one, which the dashboard marks fixable).
+export async function setupStatus(d) {
+  const ctx = { d, manifest: loadManifest(d.manifestPath) }, rows = [];
+  for (const s of STEPS.filter(x => x.id !== 'plugin')) {
+    let st; try { st = await s.check(ctx); } catch (e) { st = { needed: true, reason: `could not check: ${e.message}` }; }
+    rows.push({ id: s.id === 'python' ? 'python312' : s.id, label: s.label, ok: !st.needed, optional: true, fix: st.needed && !st.blocked ? s.id : undefined, detail: st.needed ? `missing: ${st.reason}` : st.detail || 'present' });
+  }
+  return rows;
+}

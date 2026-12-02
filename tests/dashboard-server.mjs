@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { DATASETS } from './lib/datasets.mjs';
 import { openInBrowser } from './lib/report.mjs';
 import { mmChecks } from './lib/mm-real.mjs';
+import { STEP_IDS, formatPlan, planSetup, setupDeps, setupStatus } from './lib/mm-setup.mjs';
 import { findModels, modelSha8 } from './lib/sim-models.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -29,6 +30,7 @@ const MAX_RESULT_BYTES = 2 * 1024 * 1024;
 const EXCLUDED_SCRIPTS = new Set([
   'postinstall', 'dashboard', 'harness:test:dashboard',
   'validation:setup', 'picasso:setup', 'data:download', 'bench:dataset',
+  'setup:mm', 'plugin:release',          // the Set up button runs the first (after Accept); the second uploads a release asset: neither is a test to select
 ]);
 const SIM_SEED_NOTE = 'Do NOT use seeds 20261110 or 20261111: the models\' training and validation scenes were made from the first and their test scenes from the second, so a movie made with either can repeat a scene the model saw and flatter the score.';
 // Scripts that take inputs from the dashboard: they reach the script as environment variables (no shell quoting), validated here.
@@ -421,6 +423,10 @@ async function collectDiagnostics() {
   // The real Micro-Manager chain (install, running, plugin, plugin server) and what building the plugin needs: all optional, tests/lib/mm-real.mjs.
   let mm;
   try { mm = await mmChecks(); } catch (error) { mm = [{ id: 'mm-checks', label: 'Micro-Manager checks', ok: false, detail: `the checks themselves failed: ${error.message}`, optional: true }]; }
+  // What the Set up button can do (Python, the kit, the module, the sample movie; the plugin row is the chain's own mm-plugin): tests/lib/mm-setup.mjs.
+  let setupRows;
+  try { setupRows = await setupStatus(setupDeps()); } catch (error) { setupRows = [{ id: 'setup-checks', label: 'Set up checks', ok: false, detail: `the checks themselves failed: ${error.message}`, optional: true }]; }
+  const mmFixed = mm.map(item => (item.id === 'mm-plugin' && item.ok === false ? { ...item, fix: 'plugin' } : item));
   return {
     updatedAt: new Date().toISOString(),
     items: [
@@ -434,7 +440,8 @@ async function collectDiagnostics() {
       { id: 'results', label: 'Results directory', ok: writable, detail: writable ? 'Writable' : 'Not writable' },
       { id: 'gpu-report', label: 'GPU report', ok: existsSync(join(resultsDir, 'gpu-report.html')), detail: existsSync(join(resultsDir, 'gpu-report.html')) ? 'Available' : 'Not generated yet', optional: true },
       { id: 'validation-report', label: 'Validation report', ok: existsSync(join(resultsDir, 'picasso-report.html')), detail: existsSync(join(resultsDir, 'picasso-report.html')) ? 'Available' : 'Not generated yet', optional: true },
-      ...mm,
+      ...mmFixed,
+      ...setupRows,
     ],
   };
 }
@@ -479,7 +486,7 @@ function readBody(request) {
   });
 }
 
-export async function startDashboardServer({ host = '127.0.0.1', port = 0, open = true } = {}) {
+export async function startDashboardServer({ host = '127.0.0.1', port = 0, open = true, setupDepsFactory = setupDeps } = {}) {   // setupDepsFactory: tests hand in a fake machine for the Set up routes
   const token = randomBytes(24).toString('hex');
   const clients = new Set();
   let activeChild = null;
@@ -650,6 +657,13 @@ export async function startDashboardServer({ host = '127.0.0.1', port = 0, open 
         response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
         return response.end(readFileSync(path));
       }
+      if (request.method === 'GET' && url.pathname === '/api/setup-plan') {
+        if (!authorize(request)) return sendJson(response, 403, { error: 'Invalid dashboard token.' });
+        const ids = (url.searchParams.get('ids') || '').split(',').filter(Boolean);
+        if (ids.some(id => !STEP_IDS.includes(id))) return sendJson(response, 400, { error: 'Unknown setup step.' });
+        const plan = await planSetup(setupDepsFactory(), { ids: ids.length ? ids : null });
+        return sendJson(response, 200, { ...plan, text: formatPlan(plan) });
+      }
       if (request.method === 'POST') {
         if (!authorize(request)) return sendJson(response, 403, { error: 'Invalid dashboard token.' });
         const body = await readBody(request);
@@ -690,6 +704,23 @@ export async function startDashboardServer({ host = '127.0.0.1', port = 0, open 
             ? { name: named, group: 'datasets', kind: 'download', ...packageCommand(named), display: `npm run ${named}` }
             : { name: named, group: 'datasets', kind: 'download', command: process.execPath, args: [join(__dirname, 'data', 'download.mjs'), body.key], display: `download ${body.key}` };
           startQueue([entry]);
+          return sendJson(response, 202, { ok: true });
+        }
+        if (url.pathname === '/api/setup-apply') {
+          // Accept on the plan the page showed: its digest must still be the plan of now, so what was accepted is what runs (the command checks it again).
+          const ids = Array.isArray(body.ids) && body.ids.length ? body.ids.map(String) : null;
+          if (typeof body.digest !== 'string' || !/^[0-9a-f]{16}$/.test(body.digest)) return sendJson(response, 400, { error: 'Accepting needs the plan the page showed (its digest).' });
+          if (ids && ids.some(id => !STEP_IDS.includes(id))) return sendJson(response, 400, { error: 'Unknown setup step.' });
+          if (run.busy) return sendJson(response, 409, { error: 'A command is already running.' });
+          const plan = await planSetup(setupDepsFactory(), { ids });
+          if (plan.digest !== body.digest) return sendJson(response, 409, { error: 'The plan changed since it was shown (something was installed or removed meanwhile). Look at it again.' });
+          const todo = plan.steps.filter(step => !step.blocked);
+          if (!todo.length) return sendJson(response, 409, { error: 'Nothing can be set up right now.' });
+          startQueue([{ name: 'setup:mm', group: 'setup', kind: 'setup', command: process.execPath, args: [join(__dirname, 'lib', 'mm-setup-cli.mjs'), 'apply', '--yes', '--digest', plan.digest, ...(ids ? ['--ids', ids.join(',')] : [])], display: `set up: ${todo.map(step => step.title).join('; ')}` }]);
+          return sendJson(response, 202, { ok: true });
+        }
+        if (url.pathname === '/api/setup-undo') {
+          startQueue([{ name: 'setup:undo', group: 'setup', kind: 'setup', command: process.execPath, args: [join(__dirname, 'lib', 'mm-setup-cli.mjs'), 'undo', '--yes'], display: 'take back what Set up installed' }]);
           return sendJson(response, 202, { ok: true });
         }
         if (url.pathname === '/api/diagnostics') {

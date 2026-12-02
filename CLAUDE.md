@@ -852,6 +852,21 @@ what makes GUI and command-line use interchangeable.
   test scenes: they are hinted (help text, one warning line, dashboard), never refused. Tests:
   `tests/livestream/test-sim-experiment.mjs`, `tests/harness/test-dashboard-inputs.mjs`, `tools/segmodel/tests/test_timelapse.py`.
 
+- **Set up** (`tests/lib/mm-setup.mjs`, `mm-setup-cli.mjs`, `tools/setup-manifest.json`, `tools/plugin-release.mjs`; Diagnostics button
+  and `npm --prefix tools run setup:mm`) makes the simulated microscope's prerequisites after the user accepts a plan: a user-level
+  Python 3.12 (python.org installer, pinned, Authenticode must be valid and name the PSF; into `%LOCALAPPDATA%\webSMLM\python312`,
+  PATH untouched), the kit environment (`setup --torch cpu`), the inSiliScope module, the sample movie and the plugin jar. **A
+  sample movie is never bundled or downloaded: it is made on the user's machine** (the kit's `timelapse`). `planSetup()` lists what
+  is missing in words with a `digest`; `applySetup()` asks (`confirm`) BEFORE any write, refuses a stale digest, and records what it
+  did in `%LOCALAPPDATA%\webSMLM\setup\installed.json`; the dashboard's Accept posts the digest it showed (`/api/setup-apply`
+  re-checks it, the queued CLI checks it again). Every download address, size and sha256 is pinned in the manifest in the repo
+  (`secureDownload()`: https, listed hosts at every redirect, size cap, `.part` file, removed on a mismatch); the plugin jar is
+  `checkJar()`ed and then handed to `ensureJar()` of `sim-microscope-run.mjs`, so there is ONE record and ONE undo
+  (`uninstallChain()`, which `undoSetup()` calls; Python is uninstalled with its own installer; the large kit directories are named,
+  never deleted). The simulation scripts call `offerSetup()` (a terminal question, or only a pointer to the button without a
+  terminal; the entry file `sim-microscope-run.mjs` passes its own functions in because a lazy import of itself from inside its
+  top-level await would deadlock). Windows only for the installs. `plugin:release -- --tag vX.Y.Z` publishes the jar to an existing
+  release and fills the manifest's `plugin` block, only after a verified round trip. Tests: `tests/harness/test-mm-setup.mjs`.
 - **table** — "View data/filtering": column-oriented (`tableColumnInfo()`, `tableColumnValue()`,
   `tableRowFromLoc()` only for the ≤ `TABLE_CAP` shown rows; `topKSorted()` instead of full sorts), so
   10M+ locs stay workable. Filters are `(L, i) => bool`; `parseFilter(str, cols, valueOf)` is shared
@@ -1127,6 +1142,8 @@ settings-JSON code).
 - Simulation: `tests/gpu/test-sim-gpu.mjs` (CPU/GPU agreement, noise statistics, PSF tail; the CPU
   half runs without WebGPU), `tests/gpu/bench-simulation.mjs`, a seeded pixel hash for the
   byte-identity rule, and `node tools/sync_cellfield.mjs --check`.
+- Set up (Diagnostics button, `setup:mm`, `plugin:release`): `tests/harness/test-mm-setup.mjs` (no network, nothing installed: doubles for fetch,
+  processes, Micro-Manager and `gh`; every security promise has a test that fails when the code is broken; the real dashboard page in Chromium).
 - Segmentation models: `tests/io/test-segmodel-format.mjs` (sniff, every refusal R0–R14 and R13c, `macPerPx`),
   `tests/cpu/test-segmodel-cpu.mjs` (interpreter, halo, tiling, the core, the worker pool),
   `tests/cpu/test-segmodel-conv-exact.mjs` (the CPU conv and upsample against their oracles bit for bit at the
@@ -1206,7 +1223,7 @@ mvn package -Dmm.install.dir="C:\path\to\your\Micro-Manager-install"
 
 (requirements in the plugin's README: MM 2.0, JDK 11+, Maven 3.6+; without `mvn`, use `javac`/`jar`
 with the jars `pom.xml` lists). Confirm the jar contains the change (`jar tf`/`javap`). `target/` is
-gitignored; distribute jars via a GitHub Release asset.
+gitignored; distribute jars via a GitHub Release asset (`npm --prefix tools run plugin:release`, see Branch & release workflow).
 
 ## Branch & release workflow
 
@@ -1222,6 +1239,9 @@ gitignored; distribute jars via a GitHub Release asset.
 - **Bump the build letter (`a`→`b`→…, past `z`: `aa`, `ab`…) on every round the user will test**, and
   **commit each bump on `webSMLM_local`** (standing instruction, no need to ask). Same round: refresh
   the MODULE INDEX line numbers.
+- A release that has the streaming plugin changed also publishes its jar: with the GitHub release made, run
+  `npm --prefix tools run plugin:release -- --tag vX.Y.Z` and commit `tools/setup-manifest.json` (it pins the asset's sha256 for the
+  Set up button; the script never creates a release or a tag and asks before it uploads).
 - Every release updates `CHANGELOG.md` (newest first; DOI column) and, where relevant,
   `docs/REFACTOR_PLAN.md`. Pages redeploys ~1–2 min after a push
   (`gh api repos/HohlbeinLab/webSMLM/pages/builds/latest`). Read the Docs rebuilds on every push to

@@ -191,6 +191,18 @@
       .setup-actions { grid-template-columns: 1fr; }
       .top-status span:last-child { display: none; }
     }
+    dialog#setup-dialog { width: min(780px, 92vw); border: 1px solid #b7c3c7; border-radius: 8px; padding: 0; color: var(--ink); }
+    dialog#setup-dialog::backdrop { background: rgba(20, 30, 35, .45); }
+    .mmsetup-head { padding: 14px 18px 4px; }
+    .mmsetup-head h2 { margin: 0; font-size: 15px; }
+    .mmsetup-body { padding: 4px 18px 10px; max-height: 62vh; overflow: auto; }
+    .mmsetup-step { margin: 12px 0; }
+    .mmsetup-step strong { font-size: 13px; }
+    .mmsetup-step ul { margin: 6px 0 4px 18px; padding: 0; }
+    .mmsetup-step li { font-size: 12px; margin: 3px 0; overflow-wrap: anywhere; }
+    .mmsetup-step p { font-size: 12px; margin: 4px 0; color: var(--muted); overflow-wrap: anywhere; }
+    .mmsetup-actions { display: flex; gap: 8px; justify-content: flex-end; padding: 10px 18px 14px; border-top: 1px solid #edf0f1; }
+    .diagnostic-actions { display: flex; gap: 6px; align-items: center; }
   </style>
 </head>
 <body>
@@ -209,7 +221,7 @@
       <div class="workspace">
         <aside class="rail">
           <section class="panel">
-            <div class="panel-head"><h2>Diagnostics</h2><button id="refresh-diagnostics" class="icon-button" title="Refresh diagnostics" aria-label="Refresh diagnostics">&#8635;</button></div>
+            <div class="panel-head"><h2>Diagnostics</h2><span class="diagnostic-actions"><button id="setup-all" class="button small" title="Show what is missing for the simulated microscope; nothing is done until you accept">Set up&hellip;</button><button id="setup-undo" class="button small" title="Take back what Set up installed">Undo set-up</button><button id="refresh-diagnostics" class="icon-button" title="Refresh diagnostics" aria-label="Refresh diagnostics">&#8635;</button></span></div>
             <div class="panel-body">
               <div id="diagnostics" class="diagnostic-list"><div class="empty">Checking...</div></div>
               <div class="setup-actions">
@@ -309,6 +321,11 @@
     </section>
   </main>
   <div id="toast" class="toast" role="status" hidden></div>
+  <dialog id="setup-dialog" aria-labelledby="setup-title">
+    <div class="mmsetup-head"><h2 id="setup-title">Set up</h2></div>
+    <div id="setup-body" class="mmsetup-body"></div>
+    <div class="mmsetup-actions"><button id="setup-cancel" class="button">Cancel</button><button id="setup-accept" class="button">Accept and do this</button></div>
+  </dialog>
   <script>
     const TOKEN = '__DASHBOARD_TOKEN__';
     const selected = new Set();
@@ -447,9 +464,12 @@
       $('#diagnostics').innerHTML = items.map(item => `
         <div class="diagnostic"><span class="status-dot ${item.ok === true ? 'ok' : item.ok === false && !item.optional ? 'fail' : ''}"></span>
           <span><strong>${esc(item.label)}</strong><small>${esc(item.detail)}</small></span>
-          ${item.optional ? '<span class="badge">optional</span>' : ''}
+          <span class="diagnostic-actions">${item.fix && item.ok === false ? `<button class="button small" data-fix="${esc(item.fix)}" ${state.run.busy ? 'disabled' : ''}>Set up&hellip;</button>` : ''}${item.optional ? '<span class="badge">optional</span>' : ''}</span>
         </div>`).join('');
       $('#refresh-diagnostics').disabled = diagnostics.busy || state.run.busy;
+      $('#setup-all').disabled = state.run.busy;
+      $('#setup-undo').disabled = state.run.busy;
+      $$('[data-fix]').forEach(button => button.addEventListener('click', () => openSetup([button.dataset.fix])));
       $('[data-setup="validation"]').disabled = state.run.busy || !diagnostics.items.find(item => item.id === 'python')?.ok;
       $('[data-setup="javascript"]').disabled = state.run.busy;
       $('#gpu-probe').disabled = state.run.busy || !diagnostics.items.find(item => item.id === 'playwright')?.ok;
@@ -727,6 +747,21 @@
       catch (error) { setConnection(false); toast(error.message, true); }
     }
 
+    // Set up: what is missing for the simulated microscope, in words; Accept runs exactly that plan (the server and the command both check its digest).
+    let setupAsk = null;
+    const setupStepHtml = (step, i) => `<div class="mmsetup-step"><strong>${i + 1}. ${esc(step.title)}${step.blocked ? ' (cannot be done now)' : ''}</strong>${step.blocked
+      ? `<p>${esc(step.reason)}</p>`
+      : `<ul>${step.lines.map(line => `<li>${esc(line)}</li>`).join('')}</ul><p>Undo: ${esc(step.undo || '')}</p>`}</div>`;
+    async function openSetup(ids) {
+      try {
+        const plan = await api(`/api/setup-plan${ids && ids.length ? `?ids=${encodeURIComponent(ids.join(','))}` : ''}`);
+        setupAsk = { ids: ids && ids.length ? ids : null, digest: plan.digest };
+        $('#setup-title').textContent = plan.steps.length ? 'Set up: this is what I would do' : 'Set up';
+        $('#setup-body').innerHTML = plan.steps.length ? plan.steps.map(setupStepHtml).join('') : '<p>Nothing is missing: everything the simulated microscope needs is in place.</p>';
+        $('#setup-accept').disabled = !plan.steps.some(step => !step.blocked);
+        $('#setup-dialog').showModal();
+      } catch (error) { toast(error.message, true); }
+    }
     async function postAction(path, body = {}) {
       try { await api(path, { method: 'POST', body: JSON.stringify(body) }); await refreshState(); }
       catch (error) { toast(error.message, true); }
@@ -741,6 +776,10 @@
     $('#run-selected').addEventListener('click', () => postAction('/api/run', { scripts: [...selected], inputs: inputValues }));
     $('#cancel-run').addEventListener('click', () => postAction('/api/cancel'));
     $('#refresh-diagnostics').addEventListener('click', () => postAction('/api/diagnostics'));
+    $('#setup-all').addEventListener('click', () => openSetup(null));
+    $('#setup-cancel').addEventListener('click', () => $('#setup-dialog').close());
+    $('#setup-accept').addEventListener('click', () => { const ask = setupAsk; $('#setup-dialog').close(); if (ask) postAction('/api/setup-apply', ask); });
+    $('#setup-undo').addEventListener('click', () => { if (confirm('Take back what Set up installed? The Python it installed is uninstalled, and the plugin jar and the webSMLM-simulation profile are restored (Micro-Manager must be closed). The kit environment, the module and the sample movie are not deleted.')) postAction('/api/setup-undo'); });
     $('#refresh-results').addEventListener('click', refreshState);
     $('#gpu-probe').addEventListener('click', () => postAction('/api/gpu-probe'));
     $$('[data-setup]').forEach(button => button.addEventListener('click', () => postAction('/api/setup', { kind: button.dataset.setup })));

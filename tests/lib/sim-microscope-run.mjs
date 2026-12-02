@@ -17,6 +17,7 @@ import { Microscope, loadSample, startMicroscopeServer } from './sim-microscope.
 import { MICROSCOPE_ROOT, MmControl, PROFILE_NAME, SIM_PORT, installProfile, launchMicroManager, removeProfile, writeChainFiles } from './sim-mm-chain.mjs';
 import { SimSkip, ensureMovie } from './sim-movie.mjs';
 import { onStopRequest } from './stop-request.mjs';
+import { offerSetup, setupDeps } from './mm-setup.mjs';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // The sample every scored and watched run uses unless --movie says otherwise: the kit's growing-cell movie with the electrons before the camera (--flux), a field of 1280 px
@@ -176,6 +177,9 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     // cells here and in tests/livestream/sim-experiment.mjs (watch and auto), which ask ensureSample() the same way.
     const seedText = get('--seed') ?? (/^\d+$/.test(process.env.WEBSMLM_SIM_SEED || '') ? process.env.WEBSMLM_SIM_SEED : '424242'), seed = Number(seedText);
     if (!/^\d+$/.test(seedText) || !Number.isSafeInteger(seed)) throw new Error(`--seed needs a whole number, got "${seedText}"`);
+    // What the run needs and is missing (Python, the kit, the sample, the plugin) is offered here with its plan, before anything starts (tests/lib/mm-setup.mjs). This file's own
+    // functions are handed over: a lazy import of the entry file from inside its own top-level await would wait for itself.
+    if (!get('--sample')) await offerSetup(setupDeps({ _sim: { findSample, ensureSample, ensureJar, uninstallChain } }), { ids: ['sample', 'plugin'], yes: a.includes('--yes'), log: console.log });
     let sampleDir = get('--sample');
     if (!sampleDir) { console.log(`sample for seed ${seed} (made now when it is not there yet: about 20 minutes the first time):`); sampleDir = await ensureSample({ seed, log: console.log }); }
     const m = await startMicroscope({ sampleDir, speed: Number(get('--speed') || 1), launch: !a.includes('--no-launch'), log: console.log, ask: t => t && console.log(`\nPLEASE: ${t}\n`) });

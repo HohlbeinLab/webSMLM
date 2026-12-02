@@ -5540,6 +5540,13 @@ together, and diagnoses JavaScript, Chromium/WebGPU, Python/Picasso, and dataset
 requirements before a run. Dataset downloads and setup actions are always
 explicit; running a test never downloads data automatically.
 
+Diagnostics also lists what the simulated microscope needs (Python 3.12, the kit's environment, the inSiliScope module, the sample
+movie, the streaming plugin in Micro-Manager). **Set up…** on a red row, or at the top for everything, shows in words what would be
+downloaded (from where, how big, which sha256 is required), installed and where, and how to undo it; nothing is done until you press
+**Accept**. Downloads are pinned in `tools/setup-manifest.json` and checked; sample movies are never downloaded, they are made on your
+computer. The same plan is available in a terminal as `npm --prefix tools run setup:mm`; see
+[`tests/README.md`](https://github.com/HohlbeinLab/webSMLM/blob/main/tests/README.md).
+
 The validation set covers a fixed-seed physical regime matrix, independent
 synthetic truth, a matched webSMLM/Picasso fixed-seed simulation, and the
 published EPFL high/low-density truth. Reports separate accuracy against truth,

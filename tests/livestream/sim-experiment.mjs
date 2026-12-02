@@ -53,6 +53,7 @@ import { mmChecks } from '../lib/mm-real.mjs';
 import { startMockMM } from '../lib/sim-mock-mm.mjs';
 import { DEFAULT_ROOT, ensureRealChain, startDetached, startRealMM } from '../lib/sim-real-mm.mjs';
 import { ensureSample, startMicroscope } from '../lib/sim-microscope-run.mjs';
+import { offerSetup, setupDeps } from '../lib/mm-setup.mjs';
 import { PLUGIN_WS, startScopeSource } from '../lib/sim-scope-source.mjs';
 import { onStopRequest, stopRequested } from '../lib/stop-request.mjs';
 import { appStatus, connectStream, decodeMask, drainArrivals, drainLive, findModels, installArrivalHook, installLiveHook, openApp, prepareApp, pushSource, readModelInfo, setControls, waitLiveIdle, waitStreamOpen } from '../lib/sim-page.mjs';
@@ -701,6 +702,7 @@ export async function prepare(args, log) {
   if (!modelPath || !existsSync(modelPath)) throw new SimSkip(`no segmentation model ${args.model ? `at ${args.model}` : 'found in temp/segmodel*/runs/*/export'} — pass --model <rod-bf-unet16-*.safetensors> (the model files are private and git-ignored)`);
   let dir = args.movie;
   const useScope = !args.mock && !args.player && args.real === undefined && (!dir || existsSync(join(dir, 'flux')));      // real frames and a movie without flux files cannot go through the microscope model
+  if (useScope && !dir) await offerSetup(setupDeps(), { ids: ['sample', 'plugin'], log });   // what is missing (Python, the kit, the sample, the plugin) is offered with its plan before anything is made
   if (args.real === 'deepbacs' || args.real === 'deepbacs-px79') dir = ensureDeepbacs(args.real === 'deepbacs' ? 'px158' : 'px79');
   else if (args.real === 'mothermachine') dir = mothermachineDir();
   if (dir) { if (!existsSync(dir)) throw new SimSkip(`the movie folder ${dir} does not exist — pass --movie <folder with image/ and labels/>`); }

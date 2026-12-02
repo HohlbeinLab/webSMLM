@@ -102,6 +102,38 @@ command queue runs at a time.
 - `tests/results/` contains generated JSON, remembered local data paths, and
   latest HTML reports. It is also git-ignored.
 
+## Set up: what the simulated microscope needs, done for you after you accept
+
+The simulated microscope needs Python 3.12 and the kit's environment (to make the sample movie), the inSiliScope module the movie
+generator uses, the sample movie itself, and the streaming plugin in Micro-Manager. Nothing of this is bundled: **sample movies are
+never downloaded, they are made on your computer.** **Set up** does the missing parts for you, after you accept:
+
+- In the dashboard, Diagnostics: **Set up…** at the top (everything that is missing) or **Set up…** on a red row. A window lists, in
+  words, what will be downloaded (from where, how big, which sha256 is required), what will be installed and where, and how to undo
+  it. **Accept** runs exactly that plan and the log says what was done.
+- In a terminal: `npm --prefix tools run setup:mm -- plan` (what is missing; changes nothing), `... -- apply` (shows the plan, asks
+  y/N, does it), `... -- undo`. The simulation scripts ask the same question when something is missing; without a terminal (as when
+  the dashboard runs them) they only say where the button is. `--yes` or `WEBSMLM_SETUP_YES=1` accept for an unattended run.
+
+What it can do: Python 3.12.10 from python.org for your user only (no administrator rights, PATH and file associations are not
+changed; into `%LOCALAPPDATA%\webSMLM\python312`); the kit's environment (`setup --torch cpu`, the kit downloads its packages from
+PyPI); the inSiliScope module (`download --only insiliscope-viewer-module`; saying yes accepts its licence, which the plan shows);
+the sample movie (computed here, about 20 minutes and 2.4 GB); the plugin jar (a build of yours in `target/`, or the release asset
+pinned in `tools/setup-manifest.json`), copied into Micro-Manager's `mmplugins` folder while Micro-Manager is closed.
+
+What it checks: every download address, size and sha256 is pinned in `tools/setup-manifest.json`, so in the commit you cloned and
+not on a release page; only https from listed hosts, every redirect included; a download that does not match is removed; the Python
+installer's Windows code signature must be valid and name "Python Software Foundation" before it is run; the plugin jar is looked
+into (the plugin classes are there, no entry escapes its folder) before it is placed. Nothing is written or run before you accept.
+
+What it does not do: install Micro-Manager itself (get it from micro-manager.org), give your user write access to Program Files
+(if Windows refuses it says so and changes nothing), or delete the large things on undo (the kit environment, the module and the
+sample movie are named, not removed). The install steps are for Windows; elsewhere it says what to install.
+
+The maintainer's side: `npm --prefix tools run plugin:release -- --tag vX.Y.Z` builds the jar, uploads it to an existing release
+after asking, downloads it back to compare, then pins it in the manifest (commit the manifest); it never creates a release or a tag.
+Test: `tests/harness/test-mm-setup.mjs` (no network, nothing installed; the real dashboard page in Chromium).
+
 ## Simulated microscope in Micro-Manager (what it puts outside the project, and how to take it back)
 
 `npm --prefix tools run live:microscope` (and the two simulated live experiments, `live:sim-experiment` and
