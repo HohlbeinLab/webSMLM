@@ -128,6 +128,7 @@ try {
   await page.waitForFunction(() => !segPending);
   assert.ok(await page.evaluate(() => segmentedImageLabels.arr[15*32+16]>0 && segmentedImageLabels.arr[8*32+8]===0));
   const preview = await page.evaluate(() => {
+    $('segAreaMin').value='0'; $('segAreaMin').dispatchEvent(new Event('change'));   // this image's cells are far below the default Min. cell area (50 px), which hides them in the mask
     const slider=$('segOpacity');
     const sample=()=>Array.from(rawFull.getContext('2d').getImageData(16,15,1,1).data).slice(0,3);
     slider.value='0'; slider.dispatchEvent(new Event('input')); const image=sample();
@@ -185,18 +186,18 @@ try {
   assert.ok(await page.evaluate(() => segSourceImage?.name==='separate-brightfield.tif'));
 
   await page.evaluate(() => applyCropToRaw(0,0,24,24));
+  // A crop keeps Apply segmentation and segments the region, cutting the source image with it (tests/cpu/test-seg-crop.mjs covers it in full).
+  await page.waitForFunction(() => segmentedImageLabels && segmentedImageLabels.w===24 && !segPending);
   assert.deepEqual(await page.evaluate(() => ({ applied:$('applySegmentation').checked,
-    mask:segmentedImageLabels, source:segSourceImage, width:stack.w })), { applied:false, mask:null, source:null, width:24 });
+    maskW:segmentedImageLabels.w, maskH:segmentedImageLabels.h, source:segSourceImage && segSourceImage.name, width:stack.w })), { applied:true, maskW:24, maskH:24, source:'separate-brightfield.tif', width:24 });
   await page.setInputFiles('#segSourceFile', {name:'wrong-size.tif',mimeType:'image/tiff',buffer:sourceImage});
   await page.waitForFunction(() => !segPending && $('logText').textContent.includes('Use an image of the same pixel dimensions'));
-  assert.equal(await page.evaluate(() => segSourceImage), null);
+  assert.equal(await page.evaluate(() => segSourceImage && segSourceImage.name), 'separate-brightfield.tif');   // a refused file leaves the source the crop carried
   assert.match(await page.evaluate(() => $('logText').textContent), /Use an image of the same pixel dimensions/);
   await page.setInputFiles('#segSourceFile', {name:'two-frame-source.tif',mimeType:'image/tiff',buffer:Buffer.from(movie,'base64')});
   await page.waitForFunction(() => !segPending && $('logText').textContent.includes('select a single image, not a stack'));
-  assert.equal(await page.evaluate(() => segSourceImage), null);
-  await page.waitForFunction(() => segDefaultsFor === stack);
-  await page.evaluate(() => { $('applySegmentation').checked=true; $('applySegmentation').dispatchEvent(new Event('change')); });
-  await page.waitForFunction(() => segmentedImageLabels?.w === 24);
+  assert.equal(await page.evaluate(() => segSourceImage && segSourceImage.name), 'separate-brightfield.tif');   // a refused file leaves the source the crop carried
+  await page.waitForFunction(() => segmentedImageLabels?.w === 24 && !segPending);   // Apply stayed ticked through the crop: the region is already segmented
   await page.evaluate(async () => { $('rotateMovie').value='90'; await applyMovieRotation(); });
   assert.deepEqual(await page.evaluate(() => ({ applied:$('applySegmentation').checked,
     mask:segmentedImageLabels, width:stack.w })), { applied:false, mask:null, width:32 });
