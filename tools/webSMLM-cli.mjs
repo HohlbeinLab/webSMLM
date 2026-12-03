@@ -27,6 +27,7 @@
 //   node webSMLM-cli.mjs --file stack.tif --pxnm 100 --correctDrift --sptTrack --frametime 0.05
 //   node webSMLM-cli.mjs --file stack.tif --pxnm 100 --correctDrift --computeNeNA --computeFRC --exportPlots
 //   node webSMLM-cli.mjs --file stack.tif --pxnm 100 --sptTrack --segmentation mask.tif --segAreaMin 50 --segAreaMax 5000
+//   node webSMLM-cli.mjs --file stack.tif --pxnm 100 --sptTrack --segmentationModel cells.safetensors --segmentationSource brightfield.tif
 //   node webSMLM-cli.mjs --file stack.tif --pxnm 100 --exportHistograms photons,sigma,bg
 //   node webSMLM-cli.mjs --file stack.tif --pxnm 100 --sptTrack --exportTrackData
 //   node webSMLM-cli.mjs --file stack.tif --pxnm 100 --exportSmlm --exportPicasso   (also result.smlm / result.hdf5)
@@ -134,6 +135,15 @@
 // cells' localizations actually get tracked; result.csv gains cell_id/
 // cell_area columns for every localization once this is set. Ignored
 // without --sptTrack (nothing to switch the tracking mode of).
+// --segmentationModel <model.safetensors> --segmentationSource <image.tif> segment
+// the single 2D source image with a learned model (tools/segmodel) instead of
+// reading a mask: the headless equivalent of Load model + Load source image +
+// Apply. Both flags go together and exclude --segmentation (a ready-made mask).
+// The model runs whenever it is given; with --sptTrack its cells feed per-cell
+// tracking like --segmentation's. --out gains segmentation.tif (uint16 labels)
+// and summary.json a "segmentation" entry (cell count, model, timings; never
+// the labels). --segModelFgThreshold/--segModelHMin/--segModelInvert (flip the image
+// before the network, on top of the model's own setting) are ordinary PARAMS overrides.
 // --estimateGainOffset runs PCFO gain/offset estimation (docs/DOCUMENTATION.md
 // §2 Fit / §8) on --file itself before localizing, overriding --gain/--camoffset
 // with the estimate (summary.json's "pcfo" field records what was found; falls
@@ -179,7 +189,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, '..');
 
 // ---- argv parsing: --key value / --key=value / bare --flag => true ----
-const SPECIAL = new Set(['file', 'calibration', 'segmentation', 'out', 'headed']);
+const SPECIAL = new Set(['file', 'calibration', 'segmentation', 'segmentationModel', 'segmentationSource', 'out', 'headed']);
 const argv = process.argv.slice(2);
 const opts = { headed: false };   // opts.out is resolved below, once filePath is known
 const configOverrides = {};
@@ -208,6 +218,13 @@ const calibIsJson = calibPath ? /\.json$/i.test(calibPath) : false;
 const calibIsTiff = calibPath ? /\.tiff?$/i.test(calibPath) : false;
 const calibrationJson = calibIsJson ? JSON.parse(readFileSync(calibPath, 'utf8')) : null;
 const segPath = opts.segmentation ? resolve(opts.segmentation) : null;
+const segModelPath = opts.segmentationModel ? resolve(opts.segmentationModel) : null;
+const segSourcePath = opts.segmentationSource ? resolve(opts.segmentationSource) : null;
+
+if (segPath && segModelPath) {
+  console.error('error: give --segmentation (a mask) or --segmentationModel (a model), not both');
+  process.exit(1);
+}
 
 if (calibrationOnly && !calibIsTiff) {
   console.error('error: --calibrationOnly needs --calibration <bead-stack.tif> (a .tif/.tiff to build a calibration from, not a .json)');
@@ -254,9 +271,10 @@ const RECORD_FILENAMES = {
   csv: 'result.csv',
   smlm: 'result.smlm',
   hdf5: 'result.hdf5',
+  segtif: 'segmentation.tif',
 };
-// --exportSmlm / --exportPicasso: the file arrives as base64 chunks, written as bytes.
-const BINARY_KINDS = new Set(['smlm', 'hdf5']);
+// --exportSmlm / --exportPicasso / --segmentationModel: the file arrives as base64 chunks, written as bytes.
+const BINARY_KINDS = new Set(['smlm', 'hdf5', 'segtif']);
 const recordStreams = new Map();   // kind -> {stream, count}
 function writeRecordBatch(kind, batch) {
   let entry = recordStreams.get(kind);
@@ -356,9 +374,17 @@ try {
     console.log(`Uploading segmentation image ${segPath}...`);
     await page.setInputFiles('#segmentationFileInput', segPath);
   }
+  if (segModelPath) {
+    console.log(`Uploading segmentation model ${segModelPath}...`);
+    await page.setInputFiles('#segmentationModelInput', segModelPath);
+  }
+  if (segSourcePath) {
+    console.log(`Uploading segmentation source image ${segSourcePath}...`);
+    await page.setInputFiles('#segmentationSourceInput', segSourcePath);
+  }
 
   console.log('Running analyze()...');
-  const result = await page.evaluate(async ({ rawConfig, calibrationJson, calibIsTiff, hasSeg, fileInputId, calFileInputId, segFileInputId, progressTag, logTag, recordTag }) => {
+  const result = await page.evaluate(async ({ rawConfig, calibrationJson, calibIsTiff, hasSeg, hasSegModel, hasSegSource, fileInputId, calFileInputId, segFileInputId, segModelInputId, segSourceInputId, progressTag, logTag, recordTag }) => {
     const config = {};
     for (const key in rawConfig) {
       const spec = PARAMS[key];
@@ -381,6 +407,8 @@ try {
     if (calibrationJson) config.calibrationJson = calibrationJson;
     if (calibIsTiff) config.calibrationFile = document.getElementById(calFileInputId).files[0];
     if (hasSeg) config.segmentationFile = document.getElementById(segFileInputId).files[0];
+    if (hasSegModel) config.segmentationModel = document.getElementById(segModelInputId).files[0];
+    if (hasSegSource) config.segmentationSource = document.getElementById(segSourceInputId).files[0];
     // Forward both live via console.log — page.on('console') on the Node
     // side (real-time) sees these as the run progresses, unlike the
     // eventual return value below, which only arrives once fully done.
@@ -427,13 +455,16 @@ try {
       // itself only returns {nTracks, nQualify, meanD, medianD}, so unlike
       // sSmlmPair/pcfo above there's nothing further to trim here.
       spt: r.spt,
+      // segmentation.labels (the cell mask, w*h values) is redundant with
+      // segmentation.tif, streamed through onRecord — dropped here like locs.
+      segmentation: r.segmentation ? { ...r.segmentation, labels: undefined } : null,
       // sSmlmPreview is already a small summary too ({nCandidates, scanMax}
       // — analyze() never returns the raw candidate array itself), nothing
       // further to trim.
       sSmlmPreview: r.sSmlmPreview,
       plots: r.plots,
     };
-  }, { rawConfig: configOverrides, calibrationJson, calibIsTiff, hasSeg: !!segPath, fileInputId: 'analyzeFileInput', calFileInputId: 'calibrationFileInput', segFileInputId: 'segmentationFileInput', progressTag: PROGRESS_TAG, logTag: LOG_TAG, recordTag: RECORD_TAG });
+  }, { rawConfig: configOverrides, calibrationJson, calibIsTiff, hasSeg: !!segPath, hasSegModel: !!segModelPath, hasSegSource: !!segSourcePath, fileInputId: 'analyzeFileInput', calFileInputId: 'calibrationFileInput', segFileInputId: 'segmentationFileInput', segModelInputId: 'segmentationModelInput', segSourceInputId: 'segmentationSourceInput', progressTag: PROGRESS_TAG, logTag: LOG_TAG, recordTag: RECORD_TAG });
 
   // Flush every record stream (fs.WriteStream buffers internally) before
   // reporting what was written — otherwise the tail of a large .ndjson file
@@ -485,6 +516,7 @@ try {
       nLocalizations: result.nLocalizations, timings: result.timings,
       drift: result.drift, nena: result.nena, frc: result.frc, pcfo: result.pcfo,
       sSmlmPair: result.sSmlmPair, sSmlmPreview: result.sSmlmPreview, spt: result.spt,
+      segmentation: result.segmentation,
     }, null, 2));
 
     const extra = [...plotFiles, ...recordFiles, ...[...BINARY_KINDS].filter(k => recordStreams.has(k)).map(k => RECORD_FILENAMES[k])];

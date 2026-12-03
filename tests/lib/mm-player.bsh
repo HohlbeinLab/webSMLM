@@ -1,0 +1,160 @@
+// webSMLM frame player for Micro-Manager. The simulated live experiment (tests/livestream/sim-experiment.mjs) writes a copy of this file with
+// ROOT filled in (tests/lib/sim-real-mm.mjs, writePlayer()) and tells you where it is.
+//
+// Run it ONCE per Micro-Manager session: Tools > Script Panel > open the file > Run (Micro-Manager has no way to start a script from outside).
+// It then waits for jobs. For each job it makes a fresh datastore and display (so the webSMLM_Streaming plugin, which looks for new displays
+// twice a second, finds it), waits 1.5 s for that, and puts the job's frames in at the playback rate, as if a camera had acquired them. The plugin
+// streams every frame it finds, at once. Stop it with the Script Panel's Stop button, or "quit=1" in control.txt; the display of the last job stays.
+//
+// Files in ROOT (all plain text, so nothing here needs a JSON library):
+//   control.txt  written by the harness, lines key=value, last line end=1 (a file without it is half written and ignored):
+//                job (a new number starts a new job), count (frames in the job), fps, paused (0|1), skip (frames to skip, a running total),
+//                waitMs (how long to wait for a frame file, default 15000), quit (1 = stop); job=0 abandons the running job
+//   job-N/00000.tif ...  the frames of job N, one single-channel 16-bit TIFF each, written by the harness a few frames ahead of the player
+//   state.txt    written here every loop: alive (epoch ms), job, phase (idle | starting | paused | playing | finished | error | stopped), played, msg, end=1
+//   played.log   appended here, one line per frame put into the datastore: "job index epochMs"
+import ij.IJ;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.FileWriter;
+import java.util.HashMap;
+
+String ROOT = "@@ROOT@@";
+int PLAYER_VERSION = 1;
+int DISCOVER_MS = 1500;
+File rootDir = new File(ROOT);
+HashMap ctl = new HashMap();
+Object store = null;
+Object display = null;
+String endPhase = "idle";   // how the last job ended (kept in state.txt until the next job)
+String endMsg = "";
+int lastPlayed = 0;
+
+long now() { return System.currentTimeMillis(); }
+
+String pad(int i) { String s = "" + i; while (s.length() < 5) s = "0" + s; return s; }
+
+void writeState(String phase, int job, int played, String msg) {
+  try {
+    String t = "alive=" + now() + "\njob=" + job + "\nphase=" + phase + "\nplayed=" + played + "\nversion=" + PLAYER_VERSION + "\nmsg=" + msg.replace('\n', ' ') + "\nend=1\n";
+    FileOutputStream o = new FileOutputStream(new File(rootDir, "state.txt"));
+    o.write(t.getBytes("UTF-8"));
+    o.close();
+  } catch (Throwable e) { /* the harness reads the next one */ }
+}
+
+void logPlayed(int job, int index, long at) {
+  FileWriter w = new FileWriter(new File(rootDir, "played.log"), true);
+  w.write(job + " " + index + " " + at + "\n");
+  w.close();
+}
+
+// The newest complete control.txt, or null (missing or half written: the caller keeps what it had).
+HashMap readControl() {
+  try {
+    File f = new File(rootDir, "control.txt");
+    if (!f.exists()) return null;
+    String t = new String(java.nio.file.Files.readAllBytes(f.toPath()), "UTF-8");
+    if (t.indexOf("end=1") < 0) return null;
+    HashMap m = new HashMap();
+    String[] ls = t.split("\n");
+    for (int i = 0; i < ls.length; i++) {
+      String l = ls[i].trim();
+      int k = l.indexOf("=");
+      if (k > 0) m.put(l.substring(0, k), l.substring(k + 1));
+    }
+    return m;
+  } catch (Throwable e) { return null; }
+}
+
+double num(HashMap m, String k, double d) {
+  Object v = m.get(k);
+  if (v == null) return d;
+  try { return Double.parseDouble(v.toString()); } catch (Throwable e) { return d; }
+}
+
+void refresh() { HashMap c = readControl(); if (c != null) ctl = c; }
+
+void endJob(String phase, int job, int played, String msg) { endPhase = phase; endMsg = msg; lastPlayed = played; writeState(phase, job, played, msg); }
+
+void closeJob() {
+  try { if (display != null) display.close(); } catch (Throwable e) { }
+  try { if (store != null) store.close(); } catch (Throwable e) { }
+  display = null;
+  store = null;
+}
+
+// A job is abandoned when quit is asked for or the harness moved to another job (job=0 means "stop this one, play nothing").
+boolean abandoned(int job) { return num(ctl, "quit", 0) == 1 || (int) num(ctl, "job", 0) != job; }
+
+// One job: returns when its frames are played, a frame never came, or quit was asked for.
+void playJob(int job) {
+  File jobDir = new File(rootDir, "job-" + job);
+  refresh();
+  int count = (int) num(ctl, "count", 0);
+  lastPlayed = 0;
+  store = mm.data().createRAMDatastore();
+  display = mm.displays().createDisplay(store);
+  mm.displays().manage(store);
+  writeState("starting", job, 0, "display created, waiting " + DISCOVER_MS + " ms for the plugin to find it");
+  long until = now() + DISCOVER_MS;
+  while (now() < until) { Thread.sleep(50); refresh(); if (abandoned(job)) return; }
+  int i = 0;
+  int skipped = 0;
+  double fps = num(ctl, "fps", 2);
+  long anchor = now();
+  int anchorI = 0;
+  while (i < count) {
+    refresh();
+    if (abandoned(job)) return;
+    double nf = num(ctl, "fps", fps);
+    if (nf != fps && nf > 0) { fps = nf; anchor = now(); anchorI = i; }
+    int sk = (int) num(ctl, "skip", 0);
+    if (sk > skipped) { i = Math.min(count, i + (sk - skipped)); skipped = sk; anchor = now(); anchorI = i; continue; }
+    if (num(ctl, "paused", 0) == 1) { writeState("paused", job, i, ""); Thread.sleep(50); anchor = now(); anchorI = i; continue; }
+    long wait = anchor + (long) ((i - anchorI) * 1000.0 / fps) - now();
+    if (wait > 20) { Thread.sleep(20); continue; }
+    if (wait > 0) Thread.sleep(wait);
+    File f = new File(jobDir, pad(i) + ".tif");
+    long t0 = now();
+    long waitMs = (long) num(ctl, "waitMs", 15000);
+    while (!f.exists() && now() - t0 < waitMs) Thread.sleep(10);
+    if (!f.exists()) { endJob("error", job, i, "frame file missing: " + f.getPath()); return; }
+    ij.ImagePlus imp = IJ.openImage(f.getPath());
+    if (imp == null) { endJob("error", job, i, "ImageJ could not open " + f.getPath()); return; }
+    if (imp.getBitDepth() != 16) { endJob("error", job, i, "frame " + i + " is " + imp.getBitDepth() + "-bit, the player puts in 16-bit frames only"); return; }
+    Object pixels = imp.getProcessor().getPixels();
+    Object coords = mm.data().getCoordsBuilder().time(i).build();
+    Object image = mm.data().createImage(pixels, imp.getWidth(), imp.getHeight(), 2, 1, coords, mm.data().getMetadataBuilder().build());
+    store.putImage(image);
+    logPlayed(job, i, now());
+    i++;
+    lastPlayed = i;
+    writeState("playing", job, i, "");
+  }
+  endJob("finished", job, i, "");
+}
+
+int curJob = 0;
+try {
+  writeState("idle", 0, 0, "player " + PLAYER_VERSION + " waiting for a job");
+  while (true) {
+    refresh();
+    if (num(ctl, "quit", 0) == 1) break;
+    int job = (int) num(ctl, "job", 0);
+    if (job > 0 && job != curJob) {
+      curJob = job;
+      endPhase = "idle"; endMsg = "";
+      closeJob();
+      try { playJob(job); }
+      catch (InterruptedException ie) { throw ie; }
+      catch (Throwable e) { endJob("error", job, lastPlayed, "" + e); }
+    } else {
+      writeState(endPhase, curJob, lastPlayed, endMsg);
+    }
+    Thread.sleep(100);
+  }
+  writeState("stopped", curJob, lastPlayed, "quit asked for");
+} catch (Throwable e) {
+  writeState("stopped", curJob, lastPlayed, "stopped: " + e);
+}

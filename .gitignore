@@ -22,3 +22,7 @@ __pycache__/
 
 # Segmentation Implementation
 tools/Segmentation/*
+
+# Working notes of the live-segmentation build (research, data evidence, release prep): kept locally, not published.
+# The design itself is docs/design/live-segmentation.md.
+/docs/design/live-segmentation/

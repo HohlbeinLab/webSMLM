@@ -1,0 +1,155 @@
+# Source registry of the segmentation kit (spec §13.6). One [[source]] per thing the kit may fetch or read.
+# segmodel/registry.py checks every field; `segmodel.py download` fetches and verifies what the configuration needs.
+#
+#   name              ^[a-z0-9-]{1,32}$, unique
+#   kind              file: the kit downloads one URL, verified by size and sha256, into <work>/<dest>
+#                     websmlm-dataset: `node tests/data/download.mjs <js_name>` downloads it; files already present
+#                     under <repo>/temp/ are reused. `expect` lists its files (path relative to <repo>/temp, with a
+#                     size_bytes and sha256 where one is registered; a file with neither is only checked for existence)
+#   licence, licence_url, licence_verified (default false: nothing is checked against the source's terms yet),
+#   allowed_use       train | test | baseline | generator | ood-negative; "train" also needs licence_verified = true
+#                     and a licence from the allow-list in registry.py. The shipped model R_v1 has no train source;
+#                     deepbacs-ecoli-bf-train is the one train source (candidate model rod-bf-unet16-2.0.0).
+#                     A source has ONE use: a file that serves two uses is listed twice with the same url, sha256
+#                     and dest (deepbacs-ecoli-bf-train / -test), and each entry has its own licence record.
+#   citation, doi     where one exists (the model file's credit is built from them: registry.attribution())
+#   labels, pixel_size_nm   either kind; pixel_size_nm = the native pixel size of the images as given; labels =
+#                     "human:*" or "synthetic:*" is scored as accuracy, "algorithm:*" as agreement, never accuracy
+
+[[source]]
+name = "insiliscope-viewer-module"
+kind = "file"
+url = "https://raw.githubusercontent.com/kjamartens/insiliscope/a3088e84d7ad170df08068bcde8d890aa11b299e/web/insiliscope_module.js"
+sha256 = "2187b88e841cf9eb9e9f5536d7ea6a844e315ca032372dba4e60ffbec255c2a5"
+size_bytes = 3351627
+dest = "vendor/insiliscope_module.js"
+licence = "BSD-3-Clause; embeds FPbase data CC BY-SA 4.0"
+licence_url = "https://github.com/kjamartens/insiliscope"
+allowed_use = "generator"
+citation = "inSiliScope, github.com/kjamartens/insiliscope (code BSD-3-Clause; the viewer module embeds FPbase data, CC BY-SA 4.0: fetched with a sha256 check, never committed)"
+
+[[source]]
+name = "omnipose-bact-phase"
+kind = "file"
+url = "https://raw.githubusercontent.com/kevinjohncutler/omnipose-models/main/bact_phase_omnitorch_0"
+sha256 = "a34cf4b379f207b5f450377833ed8d95927a45ddcd436aabcb7189f2ef25d07c"
+size_bytes = 26556243
+dest = "data/baseline-models/bact_phase_omnitorch_0"
+licence = "LicenseRef-Omnipose-NonCommercial"
+licence_url = "https://github.com/kevinjohncutler/omnipose"
+allowed_use = "baseline"
+citation = "Cutler et al., Omnipose, Nat. Methods 19:1438 (2022)"
+doi = "10.1038/s41592-022-01639-4"
+
+[[source]]
+name = "cas12a-targeting"
+kind = "websmlm-dataset"
+js_name = "cas12a-segmentation"
+expect = [
+  {path = "sptPALM-Python/experimental_data/Cas12aTargeting_procBrightfield.tif", size_bytes = 60489, sha256 = "fb99ecf4dcbb8c27d9364b80effc2e9b5cf46897034c0068bc8fe0aaea6b0729"},
+  {path = "sptPALM-Python/experimental_data/Cas12aTargeting_procBrightfield_segm.tif", size_bytes = 242866, sha256 = "67efa155a3d3bb348400b3d6914ce3ba906ea8c851f26338f5259d9c5f6f1e78"},
+  {path = "sptPALM-Python/experimental_data/Cas12aTargeting_localisations_part1_MLE_thunder.csv", size_bytes = 13170171, sha256 = "d019f11dc17573c9a687ca91194945c7e98525985b8cf2d53fb62c16240fd034"},
+  {path = "sptPALM-Python/experimental_data/Cas12aTargeting_localisations_part2_MLE_thunder.csv", size_bytes = 13733572, sha256 = "67cf6457020b380b00ccfc57899371b552111c9c56c2ce4c2931628576d26796"},
+]
+labels = "algorithm:fiji-watershed-macro"
+pixel_size_nm = 119
+licence = "CC-BY-4.0"
+licence_url = "https://github.com/HohlbeinLab/sptPALM-Python"
+licence_verified = true
+allowed_use = "test"
+citation = "sptPALM-Python, HohlbeinLab, github.com/HohlbeinLab/sptPALM-Python (Cas12a targeting field and its Fiji watershed mask)"
+
+[[source]]
+name = "cas12a-scrambled"
+kind = "websmlm-dataset"
+js_name = "cas12a-scrambled"
+expect = [
+  {path = "sptPALM-Python/experimental_data/Cas12aScrambled_procBrightfield.tif", size_bytes = 59273, sha256 = "a1836b417f4dd66f7284c7d43cdf7672f4ccf12a29af7434957554f6c2b3cc26"},
+  {path = "sptPALM-Python/experimental_data/Cas12aScrambled_procBrightfield_segm.tif", size_bytes = 238002, sha256 = "4f1534d372aa1352686aafb30e4f088283dbe41e4432a8a721d04851499ababf"},
+  {path = "sptPALM-Python/experimental_data/Cas12aScrambled_localisations_part1_MLE_thunder.csv", size_bytes = 8749041, sha256 = "8a847f4e4bac52cdf47ae5599604271811fcca7e479f5034da4ed9252f31453a"},
+  {path = "sptPALM-Python/experimental_data/Cas12aScrambled_localisations_part2_MLE_thunder.csv", size_bytes = 5778837, sha256 = "758e3547da1a2c28abcbcb67694354723049830212a7e80114c0f62d48403a50"},
+]
+labels = "algorithm:fiji-watershed-macro"
+pixel_size_nm = 119
+licence = "CC-BY-4.0"
+licence_url = "https://github.com/HohlbeinLab/sptPALM-Python"
+licence_verified = true
+allowed_use = "test"
+citation = "sptPALM-Python, HohlbeinLab, github.com/HohlbeinLab/sptPALM-Python (Cas12a scrambled control field and its Fiji watershed mask)"
+
+[[source]]
+name = "epfl-as-ld"
+kind = "websmlm-dataset"
+js_name = "epfl-as-ld"
+expect = [
+  {path = "EPFL-SMLM-2016/sequence-as-stack-MT0.N1.LD-AS-Exp.tif", size_bytes = 166584580, sha256 = "324724e4d8015614c88e674cd7438fb0f5e1092b3d5b53ece033c6e774c01977"},
+]
+pixel_size_nm = 100
+licence = "LicenseRef-EPFL-SMLM-2016 (terms on the challenge page; not verified)"
+licence_url = "https://bigwww.epfl.ch/srm/dataset/challenge-3D-simulation/index.html"
+licence_verified = false
+allowed_use = "ood-negative"
+citation = "Sage et al., Nat. Methods 16:387 (2019)"
+doi = "10.1038/s41592-019-0364-4"
+
+[[source]]
+name = "epfl-as-hd"
+kind = "websmlm-dataset"
+js_name = "epfl-as-hd"
+expect = [
+  {path = "EPFL-SMLM-2016/sequence-as-stack-MT0.N1.HD-AS-Exp.tif", size_bytes = 20822904, sha256 = "7a3aff3fdffde322c094d9c86c34dd26da9c79cecc7fab4bccf868eb46f78e60"},
+]
+pixel_size_nm = 100
+licence = "LicenseRef-EPFL-SMLM-2016 (terms on the challenge page; not verified)"
+licence_url = "https://bigwww.epfl.ch/srm/dataset/challenge-3D-simulation/index.html"
+licence_verified = false
+allowed_use = "ood-negative"
+citation = "Sage et al., Nat. Methods 16:387 (2019)"
+doi = "10.1038/s41592-019-0364-4"
+
+[[source]]
+name = "epfl-dh"
+kind = "websmlm-dataset"
+js_name = "epfl-dh"
+expect = [
+  {path = "sequence-MT0.N1.LD-DH-Exp-as-stack/sequence-as-stack-MT0.N1.LD-DH-Exp.tif"},
+]
+pixel_size_nm = 100
+licence = "LicenseRef-EPFL-SMLM-2016 (terms on the challenge page; not verified)"
+licence_url = "https://bigwww.epfl.ch/srm/dataset/challenge-3D-simulation/index.html"
+licence_verified = false
+allowed_use = "ood-negative"
+citation = "Sage et al., Nat. Methods 16:387 (2019)"
+doi = "10.1038/s41592-019-0364-4"
+
+[[source]]
+name = "deepbacs-ecoli-bf-train"
+kind = "file"
+url = "https://zenodo.org/records/5550935/files/DeepBacs_Data_Segmentation_E.coli_Brightfield_dataset.zip?download=1"
+sha256 = "f812a2f814c3875c78fcc1609a2e9b34c916c7a9911abbf8117f423536ef1c17"
+size_bytes = 555573806
+dest = "data/raw/deepbacs-ecoli-bf/DeepBacs_Data_Segmentation_E.coli_Brightfield_dataset.zip"
+labels = "human:manual-instance-masks"
+pixel_size_nm = 79
+licence = "CC-BY-4.0"
+licence_url = "https://creativecommons.org/licenses/by/4.0/legalcode"
+licence_verified = true
+citation = "Spahn et al., DeepBacs for multi-task bacterial image analysis using open-source deep learning approaches, Commun. Biol. 5:688 (2022); dataset: Spahn and Heilemann, DeepBacs - Escherichia coli bright field segmentation dataset (v1, 2021), Zenodo, doi 10.5281/zenodo.5550935"
+doi = "10.1038/s42003-022-03634-z"
+allowed_use = "train"
+
+[[source]]
+name = "deepbacs-ecoli-bf-test"
+kind = "file"
+url = "https://zenodo.org/records/5550935/files/DeepBacs_Data_Segmentation_E.coli_Brightfield_dataset.zip?download=1"
+sha256 = "f812a2f814c3875c78fcc1609a2e9b34c916c7a9911abbf8117f423536ef1c17"
+size_bytes = 555573806
+dest = "data/raw/deepbacs-ecoli-bf/DeepBacs_Data_Segmentation_E.coli_Brightfield_dataset.zip"
+labels = "human:manual-instance-masks"
+pixel_size_nm = 79
+licence = "CC-BY-4.0"
+licence_url = "https://creativecommons.org/licenses/by/4.0/legalcode"
+licence_verified = true
+citation = "Spahn et al., DeepBacs for multi-task bacterial image analysis using open-source deep learning approaches, Commun. Biol. 5:688 (2022); dataset: Spahn and Heilemann, DeepBacs - Escherichia coli bright field segmentation dataset (v1, 2021), Zenodo, doi 10.5281/zenodo.5550935"
+doi = "10.1038/s42003-022-03634-z"
+allowed_use = "test"

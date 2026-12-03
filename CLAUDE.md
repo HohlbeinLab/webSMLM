@@ -12,15 +12,15 @@ paragraph here to the new current behaviour; don't append a "reported… fixed�
 
 webSMLM is a **single-file** browser tool for single-molecule localization microscopy (SMLM): the
 whole application — HTML, CSS, JavaScript and the two bundled decoders (pako, UTIF) — lives in
-`webSMLM.html` (about 25,000 lines). It loads a raw movie, detects/localizes emitters and renders a
+`webSMLM.html` (about 29,000 lines). It loads a raw movie, detects/localizes emitters and renders a
 super-resolution image, **entirely client-side** (no upload, no server, no network calls at runtime).
 `index.html` only redirects to `webSMLM.html` for the bare Pages URL.
 
 `webSMLM.html` has **no build system, no package.json, no dependency install**. Running the app =
 opening the file in a browser. Don't introduce a bundler, framework or npm dependency into the app;
 new third-party code is inlined with its licence honoured in the head banner. `tools/` (Node +
-Playwright CLI and test tooling, with its own `package.json`) is the one exception and stays outside
-the app.
+Playwright CLI and test tooling, with its own `package.json`, and the Python training kit
+`tools/segmodel/`) is the one exception and stays outside the app.
 
 ## CellField (microtubule cell field) = generated insiliscope block
 
@@ -97,6 +97,11 @@ what makes GUI and command-line use interchangeable.
     (file per frame, natural-sorted); more → `makeConcatStack()` (one recording split by size). Files
     are filtered by magic bytes, not extension. The same path serves the file input, calibration and
     headless `files`/`calibrationFiles`.
+  - **Segmentation model files** are safetensors: `stSniff()` (u64 header length + a JSON header starting
+    with `{`; disjoint from the TIFF/BigTIFF/ND2/FITS/JSON/CSV magics), `parseSafetensors()` and
+    `isSegModelFile()` (`'segmodel'` | `'safetensors'` | null from the header bytes only, capped at 16 MiB)
+    sit after `isBigTiffFile()`. The sniff never runs inside `loadTiffFile()`; `loadFiles()` runs it
+    first (see **pipeline**), so a model is never decoded as a movie. Their parsing is **segmodel**'s.
   - Hints (logged, never applied): `tiffScaleHint()` (ImageJ pixel size only when `unit=` is
     micrometers, resolved value must be 1–100000 nm; `finterval=`), `mmMetadataHint()`
     (Micro-Manager tag 51123 JSON, `ifd.t51123.join('')`; frame interval from a 25-frame sample).
@@ -124,7 +129,9 @@ what makes GUI and command-line use interchangeable.
     with the previous parser, synthetic `.smlm`, the real ShareLoc file when present).
   - `makeCroppedStack()` (raw-panel crop) replaces `stack` with a sliced wrapper (original kept in
     `originalStack`), so nothing downstream needs offsets; crop bounds ride on the stack for logged
-    commands (`cropCmdFields()`).
+    commands (`cropCmdFields()`). A crop or uncrop does not start the segmentation over: Apply segmentation stays ticked and
+    the segmentation runs again on the new stack (**spt**: `segCropCarry()`, `segRestoreAfterCrop()`, `segAfterCrop()`);
+    headless, `analyze({crop*})` cuts a `segmentationSource`/`segmentationFile` of the uncropped size with the crop.
   - **Play** (`rawPlayBtn`, left of the raw crop tool; `toggleMoviePlayback()`/`playMovie()`/`stopMovie()`):
     a rAF loop shows the frame due at **Frame time (s)** (frames skipped when `showFrame()` is slower), stops at
     the last frame or on scrubbing. Its enabled state mirrors `rawCropBtn`'s (a MutationObserver). Every panel
@@ -375,7 +382,23 @@ what makes GUI and command-line use interchangeable.
   Two more pools serve the simulator (both capped at 2 on a memory-constrained device: each worker holds kernel planes): the PSF pool (`psfWorkerSource()`/`getPsfWorkerPool()`: kernel
   planes, and `widthFit` for `psfUsableZRange()`) and the simulation pool (`simWorkerSource()`/
   `SIM_WORKER_PRELUDE`/`getSimWorkerPool()`: `simInit`/`simBatch` for movies, `calibInit`/`calibBatch`
-  for bead stacks).
+  for bead stacks). The segmentation-model workers are a family of their own (`segWorkerSource()`/
+  `SEG_WORKER_PRELUDE`/`getSegWorkerPool()`, never the detect/fit pool): `max(1, min(4, hardwareConcurrency − 1))`
+  workers, 1 on a memory-constrained device, each holding one model (`segInit`) and a reusable tile arena,
+  `segTile` → the whole tile's maps and feature map (the main thread cuts the cores). The render worker and
+  this family share `makeSeqChannel()` (a seq-keyed promise map, one persistent `onmessage`, per-worker
+  errors). `segForwardTiled()` cuts at most `maxLive` (8) tiles ahead of the finished ones. A worker reuses its
+  arena for any tile no larger than it and frees it after every run (`{segFree}` from `segForwardCpu()` and the
+  load's worker self-test, `segWorkerSelfTest()`); it keeps only the weights of the model it last ran, counted
+  while that model is selected. One more worker of the family, outside the pool, runs the post-processing
+  (`segPostRun(kind, p, tag)`, `getSegPostWorker()`): `segPost` = the model's distance-watershed (+ the label
+  areas), `segWs` = the one-shot Watershed (`hWatershedLabels()`); both stringified into `segWorkerSource()` with
+  `SEG_DW_SCALE`, so the labels are those of the main-thread functions bit for bit, and the startup self-test runs
+  the chain. One job at a time; of the jobs waiting, only the newest per tag survives (older ones resolve null =
+  superseded, `segmentWithModelCore()` then returns `{cancelled:true}`); the running job finishes and its caller
+  drops a stale result by its own `seq`/`segJob` check. The maps are copied to the worker (the cache keeps its
+  own), the labels return transferred. No pool, `_segMaxWorkers` 0 or a failed job = the same functions on the
+  main thread; `analyze()` passes no `postRunner` and stays on the main thread.
 
 - **gpu** — WebGPU engine (experimental; probed once, disabled for the session on failure or device
   loss). `runStage()` picks CPU/GPU per stage and times both for the A/B table (`logStageTable()`).
@@ -395,6 +418,11 @@ what makes GUI and command-line use interchangeable.
   O(n log n) `pcfoJackknife()`. `initGpuEngine()` measures the browser's readback round trip once (`engine.readbackMs`: ~5 ms Chrome, ~100 ms Firefox) and `pcfoGpuEligible()` takes the GPU only when its readbacks (one per 8 frames) cost less than the CPU's ~25 ns per FFT sample; unmeasured keeps the GPU. Test: `tests/gpu/test-pcfo.mjs`. The simulator's two GPU stages
   (frames, PSF planes) are described under **Simulation**. WGSL strings can't share
   functions (e.g. `erfApprox()` is duplicated); no backticks or `${` in comments inside them.
+  The segmentation network has its own kernels (`wgslSegConv(K,COB,CIB,TX,TY,wgMem)`, `WGSL_SEG_POOL`, `WGSL_SEG_UP`;
+  `segForwardGpu()`, stage `STAGE_META.segModel`): sized to the WebGPU **default** limits (128 MiB per storage
+  binding, 8 storage buffers, 16 KiB workgroup memory; the device is requested without `requiredLimits`), a
+  persistent `_segGpuCache` (weights, arena, staging) per model, and `segGpuEligibility()` (load-time GPU
+  self-test, reasons `self-test`/`limits`/`unsupported`). See **segmodel**.
 
 - **export** — **Save localisations** (`saveLocalisations()`: one dialog, the chosen extension picks the
   writer; `exportCSV()`/`exportSmlm()`/`exportPicasso()` skip the choice, all through `exportLocs(format)`).
@@ -537,6 +565,69 @@ what makes GUI and command-line use interchangeable.
     the in-memory traces; saved trace JSON loads via **Load data**. Save/load round-trips
     sigma arrays and ALEX parity.
 
+- **segmodel** (learned cell-segmentation models, contract 1; design `docs/design/live-segmentation.md`,
+  user view `docs/DOCUMENTATION.md` §2 "Segmentation model file (contract 1)") — a model is one
+  checksummed safetensors file (`parseSegModel()`: refusals R0–R14 and R13c with exact `!!! Load model: …` texts in
+  `segRefusal()`; the parameter-count check R13 runs before the weights are decoded, R13c (the compiled
+  `macPerPx` above `SEG_MAX_MAC_PER_PX`, 1 M multiply-accumulates per input pixel, which bounds the self-test's
+  CPU time) and R13m before the self-test allocates its arena; the memory checks R13m/R13w need `cpuArenaBudget`/`availBytes`/`copies` from
+  the caller, whose defaults make them unreachable, so `loadSegModel()` and `analyze()` always pass them)
+  that holds a graph of `conv2d`/`maxpool2d`/`upsample2d`/
+  `concat`, its weights, a post-processing id (`distance-watershed`) and an out-of-range reference; the app
+  runs it with its own interpreter and kernels and never executes code from the file. Everything in the
+  module is DOM-free. `loadFiles()` routes a sniffed model file to `loadSegModel()` before
+  `loadMovieFiles()` (which clears the outputs first). `segCompileGraph()` makes one buffer plan used by CPU
+  and GPU; `segTileHalo()` computes the exact halo (level-aware, backward from the outputs and the OOD
+  feature) so tiled = untiled bit for bit; `segmentWithModelCore()` is the one entry point (sizes and
+  refusals, percentile normalisation, resampling into the trained pixel-size range, tiled network via
+  `segNetwork()` → `runStage('segModel', …)` GPU or `segForwardCpu()` on the segmentation workers or the
+  main thread, OOD score, post-processing). `segModels` (≤ `SEG_MAX_MODELS` = 4, least recently selected
+  evicted, session only) is the registry; `segModelMapCache` holds the maps of the last run so a threshold,
+  seed-dynamics or in-range Pixel size edit re-runs only `segPostDistanceWatershed()`; `segJob` guards
+  every run like the watershed's. `analyze()` keeps its model local to the call.
+  - The CPU conv `segConv2dCHW()` is register-tiled (output channel pairs × 4-pixel runs of f64 sums in locals;
+    a 3×3 conv reads a zero-bordered f64 row band) and must stay **bit-identical** to the oracle
+    `segConv2dCHWNaive()`: every pixel sums bias, then ci → ky → kx in f64, so a change may tile pixels and
+    channels but never reorder those loops or sum in f32 (`tests/cpu/test-segmodel-conv-exact.mjs`). Its packed
+    weights and band live in the arena's conv scratch, which `segConvScratchLen()` sizes as the larger of spec
+    §4.5's (E+2)² + 4·E² and the largest conv's need (`segConvScratchNeed()`), for both `segAllocArena()` and
+    `segArenaBytes()`: nothing is allocated outside the arena, and E 608 of the v1 topology is unchanged. Its
+    helpers (`segConvRow3`/`segConvRow1`, the two scratch functions) are in `segWorkerSource()`'s list.
+  - **Pure functions** that the training kit slices out of `webSMLM.html` by name
+    (`tools/segmodel/node/websmlm-bridge.mjs`, `APP_FUNCTIONS`: `hWatershedLabels`, the camera-noise chain,
+    `segSelect`, `segPercentile`, `segNormalise`, `segResampleTaps`, `segResample`, `segPadReflect`,
+    `segSizePlan`, `segMinAreaPx`, `segPostDistanceWatershed`, `segOodWindows`, `segOodScore`; constant
+    `SEG_DW_SCALE`) must stay pure (no module state, no DOM), keep the constants they read on lines of their
+    own, and are never ported to Python: the kit calls this exact code, so renaming or splitting one breaks
+    `python tools/segmodel/segmodel.py test`.
+  - **Invert intensity** (`segModelInvert`, a PARAMS bool and the first of `SEG_ROWS_MODEL`'s rows, default off) flips the
+    network input on top of the model's own `normalisation.invert`: an XOR, `segEffectiveNorm()`, which returns the
+    model's own object when off, so the default is the file as it was (gate-2 parity unchanged). The core takes it as
+    `invert`; it is in `segLiveFamily()`/`segLiveKey()`/`segLiveCacheNearest()` (the effective normalisation, so a
+    mask of the other polarity is never "nearby"), in `segModelMapCache` (`invert`), in the logged commands
+    (`overrideWithFields`) and in `analyze({segModelInvert})`/`--segModelInvert`/the settings file (PARAMS). The model
+    was trained on one polarity: a flip can help or hurt, and the out-of-range warning may not notice a wrong polarity
+    (measured on a real DeepBacs frame: 0.97 inverted against 0.31 as is, threshold 1.07), so the picture is the judge.
+  - A model whose OOD feature is a sigmoid output's conv, or one output channel read with and without a
+    sigmoid, runs on the CPU (the GPU applies an output sigmoid in place). The persistent `_segGpuCache` is
+    dropped on eviction and on a GPU failure, not when Use GPU is unticked.
+  - Texts: refusals are thrown with their `!!!` text and logged verbatim, any other failure as
+    `!!! Segmentation model failed: <reason>` (`analyze()` strips the marker). Header text is shown with
+    `textContent` only. Worker pool, GPU kernels and tests: **workers**, **gpu**, **Validating changes**.
+  - **Gate 4 tooling** (`segmodel/gate4/`, `python -m segmodel.gate4 export|score` from `tools/segmodel`; not a pipeline step):
+    `export` writes the blind handout (shuffled ids, protocol, macro) and a separate `key/key.json`; `score` reads the annotators'
+    label TIFFs against each method's masks: whole-field `eval.metrics` numbers, paired block-bootstrap intervals, the two-annotator
+    ceiling, readings from the intervals only. Protocol: `tools/segmodel/segmodel/gate4/assets/gate4-annotation-protocol.md` (v1, copied
+    into the handout, names no field); tests `test_gate4_*.py`.
+  - **Real-data sources** (`tools/segmodel/datasets.toml`, `segmodel/registry.py`): a source has one use
+    (`train|test|baseline|generator|ood-negative`), `train` needs a verified licence from the allow-list.
+    The only train source is `deepbacs-ecoli-bf-train` (DeepBacs E. coli bright field, CC BY 4.0; the model
+    2.0.0 trains on it, R_v1 (1.0.0) is synthetic-only); the same pinned zip's 15 test frames are the second entry `deepbacs-ecoli-bf-test`
+    and are held out from every training and tuning step, like the two Cas12a fields. Frames are split by field
+    (`tools/segmodel/deepbacs-ecoli-bf-split.json`), never by frame; the credit a model file carries for a
+    source is `registry.attribution()`. The licence record and citation of each source:
+    `tools/segmodel/datasets.toml`. Test: `test_registry`, `test_deepbacs_split`.
+
 - **spt** ("(Caution!) Single-particle tracking") — trackpy-inspired linking (`linkTracks()`:
   per-frame bipartite components via union-find, Hungarian assignment, greedy above
   `HUNGARIAN_MAX`=120), D per track `= MSD/(4·frametime) − locError²/frametime` from 1-step
@@ -567,9 +658,15 @@ what makes GUI and command-line use interchangeable.
        `drawSegShow()` preserves these bounds across histogram/image toggles.
       Replacing or regenerating a mask also clears interactive Track state, and
       `runSptTrack()` discards a result if the mask changes while it runs.
-      Both bundled Cas12a cases fit at 119 nm/px. Min./Max.
-     cell area gate tracking with inclusive bounds, not the preview or histogram;
-     Track rejects Min. > Max.
+      Both bundled Cas12a cases fit at 119 nm/px. Min./Max. cell area (mask pixels, inclusive, blank Max =
+     no limit) is one rule, `segAreaPasses()`, behind two things: the per-cell tracking gate in
+     `linkTracksPerCell()` (headless `analyze()` too) and every cell overlay (committed Segmented image, SR
+     overlay, live raw-panel mask), so what is shown is what Track tracks. The area histogram keeps all cells
+     (the limits are chosen on it); Track rejects Min. > Max. The counts read "N cells tracked of M found"
+     (`segCountText()`). A limits change (`changeSegArea()`) repaints and recounts from the label areas held
+     (`segmentedImageData`; the live mask's `areas`, which `segmentWithModelCore()` returns), never re-segments;
+     the cached cell sets and the SR overlay canvas are keyed on the limits (`segAreaGate()`), the cells' hues on
+     all cells, so a cell keeps its colour. A new mask sets Max. to its largest cell before the first paint (also when the other method's mask was there).
   - Interactive watershed is a 2D port of Fiji Interactive-H-Watershed (`hWatershedLabels()`;
     BSD-3-Clause notice in the HTML head banner). `Load source image` accepts one separate
      2D image for segmentation while localization keeps its movie or CSV; the button is
@@ -585,6 +682,75 @@ what makes GUI and command-line use interchangeable.
     headless `segmentationFile` is unchanged. Keep the source in memory so controls do
     not reread the stack. Browser coverage is in `tests/cpu/test-watershed-ui.mjs`,
     source-mask parity in `tests/cpu/test-watershed.mjs`.
+  - **Segmentation method** (`segMethod`: `watershed` or `model:<key>`): `runAutoSegmentation()` branches at
+    its top and sends every value that is not `'watershed'` (also `''` and an unknown key) to
+    `segmentWithModel()`, never to a silent watershed run; the mask a model commits has the source tag
+    `'model'` (`acceptSegmentation(…, 'model', …)`, beside `'watershed'` and `'imported'`; the ALEX listeners
+    re-run for both generated tags). `syncSegMethodOptions()` rebuilds the list from `segModels`,
+    `syncSegRows()` shows the rows (`SEG_ROWS_COMMON`/`SEG_ROWS_WATERSHED`/`SEG_ROWS_MODEL`), `selectSegMethod()`
+    and `changeSegMethod()` are the terminal and handler entries, and `loadSegModel()` selects what it
+    loads. `loadSettingsJson()` and `runAutorun()` apply a `segMethod` only when it is an enabled option
+    (`segMethodAvailable()`), else they keep the current method and log the refusal. The two model rows
+    (`segModelFgThreshold`, `segModelHMin`; 0 or blank = the model's own value) and an in-range Pixel size
+    change re-run only the post-processing from `segModelMapCache`; a Pixel size change leaves an imported
+    mask alone. A new source (`loadSegmentationSource()`) and `clearSegmentationForNewData()` drop the cache.
+  - **What is segmented is automatic** (there is no Segmentation source control; `runAutoSegmentation()` and
+    `segLiveWanted()` are the whole rule, `segLiveInfo()` reads the state, `segLiveStop()` ends live mode). Watershed: a
+    loaded source image, else the Data projection. A model: a loaded source image, else, for one-frame data, the frame
+    (the projection of one frame), each segmented once and committed (`segmentWithModel()`: Show segm., the histogram, Track),
+    else, for a movie of several frames, the frame shown, live (`segLiveStart()`). Live is wanted while Apply is ticked + a
+    model is the method + no `segSourceImage` + (an active live-streaming session, else `stack.n > 1`); a model on a multi-frame
+    movie has no average-projection mask any more, so tracking from it needs a source image (or LIVE-3), and Track says so when
+    only a live mask exists. A source image or a mask loaded while live is on ends it with one line (`segLiveEndsFor()`), also in
+    a streaming session; live starting clears a committed Watershed/model mask (a loaded mask stays). A new mask from
+    another kind (a source image, an imported mask, the other method) sets Max. cell area to its largest cell. **Crop**: `applyCropToRaw()`/`uncropRaw()` keep Apply ticked and the method;
+    `segCropCarry()` cuts a loaded source image or imported mask of the ORIGINAL movie's size with the same rectangle (the
+    full plane rides along as `.full`, so a re-crop cuts from it and an uncrop restores it; any other size is dropped with a
+    `!!!` line), `segRestoreAfterCrop()` puts that back synchronously (also the Watershed's settings, so they are not
+    recomputed from the region), and `segAfterCrop()` runs the segmentation on the new stack once the panel is redrawn (live
+    restarts on the cropped frames, one-frame data gives one committed mask, an imported mask stays and only live restarts);
+    the network sees only the cropped size. `setRawPlot()` alone owns the raw crop button's enabled state (disabled while a
+    plot or the histogram owns the panel, or without a stack; the PSF preview also disables it), so the button stays usable over the
+    Segmented image and during the Show image hold, and a mask never switches the tool off (`drawSegmentedImage()` only drops a
+    first corner picked on another image size): a crop can be made and undone with the mouse with a mask shown. A committed
+    mask replacing another for an image of the same size keeps the raw panel's zoom and pan (`drawSegmentedImage()`'s
+    `keepView`: a threshold, Invert, Watershed or method change; the reconstruction panel's view was never touched); the
+    view is fitted only for a new size (new data, crop, uncrop) or when nothing was shown. **Texts**: there is no status text in the
+    panel; the status lines are LOG lines. `segSourceText()` says what is segmented right now by the rule (the loaded image, the
+    Data projection with its frame count, the frame shown live, a named source image; "Apply segmentation is off — it would
+    segment …" while unticked; the crop's region appended), with no static text (`_segInfoReady` keeps the startup call, which runs
+    above the liveStreaming module, from reading `liveStreamState` early). `syncSegSourceInfo()` (from `syncSegRows()`,
+    `syncSegModelInfo()` and `presentStack()`) and `syncSegModelInfo()` log them through `segLogStatus()`, once per change of
+    text: `Segmenting: …` (not "nothing loaded yet", not the Apply-off wording, not the live wording, which live mode's own start
+    line says), `Model: …` (`segModelLine()`; a fresh load has its own "loaded" line, so none follows it, and choosing a model
+    again after another method says it again), `Last run: …` (`segLastRunText()`, also when Min./Max. cell area changes the
+    count) and, in live mode, `Live: …` (`segLiveStatus()`) at most once per `SEG_STATUS_LIVE_LOG_MS` (10 s) and only between
+    runs, never per mask. `segModelInfoText()` (the model line and line 2, with "computing…") and `segSourceText()` stay readable
+    for the terminal, the tests and the simulated live experiment. A model's lines call its post-processing "cell splitting"
+    (the distance-watershed that cuts touching cells apart from the model's two maps), never "watershed", which is the Watershed
+    method's word; the Segmentation method row's tooltip says so. The removed
+    `segSourceMode` key is ignored with one info line in a settings file, an autorun URL and an `analyze()` config
+    (`SEG_SOURCE_LEGACY_LINE`); `selectSegSource()` remains as a shim that only says the source is automatic. The right
+    panel's overlay (`srSegOverlayBtn`, `drawView()`) blends a committed mask over the reconstruction or, tagged
+    `srFull._projection` (`segOverlayOverProjection()`), over the Data projection (before Localize, or Show data projection;
+    the cells under the gate only); a live mask is raw-panel only. The live mask is a **display layer**
+    on the raw panel, never through `acceptSegmentation()`, drawn only over the frame `showFrame()` drew (it sets
+    `rawShownFrame`; any other `drawRaw()` and the paths taking the panel (plots, Segmented image, source hold, PSF
+    preview) clear it; a zoom, pan or Contrast redraw keeps it; `segLiveStart()` never takes the panel). Cache (segmodel;
+    pure but for the budget): key = model key | `pxnm` | normalisation | `segLive.rev` | frame (thresholds, Use GPU not
+    in it); entries: lossless `fg`/`dist`, OOD result, info, no labels; LRU by bytes within `segLiveCacheBudgetBytes()` =
+    min(512 MiB, 64 constrained; ¼ of what `effectiveMemBudgetBytes()` leaves after the stack and models), added to
+    `residentBytes` and the Mem readout; new data (`clearSegmentationForNewData()`) unticks Apply (and drops the source
+    image), ticking Apply starts live mode again; its `segLiveReset()` ends live mode, bumps `rev`, empties the cache;
+    `segEvictModels()` drops a model's entries. `segLiveRequest()` (end of `showFrame()`): a hit shows at once, a miss
+    shows the nearest stale mask and computes after `SEG_LIVE_DEBOUNCE_MS`; one network run at a time, prefetch
+    ±`SEG_LIVE_PREFETCH` from `requestIdleCallback` with `postProcess:false`; a request's runs carry its `seq`, plus
+    `segJob`/`stack`/`_sessionEpoch` per run; a run stopped by another action is retried once. `segLiveLog()`: `!!!`
+    lines once per live key. Post-processing (0.2–2.6 s from 1 MP) runs on the post-processing worker (**workers**),
+    through the core's `postRunner` (`segLivePost()`, tag `live`): the mask on screen stays until the new one arrives, a
+    newer request supersedes a waiting one, and `segModelInfoText()` says "computing…" while a job runs (`segLive.posting`,
+    counted in `segLiveInfo().pending`/`busy`). The GPU path names its adapter in the `Last run:`/`Live:` log line ("GPU (vendor
+    architecture)", `gpuAdapterLabel()`, `info.adapter`). `analyze()` has no live mode.
 
 - **pipeline** — Localize, drift and calibration are each a DOM-free `*Core(config, stack, hooks)`
   plus a thin interactive wrapper; `analyze()` calls the cores directly. New analysis logic belongs
@@ -617,13 +783,27 @@ what makes GUI and command-line use interchangeable.
     `resolveTerminalConfig()` backfills omitted PARAMS from live values and resolves filename strings
     to registered Files; `applyHeadlessResultToSession()` pushes an `analyze()` result into the page.
   - **Load data** (`loadFiles()`): movie, CSV, or JSON routed by its `format` field
-    (`loadJsonFile()`: smFRET traces, settings, calibration; older files by their keys).
+    (`loadJsonFile()`: smFRET traces, settings, calibration; older files by their keys). A segmentation
+    model (`isSegModelFile()`, or any `*.safetensors` name) goes to `loadSegModel()` before
+    `loadMovieFiles()`, which clears the outputs first; a selection that mixes a model with other files is
+    refused, several models load the first.
+  - `registerTerminalFile(f, {asDefault=true})` sets `_lastTerminalFile`, the terminal's fallback
+    `config.file`, only when `asDefault`; model, segmentation-source and mask files register with
+    `asDefault:false` so a recalled `analyze({…})` still loads the movie, and `resolveTerminalConfig()` does
+    the same for `segmentationFile`, `segmentationModel` and `segmentationSource`.
+  - Headless segmentation: `analyze({segmentationModel, segmentationSource})` (both required, not with
+    `segmentationFile`; headless never computes a Data projection) runs `segmentWithModelCore()` on a model
+    object local to the call (never the registry, the mask or the log of the page), returns
+    `result.segmentation` and feeds per-cell tracking; the CLI's `--segmentationModel`/`--segmentationSource`
+    upload through two hidden inputs, and `segmentation.tif` (uint16, ≤ 65,535 cells) streams through
+    `onRecord` as the binary record kind `segtif` (`onRecordBlob()`).
   - Hotkeys (`wireHotkeys()`, matched by `e.code`): Alt+1..0 action buttons, Alt+Shift+1..0 module
     sections in sidebar order (`HOTKEY_SECTIONS`: Localisation, Rendering, Drift, Memory, PCFO, 3D
     calibration, Simulation, sSMLM, smFRET, SPT — reorder it with any section move), Alt+T terminal,
     Alt+P/F/S pixel size, frame time, panel layout (any Shift state).
   - `makeNavigator()` handles pan/zoom; click tools check `wasDrag()` so a pan doesn't plant points.
-  - Mem readout (`updateMemReadout()`, polled): webSMLM's estimate, plus real heap/device RAM where
+  - Mem readout (`updateMemReadout()`, polled): webSMLM's estimate (movie cache, locs, render, PSF kernel,
+    loaded segmentation models, live segmentation cache), plus real heap/device RAM where
     the browser exposes them (not Safari). `maybeShowMemWarning()`: one pop-up per page load on
     constrained devices.
   - Open issue: a zoomed crop view sometimes reverts, cause unknown; `refitCanvases()` logs a temporary
@@ -635,7 +815,64 @@ what makes GUI and command-line use interchangeable.
   top-level Stop ends it. No FTM. New table filters and crops are refused while streaming. With Render as =
   Point cloud the render cadence updates only the point cloud (`rerender(true,false,true)`, see render); the
   idle and the final render make the bitmap.
+  `liveStream.pushSourceImage(file?)` (bridge command `{"cmd":"source","nBytes":N}`) hands a brightfield
+  source image to `loadSegmentationSource()`: the newest source wins, segmentation runs once per source and
+  never per chunk, the size is checked against the streamed frame size (known after the first chunk), and the
+  call returns `{name, w, h, cells, accepted}` (`accepted` false = the source was refused, the log says why).
+  **Live segmentation of a session**: with Apply ticked, a model and no source image, the NEWEST streamed frame is segmented as
+  the chunks arrive (**spt**'s live machinery; `segLiveWanted()` is true for an active session). `segLiveSrc()` is the one
+  frame source: the session's ring of raw frames (frame numbers are the acquisition's; a frame that has left the ring ends a run
+  quietly) or the loaded movie. `liveStreamShowRawFrame()` draws the frame with `drawRaw(…, frameIdx)` (so the mask sits on it)
+  and requests its mask; in a stream there is no debounce and no prefetch, a newer request supersedes an older one by `seq` (the
+  newest wins; the nearest older cached mask shows as stale meanwhile). A session's start and Clear call `segLiveReset()`
+  (revision bump, empty cache: frame numbers restart); Stop does not: the stopped session's retained frames and their masks stay the live frame source (`liveStreamKept()`) until Clear, a new session or any new data (`liveStreamEndHold()`: `initScrub()`, a CSV load, a headless result). A pushed source image still ends live mode with its one line and is
+  segmented once, never per chunk: that per-time-point route stays. Test: `tests/livestream/test-live-stream-segmentation.mjs`.
 
+- **Simulated live experiment** (`tests/livestream/sim-experiment.mjs`; dashboard scripts `live:sim-experiment` and
+  `live:sim-experiment:watch`, with a seed box and a model dropdown that reach the script as `WEBSMLM_SIM_SEED`/`WEBSMLM_SIM_MODEL`):
+  a seeded movie of growing and dividing rods is streamed into the page by a mock Micro-Manager
+  (`tests/lib/sim-mock-mm.mjs` on `mini-ws-server.mjs`: the real WebSocket protocol, playback frames/s apart from the movie's biology
+  clock, no backpressure) and segmented on two routes, `live` (the app segments the newest streamed frame) and `source` (each frame
+  also pushed with `pushSourceImage`; the real protocol cannot carry a source image, so only this harness can). The movie is the
+  kit's `python tools/segmodel/segmodel.py timelapse --seed S` (`segmodel/synth/timelapse.py`: our own growth model, no SyMBac code;
+  the SAME `render_optics()`/`render_camera()` as the training scenes, a new camera noise stream per frame over one fixed pattern,
+  `seeds.STAGES['growth']`; labels, persistent track ids and lineage per frame; same seed and settings = byte-identical files and
+  `movie_sha256`; cached by hash under `temp/segmodel/data/timelapse/`). `watch` = visible webSMLM window plus a control window
+  (pause, speed, skip, noise, brightness, blur, wrong pixel size), nothing scored; `auto` = a fixed plan of rows on fresh pages,
+  every frame scored against the ground truth with the kit's metric definitions (`tests/lib/sim-score.mjs`, kept equal to
+  `segmodel.eval.metrics` by a test) plus latency, skipped frames, queue depth, GPU adapter and heap, written as JSON and an HTML
+  report in `tests/results/`; accuracy (deterministic) and timing (not) are reported apart, and the informational bands in
+  `sim-experiment-bands.json` were fixed before the first run and are never tuned. A source-route mask counts as a frame's own only
+  when `segModelMapCache.sourceRef` is that source's pixels (overlapping pushes can otherwise return an older mask); the live route
+  waits for the last chunk's ack before it looks for the last mask. `--real deepbacs|mothermachine` and `--movie <folder>` stream real
+  frames (the 15 held-out DeepBacs test frames with their masks, written under `temp/sim-real/` as px158 (default: the presentation
+  the model file's recorded DeepBacs number is for; the app reproduces it) or px79 (as given, a 2x enlargement the model over-segments);
+  a private mother-machine set read in place, timing and counts only; a missing set is a SKIP with the remedy). Seeds
+  20261110 and 20261111 made the training/validation and
+  test scenes: they are hinted (help text, one warning line, dashboard), never refused. Tests:
+  `tests/livestream/test-sim-experiment.mjs`, `tests/harness/test-dashboard-inputs.mjs`, `tools/segmodel/tests/test_timelapse.py`.
+
+- **Set up** (`tests/lib/mm-setup.mjs`, `mm-setup-cli.mjs`, `tools/setup-manifest.json`, `tools/plugin-release.mjs`; Diagnostics button
+  and `npm --prefix tools run setup:mm`) makes the simulated microscope's prerequisites after the user accepts a plan: a user-level
+  Python 3.12 (python.org installer, pinned, Authenticode must be valid and name the PSF; into `%LOCALAPPDATA%\webSMLM\python312`,
+  PATH untouched), the kit environment (`setup --torch cpu`), the inSiliScope module, the sample movie and the plugin jar. **A
+  sample movie is never bundled or downloaded: it is made on the user's machine** (the kit's `timelapse`). `planSetup()` lists what
+  is missing in words with a `digest`; `applySetup()` asks (`confirm`) BEFORE any write, refuses a stale digest, and records what it
+  did in `%LOCALAPPDATA%\webSMLM\setup\installed.json`; the dashboard's Accept posts the digest it showed (`/api/setup-apply`
+  re-checks it, the queued CLI checks it again, and `applySetup()` makes the plan once more after the answer and refuses a changed
+  one). The address, size and sha256 of what Set up itself downloads (the Python installer, the plugin asset) are pinned in the
+  manifest in the repo; who may serve it, who must have signed the installer and which repository the plugin comes from are
+  `TRUST` in the code, never the manifest (`secureDownload()`: https, listed hosts at every redirect, size cap, stall watchdog,
+  `.part` file, removed on a mismatch; the installer is re-hashed right before it runs; `undoSetup()` runs only the recorded
+  installer from the downloads folder whose hash matches). The kit's own downloads (PyPI, the inSiliScope module) are the kit's.
+  The dashboard refuses any request whose Host is not its own address and any POST with a foreign Origin (DNS rebinding, CSRF).
+  The plugin jar is `checkJar()`ed (a sanity check: Set up does not unpack it) and then handed to `ensureJar()` of
+  `sim-microscope-run.mjs`, so there is ONE record and ONE undo
+  (`uninstallChain()`, which `undoSetup()` calls; Python is uninstalled with its own installer; the large kit directories are named,
+  never deleted). The simulation scripts call `offerSetup()` (a terminal question, or only a pointer to the button without a
+  terminal; the entry file `sim-microscope-run.mjs` passes its own functions in because a lazy import of itself from inside its
+  top-level await would deadlock). Windows only for the installs. `plugin:release -- --tag vX.Y.Z` publishes the jar to an existing
+  release and fills the manifest's `plugin` block, only after a verified round trip. Tests: `tests/harness/test-mm-setup.mjs`.
 - **table** — "View data/filtering": column-oriented (`tableColumnInfo()`, `tableColumnValue()`,
   `tableRowFromLoc()` only for the ≤ `TABLE_CAP` shown rows; `topKSorted()` instead of full sorts), so
   10M+ locs stay workable. Filters are `(L, i) => bool`; `parseFilter(str, cols, valueOf)` is shared
@@ -878,6 +1115,16 @@ settings-JSON code).
   its `ResizeObserver` watches the two canvases, not their container, and re-fits only the canvas
   that changed (the taller time-trace panel keeps the reconstruction's zoom); window resize and the
   layout toggle re-fit both.
+- **The two image panels are capped to the visible viewer** (`canvas#raw,#sr` `max-height:var(--panel-max-h)`, set by
+  `updatePanelMaxHeight()` = `innerHeight` − the canvas's top in the document − the title row below it, at least 320 px;
+  called at startup, on window resize, from `applyLayout()` and after the fonts load). The canvases keep `width:100%` and
+  `aspect-ratio:var(--frame-ar)`, so a frame that fits keeps its natural panel and a tall or cropped one gets a panel-wide,
+  capped box in which the existing fit (`fitRawZoom()`/`fitZoom()`, centred, black bars) places the whole image; the backing
+  store is `clientWidth/Height × dpr` (`setupPlot()`), so there is no multi-megapixel strip. Both canvases get the same cap, so
+  the panels stay equal; `min-height` (plots 320, the smFRET trace 480) still wins, the stacked layout for very wide frames and
+  the ≤ 860 px rules are unchanged. The cap depends on what sits above and below the canvas, never on its own height, so the
+  ResizeObserver refit it triggers cannot loop. Zoom, pan, crop corners and the overlays use the client size already, so they
+  map correctly with bars; test: `tests/cpu/test-seg-panel-fit.mjs`.
 - With the sidebar hidden on desktop, `.main` gets a matching left padding
   (`@media (min-width:861px){ body.side-hidden .main{padding-left:12px} }`).
 - Never put a `<noscript>` inside an element whose `.textContent` is written.
@@ -901,6 +1148,53 @@ settings-JSON code).
 - Simulation: `tests/gpu/test-sim-gpu.mjs` (CPU/GPU agreement, noise statistics, PSF tail; the CPU
   half runs without WebGPU), `tests/gpu/bench-simulation.mjs`, a seeded pixel hash for the
   byte-identity rule, and `node tools/sync_cellfield.mjs --check`.
+- Set up (Diagnostics button, `setup:mm`, `plugin:release`): `tests/harness/test-mm-setup.mjs` (no network, nothing installed: doubles for fetch,
+  processes, Micro-Manager and `gh`; every security promise has a test that fails when the code is broken; the real dashboard page in Chromium).
+- Segmentation models: `tests/io/test-segmodel-format.mjs` (sniff, every refusal R0–R14 and R13c, `macPerPx`),
+  `tests/cpu/test-segmodel-cpu.mjs` (interpreter, halo, tiling, the core, the worker pool),
+  `tests/cpu/test-segmodel-conv-exact.mjs` (the CPU conv and upsample against their oracles bit for bit at the
+  model's shapes and tile sizes, and the conv scratch inside the arena; `--model <abs>` reads the shapes from a
+  file's header; about 110 s),
+  `tests/cpu/test-segmodel-ui.mjs`, `tests/cpu/test-segmodel-headless.mjs` (`analyze()` and the CLI),
+  `tests/cpu/test-segmodel-live.mjs` (the live source: cache units, live labels = one-shot labels bit for bit on CPU and
+  GPU, scheduling, marker rule, retry, refusals, new-data clears, no detect/fit pool; GPU rows SKIP without WebGPU),
+  `tests/cpu/test-seg-area-gate.mjs` (Min./Max. cell area: display = tracking, repaint, counts, caches),
+  `tests/cpu/test-seg-post-worker.mjs` (the post-processing worker: labels bit for bit, latest wins, no-worker fallback,
+  the longest main-thread task on a 2048² mask, "computing…", the GPU name),
+  `tests/cpu/test-seg-model-invert.mjs` (Invert intensity: off = before bit for bit, the XOR, keys, command, settings),
+  `tests/cpu/test-seg-source-rule.mjs` (the automatic source rule case by case, one-frame data end to end through the right
+  panel's overlay, the removed key), `tests/cpu/test-seg-crop.mjs` (crop and uncrop with a model, a source image, an imported
+  mask, the Watershed, live, and headless), `tests/cpu/test-seg-keep-view.mjs` (zoom and pan kept across parameter changes), `tests/cpu/test-seg-texts.mjs` (the status lines in the log, once per
+  change, and the "cell splitting" texts), `tests/cpu/test-seg-crop-ui.mjs` (the real mouse: crop button and corner clicks over a
+  mask, a source image and live mode, the confirm dialog, the button's state), `tests/cpu/test-seg-panel-fit.mjs` (tall, wide, square
+  frames at two viewports: panels inside the viewport, equal, whole image at fit, pixel mapping read back from the canvas, crop clicks),
+  `tests/io/test-live-mothermachine.mjs` (a private mother-machine set through the file input and live mode;
+  SKIP with a named reason when it or R_v1 is absent; `WEBSMLM_MOTHER_MACHINE_DIR`, `--model <abs>`/`WEBSMLM_SEGMODEL_FILE`),
+  `tests/cpu/test-segmodel-parity.mjs` (gate 2 against the kit's reference results, CPU and GPU rows;
+  `--adapter default|high|both`; also the kit's `check` mode with `--model`/`--cases`/`--json`),
+  `tests/gpu/test-segmodel-gpu.mjs` (prints SKIP without WebGPU), `tests/livestream/test-segmodel-livestream.mjs`,
+  `tests/livestream/test-live-stream-segmentation.mjs` (a streaming session's live mode on the tiny fixture, CPU: the newest frame,
+  bit-identical to the core, newest wins, scrub back, Apply off/on, a pushed source image, Stop/Clear/new session, a frame out of the ring),
+  the latency bench `tests/gpu/bench-segmodel.mjs` (needs `python tools/segmodel/segmodel.py fixtures --bench`
+  first; `--full` adds 2048×2048 runs, much shorter since the register-tiled CPU conv (the cpu-4 row alone at
+  2048×2048 measured 32 s); `--only <mode>[,<mode>]` (or `--only=`) runs single rows of gpu, cpu-4, cpu-1, main,
+  and without gpu opens no WebGPU device; any other argument exits 2) and the kit's own tests
+  (`python tools/segmodel/segmodel.py test`, in the training venv, about five minutes: the files of
+  `tools/segmodel/tests/` are `test_baselines`, `test_bridge`, `test_check`, `test_cli`, `test_config`,
+  `test_deepbacs_split`, `test_dist_targets`, `test_download`, `test_downstream`, `test_env`, `test_eval`, `test_export`,
+  `test_gate4_export`, `test_gate4_protocol`, `test_gate4_score`, `test_metrics`, `test_model`, `test_norm`,
+  `test_overlays`, `test_paths`, `test_prepare`, `test_registry`, `test_report`, `test_results`, `test_seeds`,
+  `test_smoke`, `test_synth`, `test_targets`, `test_throughput`, `test_train`, `test_tune` and
+  `test_tune_parallel`). That run includes `test_smoke`, the end-to-end `all --config config/smoke.toml --from
+  download --offline --no-baseline`; `WEBSMLM_SEGMODEL_SKIP_SMOKE=1` skips it (set it for a review run). The kit's
+  bridge also runs inSiliScope's viewer module (`node/isc-bridge.mjs`; `download` fetches the module into
+  `temp/segmodel/vendor/`, it is never committed, and `bridge.contract_check` pins its ABI and one scene's hash).
+  `tests/fixtures/segmodel/` holds trained fixtures, generated with
+  `python tools/segmodel/segmodel.py fixtures --trained --out tests/fixtures/segmodel` (two runs give the same
+  bytes; it needs Node and that module; no browser test pins a file hash, the UI test pins the citation line).
+  Log texts in these tests are read unwrapped from `logHistory`, never from the
+  80-column `#logText` (`readLogLines()` in `tests/lib/segmodel-fixture.mjs`); `launchPage({highPerfGpu:true})`
+  or `WEBSMLM_HIGH_PERF_GPU=1` picks the discrete GPU on a machine with two.
 - `tests/{gpu,cpu,io,livestream,harness,validation}/*.mjs` (Node + Playwright, installed via `tools/`; see `tests/README.md`): correctness
   tests (`test-*.mjs`, e.g. foundation, gpu-correctness, frame-cache-integrity, frc-gpu, smFRET) and
   benchmarks (`bench-*.mjs`); `node tests/run-suite.mjs [--only=…]` or
@@ -935,7 +1229,7 @@ mvn package -Dmm.install.dir="C:\path\to\your\Micro-Manager-install"
 
 (requirements in the plugin's README: MM 2.0, JDK 11+, Maven 3.6+; without `mvn`, use `javac`/`jar`
 with the jars `pom.xml` lists). Confirm the jar contains the change (`jar tf`/`javap`). `target/` is
-gitignored; distribute jars via a GitHub Release asset.
+gitignored; distribute jars via a GitHub Release asset (`npm --prefix tools run plugin:release`, see Branch & release workflow).
 
 ## Branch & release workflow
 
@@ -951,6 +1245,9 @@ gitignored; distribute jars via a GitHub Release asset.
 - **Bump the build letter (`a`→`b`→…, past `z`: `aa`, `ab`…) on every round the user will test**, and
   **commit each bump on `webSMLM_local`** (standing instruction, no need to ask). Same round: refresh
   the MODULE INDEX line numbers.
+- A release that has the streaming plugin changed also publishes its jar: with the GitHub release made, run
+  `npm --prefix tools run plugin:release -- --tag vX.Y.Z` and commit `tools/setup-manifest.json` (it pins the asset's sha256 for the
+  Set up button; the script never creates a release or a tag and asks before it uploads).
 - Every release updates `CHANGELOG.md` (newest first; DOI column) and, where relevant,
   `docs/REFACTOR_PLAN.md`. Pages redeploys ~1–2 min after a push
   (`gh api repos/HohlbeinLab/webSMLM/pages/builds/latest`). Read the Docs rebuilds on every push to
@@ -969,10 +1266,14 @@ gitignored; distribute jars via a GitHub Release asset.
 - `experimental_data/` — sample stacks (large files gitignored) with sources and camera parameters.
 - `tools/` — `webSMLM-cli.mjs` (headless, recommended), `browser_sweep.py`/`browser-sweep.sh`
   (parameter sweeps in a visible browser), `sync_hints.mjs`, `sync_cellfield.mjs`, the livestream
-  bridge.
+  bridge, and `segmodel/` (the learned-segmentation training kit: every spec §13.1 command, from `setup` to
+  `report`, and `all` for the whole chain; its `README.md` is the guide; `timelapse` makes the growing-cell movie of the
+  simulated live experiment and is not a pipeline step).
 - `docs/design/` — design memos written while building the simulator (PSF sampling, the Zernike
   implementation brief, a demoCam parity snapshot). Historical; not kept in sync with the code.
-  (`docs/CELLFIELD_SYNC.md`, the CellField sync procedure, is current.)
+  (`docs/CELLFIELD_SYNC.md`, the CellField sync procedure, is current.) The exception is
+  `docs/design/live-segmentation.md`, the binding design of the learned-segmentation work (**segmodel**),
+  kept in sync while that work is open; its working notes stay local (`docs/design/live-segmentation/` is git-ignored).
 
 ## Documentation build
 

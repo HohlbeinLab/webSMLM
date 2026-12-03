@@ -1,0 +1,5 @@
+# Ablation P2 (spec §13.10): depth 3, 16 base channels; its own model id, so a winner never ships under the v1 id.
+[model]
+id = "rod-bf-unet16d3"
+levels = 3
+base_channels = 16

@@ -1,0 +1,6 @@
+# Generator arm G0: the spec-only generator, without the carried items P2-4 (confluent colonies) and P2-2 (height
+# field and raised cluster).
+[synth]
+confluent_p = 0.0
+height_field_um = [0.0, 0.0]
+raised_p = 0.0

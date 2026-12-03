@@ -1,0 +1,3 @@
+# Ablation P3 (spec §13.10): flips and 90-degree rotations only, no intensity or scale augmentation.
+[augment]
+preset = "flips"

@@ -1,13 +1,17 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { accessSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DATASETS } from './lib/datasets.mjs';
 import { openInBrowser } from './lib/report.mjs';
+import { mmChecks } from './lib/mm-real.mjs';
+import { STEP_IDS, formatPlan, planSetup, setupDeps, setupStatus } from './lib/mm-setup.mjs';
+import { findModels, modelSha8 } from './lib/sim-models.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, '..');
@@ -26,7 +30,40 @@ const MAX_RESULT_BYTES = 2 * 1024 * 1024;
 const EXCLUDED_SCRIPTS = new Set([
   'postinstall', 'dashboard', 'harness:test:dashboard',
   'validation:setup', 'picasso:setup', 'data:download', 'bench:dataset',
+  'setup:mm', 'plugin:release',          // the Set up button runs the first (after Accept); the second uploads a release asset: neither is a test to select
 ]);
+const SIM_SEED_NOTE = 'Do NOT use seeds 20261110 or 20261111: the models\' training and validation scenes were made from the first and their test scenes from the second, so a movie made with either can repeat a scene the model saw and flatter the score.';
+// Scripts that take inputs from the dashboard: they reach the script as environment variables (no shell quoting), validated here.
+const SIM_INPUTS = [
+  { id: 'seed', type: 'number', label: 'Seed', default: 424242, min: 0, max: 4294967295, env: 'WEBSMLM_SIM_SEED', warnValues: [20261110, 20261111],
+    hint: `The same seed gives exactly the same movie. ${SIM_SEED_NOTE}` },
+  { id: 'model', type: 'model', label: 'Segmentation model', env: 'WEBSMLM_SIM_MODEL', hint: 'Models found in temp/segmodel*/runs/*/export; the newest version is the default.' },
+];
+// The simulated microscope alone (no webSMLM, so no model) takes the same seed: the same number gives the same sample in all three scripts.
+export const SCRIPT_INPUTS = { 'live:sim-experiment': SIM_INPUTS, 'live:sim-experiment:watch': SIM_INPUTS, 'live:microscope': [SIM_INPUTS[0]] };
+
+// The environment and a log summary for a script's inputs; throws an Error with the sentence to show when one is not valid. `given` is
+// {inputId: value} from the page; a missing value takes the default (the seed's, the newest model); `models` is findModels().
+export function resolveScriptInputs(name, given = {}, models = findModels()) {
+  const env = {}, parts = [];
+  for (const input of SCRIPT_INPUTS[name] || []) {
+    const v = given ? given[input.id] : undefined, none = v === undefined || v === null || v === '';
+    if (input.type === 'number') {
+      const n = none ? input.default : Number(v);
+      if (!Number.isInteger(n) || n < input.min || n > input.max) throw new Error(`${input.label} must be a whole number from ${input.min} to ${input.max}.`);
+      env[input.env] = String(n);
+      parts.push(`${input.label.toLowerCase()} ${n}`);
+    } else if (input.type === 'model') {
+      if (!models.length) { if (!none) throw new Error('No segmentation model is available to choose.'); continue; }   // the script then prints SKIP with the remedy
+      const m = none ? models[0] : models.find(x => x.rel === v);
+      if (!m) throw new Error('Choose a segmentation model from the list.');
+      env[input.env] = m.path;
+      parts.push(`${basename(m.rel)} (${m.run})`);
+    }
+  }
+  return { env, summary: parts.join(', ') };
+}
+
 const SUITE_INFO = {
   test: ['All correctness tests', 'Runs tests only; benchmarks are excluded.'],
   all: ['Standard run', 'Runs every automated test and bounded benchmark. Optional data and tools may skip.'],
@@ -39,6 +76,11 @@ const SUITE_INFO = {
   'io:all': ['File loading and saving group', 'Runs all automated input/output checks.'],
   'livestream:all': ['Livestream group', 'Runs simulated livestream checks; live hardware stays manual.'],
   'validation:all': ['Built-in validation group', 'Runs validation that does not require Picasso.'],
+  'live:sim-experiment': ['Simulated live experiment (automatic, through the real Micro-Manager)', `The growing-cell sample (made once from the seed, with the training pipeline's optics: about 20 minutes the first time) is shown live in the REAL Micro-Manager as a simulated microscope, and webSMLM segments the streamed frames with the model. A fixed plan of rows is scored against the ground truth of exactly the view each frame shows (F1, mAP, latency, lost and skipped frames): the model's settings, the pixel size, frame rates and what a person does at a microscope, done through Micro-Manager's own devices: defocus, exposure, lamp, 2 x 2 binning, the stage moving across the sample, the focus stepping. Nothing to click: the run opens Micro-Manager with the simulated microscope itself (it never closes it; a Micro-Manager that is open with another configuration is never closed, the run asks you to close it), says in plain words what is missing, waits up to 5 minutes and then reports SKIP. Stop finishes the row under way, writes the report from the rows done, and turns Live off. Uses the GPU. ${SIM_SEED_NOTE}`],
+  'live:sim-experiment:watch': ['Simulated live experiment (watch and adjust by hand, through the real Micro-Manager)', `The dataset (the growing-cell sample, made once from the seed: about 20 minutes the first time) is shown live in the REAL Micro-Manager as a simulated microscope, and webSMLM (a visible window) segments the frames as they arrive. Nothing to click: the run opens Micro-Manager with the simulated microscope itself (it never closes it; a Micro-Manager that is open with another configuration is never closed, the run asks you to close it) and connects webSMLM; it says in plain words what is missing, waits up to 5 minutes and then reports SKIP. In Micro-Manager's own windows move the stage in x and y, change the focus (z), exposure, gain, binning, ROI or lamp: the picture changes like on a real microscope. A control window sets the speed of the cells' biology, freezes or restarts them, limits the frame rate, switches Live on and off and sets webSMLM's Pixel size. Micro-Manager's contrast and brightness sliders change only how the picture is shown, never the data. Nothing is scored. Stop (here or in the control window) turns Live off and ends the stream in webSMLM, which keeps every frame and its mask; the windows stay open until you close one, press Finish or press Stop again. Uses the GPU. ${SIM_SEED_NOTE}`],
+  'live:microscope:uninstall': ['Take back the simulated microscope\'s install (Micro-Manager closed)', 'Removes what the simulated microscope put outside this project: its Micro-Manager profile (the profile file, its one entry in Micro-Manager\'s Index.json and the copy of Index.json that was kept) and the webSMLM_Streaming plugin jar in Micro-Manager\'s mmplugins folder when a run copied it there (a jar of your own that was replaced is put back; a jar that was never recorded or changed since is left and named). Refuses while Micro-Manager is open or cannot be asked, and never closes it. The next simulated-microscope run puts it all there again.'],
+  'livestream:test:sim-mm-start': ['Real Micro-Manager start check (opens Micro-Manager)', 'Opens the real Micro-Manager with the simulated microscope, twice: once with the commands of an earlier start left in the command files (they must not be run again, and the pipeline must have one step of ours), once with the streaming port held by this script (the start must fail at once with a plain message). Asks you to close Micro-Manager before each start and never closes it. SKIPs, naming what to do, when Micro-Manager, the plugin jar or the sample is missing.'],
+  'live:microscope': ['Simulated microscope in Micro-Manager (open it and keep it running)', 'Opens Micro-Manager by itself with the simulated microscope and keeps it running: a field of growing rod cells larger than one picture, Live already on. In Micro-Manager\'s own windows move the stage, change the focus, the exposure, the camera preset (binning) or the lamp preset and the picture changes like on a real microscope; the contrast and brightness sliders change only how it is shown. The webSMLM streaming server is already running (ws://localhost:8765, press Connect in webSMLM). The sample is made from the Seed the first time (about 20 minutes, then it is kept): the same seed gives exactly the same cells in this script and in both simulated live experiments. A Micro-Manager that is open with another configuration is never closed: the run asks you to close it. The first run puts a Micro-Manager profile and the plugin jar outside this project (the log says where); to take them back close Micro-Manager and run "Take back the simulated microscope\'s install" (npm --prefix tools run live:microscope:uninstall). Stays running until you press Stop here: Stop turns Live off in Micro-Manager and ends the render server (Micro-Manager stays open). ' + SIM_SEED_NOTE],
   'validation:bench:regimes': ['Physical simulation accuracy matrix', 'Scores webSMLM against the simulator\'s ground truth across physical regimes (density, photons, background, PSF).'],
   'validation:bench:regimes:full': ['Physical simulation accuracy matrix (full)', 'The regime matrix with full-size workloads.'],
 };
@@ -84,6 +126,9 @@ function commandDatasetDependencies(command) {
 
 const SKIP_LINE = /^\s*(?:SKIP(?:PED)?|Skipping)\b/i;
 
+// The scripts that can end gracefully (they watch WEBSMLM_STOP_FILE, tests/lib/stop-request.mjs): the live ones.
+export const isGraceful = name => /^live:/.test(name || '');
+
 // A single test that skips itself is 'skip'; a suite that exits 0 is 'pass' even though some of its optional
 // checks (private datasets, Python/h5py) skipped, which suiteSkipNote() reports instead.
 export function commandStatus(exitCode, output, cancelled = false, suite = false) {
@@ -105,7 +150,7 @@ function scriptGroup(name) {
 
 function scriptKind(name) {
   if (['test', 'all', 'all:full', 'everything', 'everything:full', 'bench:all', 'live-hardware', 'gpu:test'].includes(name) || name.endsWith(':all') || name.startsWith('browsers:')) return 'suite';
-  if (name.includes(':bench:') || name.startsWith('bench:')) return 'benchmark';
+  if (name.includes(':bench:') || name.startsWith('bench:') || name.startsWith('live:sim-experiment')) return 'benchmark';
   return 'test';
 }
 
@@ -123,7 +168,8 @@ function runnableScripts() {
         group: scriptGroup(name),
         kind,
         full: name.includes(':full'),
-        manual: name === 'live-hardware',
+        manual: ['live-hardware', 'live:sim-experiment:watch', 'live:microscope', 'live:microscope:uninstall', 'livestream:test:sim-mm-start'].includes(name),
+        inputs: SCRIPT_INPUTS[name] || null,
         aliasFor: command.match(/^(?:npm|bun) run ([^\s]+)$/)?.[1] || null,
         datasetDependencies: kind === 'suite' ? [] : commandDatasetDependencies(command),
       };
@@ -374,6 +420,13 @@ async function collectDiagnostics() {
 
   let writable = true;
   try { mkdirSync(resultsDir, { recursive: true }); accessSync(resultsDir, constants.W_OK); } catch { writable = false; }
+  // The real Micro-Manager chain (install, running, plugin, plugin server) and what building the plugin needs: all optional, tests/lib/mm-real.mjs.
+  let mm;
+  try { mm = await mmChecks(); } catch (error) { mm = [{ id: 'mm-checks', label: 'Micro-Manager checks', ok: false, detail: `the checks themselves failed: ${error.message}`, optional: true }]; }
+  // What the Set up button can do (Python, the kit, the module, the sample movie; the plugin row is the chain's own mm-plugin): tests/lib/mm-setup.mjs.
+  let setupRows;
+  try { setupRows = await setupStatus(setupDeps()); } catch (error) { setupRows = [{ id: 'setup-checks', label: 'Set up checks', ok: false, detail: `the checks themselves failed: ${error.message}`, optional: true }]; }
+  const mmFixed = mm.map(item => (item.id === 'mm-plugin' && item.ok === false ? { ...item, fix: 'plugin' } : item));
   return {
     updatedAt: new Date().toISOString(),
     items: [
@@ -387,6 +440,8 @@ async function collectDiagnostics() {
       { id: 'results', label: 'Results directory', ok: writable, detail: writable ? 'Writable' : 'Not writable' },
       { id: 'gpu-report', label: 'GPU report', ok: existsSync(join(resultsDir, 'gpu-report.html')), detail: existsSync(join(resultsDir, 'gpu-report.html')) ? 'Available' : 'Not generated yet', optional: true },
       { id: 'validation-report', label: 'Validation report', ok: existsSync(join(resultsDir, 'picasso-report.html')), detail: existsSync(join(resultsDir, 'picasso-report.html')) ? 'Available' : 'Not generated yet', optional: true },
+      ...mmFixed,
+      ...setupRows,
     ],
   };
 }
@@ -431,11 +486,12 @@ function readBody(request) {
   });
 }
 
-export async function startDashboardServer({ host = '127.0.0.1', port = 0, open = true } = {}) {
+export async function startDashboardServer({ host = '127.0.0.1', port = 0, open = true, setupDepsFactory = setupDeps } = {}) {   // setupDepsFactory: tests hand in a fake machine for the Set up routes
   const token = randomBytes(24).toString('hex');
   const clients = new Set();
   let activeChild = null;
   let cancelled = false;
+  let activeStop = null;     // {file, asked}: the live scripts (names starting with live:) get WEBSMLM_STOP_FILE; the first Stop creates it, the second kills
   let diagnostics = { updatedAt: null, busy: true, items: [] };
   let gpuDiagnostic = { ok: null, detail: 'Not checked' };
   let runs = readRunHistory();
@@ -447,6 +503,7 @@ export async function startDashboardServer({ host = '127.0.0.1', port = 0, open 
     return {
       scripts: scripts.map(script => ({ ...script, datasets: dependencyState(script.datasetDependencies, datasetStates) })),
       datasets: datasetStates.filter(dataset => dataset.downloadable),
+      inputOptions: { models: findModels().map(({ path, rel, version, run }) => ({ id: rel, version, label: `${basename(rel)} — ${run}${modelSha8(path) ? ` — ${modelSha8(path)}` : ''}` })) },
       diagnostics,
       gpuDiagnostic,
       results: scanResults(),
@@ -503,13 +560,15 @@ export async function startDashboardServer({ host = '127.0.0.1', port = 0, open 
       run.active = entry.name;
       appendLog(`\n> ${entry.display || `${entry.command} ${entry.args.join(' ')}`}`);
       broadcast();
+      activeStop = isGraceful(entry.name) ? { file: join(tmpdir(), `webSMLM-stop-${process.pid}-${Date.now()}.flag`), asked: false } : null;
+      if (activeStop) rmSync(activeStop.file, { force: true });
       const exitCode = await new Promise(resolveExit => {
         try {
           activeChild = spawn(entry.command, entry.args, {
             cwd: toolsDir,
             windowsHide: true,
             stdio: ['ignore', 'pipe', 'pipe'],
-            env: { ...process.env, WEBSMLM_TEST_NO_OPEN: '1' },
+            env: { ...process.env, WEBSMLM_TEST_NO_OPEN: '1', ...(entry.env || {}), ...(activeStop ? { WEBSMLM_STOP_FILE: activeStop.file } : {}) },
           });
         } catch (error) {
           appendLog(error.message);
@@ -522,6 +581,7 @@ export async function startDashboardServer({ host = '127.0.0.1', port = 0, open 
         activeChild.on('close', code => resolveExit(code ?? -1));
       });
       activeChild = null;
+      if (activeStop) { rmSync(activeStop.file, { force: true }); activeStop = null; }
       record.durationMs = Date.now() - started;
       record.exitCode = exitCode;
       record.status = commandStatus(exitCode, record.log.join('\n'), cancelled, Boolean(entry.suite));
@@ -559,15 +619,29 @@ export async function startDashboardServer({ host = '127.0.0.1', port = 0, open 
 
   const authorize = request => request.headers['x-dashboard-token'] === token;
 
+  // The page carries the token, so a request must come from this machine's own address: a Host that is not ours is a DNS-rebinding page and a foreign Origin on a POST is
+  // another site's form or script. Both are refused for every route (the commands this runs install and start things).
+  const ownHosts = () => { const p = server.address().port; return new Set([`127.0.0.1:${p}`, `localhost:${p}`, `[::1]:${p}`, `${host}:${p}`]); };
+  const foreignRequest = request => {
+    const own = ownHosts();
+    if (!own.has(String(request.headers.host || '').toLowerCase())) return 'Host';
+    const origin = request.headers.origin;
+    if (origin !== undefined && !(request.method === 'GET' || request.method === 'HEAD') && ![...own].some(h => origin === `http://${h}`)) return 'Origin';
+    return null;
+  };
+
   const server = createServer(async (request, response) => {
     const url = new URL(request.url || '/', 'http://127.0.0.1');
     try {
+      const foreign = foreignRequest(request);
+      if (foreign) return sendJson(response, 403, { error: `Refused: this dashboard only answers requests from its own address (${foreign} header).` });
       if (request.method === 'GET' && url.pathname === '/') {
         const html = readFileSync(dashboardPath, 'utf8').replace('__DASHBOARD_TOKEN__', token);
         response.writeHead(200, {
           'content-type': 'text/html; charset=utf-8',
           'cache-control': 'no-store',
-          'content-security-policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self'",
+          'x-frame-options': 'DENY',
+          'content-security-policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'",
         });
         return response.end(html);
       }
@@ -597,6 +671,13 @@ export async function startDashboardServer({ host = '127.0.0.1', port = 0, open 
         response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
         return response.end(readFileSync(path));
       }
+      if (request.method === 'GET' && url.pathname === '/api/setup-plan') {
+        if (!authorize(request)) return sendJson(response, 403, { error: 'Invalid dashboard token.' });
+        const ids = (url.searchParams.get('ids') || '').split(',').filter(Boolean);
+        if (ids.some(id => !STEP_IDS.includes(id))) return sendJson(response, 400, { error: 'Unknown setup step.' });
+        const plan = await planSetup(setupDepsFactory(), { ids: ids.length ? ids : null });
+        return sendJson(response, 200, { ...plan, text: formatPlan(plan) });
+      }
       if (request.method === 'POST') {
         if (!authorize(request)) return sendJson(response, 403, { error: 'Invalid dashboard token.' });
         const body = await readBody(request);
@@ -605,6 +686,9 @@ export async function startDashboardServer({ host = '127.0.0.1', port = 0, open 
           if (!names.length || names.some(name => !scriptsByName.has(name))) return sendJson(response, 400, { error: 'Select one or more available scripts.' });
           const conflict = selectionConflict(names);
           if (conflict) return sendJson(response, 400, { error: conflict });
+          let inputs;
+          try { inputs = Object.fromEntries(names.map(name => [name, resolveScriptInputs(name, body.inputs && body.inputs[name])])); }
+          catch (error) { return sendJson(response, 400, { error: error.message }); }
           const entries = names.map(name => ({
             name,
             group: scriptsByName.get(name).group,
@@ -612,7 +696,8 @@ export async function startDashboardServer({ host = '127.0.0.1', port = 0, open 
             suite: scriptsByName.get(name).kind === 'suite',
             datasetDependencies: scriptsByName.get(name).datasetDependencies,
             ...packageCommand(name),
-            display: `npm run ${name}`,
+            env: inputs[name].env,
+            display: `npm run ${name}${inputs[name].summary ? ` (${inputs[name].summary})` : ''}`,
           }));
           startQueue(entries);
           return sendJson(response, 202, { ok: true });
@@ -633,6 +718,23 @@ export async function startDashboardServer({ host = '127.0.0.1', port = 0, open 
             ? { name: named, group: 'datasets', kind: 'download', ...packageCommand(named), display: `npm run ${named}` }
             : { name: named, group: 'datasets', kind: 'download', command: process.execPath, args: [join(__dirname, 'data', 'download.mjs'), body.key], display: `download ${body.key}` };
           startQueue([entry]);
+          return sendJson(response, 202, { ok: true });
+        }
+        if (url.pathname === '/api/setup-apply') {
+          // Accept on the plan the page showed: its digest must still be the plan of now, so what was accepted is what runs (the command checks it again).
+          const ids = Array.isArray(body.ids) && body.ids.length ? body.ids.map(String) : null;
+          if (typeof body.digest !== 'string' || !/^[0-9a-f]{16}$/.test(body.digest)) return sendJson(response, 400, { error: 'Accepting needs the plan the page showed (its digest).' });
+          if (ids && ids.some(id => !STEP_IDS.includes(id))) return sendJson(response, 400, { error: 'Unknown setup step.' });
+          if (run.busy) return sendJson(response, 409, { error: 'A command is already running.' });
+          const plan = await planSetup(setupDepsFactory(), { ids });
+          if (plan.digest !== body.digest) return sendJson(response, 409, { error: 'The plan changed since it was shown (something was installed or removed meanwhile). Look at it again.' });
+          const todo = plan.steps.filter(step => !step.blocked);
+          if (!todo.length) return sendJson(response, 409, { error: 'Nothing can be set up right now.' });
+          startQueue([{ name: 'setup:mm', group: 'setup', kind: 'setup', command: process.execPath, args: [join(__dirname, 'lib', 'mm-setup-cli.mjs'), 'apply', '--yes', '--digest', plan.digest, ...(ids ? ['--ids', ids.join(',')] : [])], display: `set up: ${todo.map(step => step.title).join('; ')}` }]);
+          return sendJson(response, 202, { ok: true });
+        }
+        if (url.pathname === '/api/setup-undo') {
+          startQueue([{ name: 'setup:undo', group: 'setup', kind: 'setup', command: process.execPath, args: [join(__dirname, 'lib', 'mm-setup-cli.mjs'), 'undo', '--yes'], display: 'take back what Set up installed' }]);
           return sendJson(response, 202, { ok: true });
         }
         if (url.pathname === '/api/diagnostics') {
@@ -663,6 +765,12 @@ export async function startDashboardServer({ host = '127.0.0.1', port = 0, open 
         }
         if (url.pathname === '/api/cancel') {
           if (!run.busy || !activeChild) return sendJson(response, 409, { error: 'No command is running.' });
+          if (activeStop && !activeStop.asked) {      // the first Stop: ask the script to stop what it started (Live off, the webSMLM window and its data stay open)
+            activeStop.asked = true;
+            writeFileSync(activeStop.file, 'stop');
+            appendLog("\nStop: asking the script to stop the live (Micro-Manager's Live goes off; a webSMLM window it opened keeps its data). Press Stop again to end it and everything it opened.");
+            return sendJson(response, 202, { ok: true, graceful: true });
+          }
           cancelled = true;
           if (process.platform === 'win32') spawn('taskkill.exe', ['/pid', String(activeChild.pid), '/t', '/f'], { windowsHide: true });
           else activeChild.kill('SIGTERM');

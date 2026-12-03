@@ -76,6 +76,9 @@ paths).
 
 ## Installing
 
+The easy way: **Set up** (the dashboard's Diagnostics tab, or `npm --prefix tools run setup:mm -- apply`) copies the jar into
+`mmplugins/` for you after you accept, from a build of yours or from the release asset pinned in `tools/setup-manifest.json`, and
+`npm --prefix tools run live:microscope:uninstall` takes it back; see `tests/README.md`. By hand:
 Copy `target/webSMLM_Streaming.jar` into your Micro-Manager installation's `mmplugins/` folder
 (create it next to `plugins/` if it doesn't already exist) and restart Micro-Manager. The plugin
 should then appear under *Plugins → webSMLM Streaming*.

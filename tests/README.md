@@ -102,6 +102,76 @@ command queue runs at a time.
 - `tests/results/` contains generated JSON, remembered local data paths, and
   latest HTML reports. It is also git-ignored.
 
+## Set up: what the simulated microscope needs, done for you after you accept
+
+The simulated microscope needs Python 3.12 and the kit's environment (to make the sample movie), the inSiliScope module the movie
+generator uses, the sample movie itself, and the streaming plugin in Micro-Manager. Nothing of this is bundled: **sample movies are
+never downloaded, they are made on your computer.** **Set up** does the missing parts for you, after you accept:
+
+- In the dashboard, Diagnostics: **Set up…** at the top (everything that is missing) or **Set up…** on a red row. A window lists, in
+  words, what will be downloaded (from where, how big, which sha256 is required), what will be installed and where, and how to undo
+  it. **Accept** runs exactly that plan and the log says what was done.
+- In a terminal: `npm --prefix tools run setup:mm -- plan` (what is missing; changes nothing), `... -- apply` (shows the plan, asks
+  y/N, does it), `... -- undo`. The simulation scripts ask the same question when something is missing; without a terminal (as when
+  the dashboard runs them) they only say where the button is. `--yes` or `WEBSMLM_SETUP_YES=1` accept for an unattended run.
+
+What it can do: Python 3.12.10 from python.org for your user only (no administrator rights, PATH and file associations are not
+changed; into `%LOCALAPPDATA%\webSMLM\python312`); the kit's environment (`setup --torch cpu`, the kit downloads its packages from
+PyPI); the inSiliScope module (`download --only insiliscope-viewer-module`; saying yes accepts its licence, which the plan shows);
+the sample movie (computed here, about 20 minutes and 2.4 GB); the plugin jar (a build of yours in `target/`, or the release asset
+pinned in `tools/setup-manifest.json`), copied into Micro-Manager's `mmplugins` folder while Micro-Manager is closed.
+
+What it checks: the two files Set up downloads itself, the Python installer and the plugin release asset, are pinned in
+`tools/setup-manifest.json` (address, size, sha256), so in the commit you cloned and not on a release page. Who may serve them
+(python.org; github.com for this repository's releases) and who must have signed the installer ("Python Software Foundation") are
+fixed in the code (`TRUST` in `tests/lib/mm-setup.mjs`), so the manifest cannot widen them. Only https, every redirect included; a
+download that does not match, or that stalls, is removed. The installer's Windows code signature must be valid and name the signer,
+and the file is hashed again right before it runs; undo runs only that same file, from Set up's own downloads folder. The plugin
+jar is looked into (the plugin classes are there) and handed on; Set up does not unpack it, Micro-Manager loads it, so the hash pin
+is what protects a released jar, and a jar you built yourself is not pinned (the plan shows its sha256). Not covered: the kit's own
+downloads (the PyPI packages of `setup` are not hash-pinned; the inSiliScope module is checked by the kit against
+`tools/segmodel/datasets.toml`). Nothing is written or run before you accept, and the plan is made again after your answer and
+refused if it changed. The dashboard answers only requests whose Host is its own address and refuses a foreign Origin.
+
+What it does not do: install Micro-Manager itself (get it from micro-manager.org), give your user write access to Program Files
+(if Windows refuses it says so and changes nothing), or delete the large things on undo (the kit environment, the module and the
+sample movie are named, not removed). The install steps are for Windows; elsewhere it says what to install.
+
+The maintainer's side: `npm --prefix tools run plugin:release -- --tag vX.Y.Z` builds the jar, uploads it to an existing release
+after asking, downloads it back to compare, then pins it in the manifest (commit the manifest); it never creates a release or a tag.
+Test: `tests/harness/test-mm-setup.mjs` (no network, nothing installed; the real dashboard page in Chromium).
+
+## Simulated microscope in Micro-Manager (what it puts outside the project, and how to take it back)
+
+`npm --prefix tools run live:microscope` (and the two simulated live experiments, `live:sim-experiment` and
+`live:sim-experiment:watch`) open the real Micro-Manager 2.x with a simulated microscope in it, with no click. The first run
+puts two things **outside** the project, only while Micro-Manager is closed, and says so in its log:
+
+- a Micro-Manager user profile, `webSMLM-simulation` (one profile file and one entry in
+  `%LOCALAPPDATA%\Micro-Manager\UserProfiles\Index.json`, with a copy of `Index.json` kept next to it); your own profiles are not touched;
+- the plugin jar `webSMLM_Streaming.jar` in Micro-Manager's `mmplugins` folder (a jar that was there is copied to
+  `temp/sim-microscope/jar-backup/` first; what was installed is recorded in `temp/sim-microscope/installed.json`).
+
+The hardware configuration, the command files and the logs stay in `temp/sim-microscope/`, inside the project.
+
+To take it all back, close Micro-Manager (File > Exit) and run
+
+```
+npm --prefix tools run live:microscope:uninstall
+```
+
+(also in the dashboard, "Take back the simulated microscope's install"). It removes the profile file, its `Index.json`
+entry and the copy of `Index.json`, and the jar when a run copied it there (a jar of your own that was replaced is put back; a jar
+that was never recorded, or changed since, is left and named). It **refuses while Micro-Manager is open** (Micro-Manager rewrites
+`Index.json` when it ends and would bring the profile back) and when Windows cannot say whether it is open; it never closes
+Micro-Manager. The next run puts the profile and the jar there again.
+
+If a run says it cannot tell whether Micro-Manager is open, close Micro-Manager and run again; when Windows keeps not answering
+and you know it is closed, set `WEBSMLM_MM_CLOSED=1`. If it cannot copy the jar (the `mmplugins` folder is under Program Files),
+it stops at once with the error and the remedy: give your user write access to that folder once, or copy the jar by hand while
+Micro-Manager is closed. `npm --prefix tools run livestream:test:sim-mm-start` opens the real Micro-Manager twice to check the
+start-up (old commands are not run again, a taken streaming port is reported); run it by hand, it is not in the suite.
+
 ## Running tests
 
 Package scripts work with npm or Bun. Script names are prefixed by group
@@ -203,6 +273,21 @@ Real-data tests resolve each required file in this order:
 If no valid path is available, the test skips instead of failing. Suite and CI
 runs do not prompt. See `experimental_data/README.md` for source datasets and
 scientific acquisition parameters.
+
+The live-segmentation test on a private mother-machine set
+(`tests/io/test-live-mothermachine.mjs`) does not use the resolution order above
+or its skip rule: it reads its two inputs through its own variables and
+arguments, and skips when an input is absent but fails when it is present and
+wrong. The set lives outside the repo (never copied into it) and the model's
+default is under `temp/`; both are read-only:
+
+- `WEBSMLM_MOTHER_MACHINE_DIR`: the folder with the 175 frames `t000.tif` …
+  `t174.tif` (CTC `train/02`; default `~/projects/bacterial_segmentation_dataset/CTC/CTC/train/02`,
+  the usual checkout). A folder that does not exist skips the rows with
+  a named reason; one that exists but holds no frames fails.
+- The shipped segmentation model R_v1: `--model <abs>`, else
+  `WEBSMLM_SEGMODEL_FILE`, else its run export under `temp/segmodel/runs/`. A
+  missing model skips rows 3 and 4; a missing file given with `--model` exits 2.
 
 ## Creating a test
 

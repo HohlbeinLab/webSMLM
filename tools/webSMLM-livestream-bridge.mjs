@@ -25,10 +25,23 @@
 //                                    bytes — one frame chunk, any TIFF
 //                                    UTIF.decode() can read (contiguous
 //                                    ImageJ-style multi-frame is simplest)
+//   {"cmd":"source","nBytes":<N>}\n followed immediately by exactly N raw
+//                                    bytes — the 2D brightfield image to
+//                                    segment with the segmentation model
+//                                    selected in webSMLM (one single-frame
+//                                    TIFF; same pixel size as the streamed
+//                                    frames; segmented once per source, the
+//                                    newest source wins; chunks never trigger
+//                                    a segmentation). A source refused or
+//                                    failing to load replies ok:false; one
+//                                    pushed before the first chunk and
+//                                    dropped at it (wrong size) is only
+//                                    logged in the webSMLM window, not here.
 //   {"cmd":"stop"}\n                 finalize the session, then this
 //                                    process exits
 // Reply (this process -> stdout, one JSON line per command):
 //   {"ok":true, chunkFrames, chunkLocs, totalFrames, totalLocs}   (push)
+//   {"ok":true, name, w, h, cells, accepted:true}                 (source)
 //   {"ok":true, "stopped":true}                                   (stop)
 //   {"ok":false, "error":"..."}
 //
@@ -58,15 +71,20 @@ console.error('Ready — set pxnm/gain/method/etc. in the webSMLM window, then s
 
 function reply(obj) { process.stdout.write(JSON.stringify(obj) + '\n'); }
 
-async function handlePush(buf) {
-  await page.setInputFiles('#liveStreamChunkInput', { name: 'chunk.tif', mimeType: 'image/tiff', buffer: buf });
+// Places one file in its hidden input (selector: a CSS selector such as '#liveStreamChunkInput'), then calls the
+// matching window.webSMLM.liveStream method on it.
+async function handleFile(selector, name, method, buf) {
+  await page.setInputFiles(selector, { name, mimeType: 'image/tiff', buffer: buf });
   try {
-    const result = await page.evaluate(() => window.webSMLM.liveStream.pushChunk());
-    reply({ ok: true, ...result });
+    const result = await page.evaluate(m => window.webSMLM.liveStream[m](), method);
+    if (result.accepted === false) reply({ ok: false, error: 'source image not accepted — see the webSMLM log' });   // only pushSourceImage() has `accepted`
+    else reply({ ok: true, ...result });
   } catch (err) {
     reply({ ok: false, error: (err && err.message) || String(err) });
   }
 }
+const handlePush = buf => handleFile('#liveStreamChunkInput', 'chunk.tif', 'pushChunk', buf);
+const handleSource = buf => handleFile('#liveStreamSourceInput', 'source.tif', 'pushSourceImage', buf);
 
 async function handleStop() {
   try { await page.evaluate(() => window.webSMLM.liveStream.end()); reply({ ok: true, stopped: true }); }
@@ -75,8 +93,8 @@ async function handleStop() {
   process.exit(0);
 }
 
-// ---- stdin framing: a JSON header line, then (for "push") exactly nBytes
-// raw bytes immediately after it, with no separator — buf accumulates
+// ---- stdin framing: a JSON header line, then (for "push" and "source") exactly
+// nBytes raw bytes immediately after it, with no separator — buf accumulates
 // whatever async iteration over process.stdin hands us and this drains as
 // many complete header(+body) frames as are currently available. Processing
 // one command is awaited before draining the next, so two pushChunk() calls
@@ -92,12 +110,12 @@ for await (const chunk of process.stdin) {
     try { header = JSON.parse(headerLine); }
     catch { reply({ ok: false, error: `bad header JSON: ${headerLine}` }); buf = buf.subarray(nl + 1); continue; }
     if (header.cmd === 'stop') { buf = buf.subarray(nl + 1); await handleStop(); continue; }   // handleStop() calls process.exit(0)
-    if (header.cmd === 'push') {
+    if (header.cmd === 'push' || header.cmd === 'source') {
       const need = nl + 1 + header.nBytes;
-      if (buf.length < need) break;   // wait for the rest of this chunk's bytes to arrive
+      if (buf.length < need) break;   // wait for the rest of this command's bytes to arrive
       const body = buf.subarray(nl + 1, need);
       buf = buf.subarray(need);
-      await handlePush(body);
+      await (header.cmd === 'push' ? handlePush : handleSource)(body);
       continue;
     }
     reply({ ok: false, error: `unknown cmd: ${header.cmd}` });

@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "about": "What the Set up button and `npm --prefix tools run setup:mm` themselves download. Every address, size and sha256 is pinned here, in the repository, so a changed file on the server is refused. Who may serve a file (the hosts), who must have signed the Python installer and which repository the plugin comes from are not set here but in `TRUST` in tests/lib/mm-setup.mjs: this file cannot widen them. Sample movies are never listed: they are made on the user's machine. The kit's own downloads (PyPI packages, the inSiliScope module) are the kit's and are not covered here.",
+  "python": {
+    "version": "3.12.10",
+    "why": "the kit that makes the sample movie needs Python 3.12",
+    "installers": {
+      "x64": {
+        "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe",
+        "bytes": 26964224,
+        "sha256": "67b5635e80ea51072b87941312d00ec8927c4db9ba18938f7ad2d27b328b95fb"
+      },
+      "arm64": {
+        "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-arm64.exe",
+        "bytes": 26202936,
+        "sha256": "377ac8fd478987940088e879441e702a71b53164d2a1e6f1d51ff77a7e470258"
+      }
+    }
+  },
+  "plugin": {
+    "available": false,
+    "note": "No release asset has been published yet. The maintainer who makes a release runs `npm --prefix tools run plugin:release -- --tag vX.Y.Z`, which builds the jar, uploads it to that release and fills this block in; commit the result."
+  }
+}

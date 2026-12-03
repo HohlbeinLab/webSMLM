@@ -1,0 +1,9 @@
+# torch and torchvision (the pairing of the baseline env) and the PyTorch wheel index of each build (spec 13.3, 13.4).
+# `setup` picks the highest CUDA tag not above the driver's CUDA version (nvidia-smi); no driver gives cpu.
+torch = "2.15.0"
+torchvision = "0.29.2"
+
+[index]
+cpu = "https://download.pytorch.org/whl/cpu"
+cu132 = "https://download.pytorch.org/whl/cu132"
+cu134 = "https://download.pytorch.org/whl/cu134"

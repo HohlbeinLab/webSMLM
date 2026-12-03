@@ -1,0 +1,4 @@
+# Ablation P5 (spec §13.10): normalise between the 0.01st and 99.99th percentiles instead of the 1st and 99th.
+[input]
+norm_lo_pct = 0.01
+norm_hi_pct = 99.99
