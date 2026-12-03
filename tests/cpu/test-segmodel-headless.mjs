@@ -172,7 +172,13 @@ try {
   await thrown('a non-positive Pixel size is refused before the movie is localized', { pxnm: -5 },
     PREFIX(FILE_A) + 'Segmentation model: Pixel size (nm) must be a positive number (it is -5) — set Pixel size (nm).', true);
   await thrown('a NaN Pixel size is refused too', { pxnm: NaN }, PREFIX(FILE_A) + 'Segmentation model: Pixel size (nm) must be a positive number (it is NaN) — set Pixel size (nm).', true);
-  await thrown('a source with several frames', { segmentationSource: '@movie' }, 'analyze(): segmentationSource has 2 frames — give a single 2D image');
+  await check('a source stack is segmented as its projection, with a Caution line', async () => {
+    const r = await page.evaluate(async () => { const a = await __try({ segmentationSource: '@movie' }), b = await __try(); return { a, b }; });
+    // the movie's two frames are the source image twice: the average is the source image, so the labels are the same
+    const caution = r.a.lines.some(l => /^!!! Caution: segmentationSource movie\.tif is a stack of 2 frames — it is segmented as its Data projection \(average of 2 frames\)/.test(l));
+    const same = r.a.ok && r.b.ok && json(r.a.seg.labels) === json(r.b.seg.labels) && r.a.seg.nCells > 0;
+    return { ok: caution && same, detail: json({ ok: r.a.ok, message: r.a.message, caution, same, nCells: r.a.seg && r.a.seg.nCells }) };
+  });
   await check('a source whose pixel count is not w*h is refused before the core', async () => {
     const r = await page.evaluate(async () => {
       const orig = loadTiffFile;

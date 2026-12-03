@@ -185,6 +185,27 @@ try {
   assert.ok(await page.evaluate(() => segmentedImageLabels.arr[15*32+16]>0 && segmentedImageLabels.arr[8*32+8]===0));
   assert.ok(await page.evaluate(() => segSourceImage?.name==='separate-brightfield.tif'));
 
+  // A stack as source image: its average (the Data projection) is shown on the left, logged with a Caution line, and segmented.
+  await page.setInputFiles('#segSourceFile', {name:'two-frame-source.tif',mimeType:'image/tiff',buffer:Buffer.from(movie,'base64')});
+  await page.waitForFunction(() => segSourceImage?.name==='two-frame-source.tif' && segmentedImageLabels?.source==='watershed' && !segPending);
+  const projSrc = await page.evaluate(async () => {
+    const [a,b]=await stack.getFrames(0,2), avg=Array.from(a,(v,i)=>(v+b[i])/2);
+    return { projection:segSourceImage.projection, same:avg.every((v,i)=>Math.abs(v-segSourceImage.img[i])<1e-4),
+      caution:logHistory.some(e=>e.type==="log" && /^!!! Caution: two-frame-source\.tif is a stack of 2 frames — the segmentation source is its Data projection \(average of 2 frames\)/.test(e.text)),
+      text:segSourceText() };
+  });
+  assert.deepEqual(projSrc.projection, {used:2, n:2});
+  assert.ok(projSrc.same, 'the source is the average of the stack');
+  assert.ok(projSrc.caution, 'a Caution line names the projection');
+  assert.match(projSrc.text, /the projection of source stack two-frame-source\.tif \(average of 2 frames\)/);
+  await page.evaluate(() => { $('applySegmentation').checked=false; });
+  await page.setInputFiles('#segSourceFile', {name:'two-frame-source.tif',mimeType:'image/tiff',buffer:Buffer.from(movie,'base64')});
+  await page.waitForFunction(() => !segPending && $('rawTitle').textContent==='Source image projection');
+  assert.match(await page.evaluate(() => $('rawInfo').textContent), /average of 2 frames of two-frame-source\.tif/);
+  await page.evaluate(() => { $('applySegmentation').checked=true; });
+  await page.setInputFiles('#segSourceFile', {name:'separate-brightfield.tif',mimeType:'image/tiff',buffer:sourceImage});
+  await page.waitForFunction(() => segSourceImage?.name==='separate-brightfield.tif' && segmentedImageLabels?.source==='watershed' && !segPending);
+
   await page.evaluate(() => applyCropToRaw(0,0,24,24));
   // A crop keeps Apply segmentation and segments the region, cutting the source image with it (tests/cpu/test-seg-crop.mjs covers it in full).
   await page.waitForFunction(() => segmentedImageLabels && segmentedImageLabels.w===24 && !segPending);
@@ -194,9 +215,6 @@ try {
   await page.waitForFunction(() => !segPending && $('logText').textContent.includes('Use an image of the same pixel dimensions'));
   assert.equal(await page.evaluate(() => segSourceImage && segSourceImage.name), 'separate-brightfield.tif');   // a refused file leaves the source the crop carried
   assert.match(await page.evaluate(() => $('logText').textContent), /Use an image of the same pixel dimensions/);
-  await page.setInputFiles('#segSourceFile', {name:'two-frame-source.tif',mimeType:'image/tiff',buffer:Buffer.from(movie,'base64')});
-  await page.waitForFunction(() => !segPending && $('logText').textContent.includes('select a single image, not a stack'));
-  assert.equal(await page.evaluate(() => segSourceImage && segSourceImage.name), 'separate-brightfield.tif');   // a refused file leaves the source the crop carried
   await page.waitForFunction(() => segmentedImageLabels?.w === 24 && !segPending);   // Apply stayed ticked through the crop: the region is already segmented
   await page.evaluate(async () => { $('rotateMovie').value='90'; await applyMovieRotation(); });
   assert.deepEqual(await page.evaluate(() => ({ applied:$('applySegmentation').checked,

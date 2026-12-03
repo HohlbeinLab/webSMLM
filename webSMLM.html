@@ -102,10 +102,10 @@
     smFRET          20354  sites of interest, time traces, pairing, E(S) (experimental)
     segmodel        22462  learned cell-segmentation models: file contract, graph, CPU/GPU inference
     spt             23585  single-particle tracking and diffusion coefficients
-    pipeline        25864  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26951  Micro-Manager/pycromanager bridge (experimental)
-    table           30273  localizations table, filters, histograms, clustering
-    headless API    30964  window.webSMLM.analyze()/analyzeBatch()
+    pipeline        25892  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26979  Micro-Manager/pycromanager bridge (experimental)
+    table           30301  localizations table, filters, histograms, clustering
+    headless API    30992  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1768,7 +1768,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.7-dev · build 2026-12-03a</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.7-dev · build 2026-12-03b</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2590,7 +2590,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         <label class="row" title="Generate a cell mask from the loaded image or movie projection (watershed or a learned model), then track each cell separately">Apply segmentation <input type="checkbox" id="applySegmentation"></label>
         <label class="row" title="Choose how to segment: Watershed, or a learned model added with Load model. What is segmented is automatic (Watershed: a loaded source image, else the Data projection; a model: a loaded source image, else the frame of one-frame data, once, else the frame shown, live). The log says what is segmented and reports each run; a model's cell splitting cuts touching cells apart from the model's two maps (foreground and distance), it is not the Watershed method">Segmentation method<select id="segMethod" class="sel"><option value="watershed">Watershed</option><option value="model" disabled title="Load a model file with Load model to add it here (the bundled model: https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation)">Model — load a file</option></select></label>
         <div class="btnrow" style="margin-top:2px">
-          <button id="segSourceBtn" disabled title="Load a separate single image to segment; it takes priority over the loaded data">Load source image</button>
+          <button id="segSourceBtn" disabled title="Load a separate image to segment; it takes priority over the loaded data. A stack is averaged into its projection, which is then used">Load source image</button>
           <button id="segModelBtn" disabled title="Load a learned segmentation model (.safetensors from tools/segmodel); it is added to Segmentation method and selected. The bundled model (rod-shaped bacteria, bright field) is in models/segmentation of the webSMLM repository: https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation">Load model</button>
           <button id="segLoadBtn" disabled style="grid-column:2" title="Load an integer-labelled segmentation image (0 = background, 1/2/3/… = cell number) — same file types as Load data">Load segm. image</button>
         </div>
@@ -2640,7 +2640,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         </div>
         <button type="button" class="infobtn">more info…</button>
         <div class="hint" hidden id="hint-spt"><span class="pill">module: spt</span>
-          <p>Load a movie or CSV for localizations. In <b>Single-particle tracking</b>, check <b>Apply segmentation</b> to make a labelled mask with <b>Watershed</b> and enable the two image-loading buttons. By default a single loaded image or the movie's average Data projection supplies the pixels. <b>Load source image</b> uses a separate single image instead, even while localizations come from the movie or CSV; its width and height must match a loaded movie. A separate image always takes priority until loading another dataset or rotating clears the source and mask (a crop cuts it with the region).</p>
+          <p>Load a movie or CSV for localizations. In <b>Single-particle tracking</b>, check <b>Apply segmentation</b> to make a labelled mask with <b>Watershed</b> and enable the two image-loading buttons. By default a single loaded image or the movie's average Data projection supplies the pixels. <b>Load source image</b> uses a separate image instead, even while localizations come from the movie or CSV; its width and height must match a loaded movie. A stack is averaged into its projection (as the Data projection), shown in the left panel and used for all further segmentation; a red Caution line in the log says so. A separate image always takes priority until loading another dataset or rotating clears the source and mask (a crop cuts it with the region).</p>
           <p><b>Segmentation method</b> chooses what makes the mask: <b>Watershed</b> or a learned model. <b>Load model</b> (also <b>Load data</b>) adds a <code>.safetensors</code> model file written by <code>tools/segmodel</code> to the list and selects it, without touching the loaded movie or any result. At most 4 stay loaded (the least recently selected is unloaded). The bundled model is in <a href="https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation" target="_blank">models/segmentation</a> of the repository. <b>Remember loaded models</b> (on by default) keeps a loaded model in this browser, so after a reload it is listed as <i>(saved)</i> and loaded when chosen; switching it off deletes the remembered models. What a model segments is automatic (see below) and gives an ordinary mask that the preview, <b>Show image</b>, the area limits and per-cell <b>Track</b> use as before; its three rows replace the watershed rows. <b>Invert intensity</b> flips the image before the network, for cells brighter than their surroundings (the opposite of the training images): it can help or hurt, and the out-of-range warning may not notice a wrong polarity, so judge the mask by eye. <b>Foreground threshold</b> is the probability from which a pixel belongs to a cell and <b>Seed dynamics (distance)</b> merges (larger) or splits (smaller) touching cells; 0 or blank uses the model's own value, shown as the placeholder, and changing them re-runs only the post-processing, in a background worker (the mask on screen stays until the new one is ready, and the page keeps responding). A model is trained across a range of pixel sizes: inside it the image is used as it is, outside it is resampled to the nearer bound of the range (logged), and a <b>Pixel size (nm)</b> more than 4× outside is refused. When the image's features lie far from the model's training images a <code>!!!</code> line warns that the masks may be wrong; the result is never blocked or changed. The log shows the model and its last run (cells tracked of cells found, GPU with its adapter name / CPU workers / main thread, times: the network, and <b>cell splitting</b>, the model's own step that cuts touching cells apart; it is not the Watershed method).</p>
           <p><b>What is segmented is automatic</b>, and the log says what, right now (a <i>Segmenting: …</i> line each time it changes). <b>Watershed</b> segments a loaded source image, else the Data projection. A <b>model</b> segments a loaded source image (once); else, for one-frame data, the frame (once, committed: <b>Track</b>, <b>Show segm.</b> and the histogram use it); else, for a movie of several frames, the frame shown, live. Live mode segments the frame while you move the <b>Frame</b> slider, with no source image; it needs <b>Apply segmentation</b>, a model and a movie of several frames, or a live-streaming session (then it segments the newest streamed frame as the chunks arrive). Loading a source image or a mask ends it with one log line. The live mask is only a display layer on the raw panel, at <b>Segmentation opacity</b>: it is never the mask used for the reconstruction overlay or <b>Track</b> (to track from a model on a movie, load a source image of the same size, or a mask). Each frame's network output is cached (up to 512 MiB, 64 MiB on a memory-constrained device; the Mem readout counts it), so going back to a frame or changing the model rows or <b>Use GPU acceleration</b> runs no network again, and the four frames on each side are computed when the browser is idle; a frame still being computed shows the nearest cached mask, named in the `Live:` log line. Turning each displayed frame's maps into labels (cell splitting) runs in a background worker, so the page keeps responding. The older <code>segSourceMode</code> setting is ignored with one info line; <code>analyze()</code> has no live mode.</p>
           <p><b>Crop and zoom.</b> Cropping (and restoring the full frame) keeps <b>Apply segmentation</b> ticked and segments the new region: the model sees only the cropped pixels, live mode restarts on the cropped frames, one-frame data gives one mask of the region. A loaded source image or mask of the original movie's size is cut with the same rectangle and restored on uncrop; one of any other size is dropped with a <code>!!!</code> line saying why. When a parameter changes (<b>Foreground threshold</b>, <b>Seed dynamics</b>, <b>Invert intensity</b>, the Watershed's settings, the method), the left panel keeps its zoom and pan, and the reconstruction panel its own; the view is fitted again only for a new image size.</p>
@@ -24599,7 +24599,7 @@ function segCropCarry(rect, ow, oh){
   const drop=(thing,w,h)=>carry.lines.push(`!!! Segmentation: ${thing} is ${w}×${h}, not the ${ow}×${oh} of the original movie, so it cannot follow the ${what} — dropped. Load one of the original movie's size${rect ? ' (it is cut with the crop) or of the cropped size' : ''}.`);
   if(segSourceImage){
     const si=segSourceImage, full=si.full||si;
-    if(full.w===ow && full.h===oh) carry.source={name:si.name, img:rect ? segCutToRect(full.img, ow, rect) : full.img, w:cw, h:ch, full:rect ? {img:full.img, w:ow, h:oh} : undefined};
+    if(full.w===ow && full.h===oh) carry.source={name:si.name, img:rect ? segCutToRect(full.img, ow, rect) : full.img, w:cw, h:ch, projection:si.projection, full:rect ? {img:full.img, w:ow, h:oh} : undefined};
     else drop(`the source image ${si.name}`, full.w, full.h);
   }
   const L=segmentedImageLabels;
@@ -24765,7 +24765,7 @@ function segSourceText(){
   if(!stack && !segSourceImage) return 'Segmenting: nothing loaded yet';
   const region=stack && stack.cropX0!=null ? ` · cropped region x ${stack.cropX0}–${stack.cropX1}, y ${stack.cropY0}–${stack.cropY1}` : '';
   let what;
-  if(segSourceImage) what=`source image ${segSourceImage.name}`;
+  if(segSourceImage) what=segSourceImage.projection ? `the projection of source stack ${segSourceImage.name} (average of ${segProjUsedText(segSourceImage.projection.used, segSourceImage.projection.n)} frames)` : `source image ${segSourceImage.name}`;
   else if(stack.n===1) what='the loaded image (frame 1 of 1)';
   else if($('segMethod').value!=='watershed' && segSelectedModel()) what=`the frame shown, live (movie of ${stack.n} frames)`;
   else{ const used=segSource && segSource.stack===stack ? segSource.used : Math.min(stack.n, paramValue('stackProjCap'));
@@ -25669,8 +25669,9 @@ function drawTracksColorBar(ctx,DW,DH){
   // Unit label above the bar.
   ctx.textAlign='left'; ctx.textBaseline='bottom'; ctx.fillText('µm²/s', x, y-8);
 }
-// A separate single image takes priority as segmentation input (watershed or model); it is never used
-// for localization or the Data projection display.
+// A separate image takes priority as segmentation input (watershed or model); it is never used for localization or the
+// Data projection display. A stack is averaged like the Data projection (segSourceProjection()); the average is the
+// source from then on and is shown in the raw panel, with a Caution line in the log.
 async function loadSegmentationSource(file){
   if(!file) return;
   segModelMapCache=null;
@@ -25680,8 +25681,8 @@ async function loadSegmentationSource(file){
   segPending=true;
   try{
     const image=await loadTiffFile(file,log);
-    if(image.n!==1) throw new Error('select a single image, not a stack.');
-    const img=(await image.getFrames(0,1))[0];
+    const proj=image.n>1 ? await segSourceProjection(image, paramValue('stackProjCap')) : null;
+    const img=proj ? proj.img : (await image.getFrames(0,1))[0];
     if(job!==segJob || stack!==sourceStack) return;
     const live=!!(liveStreamState && liveStreamState.active);
     const refW=live ? liveStreamState.w : sourceStack&&sourceStack.w, refH=live ? liveStreamState.h : sourceStack&&sourceStack.h;
@@ -25689,13 +25690,40 @@ async function loadSegmentationSource(file){
       throw new Error(`image is ${image.w}×${image.h}, but the ${live?'live stream':'loaded movie'} is ${refW}×${refH}. Use an image of the same pixel dimensions.`);
     for(const v of img) if(!Number.isFinite(v)) throw new Error('image contains a non-finite pixel.');
     segLiveEndsFor('a source image was loaded; the model segments it once');
-    segSourceImage={name:file.name,img,w:image.w,h:image.h};
+    segSourceImage={name:file.name,img,w:image.w,h:image.h, projection:proj ? {used:proj.used, n:image.n} : null};
     setSegmentationDefaults(img,segSourceImage);
     syncSegSourceInfo();
-    log(`Segmentation source image: ${file.name} (${image.w}×${image.h}).`);
+    if(proj){
+      showSegSourceProjection();
+      log(`!!! Caution: ${file.name} is a stack of ${image.n} frames — the segmentation source is its Data projection (average of ${segProjUsedText(proj.used,image.n)} frames), shown in the left panel, and every further segmentation and per-cell tracking uses that average, not a single frame.`);
+    }else log(`Segmentation source image: ${file.name} (${image.w}×${image.h}).`);
     if($('applySegmentation').checked) await runAutoSegmentation(true);
   }catch(err){ if(job===segJob) log(`!!! Load source image failed: ${err.message}`); }
   finally{ if(job===segJob) segPending=false; }
+}
+// The average of a source stack: every frame, or an even sample of `cap` frames, as averageFrames() makes the Data
+// projection (the whole stack, no ALEX parity: a source image is one channel). Not tied to the global stack.
+async function segSourceProjection(st, cap){ return averageFrames(st, 0, st.n, cap, false); }
+function segProjUsedText(used, n){ return used===n ? `${n}` : `${used} of ${n}`; }
+// Show a projected source image in the raw panel (greyscale, full range) until a mask or a frame takes the panel.
+function showSegSourceProjection(){
+  const s=segSourceImage; if(!s || !s.projection) return;
+  let lo=Infinity, hi=-Infinity;
+  for(const v of s.img){ if(v<lo)lo=v; if(v>hi)hi=v; }
+  const scale=hi>lo ? 255/(hi-lo) : 0;
+  const keepView=!!(rawFull && rawFull.width===s.w && rawFull.height===s.h);
+  if(!rawFull) rawFull=document.createElement('canvas');
+  rawFull.width=s.w; rawFull.height=s.h;
+  const ctx=rawFull.getContext('2d'), px=ctx.createImageData(s.w,s.h);
+  for(let i=0;i<s.img.length;i++){ const g=Math.max(0,Math.min(255,(s.img[i]-lo)*scale)); px.data[i*4]=px.data[i*4+1]=px.data[i*4+2]=g; px.data[i*4+3]=255; }
+  ctx.putImageData(px,0,0);
+  leavePsfPreviewMode(); hideOtherRawToggleBtns(null);
+  rawPixelData={arr:s.img,w:s.w,h:s.h}; rawSpots=null; rawLocs=null;
+  rawSegView=false; rawShownFrame=null; setRawPlot(false); _rawPanelClaim++; stopMovie();
+  $('rawTitle').textContent='Source image projection';
+  $('rawInfo').textContent=`— average of ${segProjUsedText(s.projection.used,s.projection.n)} frames of ${s.name}`;
+  if(!keepView){ rawCropPt0=null; fitRawView(); }
+  clampRawView(); drawRawView(); syncSaveImg();
 }
 // "Load segm. image" button handler: loads frame 0 of the given file as the
 // segmentation label mask (computeSegmentedImageData() does the analysis).
@@ -30161,7 +30189,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.7-dev · build 2026-12-03a — learned cell segmentation with live masks (PR #18); loaded segmentation models are remembered in this browser (Remember loaded models).`);
+log(`webSMLM v0.13.7-dev · build 2026-12-03b — Load source image accepts a stack: its projection is shown on the left and segmented (with a Caution line); loaded segmentation models are remembered in this browser.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -31033,7 +31061,8 @@ async function onRecordBlob(onRecord, kind, blob){
 //                          generated in this same session (there is no ground
 //                          truth for a loaded file), otherwise it is skipped
 //   segmentationModel/segmentationSource — a segmentation model (.safetensors
-//                          File) and the single 2D image it segments (File;
+//                          File) and the 2D image it segments (File; a stack is
+//                          averaged into its projection, segSourceProjection();
 //                          both together, not with segmentationFile). Runs
 //                          whenever given and returns result.segmentation
 //                          {method, model, w, h, nCells, labels (Int32Array),
@@ -31344,8 +31373,11 @@ async function analyze(config){
         copies:1+(pool?pool.length:0), runSelfTest:segWorkerSelfTest(pool)});
     }catch(e){ throw segErr(e); }
     const src=await loadTiffFile(cfg.segmentationSource, onLog);
-    if(src.n>1) throw new Error(`analyze(): segmentationSource has ${src.n} frames — give a single 2D image`);
-    let img=(await src.getFrames(0,1))[0], sw=src.w, sh=src.h;
+    let img, sw=src.w, sh=src.h;
+    if(src.n>1){   // a stack is averaged as Load source image does (segSourceProjection())
+      const pr=await segSourceProjection(src, cfg.stackProjCap ?? paramValue('stackProjCap')); img=pr.img;
+      onLog(`!!! Caution: segmentationSource ${cfg.segmentationSource.name||''} is a stack of ${src.n} frames — it is segmented as its Data projection (average of ${segProjUsedText(pr.used,src.n)} frames), not a single frame.`);
+    }else img=(await src.getFrames(0,1))[0];
     // A source image of the uncropped movie's size is cut with the crop, as the interactive crop does; any other size is used as it is.
     if(cropRect && sw===cropRect.ow && sh===cropRect.oh){
       img=segCutToRect(img, sw, cropRect); sw=cropRect.x1-cropRect.x0; sh=cropRect.y1-cropRect.y0;

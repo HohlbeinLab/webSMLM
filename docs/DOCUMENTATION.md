@@ -185,7 +185,7 @@ says.
   trajectories and computes a per-track diffusion coefficient; enabled as
   soon as there are localizations, same gating as Pairing for sSMLM or FRET.
   Its watershed can use the loaded image/movie or a separately loaded
-  single image aligned to the localization field.
+  image (or a stack, averaged into its projection) aligned to the localization field.
   See [§3](#spt-params)/[§2](#spt).
 
 ### Main data panels
@@ -2223,8 +2223,13 @@ labelled mask with the **Watershed** method (or a learned model, below). It uses
 or the same sampled average **Data projection** shown for a movie (the selected
 excitation channel when ALEX is on). Checking Apply enables **Load source image**
 and **Load segm. image**. Load source image optionally supplies
-a separate *single-frame* TIFF/ND2/FITS image for watershed, while the movie
-or CSV remains the localization data. Once loaded, that image always takes
+a separate TIFF/ND2/FITS image for watershed, while the movie
+or CSV remains the localization data. A file of several frames is averaged into its
+projection, the same sampled average as the **Data projection** (up to the
+Data-projection frame sample cap, all frames, no ALEX parity); that average is shown
+in the left panel as **Source image projection**, a red `!!! Caution` line in the
+log says so, and it is the source for every further segmentation and per-cell
+tracking (it is not a single frame). Once loaded, that image always takes
 priority until another dataset is loaded or rotated (a crop cuts it with the region); it does not
 replace the Data projection view or the localization stack. When a movie is
 loaded, its width and height must match the source image exactly.
@@ -4180,7 +4185,7 @@ config is ignored with one info line.
 `.hint` div directly):
 
 <!-- HINT:spt -->
-<p>Load a movie or CSV for localizations. In <b>Single-particle tracking</b>, check <b>Apply segmentation</b> to make a labelled mask with <b>Watershed</b> and enable the two image-loading buttons. By default a single loaded image or the movie's average Data projection supplies the pixels. <b>Load source image</b> uses a separate single image instead, even while localizations come from the movie or CSV; its width and height must match a loaded movie. A separate image always takes priority until loading another dataset or rotating clears the source and mask (a crop cuts it with the region).</p>
+<p>Load a movie or CSV for localizations. In <b>Single-particle tracking</b>, check <b>Apply segmentation</b> to make a labelled mask with <b>Watershed</b> and enable the two image-loading buttons. By default a single loaded image or the movie's average Data projection supplies the pixels. <b>Load source image</b> uses a separate image instead, even while localizations come from the movie or CSV; its width and height must match a loaded movie. A stack is averaged into its projection (as the Data projection), shown in the left panel and used for all further segmentation; a red Caution line in the log says so. A separate image always takes priority until loading another dataset or rotating clears the source and mask (a crop cuts it with the region).</p>
 <p><b>Segmentation method</b> chooses what makes the mask: <b>Watershed</b> or a learned model. <b>Load model</b> (also <b>Load data</b>) adds a <code>.safetensors</code> model file written by <code>tools/segmodel</code> to the list and selects it, without touching the loaded movie or any result. At most 4 stay loaded (the least recently selected is unloaded). The bundled model is in <a href="https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation" target="_blank">models/segmentation</a> of the repository. <b>Remember loaded models</b> (on by default) keeps a loaded model in this browser, so after a reload it is listed as <i>(saved)</i> and loaded when chosen; switching it off deletes the remembered models. What a model segments is automatic (see below) and gives an ordinary mask that the preview, <b>Show image</b>, the area limits and per-cell <b>Track</b> use as before; its three rows replace the watershed rows. <b>Invert intensity</b> flips the image before the network, for cells brighter than their surroundings (the opposite of the training images): it can help or hurt, and the out-of-range warning may not notice a wrong polarity, so judge the mask by eye. <b>Foreground threshold</b> is the probability from which a pixel belongs to a cell and <b>Seed dynamics (distance)</b> merges (larger) or splits (smaller) touching cells; 0 or blank uses the model's own value, shown as the placeholder, and changing them re-runs only the post-processing, in a background worker (the mask on screen stays until the new one is ready, and the page keeps responding). A model is trained across a range of pixel sizes: inside it the image is used as it is, outside it is resampled to the nearer bound of the range (logged), and a <b>Pixel size (nm)</b> more than 4× outside is refused. When the image's features lie far from the model's training images a <code>!!!</code> line warns that the masks may be wrong; the result is never blocked or changed. The log shows the model and its last run (cells tracked of cells found, GPU with its adapter name / CPU workers / main thread, times: the network, and <b>cell splitting</b>, the model's own step that cuts touching cells apart; it is not the Watershed method).</p>
 <p><b>What is segmented is automatic</b>, and the log says what, right now (a <i>Segmenting: …</i> line each time it changes). <b>Watershed</b> segments a loaded source image, else the Data projection. A <b>model</b> segments a loaded source image (once); else, for one-frame data, the frame (once, committed: <b>Track</b>, <b>Show segm.</b> and the histogram use it); else, for a movie of several frames, the frame shown, live. Live mode segments the frame while you move the <b>Frame</b> slider, with no source image; it needs <b>Apply segmentation</b>, a model and a movie of several frames, or a live-streaming session (then it segments the newest streamed frame as the chunks arrive). Loading a source image or a mask ends it with one log line. The live mask is only a display layer on the raw panel, at <b>Segmentation opacity</b>: it is never the mask used for the reconstruction overlay or <b>Track</b> (to track from a model on a movie, load a source image of the same size, or a mask). Each frame's network output is cached (up to 512 MiB, 64 MiB on a memory-constrained device; the Mem readout counts it), so going back to a frame or changing the model rows or <b>Use GPU acceleration</b> runs no network again, and the four frames on each side are computed when the browser is idle; a frame still being computed shows the nearest cached mask, named in the `Live:` log line. Turning each displayed frame's maps into labels (cell splitting) runs in a background worker, so the page keeps responding. The older <code>segSourceMode</code> setting is ignored with one info line; <code>analyze()</code> has no live mode.</p>
 <p><b>Crop and zoom.</b> Cropping (and restoring the full frame) keeps <b>Apply segmentation</b> ticked and segments the new region: the model sees only the cropped pixels, live mode restarts on the cropped frames, one-frame data gives one mask of the region. A loaded source image or mask of the original movie's size is cut with the same rectangle and restored on uncrop; one of any other size is dropped with a <code>!!!</code> line saying why. When a parameter changes (<b>Foreground threshold</b>, <b>Seed dynamics</b>, <b>Invert intensity</b>, the Watershed's settings, the method), the left panel keeps its zoom and pan, and the reconstruction panel its own; the view is fitted again only for a new image size.</p>
@@ -4831,8 +4836,9 @@ const result = await window.webSMLM.analyze({
   columns once this is set. Ignored if `sptTrack` itself wasn't requested.
 - `config.segmentationModel` and `config.segmentationSource` — a `File` or
   `Blob` each (or a filename registered in the log terminal), not `PARAMS`
-  entries: the segmentation model file ([§2](#segmodel)) and the single 2D image
-  it segments (frame 0 of a TIFF/ND2/FITS file; more than one frame throws).
+  entries: the segmentation model file ([§2](#segmodel)) and the 2D image
+  it segments (a TIFF/ND2/FITS file; a file of several frames is averaged into its
+  projection, up to `stackProjCap` frames, with a `!!! Caution` line in the log).
   Headless runs never compute a Data projection, so **both are required
   together** (`segmentationSource` alone is ignored, with a `!!!` line in the
   log), and `segmentationModel`

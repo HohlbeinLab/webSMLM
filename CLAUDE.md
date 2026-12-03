@@ -575,7 +575,9 @@ what makes GUI and command-line use interchangeable.
     one rule, `segAreaPasses()`, for tracking and every overlay (what is shown is what Track tracks); a
     limits change repaints and recounts, never re-segments.
   - **Watershed**: a 2D port of Fiji Interactive-H-Watershed (`hWatershedLabels()`; BSD-3-Clause notice
-    in the head banner). **Load source image** takes priority over the Data projection; an imported
+    in the head banner). **Load source image** takes priority over the Data projection (a stack is
+    averaged into its projection, `segSourceProjection()`, shown on the left with a `!!! Caution` log
+    line, and that average is the source from then on; `analyze()` does the same); an imported
     mask overrides the watershed until a watershed control changes; `clearSegmentationForNewData()`
     drops source and mask on new data.
   - **Segmentation method** (`segMethod`: `watershed`, `model:<key>`, or `saved:<key>` for a remembered
