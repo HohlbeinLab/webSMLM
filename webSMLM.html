@@ -85,27 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2805  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3847  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4075  synthetic stack generator ("Simulate movie")
-    validation       7220  ground-truth scoring for simulated data ("Compare to GT")
-    detect           8203  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8459  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           9116  super-resolution accumulation, view, colour maps, plots
-    workers         12104  frame-parallel detect/fit worker pool
-    gpu             12947  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          15645  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  16262  astigmatic width-vs-z bead calibration
-    drift           16674  AIM and cross-correlation drift correction
-    locprecision    18573  NeNA and FRC
-    sSMLM           19747  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          20353  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22461  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23584  single-particle tracking and diffusion coefficients
-    pipeline        25772  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26859  Micro-Manager/pycromanager bridge (experimental)
-    table           30181  localizations table, filters, histograms, clustering
-    headless API    30872  window.webSMLM.analyze()/analyzeBatch()
+    params           2806  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3848  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4076  synthetic stack generator ("Simulate movie")
+    validation       7221  ground-truth scoring for simulated data ("Compare to GT")
+    detect           8204  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8460  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           9117  super-resolution accumulation, view, colour maps, plots
+    workers         12105  frame-parallel detect/fit worker pool
+    gpu             12948  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          15646  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  16263  astigmatic width-vs-z bead calibration
+    drift           16675  AIM and cross-correlation drift correction
+    locprecision    18574  NeNA and FRC
+    sSMLM           19748  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          20354  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22462  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23585  single-particle tracking and diffusion coefficients
+    pipeline        25864  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26951  Micro-Manager/pycromanager bridge (experimental)
+    table           30273  localizations table, filters, histograms, clustering
+    headless API    30964  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1768,7 +1768,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.7-dev · build 2026-12-02c</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.7-dev · build 2026-12-03a</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2588,12 +2588,13 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
       <details class="sim" id="sptBox">
         <summary title="Link localizations into tracks and compute a diffusion coefficient per track, optionally per segmented cell. (Caution!): one specific method with real assumptions">(Caution!) Single-particle tracking</summary>
         <label class="row" title="Generate a cell mask from the loaded image or movie projection (watershed or a learned model), then track each cell separately">Apply segmentation <input type="checkbox" id="applySegmentation"></label>
-        <label class="row" title="Choose how to segment: Watershed, or a learned model added with Load model. What is segmented is automatic (Watershed: a loaded source image, else the Data projection; a model: a loaded source image, else the frame of one-frame data, once, else the frame shown, live). The log says what is segmented and reports each run; a model's cell splitting cuts touching cells apart from the model's two maps (foreground and distance), it is not the Watershed method">Segmentation method<select id="segMethod" class="sel"><option value="watershed">Watershed</option><option value="model" disabled title="Load a model file with Load model to add it here">Model — load a file</option></select></label>
+        <label class="row" title="Choose how to segment: Watershed, or a learned model added with Load model. What is segmented is automatic (Watershed: a loaded source image, else the Data projection; a model: a loaded source image, else the frame of one-frame data, once, else the frame shown, live). The log says what is segmented and reports each run; a model's cell splitting cuts touching cells apart from the model's two maps (foreground and distance), it is not the Watershed method">Segmentation method<select id="segMethod" class="sel"><option value="watershed">Watershed</option><option value="model" disabled title="Load a model file with Load model to add it here (the bundled model: https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation)">Model — load a file</option></select></label>
         <div class="btnrow" style="margin-top:2px">
           <button id="segSourceBtn" disabled title="Load a separate single image to segment; it takes priority over the loaded data">Load source image</button>
-          <button id="segModelBtn" disabled title="Load a learned segmentation model (.safetensors from tools/segmodel); it is added to Segmentation method and selected">Load model</button>
+          <button id="segModelBtn" disabled title="Load a learned segmentation model (.safetensors from tools/segmodel); it is added to Segmentation method and selected. The bundled model (rod-shaped bacteria, bright field) is in models/segmentation of the webSMLM repository: https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation">Load model</button>
           <button id="segLoadBtn" disabled style="grid-column:2" title="Load an integer-labelled segmentation image (0 = background, 1/2/3/… = cell number) — same file types as Load data">Load segm. image</button>
         </div>
+        <label class="row" title="Keep each model loaded with Load model in this browser (its local storage; nothing is uploaded), so it is listed under Segmentation method as (saved) after a reload and loaded when chosen. Switching this off deletes the saved models">Remember loaded models <input type="checkbox" id="segRememberModels" checked></label>
         <div id="segLoadRow" style="display:none">
           <div class="btnrow" style="margin-top:2px">
           <button id="segShowBtn" disabled style="grid-column:1 / -1" title="Hold to compare the source image with localizations in the reconstruction; release to restore the segmentation overlay">Show image</button>
@@ -2640,7 +2641,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         <button type="button" class="infobtn">more info…</button>
         <div class="hint" hidden id="hint-spt"><span class="pill">module: spt</span>
           <p>Load a movie or CSV for localizations. In <b>Single-particle tracking</b>, check <b>Apply segmentation</b> to make a labelled mask with <b>Watershed</b> and enable the two image-loading buttons. By default a single loaded image or the movie's average Data projection supplies the pixels. <b>Load source image</b> uses a separate single image instead, even while localizations come from the movie or CSV; its width and height must match a loaded movie. A separate image always takes priority until loading another dataset or rotating clears the source and mask (a crop cuts it with the region).</p>
-          <p><b>Segmentation method</b> chooses what makes the mask: <b>Watershed</b> or a learned model. <b>Load model</b> (also <b>Load data</b>) adds a <code>.safetensors</code> model file written by <code>tools/segmodel</code> to the list and selects it, without touching the loaded movie or any result. Models stay for the session only, at most 4 (the least recently selected is unloaded). What a model segments is automatic (see below) and gives an ordinary mask that the preview, <b>Show image</b>, the area limits and per-cell <b>Track</b> use as before; its three rows replace the watershed rows. <b>Invert intensity</b> flips the image before the network, for cells brighter than their surroundings (the opposite of the training images): it can help or hurt, and the out-of-range warning may not notice a wrong polarity, so judge the mask by eye. <b>Foreground threshold</b> is the probability from which a pixel belongs to a cell and <b>Seed dynamics (distance)</b> merges (larger) or splits (smaller) touching cells; 0 or blank uses the model's own value, shown as the placeholder, and changing them re-runs only the post-processing, in a background worker (the mask on screen stays until the new one is ready, and the page keeps responding). A model is trained across a range of pixel sizes: inside it the image is used as it is, outside it is resampled to the nearer bound of the range (logged), and a <b>Pixel size (nm)</b> more than 4× outside is refused. When the image's features lie far from the model's training images a <code>!!!</code> line warns that the masks may be wrong; the result is never blocked or changed. The log shows the model and its last run (cells tracked of cells found, GPU with its adapter name / CPU workers / main thread, times: the network, and <b>cell splitting</b>, the model's own step that cuts touching cells apart; it is not the Watershed method).</p>
+          <p><b>Segmentation method</b> chooses what makes the mask: <b>Watershed</b> or a learned model. <b>Load model</b> (also <b>Load data</b>) adds a <code>.safetensors</code> model file written by <code>tools/segmodel</code> to the list and selects it, without touching the loaded movie or any result. At most 4 stay loaded (the least recently selected is unloaded). The bundled model is in <a href="https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation" target="_blank">models/segmentation</a> of the repository. <b>Remember loaded models</b> (on by default) keeps a loaded model in this browser, so after a reload it is listed as <i>(saved)</i> and loaded when chosen; switching it off deletes the remembered models. What a model segments is automatic (see below) and gives an ordinary mask that the preview, <b>Show image</b>, the area limits and per-cell <b>Track</b> use as before; its three rows replace the watershed rows. <b>Invert intensity</b> flips the image before the network, for cells brighter than their surroundings (the opposite of the training images): it can help or hurt, and the out-of-range warning may not notice a wrong polarity, so judge the mask by eye. <b>Foreground threshold</b> is the probability from which a pixel belongs to a cell and <b>Seed dynamics (distance)</b> merges (larger) or splits (smaller) touching cells; 0 or blank uses the model's own value, shown as the placeholder, and changing them re-runs only the post-processing, in a background worker (the mask on screen stays until the new one is ready, and the page keeps responding). A model is trained across a range of pixel sizes: inside it the image is used as it is, outside it is resampled to the nearer bound of the range (logged), and a <b>Pixel size (nm)</b> more than 4× outside is refused. When the image's features lie far from the model's training images a <code>!!!</code> line warns that the masks may be wrong; the result is never blocked or changed. The log shows the model and its last run (cells tracked of cells found, GPU with its adapter name / CPU workers / main thread, times: the network, and <b>cell splitting</b>, the model's own step that cuts touching cells apart; it is not the Watershed method).</p>
           <p><b>What is segmented is automatic</b>, and the log says what, right now (a <i>Segmenting: …</i> line each time it changes). <b>Watershed</b> segments a loaded source image, else the Data projection. A <b>model</b> segments a loaded source image (once); else, for one-frame data, the frame (once, committed: <b>Track</b>, <b>Show segm.</b> and the histogram use it); else, for a movie of several frames, the frame shown, live. Live mode segments the frame while you move the <b>Frame</b> slider, with no source image; it needs <b>Apply segmentation</b>, a model and a movie of several frames, or a live-streaming session (then it segments the newest streamed frame as the chunks arrive). Loading a source image or a mask ends it with one log line. The live mask is only a display layer on the raw panel, at <b>Segmentation opacity</b>: it is never the mask used for the reconstruction overlay or <b>Track</b> (to track from a model on a movie, load a source image of the same size, or a mask). Each frame's network output is cached (up to 512 MiB, 64 MiB on a memory-constrained device; the Mem readout counts it), so going back to a frame or changing the model rows or <b>Use GPU acceleration</b> runs no network again, and the four frames on each side are computed when the browser is idle; a frame still being computed shows the nearest cached mask, named in the `Live:` log line. Turning each displayed frame's maps into labels (cell splitting) runs in a background worker, so the page keeps responding. The older <code>segSourceMode</code> setting is ignored with one info line; <code>analyze()</code> has no live mode.</p>
           <p><b>Crop and zoom.</b> Cropping (and restoring the full frame) keeps <b>Apply segmentation</b> ticked and segments the new region: the model sees only the cropped pixels, live mode restarts on the cropped frames, one-frame data gives one mask of the region. A loaded source image or mask of the original movie's size is cut with the same rectangle and restored on uncrop; one of any other size is dropped with a <code>!!!</code> line saying why. When a parameter changes (<b>Foreground threshold</b>, <b>Seed dynamics</b>, <b>Invert intensity</b>, the Watershed's settings, the method), the left panel keeps its zoom and pan, and the reconstruction panel its own; the view is fitted again only for a new image size.</p>
           <p><b>Seed dynamics (H)</b> suppresses shallow peaks; larger values tend to merge cells. <b>Intensity threshold</b> excludes dim pixels in the source's own units. <b>Peak flooding</b> sets how far peaks grow toward that threshold (100% reaches it). <b>Invert intensity</b> makes dark cells bright peaks. Each source starts with H at 5% of its intensity range, threshold at its minimum, flooding at 100%, and inversion off. At that minimum, watershed may assign visible background to cells; raise the threshold or load a mask with 0-valued background if it should be excluded from Track. Changing a control regenerates the mask without rereading the source.</p>
@@ -24724,6 +24725,10 @@ const SEG_ROWS_COMMON=['segLoadRow','segAreaMinRow','segAreaMaxRow'];
 const SEG_ROWS_WATERSHED=['segHMinRow','segThresholdRow','segPeakFloodingRow','segInvertRow'];
 const SEG_ROWS_MODEL=['segModelInvertRow','segModelFgRow','segModelHMinRow'];
 let _segUseClock=0;                            // LRU order of model selection
+// Remembered models (see restoreSavedSegModelList()) and where the bundled model lives.
+const SEG_MODELS_URL='https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation';
+const SEG_SAVED_DB='webSMLM-segmodels', SEG_REMEMBER_KEY='webSMLM.segRememberModels';
+let segSavedModels=new Map();   // key -> {key, name, version, fileName, savedAt}
 function segSelectedModel(){ const v=$('segMethod').value; return v.startsWith('model:') ? segModels.get(v.slice(6))||null : null; }
 // Rebuilds the Segmentation method list from the registry; keeps the selection while it is still an enabled
 // option, else Watershed. Header text goes in with textContent/title only.
@@ -24736,10 +24741,15 @@ function syncSegMethodOptions(){
     if(disabled) o.disabled=true;
     sel.appendChild(o); };
   add('watershed','Watershed');
-  if(segModels.size===0) add('model','Model — load a file','Load a model file with Load model to add it here',true);
+  const saved=[...segSavedModels.values()].filter(x=>!segModels.has(x.key));
+  if(segModels.size===0 && !saved.length) add('model','Model — load a file',`Load a model file with Load model to add it here (the bundled model: ${SEG_MODELS_URL})`,true);
   for(const m of segModels.values()){
     const t=`${m.name} ${m.version}`, r=m.desc.input.pixel_size_nm;
     add('model:'+m.key, t.length>28 ? t.slice(0,27)+'…' : t, `${t} — ${m.desc.input.modality.join(', ')}, ${r.min}–${r.max} nm/px (${m.key})`);
+  }
+  for(const x of saved){
+    const t=`${x.name} ${x.version}`;
+    add('saved:'+x.key, (t.length>20 ? t.slice(0,19)+'…' : t)+' (saved)', `${t} (${x.key}) — remembered in this browser; choosing it loads and checks the file`);
   }
   sel.value=[...sel.options].some(o=>o.value===prev && !o.disabled) ? prev : 'watershed';
 }
@@ -24826,13 +24836,16 @@ function syncSegModelInfo(){
 // and the selection stays.
 function selectSegMethod(value){
   value=String(value);
+  if(value.startsWith('saved:') && segSavedModels.has(value.slice(6))) return loadSavedSegModel(value.slice(6));
   if(value!=='watershed' && !(value.startsWith('model:') && segModels.has(value.slice(6)))){
-    log('!!! Segmentation model: no model selected — click Load model and choose a .safetensors file.'); return; }
+    log('!!! Segmentation model: no model selected — click Load model and choose a .safetensors file (the bundled model: '+SEG_MODELS_URL+').'); return; }
   syncSegMethodOptions(); $('segMethod').value=value; changeSegMethod();
 }
 // Whether a value is an enabled Segmentation method option here (Load settings and autorun apply only those).
 function segMethodAvailable(v){ return [...$('segMethod').options].some(o=>!o.disabled && o.value===String(v)); }
 function changeSegMethod(){
+  const v=$('segMethod').value;
+  if(v.startsWith('saved:')){ loadSavedSegModel(v.slice(6)).then(m=>{ if(!m) selectSegMethod('watershed'); }); return; }
   const m=segSelectedModel(); if(m) m.lastUsed=++_segUseClock;
   syncSegRows(); syncSegModelInfo();
   if($('applySegmentation').checked) runAutoSegmentation();
@@ -24855,6 +24868,81 @@ function segWorkerSelfTest(pool){
   if(!pool) return null;
   return (m,input,W,H)=>segWorkerRunners([pool[0]], m)[0](input, W, H)
     .then(r=>{ m.selftest.feat=r.feat; return r.out; }).finally(()=>pool[0].postMessage({segFree:1}));
+}
+// Remembered models (Remember loaded models, a per-browser preference in localStorage, on by default): a model
+// file loaded with Load model is kept in this browser's IndexedDB ('webSMLM-segmodels': store 'meta' = key, name,
+// version, file name, time; store 'files' = the bytes, read only when needed). At startup only 'meta' is read; each
+// remembered model not loaded now is listed as 'saved:<key>' in Segmentation method, and choosing it runs the file
+// through loadSegModel() as Load model does (all checks, self-test). Every access is in try/catch: without
+// IndexedDB (a private window, blocked site data) models are simply not remembered.
+function segRememberOn(){ try{ return localStorage.getItem(SEG_REMEMBER_KEY)!=='0'; }catch(_){ return true; } }
+function segSavedDb(){
+  return new Promise((res,rej)=>{
+    let rq; try{ rq=indexedDB.open(SEG_SAVED_DB,1); }catch(e){ rej(e); return; }
+    rq.onupgradeneeded=()=>{ const db=rq.result; db.createObjectStore('meta',{keyPath:'key'}); db.createObjectStore('files'); };
+    rq.onsuccess=()=>res(rq.result); rq.onerror=()=>rej(rq.error); rq.onblocked=()=>rej(new Error('the model store is blocked by another tab'));
+  });
+}
+// One transaction over both stores; fn(meta, files) may return a request whose result is returned.
+async function segSavedTx(mode, fn){
+  const db=await segSavedDb();
+  try{
+    return await new Promise((res,rej)=>{
+      const tx=db.transaction(['meta','files'],mode); let out;
+      const r=fn(tx.objectStore('meta'), tx.objectStore('files'));
+      if(r) r.onsuccess=()=>{ out=r.result; };
+      tx.oncomplete=()=>res(out); tx.onerror=()=>rej(tx.error); tx.onabort=()=>rej(tx.error||new Error('aborted'));
+    });
+  }finally{ db.close(); }
+}
+// Startup: lists the remembered models (names only).
+async function restoreSavedSegModelList(){
+  if(!segRememberOn()) return;
+  try{
+    const metas=await segSavedTx('readonly', m=>m.getAll())||[];
+    segSavedModels=new Map(metas.map(x=>[x.key,x]));
+  }catch(_){ segSavedModels=new Map(); }
+  syncSegMethodOptions(); syncSegModelInfo();
+}
+// After a successful Load model: keeps the file, at most SEG_MAX_MODELS (the oldest saved is dropped).
+async function saveSegModelFile(model, file){
+  if(!segRememberOn()) return;
+  try{
+    const bytes=await file.arrayBuffer(), meta={key:model.key, name:model.name, version:model.version, fileName:file.name, savedAt:Date.now()};
+    const fresh=!segSavedModels.has(model.key);
+    await segSavedTx('readwrite', (m,f)=>{ m.put(meta); f.put(bytes, model.key); });
+    segSavedModels.set(model.key, meta);
+    const drop=[...segSavedModels.values()].sort((a,b)=>a.savedAt-b.savedAt).slice(0, Math.max(0, segSavedModels.size-SEG_MAX_MODELS));
+    if(drop.length) await segSavedTx('readwrite', (m,f)=>{ for(const d of drop){ m.delete(d.key); f.delete(d.key); } });
+    for(const d of drop) segSavedModels.delete(d.key);
+    if(fresh) log(`Segmentation model ${model.name} ${model.version} is remembered in this browser (Remember loaded models): after a reload choose it under Segmentation method.`);
+  }catch(err){ log(`!!! Segmentation model ${model.name} ${model.version} could not be remembered in this browser (${err&&err.message||err}) — Load model it again after a reload.`); }
+}
+// Segmentation method → a "(saved)" entry: loads the remembered file like Load model. → the model, or null.
+async function loadSavedSegModel(key){
+  const meta=segSavedModels.get(key);
+  if(!meta){ log(`!!! Segmentation model: no remembered model ${key} — click Load model.`); return null; }
+  let bytes=null;
+  try{ bytes=await segSavedTx('readonly', (m,f)=>f.get(key)); }catch(_){}
+  if(!bytes){
+    segSavedModels.delete(key); try{ await segSavedTx('readwrite', m=>{ m.delete(key); }); }catch(_){}
+    syncSegMethodOptions(); log(`!!! Segmentation model ${meta.name} ${meta.version}: its remembered file is gone from this browser — Load model it again.`); return null;
+  }
+  return loadSegModel(new File([bytes], meta.fileName, {type:'application/octet-stream'}));
+}
+// Remember loaded models off (or the terminal): deletes every remembered model; the loaded ones stay for this session.
+async function forgetSegModels(){
+  const n=segSavedModels.size;
+  segSavedModels=new Map();
+  try{ await segSavedTx('readwrite', (m,f)=>{ m.clear(); f.clear(); }); }catch(_){}
+  syncSegMethodOptions(); syncSegModelInfo();
+  log(`Forgot ${n} remembered segmentation model${n===1?'':'s'} in this browser; loaded models stay until the page is reloaded.`);
+}
+function setRememberSegModels(on){
+  on=!!on; $('segRememberModels').checked=on;
+  try{ localStorage.setItem(SEG_REMEMBER_KEY, on?'1':'0'); }catch(_){}
+  if(on) log('Remember loaded models: on — models loaded from now on are kept in this browser.');
+  else return forgetSegModels();
 }
 // "Load model" and Load data: parses and self-tests a model file (R0–R14 refusals are logged), adds it to the
 // registry and selects it. The memory checks see the budget less what the movie and the other models hold.
@@ -24895,6 +24983,7 @@ async function loadSegModel(file){
   if(r.nominal!==undefined) log(`Segmentation model ${t}: nominal pixel size ${+r.nominal} nm.`);
   _segLogged.model=segModelLine(model);   // the "loaded" line above says it: no "Model:" line for it
   selectSegMethod('model:'+model.key);
+  saveSegModelFile(model, file);   // Remember loaded models (no await: the model is usable now)
   return model;
 }
 // The checks the core leaves to its callers (segmentWithModel(), analyze()): the refusal text, or '' when fine.
@@ -24910,7 +24999,7 @@ function segSourceSizeProblem(img, w, h){
 // dropped.
 async function segmentWithModel(resetAreaMax=false){
   const st=stack, job=++segJob, model=segSelectedModel();
-  if(!model){ segPending=false; clearSegmentationResult(true); log('!!! Segmentation model: no model selected — click Load model and choose a .safetensors file.'); return; }
+  if(!model){ segPending=false; clearSegmentationResult(true); log('!!! Segmentation model: no model selected — click Load model and choose a .safetensors file (the bundled model: '+SEG_MODELS_URL+').'); return; }
   if(!st && !segSourceImage){ segPending=false; clearSegmentationResult(true); log('!!! Segmentation model: no image to segment — load a movie or image, or click Load source image.'); return; }
   segPending=true; syncSegModelInfo();
   let committed=false, barMoved=false;
@@ -25732,6 +25821,9 @@ for(const id of ['alexEnabled','alexFirstFrame','alexProjToggleBtn'])
 $('segLoadBtn').addEventListener('click', ()=>$('segFile').click());
 $('segSourceBtn').addEventListener('click', ()=>$('segSourceFile').click());
 $('segModelBtn').addEventListener('click', ()=>$('segModelFile').click());
+$('segRememberModels').checked=segRememberOn();
+$('segRememberModels').addEventListener('change', e=>setRememberSegModels(e.target.checked));
+restoreSavedSegModelList();
 $('segModelFile').addEventListener('change', async e=>{
   const f=e.target.files[0]; if(!f) return;
   e.target.value='';
@@ -30069,7 +30161,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.7-dev · build 2026-12-02c — merged with v0.13.6 (DME drift correction, point-cloud reconstruction display, movie playback in the raw panel). Stop on a live-streaming session keeps the streamed frames and their masks: scrubbing back through the retained frames still segments them (until Clear, a new session or a fresh load). The segmentation status lines (what is segmented, the model, its last run) are in this log; with Apply segmentation and a model, the newest streamed frame is segmented as the chunks arrive (the newest wins; a pushed source image is still segmented once).`);
+log(`webSMLM v0.13.7-dev · build 2026-12-03a — learned cell segmentation with live masks (PR #18); loaded segmentation models are remembered in this browser (Remember loaded models).`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -31660,7 +31752,7 @@ if(document.readyState==='loading') window.addEventListener('DOMContentLoaded',i
     <ul>
       <li><b>Koen J. A. Martens</b> contributed the uniform box-filter detection method (Huang et al. 2011), the <b>Real-time update</b> live-preview toggle, the wheel-zoom / ctrl+wheel-scrub raw-panel scroll rework, sizing the green ROI box from the actual fit radius (<a href="https://github.com/HohlbeinLab/webSMLM/pull/4" target="_blank">PR #4</a>, v0.9.1), <b>Gain &amp; offset estimation</b> (the PCFO photon-conversion-factor method), and the Simulation module's physically-motivated emitter-lifetime and camera forward models (<a href="https://github.com/HohlbeinLab/webSMLM/pull/5" target="_blank">PR #5</a>, v0.10.2)., and the 0.13.0 simulator &mdash; the Zernike-aberrated PSF and 3D simulation, worker-pool frame rendering, the nuclear-pore-complex model and the microtubule cell field from his <a href="https://github.com/kjamartens/inSiliScope" target="_blank">inSiliScope</a> world model (<a href="https://github.com/HohlbeinLab/webSMLM/pull/10" target="_blank">PR #10</a>, v0.13.0).</li>
       <li><b>Carlas Smith</b> contributed, on the same pull request, the simulator's photophysics (three-state blinking, brightness spread), structured background, illumination profile and EMCCD camera model, its test-structure library and engineered-PSF presets, and the ground-truth scoring behind <b>Compare to GT</b> (<a href="https://github.com/HohlbeinLab/webSMLM/pull/10" target="_blank">PR #10</a>, v0.13.0).</li>
-      <li><b>Aun Al Atiat</b> contributed the Read the Docs manual build (Sphinx + MyST, splitting <code>docs/DOCUMENTATION.md</code> into a multi-page reference site) (<a href="https://github.com/HohlbeinLab/webSMLM/pull/6" target="_blank">PR #6</a>, v0.11.4).</li>
+      <li><b>Aun Al Atiat</b> contributed the Read the Docs manual build (Sphinx + MyST, splitting <code>docs/DOCUMENTATION.md</code> into a multi-page reference site) (<a href="https://github.com/HohlbeinLab/webSMLM/pull/6" target="_blank">PR #6</a>, v0.11.4), the cross-browser fallbacks (direct downloads without the file picker, the compatibility notice) and the PCFO GPU path chosen by measured readback latency (<a href="https://github.com/HohlbeinLab/webSMLM/pull/14" target="_blank">PR #14</a>, v0.13.5), the WebGPU limits documentation (<a href="https://github.com/HohlbeinLab/webSMLM/pull/15" target="_blank">PR #15</a>, v0.13.5), and learned cell segmentation &mdash; the model format and its interpreter (CPU workers and WebGPU), live masks on the shown or streamed frame, the bundled bacteria model, the training kit and the simulated-microscope test harness (<a href="https://github.com/HohlbeinLab/webSMLM/pull/18" target="_blank">PR #18</a>, v0.13.7).</li>
       <li><b>Hazen Babcock</b> contributed a separable-Fisher-build fast path for the spherical and axis-aligned-elliptical Gaussian MLE fitters — hoisting per-axis erf/exp terms instead of recomputing them per pixel, ~1.7&ndash;1.9&times; faster fitting with bit-identical output (<a href="https://github.com/HohlbeinLab/webSMLM/pull/7" target="_blank">PR #7</a>, v0.11.10) — and identified and diagnosed a real bug in AIM drift correction's second refinement round, which compared each segment against a reference that included the segment itself, silently reducing it to a no-op — with a proposed leave-one-out fix (<a href="https://github.com/HohlbeinLab/webSMLM/issues/9" target="_blank">issue #9</a>, v0.12.1-dev).</li>
       <li><b>Jelmer Cnossen</b> contributed <b>DME</b> drift correction (entropy minimization, Cnossen et al. 2021, ported from <a href="https://github.com/qnano/drift-estimation" target="_blank">qnano/drift-estimation</a>, with its learned temporal prior and GPU score kernels) (<a href="https://github.com/HohlbeinLab/webSMLM/pull/16" target="_blank">PR #16</a>, v0.13.6) and the point-cloud reconstruction display (<b>Render as</b> = Point cloud, GPU spatial index, live during a Run) (<a href="https://github.com/HohlbeinLab/webSMLM/pull/17" target="_blank">PR #17</a>, v0.13.6).</li>
     </ul>

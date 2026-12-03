@@ -40,7 +40,7 @@ const WATERSHED = ['segHMinRow', 'segThresholdRow', 'segPeakFloodingRow', 'segIn
 const MODEL = ['segModelFgRow', 'segModelHMinRow'];
 const allRows = [...COMMON, ...WATERSHED, ...MODEL];
 const shown = (v, ids) => ids.every(id => v[id]), hidden = (v, ids) => ids.every(id => !v[id]);
-const REFUSE_NONE = '!!! Segmentation model: no model selected — click Load model and choose a .safetensors file.';
+const REFUSE_NONE = '!!! Segmentation model: no model selected — click Load model and choose a .safetensors file (the bundled model: https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation).';
 const REFUSE_NOIMG = '!!! Segmentation model: no image to segment — load a movie or image, or click Load source image.';
 const REFUSE_METHOD = (v, cur) => `!!! Segmentation method: "${v}" is not available here — kept "${cur}". For a segmentation model, click Load model first.`;
 const PROJ_NOTE = "(segmentation source: the movie's Data projection — headless runs need segmentationSource, an image file)";
@@ -311,8 +311,10 @@ try {
     m3 === 4 && l15.r.size === 4 && !l15.r.keys.includes(keyB) && l15.r.keys.includes(keyA)
     && l15.added.includes(`Segmentation model Tiny B with a long display name 1.0.0 (${keyB}) unloaded — at most 4 models stay loaded; Load model adds it again.`), json({ m3, l15 }));
   await page.evaluate(k => selectSegMethod('model:' + k), keyA);
-  const lru = await page.evaluate(k => ({ value: $('segMethod').value, options: [...$('segMethod').options].length }), keyA);
-  record('after the eviction the list has Watershed and four models', lru.value === 'model:' + keyA && lru.options === 5, json(lru));
+  const lru = await page.evaluate(k => ({ value: $('segMethod').value, loaded: [...$('segMethod').options].filter(o => o.value.startsWith('model:')).length,
+    saved: [...$('segMethod').options].filter(o => o.value.startsWith('saved:')).map(o => o.value.slice(6)) }), keyA);
+  // Remember loaded models (on by default) keeps the evicted model listed as "(saved)".
+  record('after the eviction the list has Watershed, four models and the evicted one as (saved)', lru.value === 'model:' + keyA && lru.loaded === 4 && lru.saved.length === 1, json(lru));
 
   // 11-12. No image; clearing for new data keeps the models.
   const n12 = await page.evaluate(() => segModels.size), o12 = await options();

@@ -582,7 +582,10 @@ what makes GUI and command-line use interchangeable.
   refusals, percentile normalisation, resampling into the trained pixel-size range, tiled network via
   `segNetwork()` → `runStage('segModel', …)` GPU or `segForwardCpu()` on the segmentation workers or the
   main thread, OOD score, post-processing). `segModels` (≤ `SEG_MAX_MODELS` = 4, least recently selected
-  evicted, session only) is the registry; `segModelMapCache` holds the maps of the last run so a threshold,
+  evicted) is the registry; **Remember loaded models** (`segRememberModels`, localStorage preference, not PARAMS) keeps
+  each Load model file in IndexedDB `webSMLM-segmodels` (stores `meta`/`files`, ≤ 4; `saveSegModelFile()`), listed after a
+  reload as `saved:<key>` options (`segSavedModels`, names only at startup) and loaded on choice through `loadSegModel()`
+  (`loadSavedSegModel()`); off → `forgetSegModels()`. The bundled model's folder is `SEG_MODELS_URL` (tooltips, refusals); `segModelMapCache` holds the maps of the last run so a threshold,
   seed-dynamics or in-range Pixel size edit re-runs only `segPostDistanceWatershed()`; `segJob` guards
   every run like the watershed's. `analyze()` keeps its model local to the call.
   - The CPU conv `segConv2dCHW()` is register-tiled (output channel pairs × 4-pixel runs of f64 sums in locals;
