@@ -69,6 +69,9 @@ const RUNNING = `41428|javaw.exe|2026-12-02T11:00:26.1234567+01:00|"${MM}\\jre\\
   assert.throws(() => zipEntries(Buffer.from('not a zip at all, just text of some length........')), /not a zip/);
   ok('zip reader: stored and deflated entries, names, times; text is refused');
 }
+// The install search is Windows-only (Program Files, ImageJ.exe) and its fakes are Windows paths, which node:path
+// joins only on Windows.
+if (process.platform === 'win32') {
 // --- the install --------------------------------------------------------------------------------------------------------------------------
 {
   const i = findInstall(machine({ files: installed() }));
@@ -160,6 +163,7 @@ const RUNNING = `41428|javaw.exe|2026-12-02T11:00:26.1234567+01:00|"${MM}\\jre\\
   assert.equal(mmReady(items).ready, false, 'but it is not "ready" either');
   ok('Mac and Linux: the four Micro-Manager items say "not checked on this system", never fail, and are not "ready"');
 }
+} else console.log('  SKIP install, processes, plugin jar and item scenarios: they fake a Windows Micro-Manager install (Windows paths); run on Windows');
 // --- the real probe against local servers -------------------------------------------------------------------------------------------------
 {
   const { connect } = realDeps();
