@@ -77,6 +77,7 @@
     "io:test:rotate": "node ../tests/io/test-rotate-movie.mjs",
     "io:test:save-sim": "node ../tests/io/test-save-sim-movie.mjs",
     "io:test:load-clears": "node ../tests/io/test-load-clears-state.mjs",
+    "io:test:drag-drop": "node ../tests/io/test-drag-drop.mjs",
     "io:test:loc-formats": "node ../tests/io/test-loc-formats.mjs",
     "io:test:picasso": "node ../tests/io/test-picasso-hdf5.mjs",
     "io:test:save-loc-formats": "node ../tests/io/test-save-loc-formats.mjs",
