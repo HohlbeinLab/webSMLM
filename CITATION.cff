@@ -11,8 +11,8 @@ authors:
     given-names: Carlas
   - family-names: Cnossen
     given-names: Jelmer
-version: 0.13.7-dev
-date-released: "2026-11-27"
+version: 0.13.7
+date-released: "2026-12-10"
 license: MIT
 repository-code: "https://github.com/HohlbeinLab/webSMLM"
 url: "https://hohlbeinlab.github.io/webSMLM/"
