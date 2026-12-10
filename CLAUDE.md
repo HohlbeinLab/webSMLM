@@ -624,20 +624,11 @@ what makes GUI and command-line use interchangeable.
     model (`isSegModelFile()`, or any `*.safetensors` name) goes to `loadSegModel()` before
     `loadMovieFiles()`, which clears the outputs first; a selection that mixes a model with other files is
     refused, several models load the first.
-  - **Drag-and-drop loading** (`DROP_TARGETS`, `dnd*()` after the `#file` listener; window-level `dragenter/over/
-    leave/drop`, file drags only): every Load button in the table (`loadBtn`, `loadSetBtn`, `loadCalBtn`,
-    `gtLoadBtn`, `segSourceBtn`, `segModelBtn`, `segLoadBtn`: button, its hidden input, `multiple`, hint) is a
-    target while it is enabled and `elementFromPoint()` at its centre hits it (`dndLiveTargets()`: that one test
-    drops closed sections, scrolled-out or off-screen buttons and anything under a modal). Live targets get
-    `.dnd-target` (an `outline`, no layout shift); `dndPick()` chooses the one under the cursor, else the nearest
-    within `DND_NEAR_PX`, sticky by `DND_STICKY_PX`, and `dndShow()` grows `#dropPad` (fixed, `pointer-events:none`)
-    around it. A drop goes to the same pick, by assigning the files to the target's hidden input and firing `change`,
-    so the picker's handler runs unchanged; a single-file target loads the first of several with a `!!!` line, a folder
-    is refused, a miss logs one line. Every file drag is cancelled (`dropEffect` `'none'` off-target), so the browser
-    never opens a stray drop; an idle timer (`DND_IDLE_MS`) ends a cancelled drag. A new Load button is one table
-    row. The hidden CLI/bridge conduit inputs (`analyzeFileInput`, `segmentation*Input`, `liveStream*Input`) are not
-    targets. Test: `tests/io/test-drag-drop.mjs` (synthetic `DragEvent`s; a constructed `DataTransfer` ignores
-    `dropEffect` writes, so the test records them).
+  - **Drag-and-drop loading** (`DROP_TARGETS`, `dnd*()`, window-level drag listeners, file drags only): each
+    Load button in the table is a target while enabled and visible (`dndLiveTargets()`: `elementFromPoint()` at its
+    centre); a drop sets the target's hidden input's `files` and fires `change`, so the picker's handler runs. A new
+    Load button is one table row. Every file drag is cancelled, so a missed drop never replaces the page. Test:
+    `tests/io/test-drag-drop.mjs`.
   - `registerTerminalFile(f, {asDefault=true})` sets `_lastTerminalFile`, the terminal's fallback
     `config.file`, only when `asDefault`; model, segmentation-source and mask files register with
     `asDefault:false` so a recalled `analyze({…})` still loads the movie, and `resolveTerminalConfig()` does
