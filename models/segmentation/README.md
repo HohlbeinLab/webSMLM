@@ -69,7 +69,7 @@ were passed.
 1. Get the file from this folder (download it, or use your clone). Optionally check it (see "Check your download").
 2. Open webSMLM, set **Pixel size (nm)** at the top of the sidebar to your image's pixel size, and load your
    brightfield image with **Load data**.
-3. Open the section **(Caution!) Single-particle tracking**, tick **Apply segmentation**, and press **Load model**.
+3. Open the section **(Advanced) Single-particle tracking**, tick **Apply segmentation**, and press **Load model**.
    Choose the `.safetensors` file. (Choosing it with **Load data** does the same.) The model is added to
    **Segmentation method** and selected. What is segmented is automatic: a loaded source image once; otherwise a
    one-frame image once; otherwise, for a movie, the frame you are looking at, live.

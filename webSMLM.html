@@ -1780,7 +1780,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.7-dev · build 2026-12-09a</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.7-dev · build 2026-12-10a</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2168,7 +2168,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         </div>
       </details>
       <details class="sim" id="simBox">
-        <summary title="Settings for Simulate movie: a synthetic test movie with a known answer — structure, blinking, background, camera and PSF. (Caution!): a model with real assumptions — results hold for the simulated physics, not automatically for real data">(Caution!) Simulation</summary>
+        <summary title="Settings for Simulate movie: a synthetic test movie with a known answer — structure, blinking, background, camera and PSF. (Advanced): a model with real assumptions — results hold for the simulated physics, not automatically for real data">(Advanced) Simulation</summary>
         <label class="row" title="The labelled object emitters attach to. Microtubules (default) is a window onto a seed-addressed field of cells, each with a microtubule network; the others are simple geometric test objects. Every structure is simulated in 3D.">Structure type <select id="simulation_structureType" class="sel"><option value="microtubules" selected>Microtubules (cells)</option><option value="nup">Nuclear pore complex (NPC)</option><option value="filaments_ring">Filaments + ring</option><option value="tiltedPlane">Tilted plane</option><option value="uniform3D">Uniform 3D volume</option><option value="shell">Spherical shell</option></select></label>
         <label class="row" title="Length of the simulated movie, in frames. No upper limit; Simulate movie checks the memory it needs (4 bytes per pixel per frame) against the memory budget first.">Frames to simulate <input type="number" id="frames" min="50" step="50" value="5000" class="num"></label>
         <label class="row" id="psfZernikePresetRow" style="display:none" title="Aberrations built into the objective (Zernike PSF). None (2D, unaberrated) for 2D data; astigmatism encodes depth in the spot's shape (the standard 3D SMLM approach); the saddle-point and extended-depth presets trade precision at focus for a longer usable depth range.">Aberration preset
@@ -2505,7 +2505,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         </details>
       </details>
       <details class="sim" id="sSmlmBox">
-        <summary title="Pair 0th/1st-order images of spectral SMLM (grating) by distance and direction; also used by smFRET&#x27;s Via distances and angles. (Caution!): one specific method with real assumptions">(Caution!) Pairing for sSMLM or FRET</summary>
+        <summary title="Pair 0th/1st-order images of spectral SMLM (grating) by distance and direction; also used by smFRET&#x27;s Via distances and angles. (Advanced): one specific method with real assumptions">(Advanced) Pairing for sSMLM or FRET</summary>
         <label class="row" title="Shortest 0th→1st-order distance accepted as a pair (Preview pairs fits it)">Distance min (nm) <input type="number" id="sSmlmDistMin" value="2200" min="0" max="10000" step="50" class="num"></label>
         <label class="row" title="Longest 0th→1st-order distance accepted as a pair (Preview pairs fits it)">Distance max (nm) <input type="number" id="sSmlmDistMax" value="2800" min="0" max="10000" step="50" class="num"></label>
         <label class="row" title="The shape assumed for the region the localizations occupy, for the &quot;random unpaired pairs&quot; background model Preview pairs' own automatic distance fit uses — a rectangle (the actual localization bounding box) or a circle (the equivalent-area disk). Real optical setups vary, so this isn't guessed from the data.">Background profile
@@ -2534,7 +2534,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         </div>
       </details>
       <details class="sim" id="smfretBox">
-        <summary title="Sites of interest, per-site intensity-vs-time traces (DD/DA/AA), donor–acceptor pairing and E/S histograms. (Caution!): one specific method with real assumptions">(Caution!) Time traces and FRET</summary>
+        <summary title="Sites of interest, per-site intensity-vs-time traces (DD/DA/AA), donor–acceptor pairing and E/S histograms. (Advanced): one specific method with real assumptions">(Advanced) Time traces and FRET</summary>
         <label class="row" title="Average the first N frames into the composite that Localize SOI detects sites on">Average # of frames
           <input type="number" id="smfretAvgFrames" value="100" min="1" step="10" class="num"></label>
         <label class="row" title="Whether this module is being used for real FRET pair analysis. Unchecked, Pair DD + DA is disabled/greyed out — everything else (Localize SOI, Get traces, Plot/Save traces) stays fully usable for plain intensity-vs-time traces, with no pairing implied. With Alternating-laser excitation also on and no pairing, Get traces still plots real DD and AA (AA sampled at the site's own position); there's just no E/S available without a real DD+DA pair.">Analyse FRET
@@ -2599,7 +2599,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         </div>
       </details>
       <details class="sim" id="sptBox">
-        <summary title="Link localizations into tracks and compute a diffusion coefficient per track, optionally per segmented cell. (Caution!): one specific method with real assumptions">(Caution!) Single-particle tracking</summary>
+        <summary title="Link localizations into tracks and compute a diffusion coefficient per track, optionally per segmented cell. (Advanced): one specific method with real assumptions">(Advanced) Single-particle tracking</summary>
         <label class="row" title="Generate a cell mask from the loaded image or movie projection (watershed or a learned model), then track each cell separately">Apply segmentation <input type="checkbox" id="applySegmentation"></label>
         <label class="row" title="Choose how to segment: Watershed, or a learned model added with Load model. What is segmented is automatic (Watershed: a loaded source image, else the Data projection; a model: a loaded source image, else the frame of one-frame data, once, else the frame shown, live). The log says what is segmented and reports each run; a model's cell splitting cuts touching cells apart from the model's two maps (foreground and distance), it is not the Watershed method">Segmentation method<select id="segMethod" class="sel"><option value="watershed">Watershed</option><option value="model" disabled title="Load a model file with Load model to add it here (the bundled model: https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation)">Model — load a file</option></select></label>
         <div class="btnrow" style="margin-top:2px">
@@ -30332,7 +30332,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.7-dev · build 2026-12-09a — Drag-and-drop loading: drag files over the page, the Load buttons that can take them light up and the nearest one grows to drop onto.`);
+log(`webSMLM v0.13.7-dev · build 2026-12-10a — the four specialised sidebar sections are labelled (Advanced) instead of (Caution!); drag-and-drop loading onto the Load buttons (PR #19).`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));

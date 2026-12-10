@@ -158,22 +158,22 @@ says.
   the main Localize. See [§3](#pcfo-params)/[§2](#fit).
 - **3D calibration** (`calibBox`) — **Calibrate**/**Save calib.**. See
   [§3](#3d-calibration-params)/[§7](#7-calibration-json-format)/[§2](#3d-calibration).
-- **(Caution!) Simulation** (`simBox`) — only relevant when using **Simulate
+- **(Advanced) Simulation** (`simBox`) — only relevant when using **Simulate
   movie**: structure, blinking, background, camera and a physical (vectorial Zernike) PSF, plus
   **Compare to GT**. It sits right below **3D calibration**, which simulations use often (Calib. 3D
-  stack → Calibrate), so that module isn't buried under the Simulation sub-groups. "(Caution!)": a model
+  stack → Calibrate), so that module isn't buried under the Simulation sub-groups. "(Advanced)": a model
   with real assumptions, so its results hold for the simulated physics, not automatically for real data. Start with the [Simulation guide](#simulation-guide); reference in
   [§2](#simulation) and [§3](#simulation-params).
-- **(Caution!) Pairing for sSMLM or FRET** (`sSmlmBox`) — pairs 0th/1st-order
+- **(Advanced) Pairing for sSMLM or FRET** (`sSmlmBox`) — pairs 0th/1st-order
   localizations from a diffraction grating (or a prism-split donor/acceptor
   pair, for smFRET); enabled as soon as there are localizations (Run or
   **Load data**), not gated on a specific fit method. The sidebar label's
-  "(Caution!)" prefix flags this as one specific, scope-limited method
+  "(Advanced)" prefix flags this as one specific, scope-limited method
   (directional pairing on a single configured bearing/tolerance), not a
   general-purpose technique — same prefix on **Time traces and FRET** and
   **Single-particle tracking** below, for the same reason. See
   [§3](#ssmlm-params)/[§2](#ssmlm).
-- **(Caution!) Time traces and FRET** (`smfretBox`) — **Localize
+- **(Advanced) Time traces and FRET** (`smfretBox`) — **Localize
   SOI**/**Pair DD + DA**/**Get traces**; enabled as soon as a movie is
   loaded, not gated on any Localize result. The **Analyse FRET** checkbox
   (default on, right below **Average # of frames**) is this module's own
@@ -181,9 +181,9 @@ says.
   leaving everything else (plain intensity-vs-time traces, with
   **Alternating-laser excitation** on and no pairing, DD and AA both)
   fully usable — see [§2](#smfret) for the full explanation. Same
-  "(Caution!)" reasoning as **Pairing for sSMLM or FRET** above. See
+  "(Advanced)" reasoning as **Pairing for sSMLM or FRET** above. See
   [§3](#smfret-params)/[§2](#smfret).
-- **(Caution!) Single-particle tracking** (`sptBox`) — links localizations into
+- **(Advanced) Single-particle tracking** (`sptBox`) — links localizations into
   trajectories and computes a per-track diffusion coefficient; enabled as
   soon as there are localizations, same gating as Pairing for sSMLM or FRET.
   Its watershed can use the loaded image/movie or a separately loaded

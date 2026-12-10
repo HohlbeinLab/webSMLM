@@ -143,7 +143,7 @@ what makes GUI and command-line use interchangeable.
     at once). Context windows clamp against the whole stack's ends. Output is floored at `camoffset`
     and stays in raw ADU space.
 
-- **simulation** ("(Caution!) Simulation") — "Simulate movie" and "Calib. 3D stack": synthetic movies with a known answer.
+- **simulation** ("(Advanced) Simulation") — "Simulate movie" and "Calib. 3D stack": synthetic movies with a known answer.
   Big enough for its own section: see **Simulation** below.
 
 - **validation** — "Compare to GT" (`computeTruthScore()` → `scoreTruthCore()`, DOM-free, also
@@ -488,7 +488,7 @@ what makes GUI and command-line use interchangeable.
   Experimental. FRC pixel size: NeNA σ/2, else the mode of per-loc precision, else px/mag. `lastNena`
   feeds spt's "from NeNA" and resets on every load/crop.
 
-- **sSMLM** ("(Caution!) Pairing for sSMLM or FRET") — pairs 0th/1st-order grating images (Martens et
+- **sSMLM** ("(Advanced) Pairing for sSMLM or FRET") — pairs 0th/1st-order grating images (Martens et
   al., Nano Lett. 2022; port of HohlbeinLab/sSMLMAnalyzer). Roles by **direction**, not brightness:
   `sSmlmAngleCenter` is a signed bearing; a 0th-order candidate has an outgoing match on that bearing
   and none on the opposite one. Position = the 0th order's own; distance in `dist` (colour-by-
@@ -504,7 +504,7 @@ what makes GUI and command-line use interchangeable.
     (`syncSSmlmZRangeFromDist()`), smFRET re-pairs and re-marks the SOI composite
     (`refreshSmfretPairingLive()`).
 
-- **smFRET** ("(Caution!) Time traces and FRET", experimental) — sites of interest (SOI) from an
+- **smFRET** ("(Advanced) Time traces and FRET", experimental) — sites of interest (SOI) from an
   averaged composite (`smfretSOICore()`, also `analyze()`'s `smfretLocateSOI`), per-site DD/DA/AA
   traces (`getSmfretTimeTraces()`), optional pairing and E(S).
   - **Analyse FRET** unticked disables only Pair DD + DA. **ALEX** (`alexEnabled`/`alexFirstFrame`)
@@ -562,7 +562,7 @@ what makes GUI and command-line use interchangeable.
   - Refusals are logged verbatim with `!!!`, other failures as `!!! Segmentation model failed: <reason>`;
     header text is shown only via `textContent`.
 
-- **spt** ("(Caution!) Single-particle tracking") — trackpy-inspired linking (`linkTracks()`:
+- **spt** ("(Advanced) Single-particle tracking") — trackpy-inspired linking (`linkTracks()`:
   per-frame bipartite components via union-find, Hungarian assignment, greedy above
   `HUNGARIAN_MAX`=120), D per track `= MSD/(4·frametime) − locError²/frametime` from 1-step
   displacements (as the authors' sptPALM-Python pipeline), MSD cached so frametime/locError rescale
