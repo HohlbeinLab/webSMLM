@@ -85,27 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2806  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3848  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4076  synthetic stack generator ("Simulate movie")
-    validation       7221  ground-truth scoring for simulated data ("Compare to GT")
-    detect           8204  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8460  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           9117  super-resolution accumulation, view, colour maps, plots
-    workers         12105  frame-parallel detect/fit worker pool
-    gpu             12948  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          15646  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  16263  astigmatic width-vs-z bead calibration
-    drift           16675  AIM and cross-correlation drift correction
-    locprecision    18574  NeNA and FRC
-    sSMLM           19748  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          20354  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22462  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23585  single-particle tracking and diffusion coefficients
-    pipeline        25892  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26979  Micro-Manager/pycromanager bridge (experimental)
-    table           30301  localizations table, filters, histograms, clustering
-    headless API    30992  window.webSMLM.analyze()/analyzeBatch()
+    params           2819  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3861  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4089  synthetic stack generator ("Simulate movie")
+    validation       7234  ground-truth scoring for simulated data ("Compare to GT")
+    detect           8217  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8473  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           9130  super-resolution accumulation, view, colour maps, plots
+    workers         12118  frame-parallel detect/fit worker pool
+    gpu             12961  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          15659  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  16276  astigmatic width-vs-z bead calibration
+    drift           16688  AIM and cross-correlation drift correction
+    locprecision    18587  NeNA and FRC
+    sSMLM           19761  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          20367  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22475  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23598  single-particle tracking and diffusion coefficients
+    pipeline        25905  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26992  Micro-Manager/pycromanager bridge (experimental)
+    table           30444  localizations table, filters, histograms, clustering
+    headless API    31135  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1516,6 +1516,18 @@ X.B(E,Y);return E}return J}())
   /* two equal buttons side by side (Load / Simulate) */
   .btnrow{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
   .btnrow button{margin:0;padding:5px 6px;font-size:12px}
+  /* Drag-and-drop loading (dndStart()/dndShow()): the Load buttons that can take a drop get a dashed outline
+     (outline, so nothing shifts); the one under the cursor grows into #dropPad, a fixed overlay that ignores
+     the mouse, so it neither moves the layout nor steals the drag. */
+  body.dnd-on .dnd-target{outline:2px dashed var(--accent);outline-offset:2px;background:var(--accent-tint)}
+  #dropPad{position:fixed;z-index:48;display:none;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+    padding:6px 10px;text-align:center;pointer-events:none;border:2px solid var(--accent);border-radius:9px;color:var(--fg);
+    background:linear-gradient(var(--accent-tint),var(--accent-tint)),var(--panel);box-shadow:0 6px 24px var(--shadow);
+    transition:left .12s,top .12s,width .12s,height .12s;animation:dropPadIn .14s ease-out}
+  #dropPad strong{font-size:13px}
+  #dropPad span{font-size:11px;color:var(--muted)}
+  @keyframes dropPadIn{from{opacity:.3;transform:scale(.8)}to{opacity:1;transform:none}}
+  @media (prefers-reduced-motion:reduce){ #dropPad{animation:none;transition:none} }
   /* The save modal's third button: its own row, centred (width:auto overrides
      button{width:100%}). */
   #saveImgBoth{grid-column:1/-1;justify-self:center;width:auto;min-width:140px}
@@ -1768,7 +1780,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.7-dev · build 2026-12-03b</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.7-dev · build 2026-12-09a</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -1780,6 +1792,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
     <button id="layoutToggleBtn" class="logbtn" title="Switch to stacked panels (full-width, one above the other)">Stack panels</button>
   </div>
 </header>
+<div id="dropPad" aria-hidden="true"><strong id="dropPadTitle"></strong><span id="dropPadHint"></span></div>
 <div id="compatNotice" role="status" aria-live="polite" hidden><span id="compatNoticeText"></span><button type="button" id="compatNoticeClose" title="Dismiss this notice" aria-label="Dismiss this notice">×</button></div>
 
 <div class="wrap">
@@ -1787,7 +1800,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
     <!-- actions -->
     <div class="group">
       <div class="btnrow">
-        <button id="loadBtn" title="Select a movie — TIFF (also BigTIFF; or Ctrl/Cmd+click several single-frame TIFFs to combine them), native Nikon .nd2, or FITS — OR a localization file (a CSV from Save localisations or ThunderSTORM, an .smlm archive from ShareLoc, or a Picasso .hdf5, optionally with its .yaml), OR a JSON file webSMLM saved (traces from Save traces, settings, or a 3D calibration; recognised from its content). Select one kind of file at a time.">Load data</button>
+        <button id="loadBtn" title="Select a movie — TIFF (also BigTIFF; or Ctrl/Cmd+click several single-frame TIFFs to combine them), native Nikon .nd2, or FITS — OR a localization file (a CSV from Save localisations or ThunderSTORM, an .smlm archive from ShareLoc, or a Picasso .hdf5, optionally with its .yaml), OR a JSON file webSMLM saved (traces from Save traces, settings, or a 3D calibration; recognised from its content). Select one kind of file at a time. Files can also be dragged onto this button.">Load data</button>
         <button id="genBtn" title="Generate a synthetic test movie from the Simulation settings (known emitter positions and drift), to try out or validate the analysis">Simulate movie</button>
       </div>
       <div class="btnrow">
@@ -29318,6 +29331,136 @@ $('file').addEventListener('change', async e=>{
   const fs=[...e.target.files]; e.target.value='';
   await loadFiles(fs);
 });
+// ---- Drag-and-drop file loading ----
+// While files are dragged over the page every Load button that can take them lights up (DROP_TARGETS:
+// enabled, on screen, not covered, not in a closed section); the one nearest the cursor (within DND_NEAR_PX)
+// grows into #dropPad, and a drop goes to that same target. Delivery puts the files on the target's hidden
+// <input type=file> and fires `change`, so the picker's own handler (routing, logging, terminal
+// registration) is the one that runs. A single-file target given several files loads the first and says so.
+// Every file drag is cancelled at the window (dropEffect 'none' off-target), so a miss never makes the
+// browser open the file and discard the session.
+const DROP_TARGETS=[
+  {btn:'loadBtn',      input:'file',          multiple:true, hint:'movie, localisations, settings, model'},
+  {btn:'loadSetBtn',   input:'setFile',       hint:'settings (.json)'},
+  {btn:'loadCalBtn',   input:'calFile',       hint:'3D calibration (.json)'},
+  {btn:'gtLoadBtn',    input:'gtFileInput',   hint:'ground truth (.json)'},
+  {btn:'segSourceBtn', input:'segSourceFile', hint:'image or stack to segment'},
+  {btn:'segModelBtn',  input:'segModelFile',  hint:'segmentation model (.safetensors)'},
+  {btn:'segLoadBtn',   input:'segFile',       hint:'labelled mask image'},
+];
+const DND_NEAR_PX=36, DND_STICKY_PX=8, DND_IDLE_MS=1500;
+let dndActive=false, dndDepth=0, dndHot=null, dndTimer=0;
+function dndLabel(t){ return $(t.btn).textContent.replace(/…$/,'').trim(); }
+// Targets that can take a drop right now, with their rectangles. elementFromPoint() at the button's centre
+// is the one visibility test: it rules out a closed section, a scrolled-out or off-screen sidebar and a
+// modal over the page, none of which a rectangle alone reveals.
+function dndLiveTargets(){
+  const out=[];
+  for(const t of DROP_TARGETS){
+    const el=$(t.btn);
+    if(!el || el.disabled) continue;
+    const r=el.getBoundingClientRect();
+    if(!r.width || !r.height) continue;
+    const top=document.elementFromPoint(r.left+r.width/2, r.top+r.height/2);
+    if(top && (top===el || el.contains(top))) out.push({t, el, r});
+  }
+  return out;
+}
+// The target under the cursor, else the nearest within DND_NEAR_PX; the one already hot keeps it while the
+// cursor is only a little nearer another target's margin (no flicker in the gap between two buttons).
+function dndPick(x,y){
+  let best=null, bd=Infinity, cur=null, cd=Infinity;
+  for(const c of dndLiveTargets()){
+    const r=c.r, d=Math.hypot(Math.max(r.left-x,0,x-r.right), Math.max(r.top-y,0,y-r.bottom));
+    if(d>DND_NEAR_PX) continue;
+    if(d<bd){ bd=d; best=c; }
+    if(c.t===dndHot){ cur=c; cd=d; }
+  }
+  return (cur && cur!==best && bd>0 && cd<=bd+DND_STICKY_PX) ? cur : best;
+}
+function dndShow(c){
+  const pad=$('dropPad');
+  if(!c){ dndHot=null; pad.style.display='none'; return; }
+  if(dndHot!==c.t){
+    $('dropPadTitle').textContent='Drop to '+dndLabel(c.t);
+    $('dropPadHint').textContent=c.t.hint+(c.t.multiple?' · several files OK':'');
+  }
+  dndHot=c.t;
+  const r=c.r, w=Math.max(r.width+20,190), h=Math.max(r.height+22,60), m=6;
+  pad.style.display='flex';
+  pad.style.width=w+'px'; pad.style.height=h+'px';
+  pad.style.left=Math.min(Math.max(r.left+r.width/2-w/2,m),innerWidth-w-m)+'px';
+  pad.style.top=Math.min(Math.max(r.top+r.height/2-h/2,m),innerHeight-h-m)+'px';
+}
+function dndHasFiles(e){ const ty=e.dataTransfer && e.dataTransfer.types; return !!ty && Array.prototype.includes.call(ty,'Files'); }
+// Idle watchdog: a cancelled drag can leave the enter/leave counter above zero, and dragover keeps firing
+// while a drag is alive, so a quiet window means it is over.
+function dndKeepAlive(){ clearTimeout(dndTimer); dndTimer=setTimeout(dndEnd,DND_IDLE_MS); }
+function dndStart(){
+  dndActive=true;
+  document.body.classList.add('dnd-on');
+  for(const c of dndLiveTargets()) c.el.classList.add('dnd-target');
+}
+function dndEnd(){
+  clearTimeout(dndTimer);
+  dndActive=false; dndDepth=0; dndHot=null;
+  document.body.classList.remove('dnd-on');
+  for(const t of DROP_TARGETS) $(t.btn).classList.remove('dnd-target');
+  $('dropPad').style.display='none';
+}
+function dndOnEnter(e){
+  if(!dndHasFiles(e)) return;
+  e.preventDefault();
+  dndDepth++; dndKeepAlive();
+  if(!dndActive) dndStart();
+}
+function dndOnOver(e){
+  if(!dndHasFiles(e)) return;
+  e.preventDefault();                       // a drop only fires on a cancelled dragover
+  if(!dndActive) dndStart();
+  dndKeepAlive();
+  const hot=dndPick(e.clientX,e.clientY);
+  e.dataTransfer.dropEffect=hot?'copy':'none';
+  dndShow(hot);
+}
+function dndOnLeave(e){
+  if(dndActive && dndHasFiles(e) && --dndDepth<=0) dndEnd();
+}
+function dndOnDrop(e){
+  if(!dndHasFiles(e)) return;
+  e.preventDefault();
+  const hot=dndActive ? dndPick(e.clientX,e.clientY) : null;
+  // Read the files before anything is awaited: the DataTransfer is empty once the handler returns.
+  const files=[], dirs=[];
+  for(const it of (e.dataTransfer.items||[])){
+    if(it.kind!=='file') continue;
+    const en=it.webkitGetAsEntry && it.webkitGetAsEntry();
+    if(en && en.isDirectory) dirs.push(en.name);
+    else{ const f=it.getAsFile(); if(f) files.push(f); }
+  }
+  if(!files.length && !dirs.length) files.push(...e.dataTransfer.files);
+  dndEnd();
+  if(!hot){ log('Nothing loaded: drop the file(s) onto a highlighted Load button.'); return; }
+  dndDeliver(hot.t, files, dirs);
+}
+function dndDeliver(t, files, dirs){
+  const label=dndLabel(t);
+  if(dirs.length) log(`!!! ${label}: ${dirs[0]} is a folder — drop the files themselves.`);
+  if(!files.length) return;
+  if(!t.multiple && files.length>1){
+    log(`!!! ${label}: ${files.length} files dropped — loading only ${files[0].name}; drop one file at a time.`);
+    files=[files[0]];
+  }
+  const dt=new DataTransfer();
+  for(const f of files) dt.items.add(f);
+  const input=$(t.input);
+  input.files=dt.files;
+  input.dispatchEvent(new Event('change',{bubbles:true}));
+}
+window.addEventListener('dragenter',dndOnEnter);
+window.addEventListener('dragover',dndOnOver);
+window.addEventListener('dragleave',dndOnLeave);
+window.addEventListener('drop',dndOnDrop);
 $('saveBtn').addEventListener('click',saveLocalisations);
 $('saveImgBtn').addEventListener('click',saveImageClicked);
 $('clearLogBtn').addEventListener('click',()=>{ logHistory=[]; $('logText').textContent=''; $('exportLogBtn').disabled=true; });
@@ -30189,7 +30332,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.7-dev · build 2026-12-03b — Load source image accepts a stack: its projection is shown on the left and segmented (with a Caution line); loaded segmentation models are remembered in this browser.`);
+log(`webSMLM v0.13.7-dev · build 2026-12-09a — Drag-and-drop loading: drag files over the page, the Load buttons that can take them light up and the nearest one grows to drop onto.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));

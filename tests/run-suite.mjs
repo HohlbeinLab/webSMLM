@@ -77,6 +77,7 @@ const ROSTER = [
   T('io', 'rotate', 'test-rotate-movie.mjs'),
   T('io', 'save-sim', 'test-save-sim-movie.mjs'),
   T('io', 'load-clears', 'test-load-clears-state.mjs'),
+  T('io', 'drag-drop', 'test-drag-drop.mjs'),
   T('io', 'loc-formats', 'test-loc-formats.mjs'),
   T('io', 'picasso', 'test-picasso-hdf5.mjs'),
   T('io', 'save-loc-formats', 'test-save-loc-formats.mjs'),
