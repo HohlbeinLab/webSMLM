@@ -561,6 +561,15 @@ what makes GUI and command-line use interchangeable.
     `tools/segmodel/node/websmlm-bridge.mjs`): keep them pure, never rename, split or port them.
   - Refusals are logged verbatim with `!!!`, other failures as `!!! Segmentation model failed: <reason>`;
     header text is shown only via `textContent`.
+  - **GPU or CPU is never silent**: `segNetwork()` (runStage's `segModel` stage) logs one `!!! … Use GPU acceleration is on,
+    but <why> — segmenting on the CPU …` line *before* a CPU run starts. `why` comes from `segGpuEligibility()`
+    (`initGpuEngine().reason` for no WebGPU / no adapter / init failure / device loss; the buffer limits); a failed self-test and an
+    unsupported graph already log their own line and are not said twice. `onPath(text)` ("GPU (adapter)", "CPU — why") feeds the
+    busy panel: `segBusyStart()` shows `#segBusy` (fixed, bottom of the window) only for a run still going after
+    `SEG_BUSY_DELAY_MS` (700), one-shot and live demand runs, never prefetch or headless. WebGPU offers one adapter, so
+    "best GPU" is `powerPreference:'high-performance'` and nothing more. Test: `tests/cpu/test-segmodel-cpu.mjs` §19.
+  - The Foreground threshold / Seed dynamics (distance) placeholders are the bare model value (`0.50`): the 58 px field has ~39 px
+    of text room and any prefix is cut off. `tests/cpu/test-segmodel-ui.mjs` measures that the text fits.
 
 - **spt** ("(Advanced) Single-particle tracking") — trackpy-inspired linking (`linkTracks()`:
   per-frame bipartite components via union-find, Hungarian assignment, greedy above

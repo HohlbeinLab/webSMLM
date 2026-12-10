@@ -2327,8 +2327,8 @@ warning (below) may not notice a wrong polarity: judge the mask by eye.
 **Foreground threshold** (`segModelFgThreshold`) is the probability above which a pixel
 belongs to a cell, **Seed dynamics (distance)** (`segModelHMin`) the seed
 dynamics on the model's distance map (larger merges touching cells, smaller
-splits them); 0 or blank means the model's own value, shown as the placeholder
-(`model: 0.50`). The cell-size floor `min_area_um2` is part of the model file and
+splits them); 0 or blank means the model's own value, shown as the grey
+placeholder (for example `0.50`). The cell-size floor `min_area_um2` is part of the model file and
 has no control. Changing either of these two rows, or **Pixel size (nm)** within the model's
 range, re-runs only this post-processing from the cached network output, in a
 background worker (below); the
@@ -2379,7 +2379,17 @@ passed its load-time GPU self-test, else on a pool of segmentation workers (up
 to four, one on a memory-constrained device), else on the main thread with a
 `!!!` note that the page may pause. A model whose OOD feature is also a
 sigmoid-masked output, or whose output channel is read both with and without a
-sigmoid, runs on the CPU (one info line). A settings file or an autorun
+sigmoid, runs on the CPU (one info line). With **Use GPU acceleration** ticked a
+run that still ends up on the CPU says so before it starts, with the reason, in a
+`!!!` line: the browser has no WebGPU or found no usable GPU (turn on hardware
+acceleration in its settings, or use a current Chrome or Edge), the GPU device was
+lost, or the model does not fit the GPU's buffer limits (a failed GPU self-test
+and an unsupported graph log their own line). WebGPU offers the page one adapter and
+no way to choose another; webSMLM asks for the high-performance one, which on a
+laptop with two GPUs is normally the discrete one. A run that is still going
+about 0.7 s after it started shows a small **busy panel** at the bottom of the
+window ("Segmenting with <model> — GPU (<adapter>) | CPU — <why> · <n>%"); a
+faster run shows nothing. A settings file or an autorun
 `segMethod` that names a model which is not loaded keeps the current method and
 logs `!!! Segmentation method: "<value>" is not available here — kept
 "<current>". For a segmentation model, click Load model first.`

@@ -571,6 +571,37 @@ try {
   record(`after a core run (${ar.path}) all ${ar.n} workers have freed their arenas`, ar.path === 'cpu-workers' && ar.afterRun.every(s => s.arena === null), json(ar.afterRun));
   record('after a load\'s self-test on worker 0 its arena is freed and the model stays', ar.afterLoad.arena === null && ar.afterLoad.key === ar.key, json(ar.afterLoad));
   record('the registry\'s resident bytes count the self-test feature map', ar.feat > 0 && ar.sel === null && ar.resident === ar.bytes + ar.feat, json(ar));
+
+  // 19. Use GPU acceleration on but no GPU: the run says so, with the reason, before the CPU network starts, and still segments;
+  // with it off there is no such line. initGpuEngine() names why it is unavailable. The busy panel shows only for a slow run.
+  const noGpu = await wp.evaluate(async ({ bA, input }) => {
+    const m = await parseSegModel(Uint8Array.from(atob(bA), ch => ch.charCodeAt(0)).buffer, 'm.safetensors'), keep = _gpuEngine;
+    const run = async useGpu => {
+      const lines = [], paths = [], r = await segmentWithModelCore(m, Float32Array.from(input), 33, 29, { pxnm: 100, useGpu, onLog: s => lines.push(s), onPath: t => paths.push(t) });
+      return { path: r.info.path, lines, paths };
+    };
+    let on, off;
+    try { _gpuEngine = { available: false, reason: 'this browser has no WebGPU (use a current Chrome or Edge)' }; on = await run(true); off = await run(false); }
+    finally { _gpuEngine = keep; }
+    const why = async gpu => { Object.defineProperty(navigator, 'gpu', { value: gpu, configurable: true }); try { return (await initGpuEngine()).reason; } finally { delete navigator.gpu; } };
+    return { on, off, noApi: await why(undefined), noAdapter: await why({ requestAdapter: async () => null }) };
+  }, { bA, input: Array.from(CA.t('native.input')) });
+  const warnIdx = noGpu.on.lines.findIndex(s => s.startsWith('!!! Segmentation model: Use GPU acceleration is on, but this browser has no WebGPU (use a current Chrome or Edge) — segmenting on the CPU'));
+  const runIdx = noGpu.on.lines.findIndex(s => s.includes('network on '));
+  record('useGpu on without a GPU: the CPU warning names the reason and comes before the run line; the run still segments on the CPU',
+    warnIdx >= 0 && runIdx > warnIdx && noGpu.on.path.startsWith('cpu') && noGpu.on.paths.length === 1 && noGpu.on.paths[0].startsWith('CPU'), json(noGpu.on));
+  record('useGpu off: no GPU warning, the path text is plain CPU', !noGpu.off.lines.some(s => s.includes('Use GPU acceleration')) && noGpu.off.paths.join() === 'CPU', json(noGpu.off));
+  record('initGpuEngine() says why it is unavailable (no WebGPU API, no adapter)', /no WebGPU/.test(noGpu.noApi) && /no usable GPU/.test(noGpu.noAdapter), json({ a: noGpu.noApi, b: noGpu.noAdapter }));
+  const busy = await wp.evaluate(async () => {
+    const wait = ms => new Promise(r => setTimeout(r, ms)), el = $('segBusy'), out = { start: el.hidden };
+    const fast = segBusyStart('Segmenting with M'); await wait(50); fast.end(); await wait(SEG_BUSY_DELAY_MS + 150);
+    out.fast = el.hidden;
+    const slow = segBusyStart('Segmenting with M'); slow.path('CPU — no WebGPU'); slow.progress(40); await wait(SEG_BUSY_DELAY_MS + 150);
+    out.slow = !el.hidden; out.text = $('segBusyText').textContent; slow.end(); out.end = el.hidden; slow.end();
+    return out;
+  });
+  record('busy panel: hidden at start and for a fast run; shown with model, path and percent for a slow one; hidden again at the end',
+    busy.start && busy.fast && busy.slow && busy.end && busy.text === 'Segmenting with M — CPU — no WebGPU · 40%', json(busy));
 } finally { await wl.browser.close(); }
 
 writeResults('test-segmodel-cpu', { results });
