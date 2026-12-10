@@ -7,7 +7,8 @@
 // logHistory, never from the 80-column #logText.
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { launchPage } from '../lib/launch.mjs';
+import { join } from 'node:path';
+import { launchPage, repoRoot } from '../lib/launch.mjs';
 import { encodeMultiFrameTiff16 } from '../lib/mini-tiff.mjs';
 import { writeResults } from '../lib/report.mjs';
 import { FIXTURES, b64, readCases, readSegModel, writeSegModel, readLogLines } from '../lib/segmodel-fixture.mjs';
@@ -58,8 +59,8 @@ try {
 
   // 1-2. The list before any model, and the button follows Apply segmentation.
   const o0 = await options();
-  record('initial list: Watershed and the disabled placeholder; Load model disabled',
-    json(o0) === json([['watershed', 'Watershed', false], ['model', 'Model — load a file', true]]) && await page.evaluate(() => $('segModelBtn').disabled), json(o0));
+  record('initial list on an http page: Watershed and the bundled model to download; Load model disabled',
+    json(o0) === json([['watershed', 'Watershed', false], ['bundled:rod-bf-unet16-2.0.0.safetensors', 'Rod bacteria BF 2.0.0 (download)', false]]) && await page.evaluate(() => $('segModelBtn').disabled), json(o0));
   await tickApply(true);
   const en = await page.evaluate(() => $('segModelBtn').disabled);
   await tickApply(false);
@@ -87,7 +88,7 @@ try {
   record('Load data with a model file: stack and lastResult untouched, Apply unticked, A selected',
     l3.sameStack && l3.sameResult && !l3.applied && l3.keys.length === 1 && l3.value === 'model:' + keyA, json(l3));
   const o3 = await options();
-  record('option list after loading A', json(o3) === json([['watershed', 'Watershed', false], ['model:' + keyA, 'Tiny A 1.0.0', false]]), json(o3));
+  record('option list after loading A (the bundled model stays offered after it)', json(o3) === json([['watershed', 'Watershed', false], ['model:' + keyA, 'Tiny A 1.0.0', false], ['bundled:rod-bf-unet16-2.0.0.safetensors', 'Rod bacteria BF 2.0.0 (download)', false]]), json(o3));
   record('option title carries modality, range and key', l3.title === `Tiny A 1.0.0 — brightfield, 65–160 nm/px (${keyA})`, l3.title);
   const L3 = await lines();
   record('log: the loadSegModel command', (await cmds()).includes(`loadSegModel("${FILE_A}")`), json(await cmds()));
@@ -134,7 +135,7 @@ try {
   record('rows with Apply ticked and a model', shown(vModel, [...COMMON, ...MODEL]) && hidden(vModel, WATERSHED), json(vModel));
   const info = await page.evaluate(() => ({ text: segModelInfoText(), fg: $('segModelFgThreshold').placeholder, h: $('segModelHMin').placeholder }));
   record('status line 1 and the threshold placeholders',
-    info.text.split('\n')[0] === `Model: Tiny A 1.0.0 · 65–160 nm/px · 0.01 M parameters · ${keyA}` && info.fg === 'model: 0.80' && info.h === 'model: 0.20', json(info));
+    info.text.split('\n')[0] === `Model: Tiny A 1.0.0 · 65–160 nm/px · 0.01 M parameters · ${keyA}` && info.fg === '0.80' && info.h === '0.20', json(info));
   const L9 = await lines();
   const runLine = L9.find(s => /^Segmentation model Tiny A 1\.0\.0: \d+ cell\(s\) in 33×29 px; pixel size 100 nm; network on (CPU workers|main thread) in 1 tile\(s\), \d+ ms; distance-watershed \(foreground ≥ 0\.80, seed dynamics 0\.20\) \d+ ms\.$/.test(s));
   const nCells = await page.evaluate(() => segmentedImageData.length);
@@ -385,7 +386,13 @@ try {
 
   // 2. Placeholders.
   const ph = await page.evaluate(() => [$('segModelFgThreshold').placeholder, $('segModelHMin').placeholder]);
-  record('placeholders show the model\'s own values', ph[0] === 'model: ' + fxA.fg_threshold.toFixed(2) && ph[1] === 'model: 0.20', json(ph));
+  record('placeholders show the model\'s own values', ph[0] === fxA.fg_threshold.toFixed(2) && ph[1] === '0.20', json(ph));
+  // the whole placeholder fits the field's text box (a longer text is cut off: "model: 0.5")
+  const phFit = await page.evaluate(() => ['segModelFgThreshold', 'segModelHMin'].map(id => {
+    const e = $(id), cs = getComputedStyle(e), c = document.createElement('canvas').getContext('2d'); c.font = cs.font;
+    return { id, text: e.placeholder, width: Math.ceil(c.measureText(e.placeholder).width), room: e.getBoundingClientRect().width - ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((s, k) => s + parseFloat(cs[k]), 0) };
+  }));
+  record('placeholders fit their fields without being cut off', phFit.every(f => f.room > 0 && f.width <= f.room), json(phFit));
 
   // 1. Threshold and in-range Pixel size: a new mask from the cached maps, no network run.
   const t1 = await postOnly('segModelFgThreshold', '0.6');
@@ -562,6 +569,36 @@ try {
     const L2 = await readLogLines(page2), v2 = await page2.evaluate(() => $('segMethod').value);
     record('autorun: an unavailable segMethod is refused and the method stays', L2.includes(REFUSE_METHOD('model:ffffffffffff', 'watershed')) && v2 === 'watershed', json({ v2, L2: L2.slice(-4) }));
   } finally { await page2.close(); }
+
+  // 5. Bundled models (models/segmentation): withheld where the page cannot fetch them; a failed download is logged with the
+  // way to get the file by hand and the method returns to Watershed; the real file, served at that path, is downloaded and
+  // loaded like Load model (selected, its file name kept, its entry gone from the list).
+  const BUNDLED = 'rod-bf-unet16-2.0.0.safetensors', bundledOpt = 'bundled:' + BUNDLED;
+  const page3 = await browser.newPage();
+  try {
+    await page3.goto(url);
+    await page3.waitForFunction(() => window.webSMLM?.analyze);
+    await page3.evaluate(() => { $('useGpu').checked = false; $('useGpu').dispatchEvent(new Event('change')); });
+    const noHttp = await page3.evaluate(() => {
+      const keep = segBundledAvailable; segBundledAvailable = () => false;
+      try { syncSegMethodOptions(); return [...$('segMethod').options].map(o => [o.value, o.disabled]); }
+      finally { segBundledAvailable = keep; syncSegMethodOptions(); }
+    });
+    record('page not served over http(s): no bundled entry, the disabled placeholder stays', json(noHttp) === json([['watershed', false], ['model', true]]), json(noHttp));
+    const choose = () => page3.evaluate(v => { $('segMethod').value = v; $('segMethod').dispatchEvent(new Event('change')); }, bundledOpt);
+    const L0 = (await readLogLines(page3)).length;
+    await choose();
+    await page3.waitForFunction(() => $('segMethod').value === 'watershed');
+    const failLines = (await readLogLines(page3)).slice(L0);
+    record('a failed download is logged with the way to get the file, and the method returns to Watershed',
+      failLines.some(s => s.startsWith(`!!! Segmentation model: could not download ${BUNDLED} (the site answered 404) — download it from https://github.com/`)), json(failLines));
+    await page3.route('**/models/segmentation/' + BUNDLED, route => route.fulfill({ status: 200, contentType: 'application/octet-stream', body: readFileSync(join(repoRoot, 'models', 'segmentation', BUNDLED)) }));
+    await choose();
+    await page3.waitForFunction(() => segModels.size === 1 && $('segMethod').value.startsWith('model:'), null, { timeout: 120000 });
+    const got = await page3.evaluate(() => ({ key: [...segModels.keys()][0], file: [...segModels.values()][0].fileName, value: $('segMethod').value, options: [...$('segMethod').options].map(o => o.value) }));
+    record('choosing the bundled model downloads and loads it: selected, file name kept, entry gone from the list',
+      got.file === BUNDLED && got.value === 'model:' + got.key && !got.options.some(v => v.startsWith('bundled:')), json(got));
+  } finally { await page3.close(); }
 
   record('no unhandled promise rejection in part 2', json(await page.evaluate(() => window.__unhandled)) === '[]', json(await page.evaluate(() => window.__unhandled)));
 } finally { await browser.close(); }

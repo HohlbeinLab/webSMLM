@@ -13,7 +13,8 @@ paragraph here to the new current behaviour; don't append a "reported… fixed�
 webSMLM is a **single-file** browser tool for single-molecule localization microscopy (SMLM): the
 whole application — HTML, CSS, JavaScript and the two bundled decoders (pako, UTIF) — lives in
 `webSMLM.html` (about 29,000 lines). It loads a raw movie, detects/localizes emitters and renders a
-super-resolution image, **entirely client-side** (no upload, no server, no network calls at runtime).
+super-resolution image, **entirely client-side** (no upload, no server; the one request the app makes itself is a
+bundled segmentation model downloaded from the site it came from, on the user's click, see **segmodel**).
 `index.html` only redirects to `webSMLM.html` for the bare Pages URL.
 
 `webSMLM.html` has **no build system, no package.json, no dependency install**. Running the app =
@@ -554,13 +555,27 @@ what makes GUI and command-line use interchangeable.
   graph, its weights, a post-processing id and an out-of-range reference; the app runs it with its own
   interpreter and never executes code from the file. DOM-free; `segmentWithModelCore()` is the one
   entry point. `segModels` (≤ 4) is the registry; **Remember loaded models** keeps the files in
-  IndexedDB `webSMLM-segmodels`; `SEG_MODELS_URL` points to the bundled model.
+  IndexedDB `webSMLM-segmodels`; `SEG_MODELS_URL` points to the bundled model. `SEG_BUNDLED_MODELS` (a new bundled model is one more
+  entry) lists the files of `models/segmentation/` as `bundled:<file>` options in Segmentation method while the page comes from
+  http(s) (`segBundledAvailable()`; a `file://` page cannot fetch, and keeps the link and the disabled placeholder) and no loaded
+  or remembered model has that `fileName`; choosing one (`selectSegMethod()`/`changeSegMethod()` → `loadBundledSegModel()`)
+  fetches `models/segmentation/<file>` relative to the page, then `loadSegModel()` as for Load model (all checks, self-test,
+  remembered). That click is the app's only own request. Test: `tests/cpu/test-segmodel-ui.mjs` §5.
   - Tiled = untiled bit for bit (`segTileHalo()`), and `segConv2dCHW()` = `segConv2dCHWNaive()` bit for
     bit: never reorder bias → ci → ky → kx or sum in f32 (`tests/cpu/test-segmodel-conv-exact.mjs`).
   - The training kit slices pure functions out of `webSMLM.html` by name (`APP_FUNCTIONS` in
     `tools/segmodel/node/websmlm-bridge.mjs`): keep them pure, never rename, split or port them.
   - Refusals are logged verbatim with `!!!`, other failures as `!!! Segmentation model failed: <reason>`;
     header text is shown only via `textContent`.
+  - **GPU or CPU is never silent**: `segNetwork()` (runStage's `segModel` stage) logs one `!!! … Use GPU acceleration is on,
+    but <why> — segmenting on the CPU …` line *before* a CPU run starts. `why` comes from `segGpuEligibility()`
+    (`initGpuEngine().reason` for no WebGPU / no adapter / init failure / device loss; the buffer limits); a failed self-test and an
+    unsupported graph already log their own line and are not said twice. `onPath(text)` ("GPU (adapter)", "CPU — why") feeds the
+    busy panel: `segBusyStart()` shows `#segBusy` (fixed, bottom of the window) only for a run still going after
+    `SEG_BUSY_DELAY_MS` (700), one-shot and live demand runs, never prefetch or headless. WebGPU offers one adapter, so
+    "best GPU" is `powerPreference:'high-performance'` and nothing more. Test: `tests/cpu/test-segmodel-cpu.mjs` §19.
+  - The Foreground threshold / Seed dynamics (distance) placeholders are the bare model value (`0.50`): the 58 px field has ~39 px
+    of text room and any prefix is cut off. `tests/cpu/test-segmodel-ui.mjs` measures that the text fits.
 
 - **spt** ("(Advanced) Single-particle tracking") — trackpy-inspired linking (`linkTracks()`:
   per-frame bipartite components via union-find, Hungarian assignment, greedy above
