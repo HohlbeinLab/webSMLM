@@ -2301,8 +2301,13 @@ model never clears the movie, the localizations or any output, and never ticks
 Apply. At most four models are loaded at once: loading a fifth unloads the least
 recently selected one (logged). The bundled model (rod-shaped bacteria, bright
 field) is the file in
-[`models/segmentation`](https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation) of the repository; the
-Load model tooltip and the "no model selected" message point there.
+[`models/segmentation`](https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation) of the repository. When
+webSMLM is opened from a web address (GitHub Pages or any web server that also serves that folder) it is listed under
+Segmentation method as `<name> (download)`: choosing it downloads the file from the same site (about 4 MB, the only
+request webSMLM makes by itself, and only on that click), then loads and checks it exactly like Load model; it is
+remembered (below) and listed without the download afterwards. A page opened from a file on your disk cannot fetch it:
+download the file from the repository and use Load model, as the tooltip and the "no model selected" message say. If the
+download fails the log says so (`!!! … could not download …`) and the method returns to Watershed.
 **Remember loaded models** (`segRememberModels`, on by default, a per-browser
 preference, not a PARAMS setting) keeps each model loaded with Load model in
 this browser's storage (IndexedDB; nothing is uploaded, at most four, the oldest
