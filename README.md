@@ -119,7 +119,9 @@ details.
 ## Data & privacy
 
 The application is a single static HTML file. Your image data is read locally by
-the browser and never leaves your machine — there is no server and no upload.
+the browser and never leaves your machine — there is no server and no upload. The only network request
+webSMLM can make is the optional download of the bundled segmentation model from the site the page came from,
+and only after you click its Download button and accept a warning.
 
 ## Advanced: scripting & headless analysis
 

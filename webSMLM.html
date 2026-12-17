@@ -85,27 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2819  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3861  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4089  synthetic stack generator ("Simulate movie")
-    validation       7234  ground-truth scoring for simulated data ("Compare to GT")
-    detect           8217  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8473  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           9130  super-resolution accumulation, view, colour maps, plots
-    workers         12118  frame-parallel detect/fit worker pool
-    gpu             12961  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          15659  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  16276  astigmatic width-vs-z bead calibration
-    drift           16688  AIM and cross-correlation drift correction
-    locprecision    18587  NeNA and FRC
-    sSMLM           19761  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          20367  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22475  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23598  single-particle tracking and diffusion coefficients
-    pipeline        25905  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26992  Micro-Manager/pycromanager bridge (experimental)
-    table           30444  localizations table, filters, histograms, clustering
-    headless API    31135  window.webSMLM.analyze()/analyzeBatch()
+    params           2826  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3868  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4096  synthetic stack generator ("Simulate movie")
+    validation       7241  ground-truth scoring for simulated data ("Compare to GT")
+    detect           8224  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8480  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           9137  super-resolution accumulation, view, colour maps, plots
+    workers         12125  frame-parallel detect/fit worker pool
+    gpu             12968  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          15669  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  16286  astigmatic width-vs-z bead calibration
+    drift           16698  AIM and cross-correlation drift correction
+    locprecision    18597  NeNA and FRC
+    sSMLM           19771  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          20377  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22485  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23622  single-particle tracking and diffusion coefficients
+    pipeline        25988  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   27075  Micro-Manager/pycromanager bridge (experimental)
+    table           30527  localizations table, filters, histograms, clustering
+    headless API    31218  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1674,6 +1674,11 @@ X.B(E,Y);return E}return J}())
   #compatNotice:not([hidden]){display:flex;align-items:center;gap:8px;margin:8px 16px;padding:7px 10px;border:1px solid var(--accent);border-radius:6px;background:var(--surface);color:var(--fg);font-size:12px}
   #compatNotice span{flex:1}
   #compatNotice button{width:auto;margin:0;padding:0 6px;font-size:16px;line-height:1.2}
+  /* Busy panel of a slow segmentation run (segBusyStart()): fixed at the bottom of the window so it shows wherever the sidebar is scrolled. */
+  #segBusy:not([hidden]){display:flex;align-items:center;gap:8px;position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:60;max-width:min(92vw,560px);padding:8px 14px;border:1px solid var(--accent);border-radius:8px;background:var(--surface);color:var(--fg);font-size:12px;box-shadow:0 4px 16px rgba(0,0,0,.35)}
+  #segBusy i{flex:none;width:12px;height:12px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:segBusySpin .8s linear infinite}
+  @keyframes segBusySpin{to{transform:rotate(360deg)}}
+  @media (prefers-reduced-motion:reduce){ #segBusy i{animation-duration:3s} }
   a{color:var(--accent)}
   .helpbtn{background:var(--surface);border:1px solid var(--surface);color:var(--accent)}
   /* Small icon-button size; shape and colours from the shared icon rule. */
@@ -1780,7 +1785,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.7 · proof-of-concept</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.8-dev · build 2026-12-10d</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -1794,6 +1799,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 </header>
 <div id="dropPad" aria-hidden="true"><strong id="dropPadTitle"></strong><span id="dropPadHint"></span></div>
 <div id="compatNotice" role="status" aria-live="polite" hidden><span id="compatNoticeText"></span><button type="button" id="compatNoticeClose" title="Dismiss this notice" aria-label="Dismiss this notice">×</button></div>
+<div id="segBusy" role="status" aria-live="polite" hidden><i aria-hidden="true"></i><span id="segBusyText"></span></div>
 
 <div class="wrap">
   <aside class="sidebar">
@@ -2607,6 +2613,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <button id="segModelBtn" disabled title="Load a learned segmentation model (.safetensors from tools/segmodel); it is added to Segmentation method and selected. The bundled model (rod-shaped bacteria, bright field) is in models/segmentation of the webSMLM repository: https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation">Load model</button>
           <button id="segLoadBtn" disabled style="grid-column:2" title="Load an integer-labelled segmentation image (0 = background, 1/2/3/… = cell number) — same file types as Load data">Load segm. image</button>
         </div>
+        <div id="segBundledRow" class="btnrow" style="display:none;margin-top:-2px"></div>
         <label class="row" title="Keep each model loaded with Load model in this browser (its local storage; nothing is uploaded), so it is listed under Segmentation method as (saved) after a reload and loaded when chosen. Switching this off deletes the saved models">Remember loaded models <input type="checkbox" id="segRememberModels" checked></label>
         <div id="segLoadRow" style="display:none">
           <div class="btnrow" style="margin-top:2px">
@@ -2654,7 +2661,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         <button type="button" class="infobtn">more info…</button>
         <div class="hint" hidden id="hint-spt"><span class="pill">module: spt</span>
           <p>Load a movie or CSV for localizations. In <b>Single-particle tracking</b>, check <b>Apply segmentation</b> to make a labelled mask with <b>Watershed</b> and enable the two image-loading buttons. By default a single loaded image or the movie's average Data projection supplies the pixels. <b>Load source image</b> uses a separate image instead, even while localizations come from the movie or CSV; its width and height must match a loaded movie. A stack is averaged into its projection (as the Data projection), shown in the left panel and used for all further segmentation; a red Caution line in the log says so. A separate image always takes priority until loading another dataset or rotating clears the source and mask (a crop cuts it with the region).</p>
-          <p><b>Segmentation method</b> chooses what makes the mask: <b>Watershed</b> or a learned model. <b>Load model</b> (also <b>Load data</b>) adds a <code>.safetensors</code> model file written by <code>tools/segmodel</code> to the list and selects it, without touching the loaded movie or any result. At most 4 stay loaded (the least recently selected is unloaded). The bundled model is in <a href="https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation" target="_blank">models/segmentation</a> of the repository. <b>Remember loaded models</b> (on by default) keeps a loaded model in this browser, so after a reload it is listed as <i>(saved)</i> and loaded when chosen; switching it off deletes the remembered models. What a model segments is automatic (see below) and gives an ordinary mask that the preview, <b>Show image</b>, the area limits and per-cell <b>Track</b> use as before; its three rows replace the watershed rows. <b>Invert intensity</b> flips the image before the network, for cells brighter than their surroundings (the opposite of the training images): it can help or hurt, and the out-of-range warning may not notice a wrong polarity, so judge the mask by eye. <b>Foreground threshold</b> is the probability from which a pixel belongs to a cell and <b>Seed dynamics (distance)</b> merges (larger) or splits (smaller) touching cells; 0 or blank uses the model's own value, shown as the placeholder, and changing them re-runs only the post-processing, in a background worker (the mask on screen stays until the new one is ready, and the page keeps responding). A model is trained across a range of pixel sizes: inside it the image is used as it is, outside it is resampled to the nearer bound of the range (logged), and a <b>Pixel size (nm)</b> more than 4× outside is refused. When the image's features lie far from the model's training images a <code>!!!</code> line warns that the masks may be wrong; the result is never blocked or changed. The log shows the model and its last run (cells tracked of cells found, GPU with its adapter name / CPU workers / main thread, times: the network, and <b>cell splitting</b>, the model's own step that cuts touching cells apart; it is not the Watershed method).</p>
+          <p><b>Segmentation method</b> chooses what makes the mask: <b>Watershed</b> or a learned model. <b>Load model</b> (also <b>Load data</b>) adds a <code>.safetensors</code> model file written by <code>tools/segmodel</code> to the list and selects it, without touching the loaded movie or any result. At most 4 stay loaded (the least recently selected is unloaded). The bundled model is in <a href="https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation" target="_blank">models/segmentation</a> of the repository; on the web page a <b>Download</b> button under <b>Load model</b> fetches it from the same site, but only after a warning that this is a network request and you accept it. <b>Remember loaded models</b> (on by default) keeps a loaded model in this browser, so after a reload it is listed as <i>(saved)</i> and loaded when chosen; switching it off deletes the remembered models. What a model segments is automatic (see below) and gives an ordinary mask that the preview, <b>Show image</b>, the area limits and per-cell <b>Track</b> use as before; its three rows replace the watershed rows. <b>Invert intensity</b> flips the image before the network, for cells brighter than their surroundings (the opposite of the training images): it can help or hurt, and the out-of-range warning may not notice a wrong polarity, so judge the mask by eye. <b>Foreground threshold</b> is the probability from which a pixel belongs to a cell and <b>Seed dynamics (distance)</b> merges (larger) or splits (smaller) touching cells; 0 or blank uses the model's own value, shown as the placeholder, and changing them re-runs only the post-processing, in a background worker (the mask on screen stays until the new one is ready, and the page keeps responding). A model is trained across a range of pixel sizes: inside it the image is used as it is, outside it is resampled to the nearer bound of the range (logged), and a <b>Pixel size (nm)</b> more than 4× outside is refused. When the image's features lie far from the model's training images a <code>!!!</code> line warns that the masks may be wrong; the result is never blocked or changed. The log shows the model and its last run (cells tracked of cells found, GPU with its adapter name / CPU workers / main thread, times: the network, and <b>cell splitting</b>, the model's own step that cuts touching cells apart; it is not the Watershed method).</p>
           <p><b>What is segmented is automatic</b>, and the log says what, right now (a <i>Segmenting: …</i> line each time it changes). <b>Watershed</b> segments a loaded source image, else the Data projection. A <b>model</b> segments a loaded source image (once); else, for one-frame data, the frame (once, committed: <b>Track</b>, <b>Show segm.</b> and the histogram use it); else, for a movie of several frames, the frame shown, live. Live mode segments the frame while you move the <b>Frame</b> slider, with no source image; it needs <b>Apply segmentation</b>, a model and a movie of several frames, or a live-streaming session (then it segments the newest streamed frame as the chunks arrive). Loading a source image or a mask ends it with one log line. The live mask is only a display layer on the raw panel, at <b>Segmentation opacity</b>: it is never the mask used for the reconstruction overlay or <b>Track</b> (to track from a model on a movie, load a source image of the same size, or a mask). Each frame's network output is cached (up to 512 MiB, 64 MiB on a memory-constrained device; the Mem readout counts it), so going back to a frame or changing the model rows or <b>Use GPU acceleration</b> runs no network again, and the four frames on each side are computed when the browser is idle; a frame still being computed shows the nearest cached mask, named in the `Live:` log line. Turning each displayed frame's maps into labels (cell splitting) runs in a background worker, so the page keeps responding. The older <code>segSourceMode</code> setting is ignored with one info line; <code>analyze()</code> has no live mode.</p>
           <p><b>Crop and zoom.</b> Cropping (and restoring the full frame) keeps <b>Apply segmentation</b> ticked and segments the new region: the model sees only the cropped pixels, live mode restarts on the cropped frames, one-frame data gives one mask of the region. A loaded source image or mask of the original movie's size is cut with the same rectangle and restored on uncrop; one of any other size is dropped with a <code>!!!</code> line saying why. When a parameter changes (<b>Foreground threshold</b>, <b>Seed dynamics</b>, <b>Invert intensity</b>, the Watershed's settings, the method), the left panel keeps its zoom and pan, and the reconstruction panel its own; the view is fitted again only for a new image size.</p>
           <p><b>Seed dynamics (H)</b> suppresses shallow peaks; larger values tend to merge cells. <b>Intensity threshold</b> excludes dim pixels in the source's own units. <b>Peak flooding</b> sets how far peaks grow toward that threshold (100% reaches it). <b>Invert intensity</b> makes dark cells bright peaks. Each source starts with H at 5% of its intensity range, threshold at its minimum, flooding at 100%, and inversion off. At that minimum, watershed may assign visible background to cells; raise the threshold or load a mask with 0-valued background if it should be excluded from Track. Changing a control regenerates the mask without rereading the source.</p>
@@ -13191,11 +13198,13 @@ function gpuAdapterLabel(engine){
   return [t(i.vendor), t(i.architecture)].filter(Boolean).join(' ') || t(i.description) || t(i.device);
 }
 async function initGpuEngine(){
-  if(!navigator.gpu) return {available:false};
+  // `reason` (an unavailable engine's why, in a sentence fragment) is what a stage that fell back to the CPU tells the user (segNetwork()).
+  if(!navigator.gpu) return {available:false, reason:'this browser has no WebGPU (use a current Chrome or Edge)'};
   try{
+    // 'high-performance' asks for the discrete GPU on a laptop with two; WebGPU offers no way to list or pick one by name.
     let adapter = await navigator.gpu.requestAdapter({powerPreference:'high-performance'});
     if(!adapter) adapter = await navigator.gpu.requestAdapter();
-    if(!adapter) return {available:false};
+    if(!adapter) return {available:false, reason:'the browser found no usable GPU (turn on hardware acceleration in its settings)'};
     // Optional features only, requested when the adapter advertises them
     // (requiredFeatures would otherwise reject). 'subgroups' just exposes
     // subgroup sizes for the report; 'timestamp-query' measures real GPU-busy
@@ -13361,9 +13370,9 @@ async function initGpuEngine(){
     await tuneGpuWorkgroup(engine);
     engine.readbackMs=await measureGpuReadbackMs(device);
     // Device loss disables the engine for the session (no retry).
-    device.lost.then(info=>{ log(`(GPU device lost${info&&info.message?' — '+info.message:''}; falling back to CPU for the rest of this session)`); showCapabilityNotice('WebGPU', 'The GPU device was lost; analysis will use the CPU for this session.', 'Reload the page after checking your graphics driver.'); engine.available=false; });
+    device.lost.then(info=>{ log(`(GPU device lost${info&&info.message?' — '+info.message:''}; falling back to CPU for the rest of this session)`); showCapabilityNotice('WebGPU', 'The GPU device was lost; analysis will use the CPU for this session.', 'Reload the page after checking your graphics driver.'); engine.available=false; engine.reason='the GPU device was lost (reload the page)'; });
     return engine;
-  }catch(err){ log('(WebGPU unavailable: '+(err&&err.message||err)+' — using CPU)'); showCapabilityNotice('WebGPU', `GPU initialization failed (${err&&err.message||err}); analysis will use the CPU.`, 'Update the browser and graphics driver, or untick Use GPU acceleration.'); return {available:false}; }
+  }catch(err){ log('(WebGPU unavailable: '+(err&&err.message||err)+' — using CPU)'); showCapabilityNotice('WebGPU', `GPU initialization failed (${err&&err.message||err}); analysis will use the CPU.`, 'Update the browser and graphics driver, or untick Use GPU acceleration.'); return {available:false, reason:`GPU initialisation failed (${err&&err.message||err})`}; }
 }
 // Cached-by-key GPUComputePipeline compile — same "compute once, reuse"
 // precedent as getLUT()'s _lutCache (MODULE: render), so repeated calls
@@ -15641,9 +15650,10 @@ async function segGpuSelfTest(model, engine, onLog=log){
   }catch(err){ fail((err && err.message) || String(err)); }
 }
 // runStage's eligibility for the segModel stage. E: segGpuPlan()'s tile, null when none fits. Waits for the
-// model's GPU self-test (starting it if needed). → true | {eligible:false, reason:'unsupported'|'self-test'|'limits'}
+// model's GPU self-test (starting it if needed). → true | {eligible:false, reason:'unsupported'|'self-test'|'limits', why?}
+// `why` is set only where nothing else has said it yet (no engine, limits): a self-test failure and an unsupported graph log their own line, and segNetwork() warns from `why`.
 async function segGpuEligibility(model, E, engine, onLog=log){
-  if(!engine || !engine.available) return {eligible:false, reason:'unsupported'};
+  if(!engine || !engine.available) return {eligible:false, reason:'unsupported', why:(engine && engine.reason) || 'no GPU is available'};
   const shape=segGpuShapeProblem(model.compiled);
   if(shape){                                    // said once per model, not on every run
     if(!model.gpuShapeLogged) onLog(`Segmentation model: ${model.name} runs on the CPU — ${shape}, which the GPU path does not support.`);
@@ -15651,7 +15661,7 @@ async function segGpuEligibility(model, E, engine, onLog=log){
     return {eligible:false, reason:'unsupported'}; }
   if(model.gpuOk===null) await (model.gpuSelfTest ??= segGpuSelfTest(model, engine, onLog));
   if(model.gpuOk!==true) return {eligible:false, reason:'self-test'};
-  if(!E || model.wts.byteLength>engine.limits.maxStorageBufferBindingSize) return {eligible:false, reason:'limits'};
+  if(!E || model.wts.byteLength>engine.limits.maxStorageBufferBindingSize) return {eligible:false, reason:'limits', why:"the model does not fit this GPU's buffer limits"};
   return true;
 }
 
@@ -23456,15 +23466,29 @@ async function segForwardCpu(model, input, Wp, Hp, {shouldStop=()=>false, onLog=
 }
 // The network as runStage's segModel stage (§7.6): on the GPU when useGpu is on, the model passed its GPU
 // self-test and a tile fits the limits; otherwise, or when the GPU path throws (a lost device), segForwardCpu().
-// cpuOnly skips the stage. o: segmentWithModelCore's options, passed on unchanged.
+// cpuOnly skips the stage. o: segmentWithModelCore's options, passed on unchanged. With Use GPU acceleration on, a run that
+// still ends up on the CPU says why in a `!!!` line before it starts (the reasons that log their own line, a failed
+// self-test and an unsupported graph, are not said twice), so a slow CPU run is not mistaken for a hang. o.onPath(text)
+// gets the engine the run uses ("GPU (adapter)" or "CPU — why") as it is decided, for the busy panel.
 // → {maps, feat, tiles, path} | {cancelled:true}
 async function segNetwork(model, input, Wp, Hp, o={}){
-  if(o.cpuOnly) return segForwardCpu(model, input, Wp, Hp, o);
+  const say=o.onPath || (()=>{});
+  if(o.cpuOnly){ say('CPU'); return segForwardCpu(model, input, Wp, Hp, o); }
   const engine=o.useGpu ? await getGpuEngine() : null;
+  let why='', note='', gpuTried=false;     // why: said here; note: for the busy panel (also what other code logged)
   return runStage('segModel', {useGpu:!!o.useGpu, stageTimings:o.stageTimings, onLog:o.onLog},
-    ()=>segForwardCpu(model, input, Wp, Hp, o),
-    async ()=>{ const r=await segForwardGpu(engine, model, input, Wp, Hp, o); return r.cancelled ? r : {...r, path:'gpu', adapter:gpuAdapterLabel(engine)}; },
-    ctx=>segGpuEligibility(model, engine && engine.available ? segGpuPlan(engine, model, Wp, Hp, o) : null, engine, ctx.onLog));
+    ()=>{
+      if(why && o.onLog) o.onLog(`!!! Segmentation model: Use GPU acceleration is on, but ${why} — segmenting on the CPU, which is slower (untick Use GPU acceleration to hide this).`);
+      const w=note || (gpuTried ? 'the GPU run failed' : '');      // a failed GPU run is logged by runStage()
+      say(w ? 'CPU — '+w : 'CPU');
+      return segForwardCpu(model, input, Wp, Hp, o);
+    },
+    async ()=>{ gpuTried=true; say(segPathText('gpu', gpuAdapterLabel(engine)));
+      const r=await segForwardGpu(engine, model, input, Wp, Hp, o); return r.cancelled ? r : {...r, path:'gpu', adapter:gpuAdapterLabel(engine)}; },
+    async ctx=>{ const e=await segGpuEligibility(model, engine && engine.available ? segGpuPlan(engine, model, Wp, Hp, o) : null, engine, ctx.onLog);
+      why=(e && e.why) || '';
+      note=why || (e && e.reason==='self-test' ? 'its GPU self-test failed' : e && e.reason==='unsupported' ? 'the GPU cannot run this model' : '');
+      return e; });
 }
 // One segmentation (§5, §6, §11): sizes and their refusals before any per-pixel work, percentiles and
 // normalisation on the native grid, resampling into the trained pixel-size range, the tiled network,
@@ -23473,7 +23497,7 @@ async function segNetwork(model, input, Wp, Hp, o={}){
 // the model's own normalisation.invert (segEffectiveNorm()); false = the model's file as is. maps: a cached
 // {fg, dist, ood, info} of an earlier run on the same image, which skips the network and its log line.
 // memBudgetGB/residentBytes: B and R of §4.5, the caller's. useGpu, cpuOnly and stageTimings pick and time
-// the network's path (segNetwork()); limitsOverride and wg2D are GPU test options. postProcess=false (the
+// the network's path (segNetwork()); onPath(text) hears which engine it picked; limitsOverride and wg2D are GPU test options. postProcess=false (the
 // live prefetch) stops after the OOD score: no distance-watershed, no labels and no run line. postRunner(post) → a
 // promise of {labels, areas, ms} or null (superseded): the distance-watershed runs there instead of on this thread
 // (segPostRun() in the app), with the same labels; null makes the call return {cancelled:true}.
@@ -23482,7 +23506,7 @@ async function segNetwork(model, input, Wp, Hp, o={}){
 //    (postProcess=false: without labels, nCells, areas)
 async function segmentWithModelCore(model, img, w, h, {pxnm, useGpu=false, fgThreshold=0, hMin=0,
     shouldStop=()=>false, onLog=()=>{}, onProgress=()=>{}, stageTimings=null, maps=null, postProcess=true,
-    limitsOverride, arenaBytes, wg2D, cpuOnly=false, memBudgetGB, residentBytes=0, postRunner=null, invert=false}={}){
+    limitsOverride, arenaBytes, wg2D, cpuOnly=false, memBudgetGB, residentBytes=0, postRunner=null, invert=false, onPath=null}={}){
   if(shouldStop()) return {cancelled:true};          // stopped before it started: no work, no log line
   const d=model.desc, c=model.compiled, P=1<<c.D, rng=d.input.pixel_size_nm, norm=segEffectiveNorm(d.input.normalisation, invert), pp=d.postprocess.params;
   const fgT=fgThreshold || pp.fg_threshold, hM=hMin || pp.h_min;
@@ -23503,7 +23527,7 @@ async function segmentWithModelCore(model, img, w, h, {pxnm, useGpu=false, fgThr
     }
     const Wp=Math.ceil(W2/P)*P, Hp=Math.ceil(H2/P)*P, input=segPadReflect(x, W2, H2, Wp, Hp), t0=performance.now();
     const net=await segNetwork(model, input, Wp, Hp, {shouldStop, onLog, onProgress, arenaBytes, memBudgetGB, residentBytes,
-      useGpu, cpuOnly, stageTimings, limitsOverride, wg2D});
+      useGpu, cpuOnly, stageTimings, limitsOverride, wg2D, onPath});
     if(net.cancelled || shouldStop()) return {cancelled:true};
     _segForwardCount++;
     const plane=name=>{                        // crop to W2×H2, then back to the native grid
@@ -24740,6 +24764,13 @@ const SEG_ROWS_MODEL=['segModelInvertRow','segModelFgRow','segModelHMinRow'];
 let _segUseClock=0;                            // LRU order of model selection
 // Remembered models (see restoreSavedSegModelList()) and where the bundled model lives.
 const SEG_MODELS_URL='https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation';
+// The models in the repo's models/segmentation folder, which GitHub Pages serves next to webSMLM.html. Under Load model a
+// small download button per model (#segBundledRow) is shown while the page comes from http(s) (a file:// page cannot fetch
+// them; it keeps the link above) and no loaded or remembered copy has that file name. Its click asks first (loadBundledSegModel():
+// the app's only request of its own, never made without that accepted warning), then loads the file as Load model does.
+// A new bundled model is one more entry here (mb: its size).
+const SEG_BUNDLED_MODELS=[{file:'rod-bf-unet16-2.0.0.safetensors', label:'Rod bacteria BF 2.0.0', mb:4}];
+function segBundledAvailable(){ return /^https?:$/.test(location.protocol); }
 const SEG_SAVED_DB='webSMLM-segmodels', SEG_REMEMBER_KEY='webSMLM.segRememberModels';
 let segSavedModels=new Map();   // key -> {key, name, version, fileName, savedAt}
 function segSelectedModel(){ const v=$('segMethod').value; return v.startsWith('model:') ? segModels.get(v.slice(6))||null : null; }
@@ -24755,7 +24786,9 @@ function syncSegMethodOptions(){
     sel.appendChild(o); };
   add('watershed','Watershed');
   const saved=[...segSavedModels.values()].filter(x=>!segModels.has(x.key));
-  if(segModels.size===0 && !saved.length) add('model','Model — load a file',`Load a model file with Load model to add it here (the bundled model: ${SEG_MODELS_URL})`,true);
+  const have=new Set([...segModels.values(), ...segSavedModels.values()].map(x=>x.fileName));
+  const bundled=segBundledAvailable() ? SEG_BUNDLED_MODELS.filter(b=>!have.has(b.file)) : [];
+  if(segModels.size===0 && !saved.length) add('model','Model — load a file',`Load a model file with Load model to add it here (the bundled model: ${bundled.length ? 'the Download button below Load model, or ' : ''}${SEG_MODELS_URL})`,true);
   for(const m of segModels.values()){
     const t=`${m.name} ${m.version}`, r=m.desc.input.pixel_size_nm;
     add('model:'+m.key, t.length>28 ? t.slice(0,27)+'…' : t, `${t} — ${m.desc.input.modality.join(', ')}, ${r.min}–${r.max} nm/px (${m.key})`);
@@ -24765,6 +24798,17 @@ function syncSegMethodOptions(){
     add('saved:'+x.key, (t.length>20 ? t.slice(0,19)+'…' : t)+' (saved)', `${t} (${x.key}) — remembered in this browser; choosing it loads and checks the file`);
   }
   sel.value=[...sel.options].some(o=>o.value===prev && !o.disabled) ? prev : 'watershed';
+  // The bundled models that can still be downloaded: one small button each, never a menu entry (picking a method must not
+  // make a request). A click runs loadBundledSegModel(), which asks before anything is requested.
+  const row=$('segBundledRow'); row.textContent='';
+  for(const b of bundled){
+    const btn=document.createElement('button'); btn.style.gridColumn='1 / -1';
+    btn.textContent=`Download ${b.label}`;
+    btn.title=`Download the bundled model ${b.label} (${b.file}, about ${b.mb} MB) from this site and load it like Load model. It asks first: this is a network request, and nothing is uploaded`;
+    btn.addEventListener('click', ()=>loadBundledSegModel(b.file));
+    row.appendChild(btn);
+  }
+  row.style.display=bundled.length ? '' : 'none';
 }
 // What is being segmented right now, in words (logged as "Segmenting: …"): the rule of runAutoSegmentation(), and the
 // crop's region when the movie is cropped.
@@ -24808,8 +24852,9 @@ function syncSegRows(){
   show(SEG_ROWS_COMMON,on); show(SEG_ROWS_WATERSHED,on&&ws);
   for(const id of SEG_ROWS_MODEL) $(id).style.display = on && !ws && m ? '' : 'none';
   const pp=m&&m.desc.postprocess.params;
-  $('segModelFgThreshold').placeholder=pp ? `model: ${pp.fg_threshold.toFixed(2)}` : '';
-  $('segModelHMin').placeholder=pp ? `model: ${pp.h_min.toFixed(2)}` : '';
+  // The bare number: the 58 px field has ~39 px of text room, so a "model: 0.50" prefix was cut off (the row titles say blank = the model's value).
+  $('segModelFgThreshold').placeholder=pp ? pp.fg_threshold.toFixed(2) : '';
+  $('segModelHMin').placeholder=pp ? pp.h_min.toFixed(2) : '';
   syncSegSourceInfo();
 }
 // A model's last one-shot run as a status line (also kept in m.lastRun), counted against the Min./Max. cell area gate
@@ -24943,6 +24988,27 @@ async function loadSavedSegModel(key){
   }
   return loadSegModel(new File([bytes], meta.fileName, {type:'application/octet-stream'}));
 }
+// The Download button of a bundled model: downloads models/segmentation/<file> from the site this page came from, then
+// loads it like Load model (all checks, the self-test, remembered when Remember loaded models is on). It is the app's only
+// request of its own, so the warning comes first, here in the one function that fetches (button and terminal alike): a
+// declined or dismissed dialog requests nothing. The busy panel shows if the download and load are slow. A failure is
+// logged with the way to get the file by hand. → the model, or null (declined, failed or not available).
+async function loadBundledSegModel(file){
+  const b=SEG_BUNDLED_MODELS.find(x=>x.file===file);
+  if(!b || !segBundledAvailable()){ log(`!!! Segmentation model: ${file} is not a bundled model of this page — download it from ${SEG_MODELS_URL} and click Load model.`); return null; }
+  const url=new URL('models/segmentation/'+b.file, location.href);
+  if(!confirm(`Download ${b.label}?\n\nThis makes a network request: webSMLM will fetch ${url.href} (about ${b.mb} MB) from ${url.host}, the site this page was loaded from (GitHub Pages for the online version), and that site sees the request. Nothing you loaded is uploaded, and nothing is requested unless you accept.\n\nDownload it now?`)){
+    log(`Download of ${b.file} cancelled — nothing was requested. Load model adds a model file you already have.`); return null; }
+  log(`Downloading ${b.file} (about ${b.mb} MB) from ${url.href} …`);
+  const busy=segBusyStart(`Loading ${b.label}`);
+  try{
+    const r=await fetch(url.href);
+    if(!r.ok) throw new Error(`the site answered ${r.status}`);
+    return await loadSegModel(new File([await r.arrayBuffer()], b.file, {type:'application/octet-stream'}));
+  }catch(err){
+    log(`!!! Segmentation model: could not download ${b.file} (${err&&err.message||err}) — download it from ${SEG_MODELS_URL} and click Load model.`); return null;
+  }finally{ busy.end(); }
+}
 // Remember loaded models off (or the terminal): deletes every remembered model; the loaded ones stay for this session.
 async function forgetSegModels(){
   const n=segSavedModels.size;
@@ -25006,6 +25072,20 @@ function segPixelSizeProblem(pxnm){
 function segSourceSizeProblem(img, w, h){
   return img.length===w*h ? '' : `!!! Segmentation model: the source image has ${img.length} values for ${w}×${h} px (${w*h} expected) — choose another image.`;
 }
+// The busy panel (#segBusy) of a model run: it appears only when the run is still going SEG_BUSY_DELAY_MS after it started
+// (that covers waiting for a model's GPU self-test too), so a fast run shows nothing. → {path(text), progress(percent),
+// end()}: the engine the run picked ("GPU (adapter)" or "CPU — why", segNetwork()'s onPath), the network's progress, and the
+// end (idempotent). The panel stays up while any run that showed it is open.
+const SEG_BUSY_DELAY_MS=700;
+const SEG_BUSY_OFF={path(){}, progress(){}, end(){}};      // for a run that should not show the panel (live prefetch)
+let _segBusyShown=0;
+function segBusyStart(label){
+  let shown=false, path='', pct=0;
+  const paint=()=>{ if(shown) $('segBusyText').textContent=label+(path ? ' — '+path : '')+(pct>0 ? ` · ${Math.round(pct)}%` : ''); };
+  const timer=setTimeout(()=>{ shown=true; _segBusyShown++; $('segBusy').hidden=false; paint(); }, SEG_BUSY_DELAY_MS);
+  return {path:t=>{ path=t; paint(); }, progress:p=>{ pct=p; paint(); },
+    end:()=>{ clearTimeout(timer); if(shown){ shown=false; if(--_segBusyShown<=0){ _segBusyShown=0; $('segBusy').hidden=true; } } }};
+}
 // The model run (runAutoSegmentation()'s non-watershed branch): resolves the model and the source, checks
 // them, runs the core (on segModelMapCache's maps when they still apply; a network run logs its command)
 // and commits the mask. A newer run or a stop supersedes this one: it ends silently and its late error is
@@ -25016,6 +25096,7 @@ async function segmentWithModel(resetAreaMax=false){
   if(!st && !segSourceImage){ segPending=false; clearSegmentationResult(true); log('!!! Segmentation model: no image to segment — load a movie or image, or click Load source image.'); return; }
   segPending=true; syncSegModelInfo();
   let committed=false, barMoved=false;
+  const busy=segBusyStart(`Segmenting with ${model.name}`);
   const shouldStop=()=>job!==segJob || stack!==st || !$('applySegmentation').checked;
   try{
     // Pixel size first: resolving the source can build a large Data projection.
@@ -25038,7 +25119,7 @@ async function segmentWithModel(resetAreaMax=false){
     }
     const r=await segmentWithModelCore(model, source.img, source.w, source.h, {pxnm, useGpu:paramValue('useGpu'), fgThreshold:fgV, hMin:hV, invert:inv, maps:cache,
       shouldStop, onLog:log, memBudgetGB:paramValue('memBudgetGB'), residentBytes:(st&&st.residentBytes||0)+segModelsResidentBytes()+segLive.cache.bytes,
-      postRunner:p=>segPostRun('post', p, 'oneshot'), onProgress:p=>{ if(job===segJob){ barMoved=true; setProg(p); } }});
+      postRunner:p=>segPostRun('post', p, 'oneshot'), onPath:busy.path, onProgress:p=>{ if(job===segJob){ barMoved=true; setProg(p); busy.progress(p); } }});
     if(r.cancelled || shouldStop() || source.key!==currentWatershedSourceKey(st)) return;
     acceptSegmentation(r.labels, source.w, source.h, 'model', resetAreaMax || segmentedImageLabels?.source!=='model');   // Max. follows a new kind of mask
     segModelMapCache={key:model.key, sourceRef:source.img, f:r.info.f, invert:inv, w:source.w, h:source.h, fg:r.maps.fg, dist:r.maps.dist, ood:r.ood, info:r.info};
@@ -25048,7 +25129,7 @@ async function segmentWithModel(resetAreaMax=false){
   }catch(err){
     if(job===segJob){ const msg=err&&err.message!==undefined ? err.message : String(err); log(msg.startsWith('!!!') ? msg : `!!! Segmentation model failed: ${msg}`); }
   }
-  finally{ if(job===segJob){ segPending=false; if(barMoved) setProg(null); if(!committed) clearSegmentationResult(true); syncSegModelInfo(); } }
+  finally{ busy.end(); if(job===segJob){ segPending=false; if(barMoved) setProg(null); if(!committed) clearSegmentationResult(true); syncSegModelInfo(); } }
 }
 
 // ---- Live per-frame segmentation (§8.6): a model on a movie of several frames (segLiveWanted()) ----
@@ -25193,6 +25274,7 @@ async function segLiveCompute(o, prefetch){
   const shouldStop=()=>o.seq!==segLive.seq || job!==segJob || !segLiveSrc() || segLiveSrc().token!==st.token || staleEpoch(myEpoch) || !segLiveOn();
   const prev=segLive.inflight; let done; segLive.inflight=new Promise(r=>{ done=r; }); segLive.running++;
   let ended=false;                                   // a result stored or a failure logged
+  let busy=SEG_BUSY_OFF;                             // the busy panel (a slow demand run only: a prefetch run is background work)
   try{
     await prev;
     if(shouldStop()) return;
@@ -25201,9 +25283,10 @@ async function segLiveCompute(o, prefetch){
     const img=await st.frame(o.frame);
     if(shouldStop()) return;
     if(!img){ ended=true; segLive.pendingKey=null; syncSegModelInfo(); return; }   // a streamed frame that has left the ring: nothing to segment
+    if(!prefetch) busy=segBusyStart(`Segmenting frame ${o.frame+1} with ${o.model.name}`);
     const r=await segmentWithModelCore(o.model, img, st.w, st.h, {pxnm:o.pxnm, useGpu:paramValue('useGpu'), fgThreshold:o.fgV, hMin:o.hV, invert:o.inv,
       shouldStop, onLog:s=>segLiveLog(lk, s), memBudgetGB:paramValue('memBudgetGB'), postProcess:!prefetch, postRunner:segLivePost,
-      residentBytes:st.resident+segModelsResidentBytes()+segLive.cache.bytes});
+      onPath:busy.path, onProgress:busy.progress, residentBytes:st.resident+segModelsResidentBytes()+segLive.cache.bytes});
     if(r.cancelled || shouldStop()) return;
     ended=true;
     const entry=segLiveEntry(o.frame, o.model.key, st.w, st.h, r);
@@ -25213,7 +25296,7 @@ async function segLiveCompute(o, prefetch){
     segLiveSetShown(o, entry, r, false);
     segLiveSchedulePrefetch(o.seq);
   }catch(err){ if(!shouldStop()){ ended=true; segLiveFail(o, err, prefetch); } }
-  finally{ segLive.running--; done(); if(!ended) segLiveResume(o, prefetch); }
+  finally{ busy.end(); segLive.running--; done(); if(!ended) segLiveResume(o, prefetch); }
 }
 // A run that ended without a result while its request is still current and live mode on was stopped by another
 // action (a new segJob or session epoch: a Localize, a drift run, a source load). A demand run is requested again
@@ -30332,7 +30415,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.7 · proof-of-concept — learned cell segmentation with live masks (PR #18), drag-and-drop loading (PR #19), stacks as segmentation source images, remembered segmentation models.`);
+log(`webSMLM v0.13.8-dev · build 2026-12-10d — the bundled segmentation model has a Download button on the web page (it warns about the network request and asks first); a segmentation run on the CPU while Use GPU acceleration is on says why; a busy panel shows only for slow runs.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
