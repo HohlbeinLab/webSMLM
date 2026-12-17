@@ -13,8 +13,10 @@ paragraph here to the new current behaviour; don't append a "reported… fixed�
 webSMLM is a **single-file** browser tool for single-molecule localization microscopy (SMLM): the
 whole application — HTML, CSS, JavaScript and the two bundled decoders (pako, UTIF) — lives in
 `webSMLM.html` (about 29,000 lines). It loads a raw movie, detects/localizes emitters and renders a
-super-resolution image, **entirely client-side** (no upload, no server; the one request the app makes itself is a
-bundled segmentation model downloaded from the site it came from, on the user's click, see **segmodel**).
+super-resolution image, **entirely client-side** (no upload, no server, no network calls at runtime; the one exception is
+the bundled segmentation model, downloaded from the site the page came from only after the user clicks its Download
+button and accepts a warning that this is a network request, see **segmodel**). Any new request the app would make
+by itself needs the same click and warning.
 `index.html` only redirects to `webSMLM.html` for the bare Pages URL.
 
 `webSMLM.html` has **no build system, no package.json, no dependency install**. Running the app =
@@ -556,11 +558,14 @@ what makes GUI and command-line use interchangeable.
   interpreter and never executes code from the file. DOM-free; `segmentWithModelCore()` is the one
   entry point. `segModels` (≤ 4) is the registry; **Remember loaded models** keeps the files in
   IndexedDB `webSMLM-segmodels`; `SEG_MODELS_URL` points to the bundled model. `SEG_BUNDLED_MODELS` (a new bundled model is one more
-  entry) lists the files of `models/segmentation/` as `bundled:<file>` options in Segmentation method while the page comes from
-  http(s) (`segBundledAvailable()`; a `file://` page cannot fetch, and keeps the link and the disabled placeholder) and no loaded
-  or remembered model has that `fileName`; choosing one (`selectSegMethod()`/`changeSegMethod()` → `loadBundledSegModel()`)
-  fetches `models/segmentation/<file>` relative to the page, then `loadSegModel()` as for Load model (all checks, self-test,
-  remembered). That click is the app's only own request. Test: `tests/cpu/test-segmodel-ui.mjs` §5.
+  entry) lists the files of `models/segmentation/`; `syncSegMethodOptions()` draws one small Download button per file in
+  `#segBundledRow` (under Load model) while the page comes from http(s) (`segBundledAvailable()`; a `file://` page cannot
+  fetch, shows no button and keeps the link and the disabled placeholder) and no loaded or remembered model has that
+  `fileName`. **Never a Segmentation method entry**: picking a method, a settings file or `selectSegMethod()` must not make a
+  request. The click runs `loadBundledSegModel()`, the one function that fetches: it shows a `confirm()` naming the network
+  request, the URL and its host and returns null with nothing requested when declined; accepted, it fetches
+  `models/segmentation/<file>` relative to the page, then `loadSegModel()` as for Load model (all checks, self-test,
+  remembered). That accepted request is the app's only own. Test: `tests/cpu/test-segmodel-ui.mjs` §5.
   - Tiled = untiled bit for bit (`segTileHalo()`), and `segConv2dCHW()` = `segConv2dCHWNaive()` bit for
     bit: never reorder bias → ci → ky → kx or sum in f32 (`tests/cpu/test-segmodel-conv-exact.mjs`).
   - The training kit slices pure functions out of `webSMLM.html` by name (`APP_FUNCTIONS` in

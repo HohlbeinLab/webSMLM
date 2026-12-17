@@ -1,9 +1,10 @@
 # Segmentation models
 
 Learned cell-segmentation models for webSMLM, one `.safetensors` file each, kept in this folder. On the web page
-(GitHub Pages) pick one under **Segmentation method**: it is downloaded from the same site when you choose it. From a
-copy of webSMLM opened as a file on your disk, download the file here instead, load it with **Load model** (or drop it on
-**Load data**) in the single-particle-tracking section and pick it under **Segmentation method**. The app runs a
+(GitHub Pages) click the **Download** button under **Load model** in the single-particle-tracking section: after a
+warning that this is a network request to the site, and only if you accept, the file is downloaded from the same site and
+loaded, then pick it under **Segmentation method**. From a copy of webSMLM opened as a file on your disk, download the
+file here instead, load it with **Load model** (or drop it on **Load data**) and pick it under **Segmentation method**. The app runs a
 model with its own code and never executes anything from the file. The file format is described in
 [`docs/DOCUMENTATION.md`](../../docs/DOCUMENTATION.md) ("Segmentation model file (contract 1)").
 
