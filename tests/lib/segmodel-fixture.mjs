@@ -157,6 +157,18 @@ window.backHalo = function(c){
 };
 `;
 
+// A deep copy of a readSegModel() result, to edit and write with writeSegModel().
+export const cloneSegModel = m => ({ metadata: { ...m.metadata }, model: structuredClone(m.model), tensors: m.tensors.map(t => ({ ...t, bytes: Buffer.from(t.bytes) })) });
+// The same model as a contract-2 file (design v3 §4.1): schema /2, meta.contract "2", one frame, and the tiling section.
+export function asContract2(m, { canonicalTile, halo }) {
+  const c = cloneSegModel(m);
+  c.metadata.contract = '2';
+  c.model.schema = 'webSMLM-segmodel/2';
+  c.model.input.frames = { count: 1, interval_s: null };
+  c.model.tiling = { canonical_tile: canonicalTile, halo };
+  return c;
+}
+
 // rehash: sync model.tensors with the new layout and recompute both hashes. rehash=false keeps the old
 // hashes. The stored model text is opts.modelText when given (written as is; hashed when rehash), else
 // JSON.stringify of the (possibly edited) model. order 'width' (writer order: wider dtypes first, then

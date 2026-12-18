@@ -54,6 +54,7 @@
     "cpu:test:segmodel-cpu": "node ../tests/cpu/test-segmodel-cpu.mjs",
     "cpu:test:segmodel-conv-exact": "node ../tests/cpu/test-segmodel-conv-exact.mjs",
     "cpu:test:segmodel-regression": "node ../tests/cpu/test-segmodel-regression.mjs",
+    "cpu:test:segmodel-c2": "node ../tests/cpu/test-segmodel-c2.mjs",
     "cpu:test:segmodel-flow-tracking": "node ../tests/cpu/test-segmodel-flow-tracking.mjs",
     "cpu:test:segmodel-flow-model": "node ../tests/cpu/test-segmodel-flow-model.mjs",
     "cpu:test:segmodel-flow-e2e": "node ../tests/cpu/test-segmodel-flow-e2e.mjs",

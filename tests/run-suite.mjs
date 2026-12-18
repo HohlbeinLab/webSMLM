@@ -61,6 +61,7 @@ const ROSTER = [
   T('cpu', 'segmodel-cpu', 'test-segmodel-cpu.mjs'),
   T('cpu', 'segmodel-conv-exact', 'test-segmodel-conv-exact.mjs'),
   T('cpu', 'segmodel-regression', 'test-segmodel-regression.mjs'),
+  T('cpu', 'segmodel-c2', 'test-segmodel-c2.mjs'),
   T('cpu', 'segmodel-flow-tracking', 'test-segmodel-flow-tracking.mjs'),
   T('cpu', 'segmodel-flow-model', 'test-segmodel-flow-model.mjs'),
   T('cpu', 'segmodel-ui', 'test-segmodel-ui.mjs'),

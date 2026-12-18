@@ -6889,6 +6889,17 @@ async function isSegModelFile(file){
     return h && h.__metadata__ && h.__metadata__.format==='webSMLM-segmodel' ? 'segmodel' : 'safetensors';
   }catch(e){ return 'segmodel'; }
 }
+// The model contract a safetensors header names ('1', '2', …), else null, from the file's first 8 + N bytes: Load model
+// reads a file over the contract-1 size cap (R0) only when it is contract 2.
+async function segFileContract(file){
+  try{
+    const head=new Uint8Array(await file.slice(0,9).arrayBuffer());
+    if(!stSniff(head, file.size)) return null;
+    const n=new DataView(head.buffer).getUint32(0,true);
+    const m=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await file.slice(8,8+n).arrayBuffer())).__metadata__;
+    return m && typeof m.contract==='string' ? m.contract : null;
+  }catch(e){ return null; }
+}
 // Several single-frame TIFFs (e.g. a per-frame camera dump) as one stack,
 // natural-sorted by name and decoded per frame on demand.
 async function loadTiffSequence(fileList, onLog=log){
@@ -15549,11 +15560,14 @@ function segGpuCacheFor(engine, model, E){
   if(old && old.key===model.key && old.E===E && old.device===engine.device) return old;
   destroySegGpuCache();
   const c=model.compiled, U=GPUBufferUsage, L=segGpuLayouts(engine);
+  const ops=[]; c.ops.forEach((o,i)=>{       // checked before any buffer is made
+    if(o.op==='concat') return;
+    if(o.op!=='conv2d' && o.op!=='maxpool2d' && o.op!=='upsample2d') throw new Error('segGpuCacheFor: unknown op '+o.op);
+    ops.push(i); });
   const bufs=c.bufs.map((b,i)=>{ let m=0; for(const [ch,lv] of b.uses) m=Math.max(m, ch*(E>>lv)*(E>>lv));
     return engine.mkBuf(4*m, U.STORAGE|U.COPY_SRC|U.COPY_DST, `seg:${b.kind}${i}`); });
   const weightBuf=engine.mkBuf(model.wts.byteLength, U.STORAGE|U.COPY_DST, 'seg:weights');
   engine.write(weightBuf, 0, model.wts);
-  const ops=[]; c.ops.forEach((o,i)=>{ if(o.op!=='concat') ops.push(i); });
   const uniformBuf=engine.mkBuf(256*ops.length, U.UNIFORM|U.COPY_DST, 'seg:uniforms');
   const buf=j=>bufs[j<0 ? 0 : c.loc[j].buf];
   const bindGroups=ops.map((i,u)=>{
@@ -15586,13 +15600,13 @@ function segGpuEncodeTile(engine, cache, pipes, c, tile, EW, EH, TX, TY, s){
       I.set([0, 0, w, h], 10);
       pass.setPipeline(o.k===1 ? pipes.k1 : o.cin<8 ? pipes.k3c1 : pipes.k3);
       g=[Math.ceil(w/TX), Math.ceil(h/TY), Math.ceil(o.ch/8)];
-    } else {
+    } else if(o.op==='maxpool2d' || o.op==='upsample2d'){
       const pool=o.op==='maxpool2d', W=pool ? w>>1 : 2*w, H=pool ? h>>1 : 2*h, d=gpuDispatch2D(engine, o.ch*W*H);
       U.set([W, H, o.ch, src.off, dst.off, d.strideX, o.bilinear ? 1 : 0, 0]);
       if(!pool) I.set([0, 0, w, h], 8);
       pass.setPipeline(pool ? pipes.pool : pipes.up);
       g=[d.gx, d.gy, 1];
-    }
+    } else throw new Error('segGpuEncodeTile: unknown op '+o.op);
     engine.write(cache.uniformBuf, u*256, raw);
     pass.setBindGroup(0, cache.bindGroups[u++]);
     pass.dispatchWorkgroups(g[0], g[1], g[2]);
@@ -22524,6 +22538,8 @@ $('smfretTraceScrubNum').addEventListener('change',e=>{ if(!smfretTraces) return
    =========================================================================== */
 const SEG_FORMAT='webSMLM-segmodel';
 const SEG_CONTRACT='1';
+const SEG_CONTRACTS=['1','2'];               // the model contracts this build reads (contract 2: design v3 §4)
+// R0, R13 and R13c bound contract-1 files only; a contract-2 file is bounded by memory (R13m/R13w).
 const SEG_MAX_FILE_BYTES=256*1048576;        // R0
 const SEG_MAX_PARAMS=33554432;               // R13: 128 MiB as f32
 const SEG_MAX_MAC_PER_PX=1000000;            // R13c: multiply-accumulates per input pixel, sum over convs of cin·cout·k²/4^level
@@ -22810,7 +22826,8 @@ function segOodScore(windows, mean, std, ref, nRef, k){
 // ---- model file validation (§3.9), graph compiler, halo, tiles, buffer plan (§4, §7.3) ----
 
 function segFail(code, ...args){ const e=new Error(code+': '+args.join(' | ')); e.segCode=code; e.segArgs=args; throw e; }
-// The refusal texts of §3.9 in one place (R10p: unknown post-processing parameter; R10o: an output flow-tracking
+// The refusal texts of §3.9 in one place (R7 with a third value: a contract-2 op this build does not run, the value listing
+// those it runs; R7f: a contract-2 model of several frames; R10p: unknown post-processing parameter; R10o: an output flow-tracking
 // reads is missing; R13c/R13m/R13w: the operations, working-memory and weights checks of R13). Substituted values
 // are header text, so each is cut at 120 characters, has its control characters blanked (a model file cannot start
 // a line of its own in the log) and any run of three or more "!" spread out (the log marks every "!!!" as a warning).
@@ -22827,11 +22844,13 @@ function segRefusal(code, file, ...a){
     case 'R0':  return `${m} is ${a[0]}, over the 256 MB limit for model files — use a smaller model.`;
     case 'R1':  return `${m} is not a safetensors file (${a[0]}) — choose a .safetensors file written by tools/segmodel.`;
     case 'R2':  return `${m} is a safetensors file but not a webSMLM segmentation model — export it with tools/segmodel.`;
-    case 'R3':  return `${m} uses model contract ${a[0]}, but this build reads contract 1 — update webSMLM, or re-export the model for contract 1.`;
+    case 'R3':  return `${m} is contract ${a[0]}; this build reads contract 1 and 2 models — update webSMLM, or re-export the model for contract 1 or 2.`;
     case 'R4':  return `${m} has an invalid model description (${a[0]}) — re-export it with tools/segmodel.`;
     case 'R5':  return `${m} is damaged (${a[0]} does not match) — download or export the file again.`;
     case 'R6':  return `${m} has an invalid model description (${a[0]}: ${a[1]}) — re-export it with tools/segmodel.`;
-    case 'R7':  return `${m} uses op "${a[0]}" (node ${a[1]}), which contract 1 does not have — export with conv2d, maxpool2d, upsample2d and concat only.`;
+    case 'R7':  return a[2]===undefined ? `${m} uses op "${a[0]}" (node ${a[1]}), which contract 1 does not have — export with conv2d, maxpool2d, upsample2d and concat only.`
+      : `${m} uses op "${a[0]}" (node ${a[1]}), which this build does not run (it runs ${a[2]}) — update webSMLM.`;
+    case 'R7f': return `${m} reads several frames at a time: this build runs one frame per model, not ${a[0]} — update webSMLM.`;
     case 'R8':  return `${m} node ${a[0]}: ${a[1]}=${a[2]} is not supported — ${a[3]}`;
     case 'R9':  return `${m} has an invalid graph (node ${a[0]}: ${a[1]}) — re-export it with tools/segmodel.`;
     case 'R10': return `${m} asks for post-processing "${a[0]}", which this build does not have (known: distance-watershed, flow-tracking) — update webSMLM.`;
@@ -22853,8 +22872,11 @@ async function segSha256Hex(bytes){
 }
 function segIsObj(v){ return v!==null && typeof v==='object' && !Array.isArray(v); }
 // R6 (§3.5): the description's schema. Throws segFail('R6', json path, problem); unknown keys are refused
-// only inside the sections the spec names. `postprocess` is checked by segCheckPostprocess() (R10).
-function segValidateModel(desc){
+// only inside the sections the spec names. `postprocess` is checked by segCheckPostprocess() (R10). Contract 2
+// (design v3 §4.1) adds input.frames, the top-level tiling section and an op's scope, and has no op-count cap;
+// segCompileGraph() checks tiling against 2^D.
+function segValidateModel(desc, contract='1'){
+  const c1=contract==='1';
   const bad=(path,why)=>segFail('R6',path,why), sub=(p,k)=>p?p+'.'+k:k, HEX64=/^[0-9a-f]{64}$/;
   const isStr=v=>typeof v==='string', isNum=v=>typeof v==='number' && Number.isFinite(v);
   const isInt=(v,lo,hi=Infinity)=>Number.isSafeInteger(v) && v>=lo && v<=hi, inRange=(v,lo,hi)=>isNum(v) && v>=lo && v<=hi;
@@ -22862,7 +22884,7 @@ function segValidateModel(desc){
   const check=(o,k,p,ok,why)=>{ const v=get(o,k,p); if(!ok(v)) bad(sub(p,k),why); return v; };
   const opt=(o,k,p,ok,why)=>{ if(o[k]!==undefined && !ok(o[k])) bad(sub(p,k),why); };
   const obj=(o,k,p)=>check(o,k,p,segIsObj,'must be an object');
-  const only=(o,keys,p)=>{ for(const k of Object.keys(o)) if(!keys.includes(k)) bad(sub(p,k),'is not a contract-1 key'); };
+  const only=(o,keys,p)=>{ for(const k of Object.keys(o)) if(!keys.includes(k)) bad(sub(p,k),`is not a contract-${contract} key`); };
   // header strings: no control characters anywhere; no "!!!" in the text shown in the UI and log
   const walk=(v,p,depth)=>{
     if(isStr(v)){
@@ -22875,7 +22897,7 @@ function segValidateModel(desc){
     }
   };
   walk(desc,'',0);
-  check(desc,'schema','',v=>v===SEG_FORMAT+'/'+SEG_CONTRACT,`must be "${SEG_FORMAT}/${SEG_CONTRACT}"`);
+  check(desc,'schema','',v=>v===SEG_FORMAT+'/'+contract,`must be "${SEG_FORMAT}/${contract}"`);
   check(desc,'id','',v=>isStr(v) && /^[a-z0-9][a-z0-9-]{0,39}$/.test(v),'must match ^[a-z0-9][a-z0-9-]{0,39}$');
   check(desc,'name','',v=>isStr(v) && v.length>=1 && v.length<=60,'must be a string of 1–60 characters');
   check(desc,'version','',v=>isStr(v) && /^\d+\.\d+\.\d+$/.test(v),'must be a version like 1.0.0');
@@ -22905,8 +22927,18 @@ function segValidateModel(desc){
   check(td,'split_rule','training_data',isStr,'must be a string');
   check(td,'test_only','training_data',v=>Array.isArray(v) && v.every(isStr),'must be a list of strings');
   const inp=obj(desc,'input','');
-  only(inp,['channels','modality','pixel_size_nm','normalisation','pad'],'input');
+  only(inp,c1 ? ['channels','modality','pixel_size_nm','normalisation','pad'] : ['channels','modality','pixel_size_nm','normalisation','pad','frames'],'input');
   check(inp,'channels','input',v=>v===1,'must be 1');
+  if(!c1){                                    // the current frame and count−1 earlier ones; this build runs one (R7f)
+    const fr=obj(inp,'frames','input'), FR='input.frames';
+    only(fr,['count','interval_s'],FR);
+    const n=check(fr,'count',FR,v=>isInt(v,1),'must be an integer ≥ 1');
+    if(n!==1) segFail('R7f',n);
+    check(fr,'interval_s',FR,v=>v===null,'must be null for one frame');
+    const t=obj(desc,'tiling','');
+    only(t,['canonical_tile','halo'],'tiling');
+    for(const k of ['canonical_tile','halo']) check(t,k,'tiling',v=>isInt(v,1),'must be an integer ≥ 1');
+  }
   const MODALITIES=['brightfield','phase-contrast','fluorescence','dic'];
   check(inp,'modality','input',v=>Array.isArray(v) && v.length>0 && new Set(v).size===v.length && v.every(m=>MODALITIES.includes(m)),
     'must be a non-empty list from '+MODALITIES.join(', '));
@@ -22931,8 +22963,10 @@ function segValidateModel(desc){
   const g=obj(desc,'graph','');
   only(g,['ops','outputs'],'graph');
   const ids=new Set();
-  check(g,'ops','graph',v=>Array.isArray(v) && v.length>=1 && v.length<=256,'must be a list of 1–256 ops').forEach((o,i)=>{ const p=`graph.ops[${i}]`;
+  const opsOk=c1 ? v=>Array.isArray(v) && v.length>=1 && v.length<=256 : v=>Array.isArray(v) && v.length>=1;
+  check(g,'ops','graph',opsOk,c1 ? 'must be a list of 1–256 ops' : 'must be a non-empty list of ops').forEach((o,i)=>{ const p=`graph.ops[${i}]`;
     if(!segIsObj(o)) bad(p,'must be an object');
+    if(!c1) opt(o,'scope',p,v=>v==='frame' || v==='clip','must be frame or clip');
     check(o,'id',p,v=>isStr(v) && /^[a-z][a-z0-9_.]{0,63}$/.test(v) && v!=='input' && !v.startsWith('selftest.') && !v.startsWith('ood.'),
       'must match ^[a-z][a-z0-9_.]{0,63}$ and not be input, selftest.* or ood.*');
     if(ids.has(o.id)) bad(p+'.id',`"${o.id}" is used twice`);
@@ -22966,10 +23000,10 @@ function segValidateModel(desc){
 }
 // R10: the post-processing section (distance-watershed, or flow-tracking of design v3 §5.3 with three more parameters,
 // two of them integers) and the outputs it reads.
-function segCheckPostprocess(desc){
+function segCheckPostprocess(desc, contract='1'){
   const pp=desc.postprocess, bad=(path,why)=>segFail('R6',path,why);
   if(!segIsObj(pp)) bad('postprocess','is missing');
-  for(const k of Object.keys(pp)) if(k!=='id' && k!=='params') bad('postprocess.'+k,'is not a contract-1 key');
+  for(const k of Object.keys(pp)) if(k!=='id' && k!=='params') bad('postprocess.'+k,`is not a contract-${contract} key`);
   const flow=pp.id==='flow-tracking';
   if(pp.id!=='distance-watershed' && !flow) segFail('R10',pp.id);
   if(!segIsObj(pp.params)) bad('postprocess.params','must be an object');
@@ -23042,17 +23076,18 @@ function segSelfTestDiff(c, out, ref, parity){
   } });
   return {pass:!worst, maxDiff, d:worst?worst.d:maxDiff, tol:worst?worst.tol:atol};
 }
-// Validates and loads one model file (§3.9): every failing step throws Error(<R message>), in the order
-// R0–R14. Touches no DOM and no module state. runSelfTest(model, input, W, H) → Promise<Float32Array>
-// runs R14's forward pass elsewhere (a worker; it may set model.selftest.feat); null = this thread. availBytes/copies: R13's weights check.
+// Validates and loads one model file (§3.9): every failing step throws Error(<R message>) with .refusal = its code, in
+// the order R1–R3, then R0 (a contract-1 file's size cap: the contract is read first), R4–R14. Touches no DOM and no module state.
+// runSelfTest(model, input, W, H) → Promise<Float32Array> runs R14's forward pass elsewhere (a worker; it may set
+// model.selftest.feat); null = this thread. availBytes/copies: R13's weights check. R13 and R13c bound contract 1 only.
 async function parseSegModel(buf, name, {onLog=()=>{}, maxFileBytes=SEG_MAX_FILE_BYTES, maxParams=SEG_MAX_PARAMS, cpuArenaBudget=Infinity, availBytes=Infinity, copies=1, runSelfTest=null}={}){
-  const refuse=(code,...a)=>{ throw new Error(segRefusal(code,name,...a)); };
+  const refuse=(code,...a)=>{ const e=new Error(segRefusal(code,name,...a)); e.refusal=code; throw e; };
   const guard=f=>{ try{ return f(); }catch(e){ if(e.segCode) refuse(e.segCode,...e.segArgs); throw e; } };
-  if(buf.byteLength>maxFileBytes) refuse('R0',fmtBytes(buf.byteLength));
   let st; try{ st=parseSafetensors(buf); }catch(e){ refuse('R1',e.message); }
-  const meta=st.metadata;
+  const meta=st.metadata, contract=meta.contract, c1=contract==='1';
   if(meta.format!==SEG_FORMAT) refuse('R2');
-  if(meta.contract!==SEG_CONTRACT) refuse('R3',meta.contract ?? '(none)');
+  if(!SEG_CONTRACTS.includes(contract)) refuse('R3',contract ?? '(none)');
+  if(c1 && buf.byteLength>maxFileBytes) refuse('R0',fmtBytes(buf.byteLength));
   let desc; try{ desc=JSON.parse(meta.model); }catch(e){ refuse('R4',e.message); }
   if(!segIsObj(desc)) refuse('R4','not a JSON object');
   // R5: description hash, tensor table, data hash (§3.7); without crypto.subtle only the table is checked
@@ -23063,12 +23098,12 @@ async function parseSegModel(buf, name, {onLog=()=>{}, maxFileBytes=SEG_MAX_FILE
      || names.some(k=>JSON.stringify(desc.tensors[k])!==JSON.stringify(st.header[k]))) refuse('R5','tensor table');
   if(!secure) onLog('!!! Load model: checksums not verified (this page is not in a secure context) — open webSMLM from a file or over https to verify model files.');
   if(!hex64(meta.data_sha256) || (secure && meta.data_sha256!==await segSha256Hex(new Uint8Array(buf,st.dataOffset)))) refuse('R5','data_sha256');
-  guard(()=>segValidateModel(desc));
-  guard(()=>segCheckPostprocess(desc));
+  guard(()=>segValidateModel(desc,contract));
+  guard(()=>segCheckPostprocess(desc,contract));
   guard(()=>segCheckTensorTable(desc,T,names));
   let nParams=0;
   for(const n of names) if(/\.(weight|bias)$/.test(n)) nParams+=T[n].shape.reduce((a,b)=>a*b,1);
-  if(nParams>maxParams) refuse('R13',(nParams/1e6).toFixed(2));
+  if(c1 && nParams>maxParams) refuse('R13',(nParams/1e6).toFixed(2));
   // decode to f32: F16 by table/Float16Array; I8 weights times their per-output-channel scale
   const dec={};
   for(const n of names){ const t=T[n];
@@ -23078,10 +23113,10 @@ async function parseSegModel(buf, name, {onLog=()=>{}, maxFileBytes=SEG_MAX_FILE
     const q=stTypedView(t,Int8Array), s=dec[n+'_scale'].data, cout=t.shape[0], per=cout ? q.length/cout : 0, d=new Float32Array(q.length);
     for(let co=0;co<cout;co++) for(let i=co*per, e=i+per; i<e; i++) d[i]=q[i]*s[co];
     dec[n]={data:d, shape:t.shape}; }
-  const c=guard(()=>segCompileGraph(desc,dec));
+  const c=guard(()=>segCompileGraph(desc,dec,contract));
   guard(()=>segCheckTensorShapes(desc,c,dec,names));
   for(const n of names){ const d=dec[n].data; for(let i=0;i<d.length;i++) if(!Number.isFinite(d[i])) refuse('R12',n); }
-  if(c.macPerPx>SEG_MAX_MAC_PER_PX) refuse('R13c',(c.macPerPx/1e6).toFixed(2),String(SEG_MAX_MAC_PER_PX/1e6));   // before R13m: no arena is sized or allocated
+  if(c1 && c.macPerPx>SEG_MAX_MAC_PER_PX) refuse('R13c',(c.macPerPx/1e6).toFixed(2),String(SEG_MAX_MAC_PER_PX/1e6));   // before R13m: no arena is sized or allocated
   // The first tile this load runs is the self-test's own W×H, which may exceed the smallest tile 2h+2^D,
   // so the check sizes the larger of the two (R14 then allocates no more than this).
   const si=dec['selftest.input'].shape, E0=2*c.halo+(1<<c.D), need=segArenaBytes(c,Math.max(E0,si[3]),Math.max(E0,si[2]),true);
@@ -23090,7 +23125,10 @@ async function parseSegModel(buf, name, {onLog=()=>{}, maxFileBytes=SEG_MAX_FILE
   if(wBytes>availBytes) refuse('R13w',fmtBytes(wBytes),copies);
   // the model object (§7.2); small arrays are copied so they do not keep the file buffer alive
   const {wts, ...compiled}=c, own=n=>dec[n].data.slice();
+  // frames: the current frame and count−1 earlier ones, interval_s apart; tiling: contract 2's {canonicalTile, halo}, else null
+  const fr=c1 ? null : desc.input.frames;
   const model={key:meta.model_sha256.slice(0,6)+meta.data_sha256.slice(0,6), fileName:name, desc, name:desc.name, version:desc.version,
+    contract, frames:{count:fr ? fr.count : 1, interval:fr ? fr.interval_s : null}, tiling:c.tiling,
     compiled, wts,
     ood:{mean:own('ood.mean'), std:own('ood.std'), ref:own('ood.reference'), nRef:desc.ood.n_reference, k:desc.ood.k,
          threshold:desc.ood.threshold, windowPx:desc.ood.window_px},
@@ -23110,22 +23148,26 @@ async function parseSegModel(buf, name, {onLog=()=>{}, maxFileBytes=SEG_MAX_FILE
 }
 // Validates the graph (R7–R9, R11 shapes) against the decoded tensors and returns the compiled
 // model: op list with levels, channels, weight offsets and buffer locations; D; the halo; the
-// packed weights; the buffer plan. tensors: name -> {data: Float32Array, shape}.
-function segCompileGraph(desc, tensors){
-  const g=desc.graph, cinIn=desc.input.channels, idx=new Map(), ops=[];
+// packed weights; the buffer plan; tiling (contract 2's {canonicalTile, halo}, else null). tensors: name ->
+// {data: Float32Array, shape}. Contract 2 (design v3 §4.5, §4.7) has no op-count, channel (4096) or level-6 cap,
+// levels up to 16, and everything here linear in the op count (log for the scratch slots).
+function segCompileGraph(desc, tensors, contract='1'){
+  const g=desc.graph, cinIn=desc.input.channels, idx=new Map(), ops=[], c1=contract==='1';
   const consumers=[];                                   // per op: indices of ops reading it
+  const OPS={conv2d:['id','op','in','cin','cout','k','act'], maxpool2d:['id','op','in'],
+             upsample2d:['id','op','in','mode','align_corners'], concat:['id','op','in']};
   g.ops.forEach((o,i)=>{
-    const known={conv2d:['id','op','in','cin','cout','k','act'], maxpool2d:['id','op','in'],
-                 upsample2d:['id','op','in','mode','align_corners'], concat:['id','op','in']}[o.op];
-    if(!known) segFail('R7', o.op, o.id);
-    for(const k of Object.keys(o)) if(!known.includes(k)) segFail('R8', o.id, k, JSON.stringify(o[k]), 'remove it (contract 1 has no such parameter)');
+    const known=Object.prototype.hasOwnProperty.call(OPS,o.op) ? OPS[o.op] : null;   // own keys only: an op "constructor" is unknown
+    if(!known) segFail('R7', o.op, o.id, ...(c1 ? [] : [Object.keys(OPS).join(', ')]));
+    for(const k of Object.keys(o)) if(!known.includes(k) && (c1 || k!=='scope')) segFail('R8', o.id, k, JSON.stringify(o[k]), `remove it (contract ${contract} has no such parameter)`);
     if(!Array.isArray(o.in) || !o.in.length || !o.in.every(s=>typeof s==='string')) segFail('R8', o.id, 'in', JSON.stringify(o.in), 'list the input op ids');
     if(o.op!=='concat' && o.in.length!==1) segFail('R8', o.id, 'in', JSON.stringify(o.in), 'this op takes one input');
     if(o.op==='concat' && o.in.length<2) segFail('R8', o.id, 'in', JSON.stringify(o.in), 'a concat takes two or more inputs');
     if(o.op==='conv2d'){
       if(o.k!==1 && o.k!==3) segFail('R8', o.id, 'k', JSON.stringify(o.k), 'export 1×1 or 3×3 convolutions');
       if(!['none','relu','sigmoid'].includes(o.act)) segFail('R8', o.id, 'act', JSON.stringify(o.act), 'use none, relu or sigmoid');
-      for(const p of ['cin','cout']) if(!Number.isSafeInteger(o[p]) || o[p]<1 || o[p]>4096) segFail('R8', o.id, p, JSON.stringify(o[p]), 'give a channel count of 1–4096');
+      for(const p of ['cin','cout']) if(!Number.isSafeInteger(o[p]) || o[p]<1 || (c1 && o[p]>4096))
+        segFail('R8', o.id, p, JSON.stringify(o[p]), c1 ? 'give a channel count of 1–4096' : 'give a channel count ≥ 1');
     }
     if(o.op==='upsample2d'){
       if(o.mode!=='nearest' && o.mode!=='bilinear') segFail('R8', o.id, 'mode', JSON.stringify(o.mode), 'use nearest or bilinear');
@@ -23151,13 +23193,14 @@ function segCompileGraph(desc, tensors){
       if(o.cin!==ch0) segFail('R9', o.id, `cin ${o.cin} does not match its input's ${ch0} channels`);
       ch0=o.cout;
     }
-    if(level>6) segFail('R9', o.id, 'level above 6');
+    if(c1 && level>6) segFail('R9', o.id, 'level above 6');
+    if(level>16) segFail('R9', o.id, `level ${level}, but levels are at most 16`);        // 1<<D stays exact
     idx.set(o.id, i);
     ops.push({id:o.id, op:o.op, ins, k:o.k||0, act:o.act||'none', bilinear:o.mode==='bilinear', level, ch:ch0, cin:ins.length===1?ch[0]:0});
     consumers.push([]);
     ins.forEach(j=>{ if(j>=0) consumers[j].push(i); });
   });
-  const D=Math.max(0,...ops.map(o=>o.level));
+  let D=0; for(const o of ops) if(o.level>D) D=o.level;
   // outputs and the OOD feature (rules 5, 8–11)
   const outputs=g.outputs.map(q=>{
     const j=idx.get(q.from);
@@ -23183,6 +23226,14 @@ function segCompileGraph(desc, tensors){
   ops.forEach((o,i)=>{ if(!reach[i]) segFail('R9', o.id, 'does not contribute to an output or to the OOD feature'); });
   if(desc.input.pad.multiple!==(1<<D)) segFail('R9', 'input', `input.pad.multiple is ${desc.input.pad.multiple}, but the graph needs 2^D = ${1<<D}`);
   if(desc.ood.window_px%(1<<D)) segFail('R6', 'ood.window_px', `${desc.ood.window_px} is not a multiple of 2^D = ${1<<D}`);
+  // contract 2's tiling (design v3 §4.1): tile and halo on the 2^D grid, a core of at least 2^D (segValidateModel() checked they are integers ≥ 1)
+  let tiling=null;
+  if(!c1){
+    const t=desc.tiling, P=1<<D;
+    for(const k of ['canonical_tile','halo']) if(t[k]%P) segFail('R6', 'tiling.'+k, `${t[k]} is not a multiple of 2^D = ${P}`);
+    if(t.canonical_tile<2*t.halo+P) segFail('R6', 'tiling.canonical_tile', `${t.canonical_tile} is below 2·halo + 2^D = ${2*t.halo+P}`);
+    tiling={canonicalTile:t.canonical_tile, halo:t.halo};
+  }
   // weights (R11 shapes), packed into one Float32Array: per conv its weight then its bias
   let nW=0;
   ops.forEach(o=>{ if(o.op!=='conv2d') return;
@@ -23204,28 +23255,48 @@ function segCompileGraph(desc, tensors){
     o.ins.forEach(j=>{ loc[j]={buf:loc[i].buf, ch:off}; off+=ops[j].ch; }); });
   outputs.forEach(q=>{ if(!loc[q.op]) loc[q.op]={buf:newBuf('out',ops[q.op].ch,0), ch:0}; });
   if(!loc[featOp]) loc[featOp]={buf:newBuf('feat',ops[featOp].ch,ops[featOp].level), ch:0};
-  const lastUse=ops.map((o,i)=>Math.max(i,...consumers[i]));
+  const lastUse=ops.map((o,i)=>{ let m=i; for(const j of consumers[i]) if(j>m) m=j; return m; });
   const slots=[], slotOf=new Int32Array(ops.length).fill(-1);
-  ops.forEach((o,i)=>{
+  const take=(i,s)=>{
+    if(s===slots.length){ bufs.push({kind:'scratch', uses:[]}); slots.push(bufs.length-1); }
+    bufs[slots[s]].uses.push([ops[i].ch,ops[i].level]);
+    slotOf[i]=s; loc[i]={buf:slots[s], ch:0};
+  };
+  if(c1) ops.forEach((o,i)=>{
     if(loc[i]) return;
     const busy=new Set(); for(let j=0;j<i;j++) if(slotOf[j]>=0 && lastUse[j]>=i) busy.add(slotOf[j]);
     let s=0; while(busy.has(s)) s++;
-    if(s===slots.length){ bufs.push({kind:'scratch', uses:[]}); slots.push(bufs.length-1); }
-    bufs[slots[s]].uses.push([o.ch,o.level]);
-    slotOf[i]=s; loc[i]={buf:slots[s], ch:0};
+    take(i,s);
   });
+  else {
+    // the same rule in O(ops·log slots): a slot is free again after its op's last use (the latest op in a slot is the one
+    // used longest); the free slots wait in a min-heap, so the lowest is taken first
+    const heap=[], freeAfter=ops.map(()=>[]);
+    const push=s=>{ let k=heap.length; heap.push(s); while(k>0){ const p=(k-1)>>1; if(heap[p]<=s) break; heap[k]=heap[p]; k=p; } heap[k]=s; };
+    const pop=()=>{ const top=heap[0], last=heap.pop(), n=heap.length; let k=0;
+      if(n){ for(;;){ let m=2*k+1; if(m>=n) break; if(m+1<n && heap[m+1]<heap[m]) m++; if(heap[m]>=last) break; heap[k]=heap[m]; k=m; } heap[k]=last; }
+      return top; };
+    ops.forEach((o,i)=>{
+      if(i) for(const s of freeAfter[i-1]) push(s);
+      if(loc[i]) return;
+      take(i, heap.length ? pop() : slots.length);
+      freeAfter[lastUse[i]].push(slotOf[i]);
+    });
+  }
   // multiply-accumulates per input pixel: a conv at level l runs on 1/4^l of the pixels (parseSegModel() refuses above SEG_MAX_MAC_PER_PX, R13c)
   let macPerPx=0; ops.forEach(o=>{ if(o.op==='conv2d') macPerPx+=o.cin*o.ch*o.k*o.k/4**o.level; });
   const c={D, ops, outputs, featOp, featCh:ops[featOp].ch, featLevel:ops[featOp].level, loc, bufs, wts, cin:cinIn,
-           paramCount:nW, scratchSlots:slots.length, macPerPx};
+           paramCount:nW, scratchSlots:slots.length, macPerPx, tiling};
   c.halo=segTileHalo(c);
   return c;
 }
 // Receptive-field halo (§4.4.1), by forward propagation of each position's input interval along a
 // 1-D line (linear in the graph size, so a hostile header cannot make it blow up). For every
 // output op and the feature op, at its level l, the core pixels next to a core edge x0 (on the
-// 2^D grid) need input from x0 − lo; the halo is the largest need, rounded up to 2^D.
+// 2^D grid) need input from x0 − lo; the halo is the largest need, rounded up to 2^D. A contract-2 model's halo is its
+// file's tiling.halo (the exporter's receptive-field bound); its ops are not walked.
 function segTileHalo(c){
+  if(c.tiling) return c.tiling.halo;
   const P=1<<c.D;
   let R=0; c.ops.forEach(o=>{ const s=1<<o.level;
     R+= o.op==='conv2d' ? ((o.k-1)>>1)*s : o.op==='maxpool2d' ? s : o.op==='upsample2d' ? 2*s : 0; });
@@ -23240,9 +23311,10 @@ function segTileHalo(c){
         const m=u>>1;
         if(o.bilinear){ a[u]=at(lo,s0,(u&1)?m:m-1); b[u]=at(hi,s0,(u&1)?m+1:m); }
         else { a[u]=at(lo,s0,m); b[u]=at(hi,s0,m); }
-      } else { let mn=Infinity, mx=-Infinity;
+      } else if(o.op==='concat'){ let mn=Infinity, mx=-Infinity;
         for(const j of o.ins){ mn=Math.min(mn,at(lo,j,u)); mx=Math.max(mx,at(hi,j,u)); }
-        a[u]=mn; b[u]=mx; }
+        a[u]=mn; b[u]=mx;
+      } else throw new Error('segTileHalo: unknown op '+o.op);
     }
     lo[i]=a; hi[i]=b;
   });
@@ -23451,7 +23523,8 @@ function* segForwardTile(c, wts, tile, EW, EH, arena){
     const s=at(o.ins[0]), d=at(i), il=o.ins[0]<0?0:c.ops[o.ins[0]].level, w=EW>>il, h=EH>>il;
     if(o.op==='conv2d') segConv2dCHW(B[s.buf], s.off, o.cin, w, h, wts, o.wOff, o.bOff, o.ch, o.k, o.act, B[d.buf], d.off, arena.scr);
     else if(o.op==='maxpool2d') segMaxPool2(B[s.buf], s.off, o.ch, w, h, B[d.buf], d.off);
-    else segUpsample2(B[s.buf], s.off, o.ch, w, h, o.bilinear, B[d.buf], d.off);
+    else if(o.op==='upsample2d') segUpsample2(B[s.buf], s.off, o.ch, w, h, o.bilinear, B[d.buf], d.off);
+    else throw new Error('segForwardTile: unknown op '+o.op);
     yield i;
   }
   const n=EW*EH, out=new Float32Array(c.outputs.length*n);
@@ -25153,7 +25226,7 @@ async function loadSegModel(file){
   if(!file) return null;
   registerTerminalFile(file,{asDefault:false});
   logCmd({file:file.name}, `loadSegModel(${JSON.stringify(file.name)})`);   // a quote or newline in the name stays inside the string
-  if(file.size>SEG_MAX_FILE_BYTES){ log(segRefusal('R0', file.name, fmtBytes(file.size))); return null; }
+  if(file.size>SEG_MAX_FILE_BYTES && await segFileContract(file)!=='2'){ log(segRefusal('R0', file.name, fmtBytes(file.size))); return null; }
   let model;
   try{
     const pool=await getSegWorkerPool(), memGB=paramValue('memBudgetGB');
@@ -31715,7 +31788,7 @@ async function analyze(config){
     const mf=cfg.segmentationModel, resident=(stack&&stack.residentBytes||0)+segModelsResidentBytes();
     let model;
     try{
-      if(mf.size>SEG_MAX_FILE_BYTES) throw new Error(segRefusal('R0', mName, fmtBytes(mf.size)));
+      if(mf.size>SEG_MAX_FILE_BYTES && await segFileContract(mf)!=='2') throw new Error(segRefusal('R0', mName, fmtBytes(mf.size)));
       const pool=await getSegWorkerPool();
       model=await parseSegModel(await mf.arrayBuffer(), mName, {onLog,
         cpuArenaBudget:Math.max(0,segCpuArenaBudget(1, cfg.memBudgetGB, resident)),

@@ -3,12 +3,13 @@
 // parse with a passing CPU self-test, and every load-time refusal R0-R14 and R13c (spec §3.9) gives its exact
 // text when built from fixture A or B by tests/lib/segmodel-fixture.mjs. Also: a tensor read at a misaligned
 // offset, the F16 table against Float16Array, the I8 dequantisation, a page without crypto.subtle, and the
-// compiled operation count (macPerPx) that R13c bounds.
+// compiled operation count (macPerPx) that R13c bounds. R0, R13 and R13c have contract-2 twins: those caps are contract 1's
+// only (the rest of contract 2 is tests/cpu/test-segmodel-c2.mjs).
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { launchPage } from '../lib/launch.mjs';
 import { writeResults } from '../lib/report.mjs';
-import { FIXTURES, TREF_SRC, b64, readSegModel, writeSegModel } from '../lib/segmodel-fixture.mjs';
+import { FIXTURES, TREF_SRC, b64, readSegModel, writeSegModel, asContract2 } from '../lib/segmodel-fixture.mjs';
 
 const fileA = readFileSync(FIXTURES.A.model), fileB = readFileSync(FIXTURES.B.model);
 const A = readSegModel(fileA), B = readSegModel(fileB);
@@ -31,7 +32,7 @@ const parse = (buf, opts = {}, withWts = false) => page.evaluate(async ({ b, nam
   const bytes = Uint8Array.from(atob(b), c => c.charCodeAt(0));
   try {
     const m = await parseSegModel(bytes.buffer, name, opts);
-    return { ok: true, key: m.key, D: m.compiled.D, mac: m.compiled.macPerPx, maxDiff: m.selftest.maxDiff, wts: withWts ? Array.from(m.wts) : null };
+    return { ok: true, key: m.key, D: m.compiled.D, halo: m.compiled.halo, mac: m.compiled.macPerPx, maxDiff: m.selftest.maxDiff, wts: withWts ? Array.from(m.wts) : null };
   } catch (e) { return { ok: false, msg: e.message }; }
 }, { b: b64(buf), name: F, opts, withWts });
 try {
@@ -71,8 +72,8 @@ try {
       { exact: REFUSED + 'is not a safetensors file (tensor head.bias: unknown dtype __proto__) — choose a .safetensors file written by tools/segmodel.' }],
     ['R2', withMeta(A, m => { m.format = 'other'; }), {},
       { exact: REFUSED + 'is a safetensors file but not a webSMLM segmentation model — export it with tools/segmodel.' }],
-    ['R3', withMeta(A, m => { m.contract = '2'; }), {},
-      { exact: REFUSED + 'uses model contract 2, but this build reads contract 1 — update webSMLM, or re-export the model for contract 1.' }],
+    ['R3', withMeta(A, m => { m.contract = '3'; }), {},
+      { exact: REFUSED + 'is contract 3; this build reads contract 1 and 2 models — update webSMLM, or re-export the model for contract 1 or 2.' }],
     ['R4', writeSegModel(clone(A), { modelText: '{not json' }), {},
       { starts: REFUSED + 'has an invalid model description (', contains: 'JSON', ends: ') — re-export it with tools/segmodel.' }],
     ['R5a', withModel(A, m => { m.name = 'Changed'; }, { rehash: false }), {}, R5('model_sha256')],
@@ -115,7 +116,7 @@ try {
       { match: /^!!! Load model: v\.safetensors failed its self-test on the CPU \(max difference [0-9.e+-]+, allowed 1\.00e-4\) — this build computes the model differently; report it with the file\.$/ }],
     // paths the table above does not reach: missing keys, compile-time R6, header text as a log injection, shapes
     ['R3b', writeSegModel(clone(A), { mutateHeader: h => { delete h.__metadata__.contract; } }), {},
-      { exact: REFUSED + 'uses model contract (none), but this build reads contract 1 — update webSMLM, or re-export the model for contract 1.' }],
+      { exact: REFUSED + 'is contract (none); this build reads contract 1 and 2 models — update webSMLM, or re-export the model for contract 1 or 2.' }],
     ['R4b', writeSegModel(clone(A), { mutateHeader: h => { delete h.__metadata__.model; } }), {},
       { starts: REFUSED + 'has an invalid model description (', contains: 'JSON', ends: ') — re-export it with tools/segmodel.' }],
     ['R6e', withModel(A, m => { delete m.version; }), {}, R6('version', 'is missing')],
@@ -251,25 +252,33 @@ try {
       { name: 'selftest.input', dtype: 'F32', shape: [1, 1, 256, 256], bytes: zeros(4 * px) },
       { name: 'selftest.output', dtype: 'F32', shape: [1, 2, 256, 256], bytes: f32s(2 * px, 0.5) },   // zero weights and biases: sigmoid(0)
     ];
-    return { file: writeSegModel(m), desc: md };
+    return { file: writeSegModel(m), desc: md, m };
   })();
   const macSum = macWalk(macHostile.desc);
   // A runSelfTest hook that records its call stands for R14, which must never start. With a 16 MiB working-memory budget
   // R13m would also refuse this file (its arena is 67 MB at 256 x 256): R13c comes first.
-  const hostileMac = budget => page.evaluate(async ({ b, budget }) => {
+  const hostileMac = (budget, file = macHostile.file) => page.evaluate(async ({ b, budget }) => {
     const bytes = Uint8Array.from(atob(b), c => c.charCodeAt(0)), Orig = Float32Array;
     let maxElems = 0, selfTestRan = false;
     globalThis.Float32Array = new Proxy(Orig, { construct(t, args) { if (typeof args[0] === 'number') maxElems = Math.max(maxElems, args[0]); return Reflect.construct(t, args); } });
     try { await parseSegModel(bytes.buffer, 'v.safetensors', { cpuArenaBudget: budget ?? Infinity, runSelfTest: async m => { selfTestRan = true; return m.selftest.output.slice(); } }); return { ok: true, maxElems, selfTestRan }; }
     catch (e) { return { ok: false, msg: e.message, maxElems, selfTestRan }; }
     finally { globalThis.Float32Array = Orig; }
-  }, { b: b64(macHostile.file), budget });
+  }, { b: b64(file), budget });
   const [tc, tn] = [await hostileMac(16 * 1048576), await hostileMac()];
   const wantMac = `${REFUSED}needs ${(macSum / 1e6).toFixed(2)} M operations per pixel, over the 1 M limit of this runtime — use a smaller model.`;
   record(`R13c: a valid file needing ${(macSum / 1e6).toFixed(2)} M operations per pixel is refused with its exact text`, !tn.ok && macSum > macCap && tn.msg === wantMac, JSON.stringify(tn));
   record('R13c comes before R13m: the same file under a 16 MiB working-memory budget gives the R13c text', !tc.ok && tc.msg === wantMac, JSON.stringify(tc));
   record('R13c refusal starts no self-test and allocates no tile (largest Float32Array < 8 MiB)', !tn.ok && !tn.selfTestRan && tn.maxElems * 4 < 8 * 1048576 && !tc.selfTestRan,
     `self-test ran ${tn.selfTestRan}, largest Float32Array ${tn.maxElems * 4} bytes`);
+  // Contract-2 twins (design v3 §4.7, ruling RP1): R0, R13 and R13c bound contract-1 files only. The R13c file as contract 2
+  // reaches its (hooked) self-test.
+  const c2A = writeSegModel(asContract2(A, { canonicalTile: 64, halo: pa.halo }));
+  for (const [id, opts] of [['R0', { maxFileBytes: 1000 }], ['R13a', { maxParams: 100 }]]) {
+    const r = await parse(c2A, opts); record(`contract 2: no ${id} (fixture A as contract 2 with ${JSON.stringify(opts)} loads)`, r.ok, JSON.stringify(r).slice(0, 300));
+  }
+  const t2 = await hostileMac(undefined, writeSegModel(asContract2(macHostile.m, { canonicalTile: 64, halo: 9 })));
+  record('contract 2: no R13c (the same 1.18 M MAC per pixel file as contract 2 loads; its self-test runs)', t2.ok && t2.selfTestRan, JSON.stringify(t2));
   // 4c'. An oversized fixed tensor (an F16 ood.reference of 1025 x 512 values, over 1024 x 512) is refused by R11
   // before anything is decoded.
   const bigRef = withTensors(A, ts => ts.map(t => t.name === 'ood.reference' ? { name: t.name, dtype: 'F16', shape: [1025, 512], bytes: Buffer.alloc(2 * 1025 * 512) } : t));
