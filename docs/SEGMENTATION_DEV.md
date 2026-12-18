@@ -62,8 +62,10 @@ the code changes.
     `dist` is below `sinkDistMin` is dropped, and adjacent labels whose dynamics (min of the two peaks minus the saddle) are at most
     `hMin` merge, lowest first; (5) unlabelled mask pixels take a labelled neighbour's label within two 4-neighbour passes (up, left, right,
     down); (6) labels below `minAreaPx` are removed and the rest numbered 1..N by first pixel in raster order (`Int32Array`). Cost is
-    O(pixels × `iters`) plus the merge loop, which is O(contact pairs × merges): about 4 s for 10,000 sinks that all merge, which costs
-    time but not a frozen panel because it runs in the post worker (`analyze()` runs it on the main thread). Memory is about 41 B/px of transient arrays; there is no size check beyond
+    O(pixels × `iters`) plus the merge loop, which is O(contact pairs × merges): about 4 s for 10,000 sinks that all merge. It runs in the post worker
+    (`analyze()` runs it on the main thread), so the panel does not freeze, but there is one post worker running one job at a time
+    (`_segPostBusy`) with no cancel: a slow flow job delays every later post-processing job, Watershed and distance-watershed included.
+    **To fix before a flow model ships (P3):** a priority queue keyed by dynamics, or a post-worker respawn when a job is superseded. Memory is about 41 B/px of transient arrays; there is no size check beyond
     `SEG_MAX_PIXELS`.
   - **Invert intensity** (`segModelInvert`, a PARAMS bool and the first of `SEG_ROWS_MODEL`'s rows, default off) flips the
     network input on top of the model's own `normalisation.invert`: an XOR, `segEffectiveNorm()`, which returns the

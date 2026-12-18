@@ -181,7 +181,7 @@ on a CUDA card, where `run.device=auto` picks it; a model that segments badly an
 python tools/segmodel/segmodel.py all --config config/smoke.toml --from download --offline --no-baseline --to export   --set run.device=auto --set train.steps=200 --set model.heads=fg-dist-flow --set postprocess.id=flow-tracking   --set model.id=p1-flow-smoke --set model.version=0.0.0
 ```
 
-The full comparison of this model against 2.0.0 (ablation A1, gate G1d) is planned in `docs/superpowers/notes/p1-ablation-a1.md`; it has not
+The full comparison of a fully trained flow model against 2.0.0 (ablation A1, gate G1d; the 200-step model above checks plumbing only) is planned in `docs/superpowers/notes/p1-ablation-a1.md`; it has not
 been run.
 
 ### The dense stress set

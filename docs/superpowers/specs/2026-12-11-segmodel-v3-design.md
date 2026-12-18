@@ -33,7 +33,7 @@ score against simulated lineage.
 
 | # | Decision |
 |---|---|
-| U1 | Flows + distance + gradient-flow tracking, as Cellpose implements the flow targets. |
+| U1 | Flows + distance + gradient-flow tracking, as Cellpose implements the flow targets. One deliberate difference was ruled by the implementer (§5.1 step 3: the gradient reads only a cell's own heat; gate G1b 0.8476 → 0.9946): **it awaits the maintainer's approval** (§14 item 4). |
 | U2 | Instance norm, repositioned pooling (tunnel block), attention gates, residual blocks. |
 | U3 | Early division through attention that suppresses temporal segments (noise, future data) before they reach later layers: approach B, shared per-frame encoder + causal temporal attention. |
 | U4 | The file contract may be broken (contract 2); the earlier recommendation of a single-frame, contract-1 model is overridden. |
@@ -210,11 +210,11 @@ in `webSMLM.html`, sliced into the kit by name through `APP_FUNCTIONS` like `seg
 post-processing worker (`segPost`) with the same cache (`segModelMapCache` stores the two extra maps). Parameters in
 `postprocess.params`: `fg_threshold` 0.05–0.95, `h_min` 0–1, `min_area_um2` 0–10, `iters` 1–2000 (200),
 `min_sink_count` 1–10000 (10), `sink_dist_min` 0–1 (0.1). The sidebar keeps its two rows (Foreground threshold, Seed
-dynamics); the other three are file values.
+dynamics); the other four are file values.
 
 1. Mask `M = fg ≥ fg_threshold`; none → all zeros. Flows are divided by 5 (`SEG_FLOW_SCALE`).
 2. **Gradient-flow tracking.** Every mask pixel is moved `iters` times by `p ← p + f(p)`, `f` bilinearly interpolated
-   (Li 2008; Cellpose `follow_flows`), clamped to the image, a pixel freezing once `|f(p)| < 1e-3`. Doubles, fixed raster
+   (Li 2008; Cellpose `follow_flows`), clamped to the image, a pixel freezing once `|f_y(p)| + |f_x(p)| ≤ 1e-3`. Doubles, fixed raster
    order, no randomness: identical labels on every machine.
 3. **Sinks** (Cellpose 4.2.1.1 `get_masks_torch`). End points are truncated toward zero and counted into a histogram
    `H`. A sink is a pixel with `H > min_sink_count` that is the maximum of its 5×5 neighbourhood (ties to the first
@@ -354,7 +354,7 @@ written here before any run (the kit's own convention) and changed only by a led
 
 | Gate | Check | Pass |
 |---|---|---|
-| G0 | **Regression oracle, recorded before any code change**: outputs of `rod-bf-unet16-2.0.0` on three fixed synthetic images (kit seeds) — maps and labels hashed into `tests/fixtures/segmodel/` | After every sub-project: identical hashes (maps, labels) on CPU main thread, CPU workers and GPU; v1.0.0 likewise |
+| G0 | **Regression oracle, recorded before any code change**: outputs of `rod-bf-unet16-2.0.0` on three fixed synthetic images (kit seeds) — maps and labels hashed into `tests/fixtures/segmodel/` | After every sub-project: identical hashes (maps, labels) on the CPU main thread and the CPU workers; the GPU is not hash-pinned: its maps within 1e-4 of the CPU maps, its labels within the parity gate 2c; v1.0.0 is not covered (no such file in the repository; Task 1 ruling) |
 | G1a | Flow targets vs Cellpose 4.2.1.1's own `masks_to_flows_gpu` on 100 test masks, **at every pixel whose four gradient neighbours are all in the same instance or the background** (contact pixels differ by the §5.1 ruling and are pinned by Cellpose-free tests instead); optional test env, `skip` with the install command when `cellpose` is absent | max abs difference ≤ 1e-4 |
 | G1b | **Oracle round trip, no network**: GT labels → targets → `segPostFlowTracking(GT fg, GT dist, GT flows)` → labels, on the dense stress test set | F1@IoU 0.9 ≥ 0.98, and ≥ the same round trip through `segPostDistanceWatershed` with GT maps |
 | G1c | Determinism: worker = main thread = repeated runs, bit-identical labels; `iters`/params sweep leaves no NaN | exact |
@@ -413,16 +413,17 @@ phase contrast, 3D, multi-class labels, future-frame (non-causal) models, and an
 
 ## 13. Documentation, local-only work and process
 
-- **No commits, no pushes (U8).** Everything stays in the working tree of `webSMLM_local`, untracked or modified. This
-  spec and the plans are left untracked. The subagent-driven loop is adapted: implementers never commit; a task's
-  baseline is recorded before dispatch as the output of `git diff HEAD` plus the list of untracked files (and their
-  hashes); the review package is the working-tree diff against that baseline, written to a file under
-  `.superpowers/sdd/<plan>/` (git-ignored scratch). The ledger records tasks as complete with the file list, not with
-  commit ids.
+- **Where the work lives (U8, superseded 2026-12-18).** The maintainer first asked for no commits and no pushes. On
+  2026-12-18 they asked for everything to be committed in organised steps and pushed to the branch `Aun_local` (cut from
+  `webSMLM_local`), and there only: never `main` or `webSMLM_local`, no merge, no release, no force-push. Implementers
+  still never commit: the controller commits after a task's review, one commit per logical unit. A task's baseline is
+  recorded before dispatch as the output of `git diff HEAD` plus the list of untracked files (and their hashes); the
+  review package is the working-tree diff against that baseline, written to a file under `.superpowers/sdd/<plan>/`
+  (git-ignored scratch). The ledger records tasks as complete with the file list.
 - Per sub-project docs: `CLAUDE.md` (segmodel module paragraph), `docs/SEGMENTATION_DEV.md`, `docs/DOCUMENTATION.md`
   ("Segmentation model file (contract 2)"), `docs/design/live-segmentation.md` §3.10 versioning table,
   `models/segmentation/README.md` (model card), `CHANGELOG.md`; build-letter bump and module-index refresh per the repo
-  rule (the bump is an edit, not a commit, here); segmentation tests listed in `docs/SEGMENTATION_DEV.md` §Tests extended.
+  rule (the bump is committed with the app change); segmentation tests listed in `docs/SEGMENTATION_DEV.md` §Tests extended.
 
 ## 14. Open questions
 
@@ -431,3 +432,26 @@ phase contrast, 3D, multi-class labels, future-frame (non-causal) models, and an
    films are sufficient if nothing usable exists. Division timing is validated on simulation either way.
 2. Resolved: the maintainer's failing images stay sealed (G3c) so that no bias toward them enters.
 3. The real frame interval of the DeepBacs time series (for `interval_s`): read it from the dataset's Zenodo record.
+4. **Needs the maintainer's decision.** The own-heat flow target (§5.1 step 3) departs from U1's "as Cellpose implements
+   the flow targets". The measured reason is gate G1b (0.8476 with Cellpose 4.2.1.1's whole-image gradient, 0.9946 with
+   the own-heat gradient, 0.9749 for the distance-watershed on the same maps). Until the maintainer approves it, it
+   stands as an implementer ruling (Task 7), not as an approved decision. Reverting touches `flows.py` (the reference
+   and the batched path) and the tests that pin it.
+
+## 15. Carried from the P1 final review into P2–P3
+
+Before a flow model ships (P3):
+- **Post worker.** The merge loop is O(contact pairs × merges) (about 4 s for 10,000 merging sinks) and there is one
+  post worker running one job at a time with no cancel, so a slow flow job delays every later post-processing job,
+  Watershed and distance-watershed included. Use a priority queue keyed by dynamics, or terminate and respawn the post
+  worker when a job is superseded.
+- **Memory.** About 0.6 GB of transient arrays at 4096², and a Stop hook for a long post-processing job.
+- **Model card.** `config_sha256` (`export/cases.py`) ignores `[synth.stress]`: fix it before training on non-default
+  stress keys (use `config_text()`).
+- **Dense stress set.** P1's set forces 65 nm and 512 px and is one confluent scene type; §7.2 asks for a drawn pixel
+  size and a chosen fill.
+- **Training cost.** Flow targets cost about 400 B/px against batch × crop; the faster path that iterates only the
+  images still diffusing (and its frozen-image cliff) belongs here.
+
+Before the A1 run (gate G1d):
+- A scorer for the dense stress set in the kit; G1d(b) cannot be measured without it.

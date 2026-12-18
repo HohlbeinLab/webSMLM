@@ -44,8 +44,9 @@ python tools/segmodel/segmodel.py all \
 - Outputs, all under the git-ignored `temp/`: `temp/segmodel-d2/runs/<id>/` (`checkpoints/`, `train_log.jsonl`, `deployed.pt`, `tune.json`,
   `eval/model__rod-bf-unet16-flow-0.1.0/<set>/{metrics.json,masks/}`, `export/rod-bf-unet16-flow-0.1.0.safetensors`, `check.json`).
   **The model file is never committed and never put in `models/segmentation/`.**
-- If `all` reports a step before `train` as out of date (the kit's source files changed since the 2.0.0 run), it re-runs that step on the same
-  data; that is expected after P1 and cheap.
+- Nothing before `train` should report out of date: P1 changed `[model]`, `[train]` and `[postprocess]`, not `[synth]` or prepare's inputs. If
+  `all` reports `synth` or `prepare` out of date, stop and find out why before going on: re-running `synth` regenerates the whole dataset
+  (6,000 scenes).
 - **Duration.** The flow targets make a training step about 2.8 times slower (P1 task 5, batch 32 × 256, bf16, RTX 4500 Ada: 0.0916 → 0.2528
   s/step), so 30,000 steps take about 2.1 h instead of about 46 min at those step times, followed by `tune` and `eval` (tens of minutes; the kit
   README measured 45.6 min for `tune` with 4 workers on the default run). Nothing else should run on that GPU meanwhile

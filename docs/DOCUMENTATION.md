@@ -2746,10 +2746,10 @@ post-processing algorithm needs a new post-processing id (R10); retraining,
 new weights, defaults or metrics change only the model `version`.
 
 `tools/segmodel` writes these files and runs the reference forward pass; see its
-`README.md`. The two fixture files under `tests/fixtures/segmodel/` are valid
+`README.md`. The three fixture files under `tests/fixtures/segmodel/` are valid
 examples of the format (a depth-2 F16 file, a depth-3 I8 file with a third
 output, and a depth-2 file with four outputs and the post-processing
-`flow-tracking`), and `tests/io/test-segmodel-format.mjs` triggers every refusal
+`flow-tracking`); `tests/io/test-segmodel-format.mjs` and, for R10o (a missing flow output), `tests/cpu/test-segmodel-flow-model.mjs` trigger every refusal
 above.
 
 ### Pipeline (`pipeline`) {#pipeline}

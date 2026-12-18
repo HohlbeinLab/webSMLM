@@ -118,8 +118,9 @@ Compared: every pixel whose four gradient neighbours are all in its own instance
 
 Left out:
 - the contact pixels, where the own-heat rule differs on purpose;
-- the instance centres where `flows.py` is exactly 0. There are 380 such centres; at 234 of them Cellpose turns a
-  rounding residue into a unit vector, as above. Two of the centres are also contacts.
+- the instance centres where `flows.py` is exactly 0. There are 380 such centres; two of them are also contact pixels,
+  already left out above, so the test excludes 378 (the count it asserts). At 234 of those Cellpose turns a rounding residue into a unit
+  vector, as above; at the other 144 both give 0.
 
 Result on the 100 masks: **max |difference| = 2.98e-8 over 407,090 compared pixels** (44,669 of them instance pixels).
 This is the float32 rounding of `flows.py` against Cellpose's float64. 2,132 contact pixels were not compared; their

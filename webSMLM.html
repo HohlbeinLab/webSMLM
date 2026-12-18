@@ -22738,8 +22738,8 @@ function segPostFlowTracking(fg, dist, flowY, flowX, w, h, o){
   for(let i=0;i<n;i++) if(lab[i]&&!alive[lab[i]]) lab[i]=0;
   // 4b. Merge adjacent labels whose seed dynamics (the lower peak minus the saddle: the best min(dist) over a contact pair)
   // is <= hMin, lowest first, ties to the lower pair; the lower id absorbs the other.
-  // ponytail: each merge rescans every pair, O(pairs x merges): ~4 s for 10,000 sinks that all merge (in the post worker);
-  // a priority queue keyed by dynamics if real images get there.
+  // ponytail: each merge rescans every pair, O(pairs x merges): ~4 s for 10,000 sinks that all merge, in the one post worker (one job
+  // at a time, no cancel), which delays every later post-processing job: a priority queue keyed by dynamics before a flow model ships.
   const sad=new Map(); const key=(a,b)=>a<b?a*(S+1)+b:b*(S+1)+a;
   const contact=(p,q)=>{ const a=lab[p], b=lab[q]; if(!a||!b||a===b) return;
     const v=Math.min(dist[p],dist[q]), k=key(a,b); const c=sad.get(k); if(c===undefined||v>c) sad.set(k,v); };
