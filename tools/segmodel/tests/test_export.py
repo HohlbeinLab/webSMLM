@@ -169,6 +169,44 @@ class TestProductionExport(unittest.TestCase):
         with self.assertRaisesRegex(SegmodelError, "tune"):
             cases.export_model(ctx, self.manifest, [self.evaluation], inputs)
 
+    def test_four_head_model_exports_contract_1_with_its_named_outputs(self):
+        torch.manual_seed(4)
+        model = SegUNet(levels=1, base=4, convs=1, n_out=4).eval()
+        work = paths.Work(Path(self.tmp.name))
+        run = work.run("tiny")
+        run.mkdir(parents=True)
+        stored, deployed = quantise(fold_bn(model), "F16")
+        torch.save({"weights": deployed, "stored": stored, "config": self.cfg, "graph": model.to_graph()}, run / "deployed.pt")
+        paths.atomic_write(run / "tune.json", json.dumps(self.tuned))
+        np.savez(run / "ood.npz", mean=np.zeros(8, np.float32), std=np.ones(8, np.float32), ref=np.zeros((8, 8), np.float16))
+        ctx = cli.Ctx(self.cfg, argparse.Namespace(), work, "tiny", run, cli.REPO, cli.KIT)
+        self.assertIsNone(cases.export_model(ctx, self.manifest, [self.evaluation], [("synth-0", scenes()[0]["image"], 100.)]))
+        meta, desc, tensors = read_segmodel(run / "export" / "tiny-1.0.0.safetensors")
+        self.assertEqual(meta["contract"], "1")
+        self.assertEqual([(q["name"], q["channel"], q["act"]) for q in desc["graph"]["outputs"]],
+                         [("foreground", 0, "sigmoid"), ("distance", 1, "sigmoid"), ("flow_y", 2, "none"), ("flow_x", 3, "none")])
+        self.assertEqual(desc["postprocess"]["id"], "distance-watershed")
+        self.assertEqual(tensors["head.weight"].shape, (4, 4, 1, 1))
+        self.assertEqual(tensors["selftest.output"].shape, (1, 4, 32, 32))
+        from segmodel.export.reader import read_safetensors
+        _, _, case_tensors, _ = read_safetensors(run / "export" / "parity-cases.safetensors")
+        h, w = scenes()[0]["image"].shape
+        for name in ("synth-0.flow_y", "synth-0.flow_x"):   # flow parity: the cases keep the flow maps too
+            self.assertEqual((case_tensors[name].dtype, case_tensors[name].shape), (np.float32, (h, w)))
+
+    def test_flow_tracking_export_writes_its_six_parameters_in_order(self):
+        self.cfg = config.load([], ["run.device=cpu", "model.id=tiny", "model.levels=1", "model.base_channels=4",
+            "model.convs_per_level=1", "ood.feature=bott.conv0", "ood.window_px=64", "ood.n_reference=8",
+            "ood.k=1", 'data.test_sets=["synth-test"]', "export.selftest_px=32", "model.heads=fg-dist-flow",
+            "postprocess.id=flow-tracking", "postprocess.iters=150", "postprocess.min_sink_count=12",
+            "postprocess.sink_dist_min=0.2"])
+        torch.manual_seed(4)
+        model = SegUNet(levels=1, base=4, convs=1, n_out=4).eval()
+        desc = cases.describe_model(self.cfg, model.to_graph(), self.tuned, self.manifest, [self.evaluation])
+        self.assertEqual(desc["postprocess"]["id"], "flow-tracking")
+        self.assertEqual(list(desc["postprocess"]["params"].items()), [("fg_threshold", .5), ("h_min", .2),
+            ("min_area_um2", .1), ("iters", 150), ("min_sink_count", 12), ("sink_dist_min", .2)])
+
     def test_known_answer_mac_per_pixel_includes_the_bottleneck_level(self):
         self.assertEqual(cases.mac_per_px(self.model.to_graph()), 548.)
 

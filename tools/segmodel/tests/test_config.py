@@ -42,18 +42,37 @@ class TestConfig(unittest.TestCase):
 
     def test_default_toml_and_schema_agree_both_ways_one_key_per_line(self):
         text = config.DEFAULT.read_text(encoding="utf-8")
-        raw = tomllib.loads(text)
-        self.assertEqual({s: set(t) for s, t in raw.items()}, {s: set(t) for s, t in config.SCHEMA.items()})
+        raw, flat = tomllib.loads(text), {}
+        for s, t in raw.items():   # [synth.stress] reads as a table inside [synth]; SCHEMA names it "synth.stress"
+            flat[s] = {k for k, v in t.items() if not isinstance(v, dict)}
+            flat.update({f"{s}.{k}": set(v) for k, v in t.items() if isinstance(v, dict)})
+        self.assertEqual(flat, {s: set(t) for s, t in config.SCHEMA.items()})
         sec, seen = None, {}
         for line in text.splitlines():
             line = line.split("#")[0].strip()
-            if m := re.fullmatch(r"\[(\w+)\]", line):
+            if m := re.fullmatch(r"\[([\w.]+)\]", line):
                 sec = m[1]
             elif line:
                 m = re.fullmatch(r"(\w+) = \S.*", line)
                 self.assertIsNotNone(m, f"not one key per line: {line!r}")
                 seen.setdefault(sec, []).append(m[1])
         self.assertEqual({s: sorted(k) for s, k in seen.items()}, {s: sorted(k) for s, k in config.SCHEMA.items()})
+
+    def test_heads_and_flow_weight_default_to_the_two_head_model_and_cellpose_weight(self):
+        cfg = config.load([], [])
+        self.assertEqual((cfg["model"]["heads"], cfg["train"]["w_flow"]), ("fg-dist", 1.0))
+        self.assertEqual(config.load([], ["model.heads=fg-dist-flow"])["model"]["heads"], "fg-dist-flow")
+        self.assertIn('"fg-dist", "fg-dist-flow"', self.error(sets=["model.heads=flow"]))
+        self.assertIn("[train] w_flow", self.error(sets=["train.w_flow=-1"]))
+
+    def test_postprocess_defaults_to_distance_watershed_and_flow_tracking_needs_the_flow_heads(self):
+        self.assertEqual(config.load([], [])["postprocess"],
+                         {"id": "distance-watershed", "iters": 200, "min_sink_count": 10, "sink_dist_min": 0.1})
+        cfg = config.load([], ["model.heads=fg-dist-flow", "postprocess.id=flow-tracking"])
+        self.assertEqual(cfg["postprocess"]["id"], "flow-tracking")
+        self.assertIn('[model] heads = "fg-dist-flow"', self.error(sets=["postprocess.id=flow-tracking"]))
+        self.assertIn("[postprocess] iters", self.error(sets=["postprocess.iters=0"]))
+        self.assertIn("[postprocess] min_sink_count", self.error(sets=["postprocess.min_sink_count=10001"]))
 
     def test_unknown_key_and_section_name_the_key_and_the_file(self):
         f = self.overlay("typo.toml", "[train]\nbatchsize = 8\n")
@@ -169,9 +188,29 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(config.section_text(cfg, "synth.seed"), "[synth]\nseed = 20261110\n")
         self.assertNotIn("name", config.section_text(cfg, "run"))
 
+    def test_synth_stress_keys_default_to_the_former_module_constants_in_a_section_of_their_own(self):
+        cfg = config.load([], [])
+        self.assertEqual(cfg["synth.stress"], {"colony_n": [20, 200], "area_fraction": [0.02, 0.35], "p_scattered": 0.6,
+                                               "shot_scale": 1.0, "read_scale": 1.0})
+        self.assertEqual(config.load([], ["synth.stress.colony_n=[200, 400]"])["synth.stress"]["colony_n"], [200, 400])
+        f = self.overlay("stress.toml", "[synth]\nseed = 7\n[synth.stress]\np_scattered = 0.0\n")
+        got = config.load([f], [])
+        self.assertEqual((got["synth"]["seed"], got["synth.stress"]["p_scattered"]), (7, 0.0))
+        self.assertIn("[synth.stress] colony_n = [400, 200]", self.error(sets=["synth.stress.colony_n=[400, 200]"]))
+        self.assertIn("[synth.stress] typo", self.error([self.overlay("typo.toml", "[synth.stress]\ntypo = 1\n")]))
+        self.assertIn("[synth.stress] shot_scale", self.error(sets=["synth.stress.shot_scale=0"]))
+        # [synth]'s own text (the synth step's read) does not see the section; one key of it reads like any other
+        moved = config.load([], ["synth.stress.p_scattered=0"])
+        self.assertEqual(config.section_text(moved, "synth"), config.section_text(cfg, "synth"))
+        self.assertEqual(config.section_text(cfg, "synth.stress.p_scattered"), "[synth.stress]\np_scattered = 0.6\n")
+        self.assertNotEqual(config.sections_sha256(moved, ["synth.stress"]), config.sections_sha256(cfg, ["synth.stress"]))
+
     def test_dumps_round_trips(self):
-        cfg = config.load([], ["run.name=ä\"b", "synth.width_um=[0.9,0.1]", "train.lr=1e-05", "data.test_sets=[]"])
-        self.assertEqual(tomllib.loads(config.dumps(cfg)), cfg)
+        cfg = config.load([], ["run.name=ä\"b", "synth.width_um=[0.9,0.1]", "train.lr=1e-05", "data.test_sets=[]",
+                               "synth.stress.p_scattered=0.5"])
+        raw = tomllib.loads(config.dumps(cfg))
+        raw["synth.stress"] = raw["synth"].pop("stress")
+        self.assertEqual(raw, cfg)
         stored = self.overlay("config.toml", config.dumps(cfg))
         self.assertEqual(config.load([stored], []), cfg)
 

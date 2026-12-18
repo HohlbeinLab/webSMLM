@@ -12,7 +12,7 @@ import torch
 from segmodel import cli, config, paths
 from segmodel.bridge import Bridge
 from segmodel.registry import load as load_registry
-from segmodel.eval import evaluate, metrics, results
+from segmodel.eval import evaluate, metrics, pipeline, results
 from segmodel.export.fold import fold_bn, quantise
 from segmodel.train.model import SegUNet
 
@@ -102,7 +102,7 @@ class TestEval(unittest.TestCase):
                 return np.linspace(.9, 1.1, 32 * 32).astype(np.float32).reshape(32, 32)
 
         class Web:
-            def camera(self, lam, offset, offset_std, prnu, gain, read_noise, seed, cam):
+            def camera(self, lam, offset, offset_std, prnu, gain, read_noise, seed, cam, frame=0):
                 return (lam / gain + offset).astype(np.float32)
 
         rendered = evaluate.render_n2(ctx, Isc(), Web())
@@ -169,6 +169,55 @@ class TestEval(unittest.TestCase):
             self.assertLess(float(graph(image, meta)["fg"].max()), .01)
             self.assertGreater(float(unfolded(image, meta)["fg"].min()), .99)
             forward.assert_called_once()
+
+    def test_four_head_deployed_model_reads_foreground_and_distance_by_name(self):
+        work = paths.Work(self.root)
+        run = work.run("tiny")
+        run.mkdir(parents=True)
+        model = SegUNet(levels=1, base=4, convs=1, n_out=4).eval()
+        with torch.no_grad():
+            model.head.weight.zero_()
+            model.head.bias.copy_(torch.tensor([10., -10., 3., -3.]))
+        stored, deployed = quantise(fold_bn(model), "F16")
+        torch.save({"weights": deployed, "stored": stored, "config": self.cfg, "graph": model.to_graph()}, run / "deployed.pt")
+        paths.atomic_write(run / "tune.json", json.dumps({"post": {"fg_threshold": .5, "h_min": .2},
+            "ood": {**self.cfg["ood"], "threshold": 1.}}))
+        np.savez(run / "ood.npz", mean=np.zeros(8, np.float32), std=np.ones(8, np.float32), ref=np.zeros((8, 8), np.float16))
+        ctx = cli.Ctx(self.cfg, argparse.Namespace(), work, "tiny", run, cli.REPO, cli.KIT)
+        image, _, meta = records()[0]
+        with Bridge() as bridge:
+            predictor = evaluate.Predictor(ctx, bridge)
+            self.assertEqual([q["name"] for q in predictor.desc["graph"]["outputs"]],
+                             ["foreground", "distance", "flow_y", "flow_x"])
+            out = predictor(image, meta)
+        self.assertGreater(float(out["fg"].min()), .99)
+        self.assertLess(float(out["dist"].max()), .01)
+
+    def test_finish_runs_the_post_processing_the_description_names(self):
+        # Two discs whose flows (5 x the unit vector) point at their centres; the app's own functions through the bridge.
+        y, x = np.mgrid[:20, :34].astype(np.float64)
+        fg, dist, fy, fx = (np.zeros((20, 34), np.float32) for _ in range(4))
+        for cy, cx in ((10, 9), (10, 24)):
+            d = np.hypot(y - cy, x - cx)
+            inside, n = d <= 6, np.maximum(d, 1)
+            fg[inside], dist[inside] = 1, (1 - d / 6)[inside]
+            fy[inside], fx[inside] = (-5 * (y - cy) / n)[inside], (-5 * (x - cx) / n)[inside]
+        cfg = config.load([], ["model.heads=fg-dist-flow", "postprocess.id=flow-tracking", "model.levels=1",
+                               "model.base_channels=4", "model.convs_per_level=1", "ood.feature=bott.conv0", "ood.k=1"])
+        desc = pipeline.desc_for(cfg, SegUNet(levels=1, base=4, convs=1, n_out=4).to_graph())
+        self.assertEqual(desc["postprocess"], {"id": "flow-tracking", "params": {"fg_threshold": .5, "h_min": .2,
+            "min_area_um2": .1, "iters": 200, "min_sink_count": 10, "sink_dist_min": .1}})
+        fm = {"maps": [fg, dist, fy, fx], "windows": [np.zeros(4)]}
+        ood = {"mean": np.zeros(4, np.float32), "std": np.ones(4, np.float32), "ref": np.zeros((1, 4), np.float32)}
+        with Bridge() as bridge:
+            got = pipeline.finish(desc, fm, ood, 100., bridge)
+            want = bridge.call("segPostFlowTracking", fg.ravel(), dist.ravel(), fy.ravel(), fx.ravel(), 34, 20,
+                               {"fgThreshold": .5, "hMin": .2, "minAreaPx": got["min_area_px"], "iters": 200,
+                                "minSinkCount": 10, "sinkDistMin": .1})
+        self.assertEqual(got["n_cells"], 2)
+        np.testing.assert_array_equal(got["labels"].ravel(), want)
+        self.assertIs(got["flow_y"], fy)
+        self.assertIs(got["flow_x"], fx)
 
     def test_synthetic_command_uses_current_hash_without_prepare_lookup(self):
         self.cfg["data"]["ood_negatives"] = []
@@ -255,7 +304,7 @@ class TestEval(unittest.TestCase):
             def bf_world(self, spec):
                 return transmission.copy()
         class Web:
-            def camera(self, lam, offset, offset_std, prnu, gain, read_noise, seed, cam):
+            def camera(self, lam, offset, offset_std, prnu, gain, read_noise, seed, cam, frame=0):
                 return (lam / gain + offset).astype(np.float32)
             def call(self, name, lam, offset, *args, **kwargs):
                 return {}, lam + offset

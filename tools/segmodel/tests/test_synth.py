@@ -343,6 +343,22 @@ class TestGeometry(unittest.TestCase):
         self.assertAlmostEqual(f[3]["extent_um"][0], 640 * 0.065)
         self.assertEqual(f[3]["packing"], a[3]["packing"])          # the other streams do not depend on p
 
+    def test_the_stress_keys_reach_the_packing_and_camera_draws(self):
+        colonies = config.load([], ["synth.confluent_p=0", "synth.stress.p_scattered=0", "synth.stress.colony_n=[30, 30]"])
+        for i in range(3):
+            m = G.draw_geometry(5, i, colonies)[3]
+            self.assertEqual((m["packing"], m["n_target"]), ("colony", 30))
+        frac = config.load([], ["synth.stress.area_fraction=[0.3, 0.3]"])
+        self.assertEqual(G.place_scattered(seeds.rng(3), 50.0, 50.0, frac)[1]["area_fraction_target"], 0.3)
+        gen = _gen()
+        base = gen.draw_camera(5, 2, 0, CFG)
+        noisy = gen.draw_camera(5, 2, 0, config.load([], ["synth.stress.shot_scale=2", "synth.stress.read_scale=3"]))
+        # shot noise x2: a quarter of the e- per ADU (same mean ADU, B = fill x range x gain); read noise in ADU x3
+        self.assertEqual(noisy["gain_e_per_adu"], base["gain_e_per_adu"] / 4)
+        self.assertEqual(noisy["read_noise_e"] / noisy["gain_e_per_adu"], 3 * base["read_noise_e"] / base["gain_e_per_adu"])
+        self.assertEqual({k: v for k, v in noisy.items() if k not in ("gain_e_per_adu", "read_noise_e")},
+                         {k: v for k, v in base.items() if k not in ("gain_e_per_adu", "read_noise_e")})
+
     def test_labels_follow_the_half_coverage_rule_on_a_colony(self):
         caps, _ = G.place_colony(seeds.rng(1), 20.0, 20.0, CFG)
         lab_f, dist_f = R.rasterise_lattice(caps, (200, 200), 0.1, 4)
@@ -997,6 +1013,23 @@ class TestSynthHash(unittest.TestCase):
         self.assertNotEqual(mf.synth_hash(DEFAULTS, "m", "s2"), base)
         with mock.patch.object(mf, "GENERATOR_VERSION", "9.9.9"):
             self.assertNotEqual(mf.synth_hash(DEFAULTS, "m", "s"), base)
+
+    # synth_hash(default config, "m", "s") before [synth.stress] existed: the keys at their defaults keep every dataset.
+    DEFAULT_HASH = "5dec9c71221696c864892517886dcdd9a1d5733bbecc1656b2ed92af0b12235d"
+    STRESS_ALT = {"colony_n": [200, 400], "area_fraction": [0.1, 0.5], "p_scattered": 0.0, "shot_scale": 2.0,
+                  "read_scale": 2.0}
+
+    def test_stress_keys_enter_the_synth_hash_only_away_from_their_defaults(self):
+        from segmodel.synth import manifest as mf
+        DEFAULTS = config.load([])
+        self.assertEqual(set(self.STRESS_ALT), set(config.SCHEMA["synth.stress"]))   # a new key needs a row
+        self.assertEqual(mf.synth_hash(DEFAULTS, "m", "s"), self.DEFAULT_HASH)
+        self.assertEqual(mf.synth_hash(config.load([], ["synth.stress.p_scattered=0.6"]), "m", "s"), self.DEFAULT_HASH)
+        for k, v in self.STRESS_ALT.items():
+            cfg = json.loads(json.dumps(DEFAULTS))
+            cfg["synth.stress"][k] = v
+            self.assertNotEqual(mf.synth_hash(cfg, "m", "s"), self.DEFAULT_HASH, k)
+            self.assertIn(f"[synth.stress]\n{k} = ", mf.config_text(cfg))
 
     @unittest.skipUnless(HAVE_NODE, "needs Node.js 20+ on the PATH (nodejs.org)")
     def test_an_unrelated_edit_of_webSMLM_html_keeps_the_slice_hash(self):

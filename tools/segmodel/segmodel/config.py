@@ -63,7 +63,8 @@ SCHEMA = {
     "run": {"name": _s(1, 16), "seed": _SEED, "work_dir": _s(0, 240), "device": _c("auto", "cpu", "cuda")},
     "model": {"id": _s(1, 64), "name": _s(1, 128), "version": _s(1, 32), "levels": _i(1, 6),
               "base_channels": _i(4, 128), "convs_per_level": _i(1, 4), "upsample": _c("bilinear", "nearest"),
-              "batchnorm": _B, "pixel_size_min_nm": _f(10.0, 1000.0), "pixel_size_max_nm": _f(10.0, 1000.0),
+              "batchnorm": _B, "heads": _c("fg-dist", "fg-dist-flow"),
+              "pixel_size_min_nm": _f(10.0, 1000.0), "pixel_size_max_nm": _f(10.0, 1000.0),
               "modalities": _l(_c("brightfield", "phase-contrast", "fluorescence", "dic"), 1, 4)},
     "input": {"norm_lo_pct": _f(0.0, 50.0), "norm_hi_pct": _f(50.0, 100.0), "clip": _range(-100.0, 100.0),
               "invert": _B},
@@ -76,13 +77,17 @@ SCHEMA = {
               "max_clip_frac": _f(0.0, 1.0), "prnu_pct": _range(0.0, 100.0), "zernike_sigma_waves": _f(0.0, 1.0),
               "focus_offset_um": _range(-10.0, 10.0), "confluent_p": _P, "confluent_cover": _range(0.0, 1.0),
               "height_field_um": _range(0.0, 10.0), "raised_p": _P, "raised_dz_um": _range(0.0, 20.0)},
+    # [synth.stress] (a TOML table inside [synth], a section of its own here): the stress set's levers (design v3 §7.2).
+    # Only values away from default.toml's enter the synth hash (synth/manifest.config_text).
+    "synth.stress": {"colony_n": _l(_i(1, 100_000), 2, 2, ordered=True), "area_fraction": _range(0.0, 1.0),
+                     "p_scattered": _P, "shot_scale": _f(0.1, 10.0), "read_scale": _f(0.0, 10.0)},
     "train": {"steps": _i(1, 10_000_000), "batch": _i(1, 1024), "crop_px": _i(16, 4096), "lr": _f(1e-8, 1.0),
               "lr_min": _f(0.0, 1.0), "warmup": _i(0, 10_000_000), "weight_decay": _f(0.0, 1.0),
               "grad_clip": _f(0.0, 1000.0), "amp": _c("auto", "bf16", "fp16", "off"),
               "eval_every": _i(1, 10_000_000), "eval_subset": _i(1, 100_000), "keep_last": _i(1, 1000),
               "async_validation": _B,
               "cudnn_benchmark": _B, "channels_last": _B, "compile": _B, "loader_cap": _i(1, 256),
-              "num_workers": _i(-1, 64), "w_gap": _f(0.0, 1000.0), "dist_weight": _f(0.0, 1000.0),
+              "num_workers": _i(-1, 64), "w_gap": _f(0.0, 1000.0), "dist_weight": _f(0.0, 1000.0), "w_flow": _f(0.0, 1000.0),
               "dist_loss": _c("bce", "smoothl1"), "dist_bg_weight": _f(0.0, 1000.0), "fg_crop_share": _P, "oom_fallback": _B,
               "real_ratio": _P, "validation_set": _s(0, 64)},
     "augment": {"preset": _c("full", "flips"), "scale": _range(0.1, 10.0), "scale_p": _P, "rot90_flip": _B, "gamma_p": _P,
@@ -92,6 +97,8 @@ SCHEMA = {
                 "requant_p": _P, "requant_bits": _l(_i(1, 16), 1, 16), "real_scale": _range(0.1, 10.0)},
     "tune": {"post_grid_fg": _l(_f(0.05, 0.95), 1, 64), "post_grid_h": _l(_f(0.0, 1.0), 1, 64),
              "min_area_um2": _f(0.0, 10.0), "workers": _i(1, 256)},
+    "postprocess": {"id": _c("distance-watershed", "flow-tracking"), "iters": _i(1, 2000), "min_sink_count": _i(1, 10000),
+                    "sink_dist_min": _f(0.0, 1.0)},
     "export": {"dtype": _c("F16", "F32", "I8"), "selftest_px": _i(32, 256), "parity_atol": _f(1e-12, 1e-3),
                "parity_rtol": _f(0.0, 1e-2)},
     "ood": {"feature": _s(1, 64), "window_px": _i(64, 1024), "k": _i(1, 32), "n_reference": _i(8, 1024),
@@ -202,6 +209,9 @@ def _merge(cfg, data, src):
         if not isinstance(table, dict):
             raise ConfigError(f"[{sec}] in {src} is not a table", "write it as a [section] with key = value lines")
         for key, v in table.items():
+            if isinstance(v, dict) and f"{sec}.{key}" in SCHEMA:   # [synth.stress] parses as a table inside [synth]
+                _merge(cfg, {f"{sec}.{key}": v}, src)
+                continue
             k = SCHEMA[sec].get(key)
             if k is None:
                 raise ConfigError(f"unknown key [{sec}] {key} in {src}", UNKNOWN_TODO)
@@ -215,7 +225,7 @@ def _merge(cfg, data, src):
 def parse_set(text):
     """`SECTION.KEY=VALUE` → (section, key, value). VALUE is a TOML value; a bare word is a string (`run.name=g0`)."""
     lhs, eq, raw = text.partition("=")
-    sec, dot, key = lhs.strip().partition(".")
+    sec, dot, key = lhs.strip().rpartition(".")   # synth.stress.colony_n: section "synth.stress"
     if not (eq and dot and sec and key):
         raise ConfigError(f"--set {text} is not SECTION.KEY=VALUE", "write it as, e.g., --set train.batch=8")
     try:
@@ -243,12 +253,15 @@ def load(files, sets=()):
         if not cfg[sec][lo] < cfg[sec][hi]:
             raise ConfigError(f"[{sec}] {lo} = {cfg[sec][lo]:g} is not below {hi} = {cfg[sec][hi]:g}",
                               f"make {lo} smaller than {hi}")
+    if cfg["postprocess"]["id"] == "flow-tracking" and cfg["model"]["heads"] != "fg-dist-flow":
+        raise ConfigError('[postprocess] id = "flow-tracking" reads the flow outputs, which only [model] heads = '
+                          '"fg-dist-flow" has', 'set [model] heads = "fg-dist-flow", or id = "distance-watershed"')
     return cfg
 
 
 def section_text(cfg, sec):
     """Canonical text of a section, or of one `section.key`, for hashing: sorted keys, JSON values."""
-    s, _, key = sec.partition(".")
+    s, _, key = (sec, "", "") if sec in cfg else sec.rpartition(".")
     keys = [key] if key else sorted(cfg[s])
     body = "".join(f"{k} = {json.dumps(cfg[s][k], sort_keys=True)}\n" for k in keys if (s, k) not in HASH_EXCLUDED)
     return f"[{s}]\n{body}"

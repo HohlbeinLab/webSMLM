@@ -105,14 +105,18 @@ def draw_optics(D, i, caps, cfg, z_off=None):
 
 def draw_camera(D, i, a, cfg):
     """The camera stream at attempt a (a > 0: a redraw after clipping); the stream's seed is webSMLM's noise seed.
-    Every value is drawn for both camera types, so the stream does not depend on the type."""
-    s = cfg["synth"]
+    Every value is drawn for both camera types, so the stream does not depend on the type. [synth.stress] shot_scale k
+    divides the drawn e- per ADU by k^2 (B = fill x range x gain falls with it, so the mean ADU stays and the shot noise
+    grows by k) and the read noise in e- by k^2 / read_scale (read noise in ADU x read_scale); at 1 both are the draws."""
+    s, st = cfg["synth"], cfg["synth.stress"]
     seed = seeds.stage_seed(D, i, "camera", a)
     r = seeds.rng(seed)
     return {"type": "scmos" if r.random() < P_SCMOS else "emccd", "bits": 16 if r.random() < P_BITS16 else 12,
             "offset": float(r.uniform(*OFFSET_ADU)), "offset_std": float(r.uniform(*OFFSET_STD_ADU)),
-            "prnu_pct": float(r.uniform(*s["prnu_pct"])), "read_noise_e": float(r.uniform(*READ_NOISE_E)),
-            "gain_e_per_adu": float(r.uniform(*GAIN_E_PER_ADU)), "em_gain": float(r.uniform(*EM_GAIN)),
+            "prnu_pct": float(r.uniform(*s["prnu_pct"])),
+            "read_noise_e": float(r.uniform(*READ_NOISE_E)) * st["read_scale"] / st["shot_scale"] ** 2,
+            "gain_e_per_adu": float(r.uniform(*GAIN_E_PER_ADU)) / st["shot_scale"] ** 2,
+            "em_gain": float(r.uniform(*EM_GAIN)),
             "qe": QE, "cic": CIC, "fill": float(r.uniform(*s["fill"])), "export8": bool(r.random() < P_EXPORT8),
             "noise_seed": seed}
 
@@ -253,15 +257,33 @@ def render_from_meta(meta, wb, ib):
     return _scene(meta, labels, dist, grid, *render_camera(t, meta, wb))
 
 
-def generate_scene(D, i, split, cfg, wb, ib, override=None):
-    """Scene i of dataset D under the redraw rules: {image f32 [h, w], labels u16|u32, dist f32, meta}."""
-    name = f"scene {split}/{i} of dataset seed {D}"
+def draw_settled(D, i, split, cfg, override=None):
+    """draw_scene under the geometry redraw rule: an unsettled colony is redrawn at the next attempt index."""
     for a_geom in range(GEOMETRY_REDRAWS + 1):
         meta = draw_scene(D, i, split, cfg, override, a_geom)
         if meta["geometry"]["settled"]:
-            break
-    else:
-        raise SceneError(f"{name}: its colony is still unsettled after {GEOMETRY_REDRAWS} redraws")
+            return meta
+    raise SceneError(f"scene {split}/{i} of dataset seed {D}: its colony is still unsettled after {GEOMETRY_REDRAWS} "
+                     "redraws")
+
+
+# The dense stress test set (design v3 §7.2, gate G1b): every scene a confluent monolayer covering U(0.5, 1) of the
+# field, at low camera fill (below the training prior's 0.15), 512 px at 65 nm so a field holds 200-400 cells. Its own
+# dataset seed, no default [synth] seed; never used for tuning. Scene i: generate_scene(STRESS_SEED, i, "stress",
+# stress_cfg(cfg), wb, ib, STRESS_OVERRIDE), or its drawn meta alone from draw_settled with the same arguments.
+STRESS_SEED = 20261217
+STRESS_OVERRIDE = {"pixel_nm": 65.0, "size_px": 512}
+
+
+def stress_cfg(cfg):
+    return {**cfg, "synth": {**cfg["synth"], "confluent_p": 1.0, "confluent_cover": [0.5, 1.0], "fill": [0.03, 0.15]},
+            "synth.stress": {**cfg["synth.stress"], "p_scattered": 0.0}}
+
+
+def generate_scene(D, i, split, cfg, wb, ib, override=None):
+    """Scene i of dataset D under the redraw rules: {image f32 [h, w], labels u16|u32, dist f32, meta}."""
+    name = f"scene {split}/{i} of dataset seed {D}"
+    meta = draw_settled(D, i, split, cfg, override)
     t, labels, dist, grid = render_optics(meta, ib)
     c = _scene_cfg(cfg, override or {})
     for a_cam in range(CAMERA_REDRAWS + 1):

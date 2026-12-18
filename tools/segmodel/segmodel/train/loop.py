@@ -20,8 +20,9 @@ from ..eval import metrics, pipeline
 from ..export.fold import fold_bn
 from ..export.graph import to_torch
 from .data import SynthCrops, MixedCrops, arrays, make_loader, split_records, synth_directory, validate_scene, refuse_frozen_run, training_splits
+from .flows import flows_batch
 from .losses import seg_loss
-from .model import SegUNet
+from .model import HEADS, OUTPUT_NAMES, SegUNet
 from .targets import gap_mask
 from .telemetry import timed_validation, vram_evidence
 
@@ -32,8 +33,9 @@ def configuration_hash(cfg):
 
 def model_for(cfg):
     m = cfg["model"]
+    # .get: checkpoints saved before [model] heads existed are two-head models
     return SegUNet(levels=m["levels"], base=m["base_channels"], convs=m["convs_per_level"],
-                   upsample=m["upsample"], batchnorm=m["batchnorm"])
+                   upsample=m["upsample"], batchnorm=m["batchnorm"], n_out=HEADS[m.get("heads", "fg-dist")])
 
 
 def load_checkpoint(path, device):
@@ -149,13 +151,15 @@ def train_step(model, optimiser, scaler, batch, device, amp_dtype, cfg):
     optimiser.zero_grad(set_to_none=True)
     with torch.autocast(device.type, dtype=amp_dtype, enabled=amp_dtype is not None):
         z = model(x)
-    loss, fg, distance = seg_loss(z, labels > 0, dist, gap_mask(labels), cfg)
-    scaler.scale(loss).backward()
+    # Flow targets come from the same augmented label crop as fg and gap, on the device, outside autocast.
+    flows = flows_batch(labels) if "flow_y" in OUTPUT_NAMES.get(z.shape[1], ()) else None
+    losses = seg_loss(z, labels > 0, dist, gap_mask(labels), cfg, flows)
+    scaler.scale(losses[0]).backward()
     scaler.unscale_(optimiser)
     torch.nn.utils.clip_grad_norm_(model.parameters(), cfg["train"]["grad_clip"])
     scaler.step(optimiser)
     scaler.update()
-    return float(loss.detach()), float(fg.detach()), float(distance.detach())
+    return tuple(float(value.detach()) for value in losses)  # (loss, fg, dist[, flow])
 
 
 def _snapshot(model, optimiser, scaler, cuda):
@@ -497,7 +501,7 @@ def run_training(ctx, train_records, val_records, real_records=None):
                 before = _snapshot(model, optimiser, scaler, cuda)
                 in_update = True
                 try:
-                    loss, fg, distance = train_step(training_model, optimiser, scaler, batch, device, amp_dtype, cfg)
+                    loss, fg, distance, *flow = train_step(training_model, optimiser, scaler, batch, device, amp_dtype, cfg)
                 except (torch.cuda.OutOfMemoryError, log.SegmodelError):
                     raise
                 except Exception as exc:
@@ -508,7 +512,7 @@ def run_training(ctx, train_records, val_records, real_records=None):
                     raise
                 if cuda:
                     torch.cuda.synchronize()
-                if not all(math.isfinite(value) for value in (loss, fg, distance)):
+                if not all(math.isfinite(value) for value in (loss, fg, distance, *flow)):
                     scaler = _rollback(model, optimiser, scaler, before, device)
                     before = None
                     raise log.SegmodelError("train", f"loss is not finite at step {step + 1}",
@@ -532,8 +536,8 @@ def run_training(ctx, train_records, val_records, real_records=None):
             free = (lambda a: a[0] / a[1])(torch.cuda.mem_get_info()) if cuda else None
             if 2 <= step <= 10:
                 history[step] = elapsed
-            emit({"step": step, "loss": loss, "fg": fg, "dist": distance, "lr": effective["lr"],
-                  "batch": effective["batch"], "crop_px": effective["crop_px"], "step_s": elapsed,
+            emit({"step": step, "loss": loss, "fg": fg, "dist": distance, **({"flow": flow[0]} if flow else {}),
+                  "lr": effective["lr"], "batch": effective["batch"], "crop_px": effective["crop_px"], "step_s": elapsed,
                   "mem_free_frac": free, "wait_s": wait_seconds})
             if step % t["eval_every"] == 0 or step == t["steps"]:
                 evaluate()

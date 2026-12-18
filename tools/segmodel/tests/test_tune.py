@@ -19,7 +19,7 @@ from segmodel.eval.pipeline import desc_for
 from segmodel.export.fold import check_modules, fold_bn, quantise
 from segmodel.export.graph import run_graph, to_torch
 from segmodel.export import proxy32, ood
-from segmodel.train.model import SegUNet, randomise_bn
+from segmodel.train.model import OUTPUT_NAMES, SegUNet, randomise_bn
 from tests.test_train import scenes
 
 
@@ -148,6 +148,21 @@ class TestTune(unittest.TestCase):
             for actual, original in zip(folded[key], stored[key]):
                 np.testing.assert_array_equal(actual, original)
                 self.assertEqual(actual.dtype, np.float32)
+
+    def test_desc_for_and_fold_check_take_the_outputs_from_the_model(self):
+        cfg = config.load([], ["run.device=cpu", "model.levels=1", "model.base_channels=4",
+                               "model.convs_per_level=1", "ood.feature=bott.conv0"])
+        for n_out, names in OUTPUT_NAMES.items():
+            with self.subTest(n_out=n_out):
+                torch.manual_seed(6)
+                model = SegUNet(levels=1, base=4, convs=1, n_out=n_out).eval()
+                randomise_bn(model, torch.Generator().manual_seed(7))
+                outputs = desc_for(cfg, model.to_graph())["graph"]["outputs"]
+                self.assertEqual([q["name"] for q in outputs], list(names))
+                self.assertEqual([q["channel"] for q in outputs], list(range(n_out)))
+                with patch.object(tune, "run_graph", wraps=run_graph) as forward:
+                    self.assertLessEqual(tune.fold_check(model, cfg, fold_bn(model)), 1e-5)
+                self.assertEqual([q["channel"] for q in forward.call_args.args[1]], list(range(n_out)))
 
     def test_fold_check_still_rejects_incorrect_folded_weights(self):
         torch.manual_seed(5)

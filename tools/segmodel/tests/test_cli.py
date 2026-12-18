@@ -344,6 +344,9 @@ class TestRunConfiguration(CliCase):
         self.assertEqual(self.calls, [])
         self.assertEqual(self.stored_cfg()["train"]["batch"], 8)
 
+    def test_train_reads_the_postprocess_section_its_validation_runs(self):
+        self.assertIn("[postprocess] iters", self.fails("train", "--run", RUN, "--set", "postprocess.iters=50"))
+
     def test_resume_may_change_train_steps_and_updates_the_stored_file(self):
         self.assertIn("[train] steps", self.fails("train", "--run", RUN, "--set", "train.steps=60000"))
         self.ok("train", "--run", RUN, "--resume", "--set", "train.steps=60000")

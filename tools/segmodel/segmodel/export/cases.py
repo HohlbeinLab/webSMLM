@@ -20,7 +20,7 @@ from ..log import SegmodelError, skip
 from ..registry import load as load_registry
 from ..train.data import arrays, split_records, synth_directory, refuse_frozen_run
 from ..eval.pipeline import finish, forward_maps
-from ..train.model import SegUNet, randomise_bn
+from ..train.model import SegUNet, head_outputs, randomise_bn
 from ..train.norm import percentile_linear
 from .fold import fold_bn, quantise
 from .ood import ood_reference
@@ -29,9 +29,8 @@ from .reader import read_segmodel
 from .selftest import checker_scene, make_selftest, rod_scene
 from .writer import dumps, write_safetensors, write_segmodel
 
-BUDGET_BYTES = 204_800
-_FG = {"name": "foreground", "from": "head", "channel": 0, "act": "sigmoid"}
-_DIST = {"name": "distance", "from": "head", "channel": 1, "act": "sigmoid"}
+BUDGET_BYTES = 307_200   # three fixtures (A, B, the flow-tracking one): 286,452 bytes
+_FG, _DIST = head_outputs(2)
 
 # cases: (name, w, h, pxnm, rod_scene seed; None = checker_scene). The first case is `native`.
 FIXTURES = [
@@ -54,6 +53,16 @@ FIXTURES = [
      "selftest_seed": 12, "first_seed": 20261113, "ref_seeds": range(200, 208), "ref_pxnm": 120.0,
      "cases": [("native", 33, 29, 120.0, 4), ("up", 20, 18, 250.0, 5), ("down", 28, 24, 40.0, 6),
                ("ood", 24, 20, 120.0, None)]},
+    # Four heads and postprocess flow-tracking (design v3 §5.3); the cases keep the flow maps too.
+    {"id": "tiny-flow-d2", "name": "Tiny Flow", "version": "1.0.0",
+     "levels": 2, "base": 4, "convs": 2, "upsample": "bilinear", "outputs": list(head_outputs(4)), "dtype": "F16",
+     "pixel_size_nm": {"min": 65.0, "max": 160.0},
+     "normalisation": {"kind": "percentile", "lo": 1.0, "hi": 99.0, "clip": [-1.0, 2.0], "invert": False},
+     "h_min": 0.2, "min_area_um2": 0.05,
+     "postprocess": "flow-tracking", "flow_params": {"iters": 200, "min_sink_count": 10, "sink_dist_min": 0.1},
+     "ood_feature": "bott.conv1", "window_px": 64, "k": 5, "ref_dtype": np.float16,
+     "selftest_seed": 14, "first_seed": 20261211, "ref_seeds": range(400, 408), "ref_pxnm": 100.0,
+     "cases": [("native", 33, 29, 100.0, 7), ("up", 20, 18, 250.0, 8), ("ood", 24, 20, 100.0, None)]},
 ]
 
 BENCH = {"id": "rod-bf-unet16-seeded", "name": "Seeded v1 topology (latency bench)", "version": "0.0.0",
@@ -80,8 +89,9 @@ def describe(spec, ops, fg_threshold, ood_threshold, n_ref, trained=False):
         "input": {"channels": 1, "modality": ["brightfield"], "pixel_size_nm": dict(spec["pixel_size_nm"]),
                   "normalisation": dict(spec["normalisation"]), "pad": {"multiple": 2 ** spec["levels"], "mode": "reflect"}},
         "graph": {"ops": ops, "outputs": [dict(q) for q in spec["outputs"]]},
-        "postprocess": {"id": "distance-watershed",
-                        "params": {"fg_threshold": fg_threshold, "h_min": spec["h_min"], "min_area_um2": spec["min_area_um2"]}},
+        "postprocess": {"id": spec.get("postprocess", "distance-watershed"),
+                        "params": {"fg_threshold": fg_threshold, "h_min": spec["h_min"], "min_area_um2": spec["min_area_um2"],
+                                   **spec.get("flow_params", {})}},
         "ood": {"feature": spec["ood_feature"], "window_px": spec["window_px"], "k": spec["k"], "metric": "rms-standardised",
                 "threshold": ood_threshold, "margin": 1.1, "n_reference": n_ref, "n_calibration": 0},
         "metrics": {"evaluated": "2026-11-12", "sets": []},
@@ -171,6 +181,7 @@ def make_fixture(spec, out_dir, producer, b, trained=False, training_records=Non
                       "h_min": spec["h_min"], "min_area_px": r["min_area_px"], "n_windows": len(f["windows"]), "C": f["C"]})
         ct[f"{name}.input"] = imgs[name]
         ct[f"{name}.fg"], ct[f"{name}.dist"], ct[f"{name}.labels"] = r["fg"], r["dist"], r["labels"]
+        ct.update({f"{name}.{k}": r[k] for k in ("flow_y", "flow_x") if k in r})
         ct[f"{name}.windows"] = np.stack(f["windows"])
         ct[f"{name}.pct"] = percentile_linear(imgs[name], [norm["lo"], norm["hi"]])
         if f["norm_resampled"] is not None:
@@ -212,7 +223,7 @@ def make_fixtures(out_dir, bench, repo, trained=False, work_dir=None):
                 print(f"{p}  {p.stat().st_size:,} bytes")
             print(f"total {total:,} bytes")
             if total > BUDGET_BYTES:
-                sys.exit(f"segmodel fixtures: the fixtures are {total} bytes, over the 200 KB budget — "
+                sys.exit(f"segmodel fixtures: the fixtures are {total} bytes, over the {BUDGET_BYTES // 1024} KB budget — "
                          "shrink the cases, do not raise the budget.")
         if bench:
             p = make_bench(work.root / "bench", producer, b)
@@ -395,8 +406,8 @@ def describe_model(cfg, graph, tuned, manifest, evaluation, created=None):
             "split_rule": "synthetic: dataset seed and scene-index range; real sets: test only",
             "test_only": [name for name in cfg["data"]["test_sets"] if name != "synth-test"]},
         **base,
-        "postprocess": {"id": "distance-watershed", "params": {"fg_threshold": tuned["post"]["fg_threshold"],
-                        "h_min": tuned["post"]["h_min"], "min_area_um2": cfg["tune"]["min_area_um2"]}},
+        "postprocess": {"id": base["postprocess"]["id"], "params": {**base["postprocess"]["params"],
+                        "fg_threshold": tuned["post"]["fg_threshold"], "h_min": tuned["post"]["h_min"]}},
         "ood": {**{key: tuned["ood"][key] for key in ("feature", "window_px", "k", "threshold", "margin", "n_reference", "n_calibration")},
                 "metric": "rms-standardised"},
         "metrics": {"evaluated": moment[:10], "post_params": {"fg_threshold": tuned["post"]["fg_threshold"],
@@ -434,6 +445,7 @@ def make_parity_cases(out, desc, weights, ood, inputs, bridge, model_sha256=""):
             "min_area_px": result["min_area_px"], "n_windows": len(fm["windows"]), "C": fm["C"]})
         tensors.update({f"{name}.input": image, f"{name}.fg": result["fg"], f"{name}.dist": result["dist"],
                         f"{name}.labels": result["labels"], f"{name}.windows": np.stack(fm["windows"])})
+        tensors.update({f"{name}.{k}": result[k] for k in ("flow_y", "flow_x") if k in result})
         norm = desc["input"]["normalisation"]
         tensors[f"{name}.pct"] = percentile_linear(image, [norm["lo"], norm["hi"]])
         if fm["norm_resampled"] is not None:

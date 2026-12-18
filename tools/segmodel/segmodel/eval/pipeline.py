@@ -7,22 +7,24 @@ import torch
 import torch.nn.functional as F
 
 from ..export.graph import run_graph
+from ..train.model import head_outputs
 
 
 def desc_for(cfg, graph):
-    """Minimal inference description for training validation; export adds provenance."""
-    m, inp, ood = cfg["model"], cfg["input"], cfg["ood"]
+    """Minimal inference description for training validation; export adds provenance. The outputs are named from
+    the graph's head (OUTPUT_NAMES); the post-processing is [postprocess] id, flow-tracking with its three own params."""
+    m, inp, ood, pp = cfg["model"], cfg["input"], cfg["ood"], cfg["postprocess"]
+    params = {"fg_threshold": .5, "h_min": .2, "min_area_um2": cfg["tune"]["min_area_um2"]}
+    if pp["id"] == "flow-tracking":
+        params.update({k: pp[k] for k in ("iters", "min_sink_count", "sink_dist_min")})
     return {
         "input": {"channels": 1, "modality": m["modalities"],
                   "pixel_size_nm": {"min": m["pixel_size_min_nm"], "max": m["pixel_size_max_nm"]},
                   "normalisation": {"kind": "percentile", "lo": inp["norm_lo_pct"], "hi": inp["norm_hi_pct"],
                                     "clip": inp["clip"], "invert": inp["invert"]},
                   "pad": {"multiple": 2 ** m["levels"], "mode": "reflect"}},
-        "graph": {"ops": graph, "outputs": [
-            {"name": name, "from": "head", "channel": i, "act": "sigmoid"}
-            for i, name in enumerate(("foreground", "distance"))]},
-        "postprocess": {"id": "distance-watershed", "params": {
-            "fg_threshold": .5, "h_min": .2, "min_area_um2": cfg["tune"]["min_area_um2"]}},
+        "graph": {"ops": graph, "outputs": head_outputs(next(op["cout"] for op in graph if op["id"] == "head"))},
+        "postprocess": {"id": pp["id"], "params": params},
         "ood": dict(ood),
     }
 
@@ -68,14 +70,20 @@ def forward_maps(desc, weights, img, w, h, pxnm, bridge, executor=None):
 
 
 def finish(desc, fm, ood, pxnm, bridge, fg_threshold=None):
-    """ood: {"mean","std" f32 [C], "ref" f32 [n,C]} as the runtime decodes them. -> score, labels, ..."""
-    pp, names = desc["postprocess"]["params"], [q["name"] for q in desc["graph"]["outputs"]]
-    fg, dist = fm["maps"][names.index("foreground")], fm["maps"][names.index("distance")]
+    """ood: {"mean","std" f32 [C], "ref" f32 [n,C]} as the runtime decodes them. -> score, labels, ..., the maps
+    (flow_y and flow_x too when the model has them)."""
+    pp, maps = desc["postprocess"]["params"], dict(zip((q["name"] for q in desc["graph"]["outputs"]), fm["maps"]))
+    fg, dist = maps["foreground"], maps["distance"]
     h, w = fg.shape
     sc = bridge.call("segOodScore", fm["windows"], ood["mean"], ood["std"], ood["ref"].astype(np.float32).ravel(),
                      int(ood["ref"].shape[0]), int(desc["ood"]["k"]))
     min_area = int(bridge.call("segMinAreaPx", float(pp["min_area_um2"]), float(pxnm)))
-    labels = bridge.call("segPostDistanceWatershed", fg.ravel(), dist.ravel(), w, h,
-                         {"fgThreshold": fg_threshold or pp["fg_threshold"], "hMin": pp["h_min"], "minAreaPx": min_area})
+    o = {"fgThreshold": fg_threshold or pp["fg_threshold"], "hMin": pp["h_min"], "minAreaPx": min_area}
+    if desc["postprocess"]["id"] == "flow-tracking":
+        labels = bridge.call("segPostFlowTracking", fg.ravel(), dist.ravel(), maps["flow_y"].ravel(), maps["flow_x"].ravel(),
+                             w, h, {**o, "iters": pp["iters"], "minSinkCount": pp["min_sink_count"], "sinkDistMin": pp["sink_dist_min"]})
+    else:
+        labels = bridge.call("segPostDistanceWatershed", fg.ravel(), dist.ravel(), w, h, o)
+    flows = {k: maps[k] for k in ("flow_y", "flow_x") if k in maps}
     return {"score": float(sc["score"]), "labels": labels.reshape(h, w).astype(np.int32),
-            "n_cells": int(labels.max()) if labels.size else 0, "min_area_px": min_area, "fg": fg, "dist": dist}
+            "n_cells": int(labels.max()) if labels.size else 0, "min_area_px": min_area, "fg": fg, "dist": dist, **flows}

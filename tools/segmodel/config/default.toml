@@ -17,6 +17,7 @@ base_channels = 16
 convs_per_level = 2
 upsample = "bilinear"
 batchnorm = true
+heads = "fg-dist"           # "fg-dist" (foreground, distance) or "fg-dist-flow" (+ flow_y, flow_x: Cellpose flows)
 pixel_size_min_nm = 65.0
 pixel_size_max_nm = 160.0
 modalities = ["brightfield"]
@@ -58,6 +59,13 @@ height_field_um = [0.0, 1.0]  # amplitude U(low, high) of the smooth random heig
 raised_p = 0.3                # share of colony scenes with one raised cluster of cells
 raised_dz_um = [1.0, 3.0]     # the raised cluster's extra height U(low, high) (um)
 
+[synth.stress]                # the stress set's levers; at these defaults every scene (and dataset hash) is unchanged
+colony_n = [20, 200]          # cells of an ordinary (dividing) colony: an integer U(low, high), inclusive
+area_fraction = [0.02, 0.35]  # scattered packing's area fraction: U(low, high)
+p_scattered = 0.6             # share of scenes with scattered packing (the rest are colonies)
+shot_scale = 1.0              # shot noise x this: the camera's e-/ADU / this^2, same mean ADU
+read_scale = 1.0              # read noise (in ADU) x this
+
 [train]
 real_ratio = 0.0
 validation_set = ""
@@ -78,6 +86,7 @@ w_gap = 10.0
 dist_loss = "bce"
 dist_weight = 1.0
 dist_bg_weight = 0.1
+w_flow = 1.0                # flow loss weight (Cellpose's MSE/2 + BCE); used only with [model] heads = "fg-dist-flow"
 fg_crop_share = 0.9
 oom_fallback = true
 async_validation = false
@@ -112,6 +121,12 @@ post_grid_fg = [0.3, 0.4, 0.5, 0.6, 0.7]
 post_grid_h = [0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5]
 min_area_um2 = 0.1
 workers = 1                 # processes for the val scenes' forward maps and grid; 1 = in this process, same result
+
+[postprocess]
+id = "distance-watershed"   # or "flow-tracking" (needs [model] heads = "fg-dist-flow"); fg_threshold and h_min come from tune
+iters = 200                 # flow-tracking only: flow steps per foreground pixel
+min_sink_count = 10         # flow-tracking only: a sink needs more end points than this
+sink_dist_min = 0.1         # flow-tracking only: a sink whose region's peak distance is below this is dropped
 
 [export]
 dtype = "F16"

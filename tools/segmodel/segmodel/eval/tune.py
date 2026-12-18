@@ -21,6 +21,7 @@ from ..export.selftest import make_selftest
 from ..log import SegmodelError
 from ..train.data import arrays, split_records, synth_directory, refuse_frozen_run, training_splits
 from ..train.loop import load_checkpoint
+from ..train.model import head_outputs
 from . import metrics, pipeline
 
 POLL_S = 1.0    # how often a waiting side checks that the other one is still alive
@@ -31,7 +32,7 @@ def fold_check(model, cfg, folded):
     """Check fold algebra in float64, retaining the stored float32 weight rounding."""
     reference = copy.deepcopy(model).double()
     generator = torch.Generator().manual_seed(cfg["run"]["seed"])
-    outputs = [{"from": "head", "channel": i, "act": "none"} for i in range(2)]
+    outputs = [{**q, "act": "none"} for q in head_outputs(model.head.out_channels)]
     weights = {name: tuple(tensor.double() for tensor in pair) for name, pair in to_torch(folded).items()}
     feature = cfg["ood"]["feature"]
     maximum = 0.

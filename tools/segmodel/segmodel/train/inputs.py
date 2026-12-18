@@ -13,7 +13,8 @@ SOURCE_FILES = ["webSMLM.html", "tools/segmodel/datasets.toml", "tools/segmodel/
     "tools/segmodel/segmodel/cli.py", "tools/segmodel/segmodel/prepare.py",
     "tools/segmodel/segmodel/bridge.py", "tools/segmodel/node/websmlm-bridge.mjs",
     *["tools/segmodel/segmodel/train/" + name + ".py" for name in
-      ("data", "augment", "targets", "instance_targets", "real_data", "inputs", "loop", "model", "norm", "losses")],
+      ("data", "augment", "targets", "instance_targets", "real_data", "inputs", "loop", "model", "norm", "losses",
+       "flows")],
     *["tools/segmodel/segmodel/eval/" + name + ".py" for name in ("pipeline", "tune", "evaluate", "selection")],
     "tools/segmodel/segmodel/export/ood.py", "tools/segmodel/segmodel/export/fold.py",
     "tools/segmodel/segmodel/export/cases.py"]

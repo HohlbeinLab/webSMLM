@@ -5,9 +5,11 @@ import itertools
 import torch
 from torch import nn
 
+from segmodel import config
 from segmodel.export.fold import fold_bn
 from segmodel.export.graph import run_graph, to_torch
-from segmodel.train.model import SegUNet, randomise_bn
+from segmodel.train import loop
+from segmodel.train.model import OUTPUT_NAMES, SegUNet, head_outputs, randomise_bn
 
 V1_IDS = ["enc0.conv0", "enc0.conv1", "enc0.pool", "enc1.conv0", "enc1.conv1", "enc1.pool",
           "enc2.conv0", "enc2.conv1", "enc2.pool", "enc3.conv0", "enc3.conv1", "enc3.pool",
@@ -81,6 +83,34 @@ class TestSegUNet(unittest.TestCase):
         for c in range(2):
             err = (got[c] - ref[c]).abs() / (1 + ref[c].abs())
             self.assertLessEqual(float(err.max()), 1e-5)
+
+    def test_four_named_heads_grow_only_the_head_and_fold_exactly(self):
+        heads = {"fg-dist": 2, "fg-dist-flow": 4}
+        for name, n_out in heads.items():
+            with self.subTest(heads=name):
+                model = loop.model_for(config.load([], [f"model.heads={name}"])).eval()
+                self.assertEqual(model.head.out_channels, n_out)
+                folded = sum(w.size + b.size for w, b in fold_bn(model).values())
+                self.assertEqual(folded, 1_962_354 + (16 * 2 + 2) * (n_out == 4))  # 1,962,388 with four heads
+        self.assertEqual(head_outputs(4), [
+            {"name": "foreground", "from": "head", "channel": 0, "act": "sigmoid"},
+            {"name": "distance", "from": "head", "channel": 1, "act": "sigmoid"},
+            {"name": "flow_y", "from": "head", "channel": 2, "act": "none"},
+            {"name": "flow_x", "from": "head", "channel": 3, "act": "none"}])
+        self.assertEqual(head_outputs(2), head_outputs(4)[:2])
+        self.assertEqual(OUTPUT_NAMES, {2: ("foreground", "distance"),
+                                        4: ("foreground", "distance", "flow_y", "flow_x")})
+        torch.manual_seed(0)
+        m = SegUNet(levels=2, base=4, n_out=4)
+        randomise_bn(m, torch.Generator().manual_seed(1))
+        m.eval()
+        x = torch.randn(1, 1, 64, 48)
+        with torch.no_grad():
+            ref = m(x)[0]
+        outs = [{**q, "act": "none"} for q in head_outputs(4)]
+        got, _ = run_graph(m.to_graph(), outs, to_torch(fold_bn(m)), x, "bott.conv1")
+        for c in range(4):
+            self.assertLessEqual(float(((got[c] - ref[c]).abs() / (1 + ref[c].abs())).max()), 1e-5)
 
 
 if __name__ == "__main__":

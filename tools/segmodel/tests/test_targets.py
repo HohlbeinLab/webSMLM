@@ -5,6 +5,7 @@ import unittest
 import numpy as np
 import torch
 
+from segmodel.train.flows import FLOW_TARGET_SCALE
 from segmodel.train.targets import gap_mask
 from segmodel.train.losses import seg_loss
 
@@ -53,6 +54,35 @@ class TestTargets(unittest.TestCase):
         self.assertAlmostEqual(ld.item(), (hand[0] + .1 * hand[1] + hand[2]) / 2.1, places=6)
         total.backward()
         self.assertTrue(torch.isfinite(z.grad).all())
+
+    def test_flow_term_is_half_mse_against_five_unit_flows_and_optional(self):
+        gen = torch.Generator().manual_seed(3)
+        z = torch.randn(2, 4, 5, 6, generator=gen)
+        fg = (torch.rand(2, 5, 6, generator=gen) > .5).float()
+        dist, gap = torch.rand(2, 5, 6, generator=gen), torch.rand(2, 5, 6, generator=gen) > .8
+        angle = torch.rand(2, 5, 6, generator=gen) * 6.283
+        flows = torch.stack([angle.sin(), angle.cos()], 1) * fg[:, None]   # unit inside cells, 0 outside
+        cfg = {"w_gap": 10., "dist_bg_weight": .1, "dist_weight": 1., "dist_loss": "bce", "w_flow": 2.}
+        three = seg_loss(z[:, :2], fg, dist, gap, cfg)
+        self.assertEqual(len(three), 3)
+        for got, want in zip(seg_loss(z, fg, dist, gap, cfg), three):   # flows=None: the extra heads are ignored
+            self.assertEqual(got.item(), want.item())
+        still = z.clone()
+        still[:, 2:4] = 0
+        total, lf, ld, lflow = seg_loss(still, fg, dist, gap, cfg, torch.zeros_like(flows))
+        self.assertEqual(lflow.item(), 0.)
+        self.assertEqual(total.item(), three[0].item())
+        exact = z.clone()
+        exact[:, 2:4] = FLOW_TARGET_SCALE * flows
+        total, lf, ld, lflow = seg_loss(exact, fg, dist, gap, cfg, flows)
+        self.assertEqual(lflow.item(), 0.)
+        self.assertEqual((total.item(), lf.item(), ld.item()), tuple(v.item() for v in three))
+        total, _, _, lflow = seg_loss(z, fg, dist, gap, cfg, flows)
+        hand = .5 * ((z[:, 2:4].double() - 5 * flows.double()) ** 2).mean().item()   # both channels, every pixel
+        self.assertAlmostEqual(lflow.item(), hand, places=5)
+        self.assertAlmostEqual(total.item(), three[0].item() + 2 * hand, places=4)
+        _, _, _, low = seg_loss(z.bfloat16(), fg, dist, gap, cfg, flows)
+        self.assertEqual(low.dtype, torch.float32)
 
 
 if __name__ == "__main__":

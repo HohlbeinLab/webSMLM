@@ -1,11 +1,22 @@
 """SegUNet (spec §13.10): Conv3x3 -> BN -> ReLU blocks, MaxPool 2, x2 upsampling (bilinear or nearest), concat
-[skip, up], 1x1 head with n_out logits (channel 0 = foreground, 1 = distance). The default config has
-1,962,354 parameters once every BN is folded into its conv (tests/test_model.py). to_graph() is its
-contract-1 graph (§3.4 op ids, §4.1)."""
+[skip, up], 1x1 head with n_out logits named by OUTPUT_NAMES. The default config has 1,962,354 parameters once
+every BN is folded into its conv (tests/test_model.py). to_graph() is its contract-1 graph (§3.4 op ids, §4.1)."""
 import copy
 
 import torch
 from torch import nn
+
+# The head's channels in order (v3 spec §5.2): the two-head layout is a prefix of the four-head one, so a name has
+# the same channel in both. flow_y/flow_x are flows_batch's channels 0/1 (rows, columns), FLOW_TARGET_SCALE x unit.
+OUTPUT_NAMES = {2: ("foreground", "distance"), 4: ("foreground", "distance", "flow_y", "flow_x")}
+OUTPUT_ACTS = {"foreground": "sigmoid", "distance": "sigmoid", "flow_y": "none", "flow_x": "none"}
+HEADS = {"fg-dist": 2, "fg-dist-flow": 4}  # [model] heads -> n_out
+
+
+def head_outputs(n_out):
+    """The contract-1 output descriptors of a head with n_out channels."""
+    return [{"name": name, "from": "head", "channel": c, "act": OUTPUT_ACTS[name]}
+            for c, name in enumerate(OUTPUT_NAMES[n_out])]
 
 
 def _block(cin, cout, convs, bn):

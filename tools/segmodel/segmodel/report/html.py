@@ -215,7 +215,8 @@ def cmd_report(ctx):
     train = _train(run)
     curves = ""
     validation_label = (ctx.cfg["train"].get("validation_set") or "synthetic-val") + " mAP"
-    for keys, label in ((["loss", "fg", "dist"], "loss"), (["lr"], "learning rate"), (["val_mAP"], validation_label)):
+    losses = ["loss", "fg", "dist"] + ["flow"] * any("flow" in row for row in train)  # flow: four-head runs only
+    for keys, label in ((losses, "loss"), (["lr"], "learning rate"), (["val_mAP"], validation_label)):
         series = {key: [(row["step"], row[key]) for row in train if key in row] for key in keys}
         curves += svg.line(series, "step", label)
     body.append(curves if train else _missing("train_log.jsonl missing"))

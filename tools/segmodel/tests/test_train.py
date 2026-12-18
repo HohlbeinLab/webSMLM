@@ -374,6 +374,36 @@ class TestTrain(unittest.TestCase):
             with self.assertRaisesRegex(Exception, "segmodel train:.*not finite.*step 1"):
                 self.train(ctx)
 
+    def test_flow_heads_train_on_flows_of_the_augmented_labels_and_log_a_flow_term(self):
+        for heads, n_out in (("fg-dist", 2), ("fg-dist-flow", 4)):
+            with self.subTest(heads=heads):
+                ctx = self.ctx(heads, **{"model.heads": heads, "train.steps": 2, "train.eval_every": 2})
+                seen, real = [], loop.flows_batch
+
+                def flows(labels):
+                    seen.append(labels)
+                    return real(labels)
+
+                with patch.object(loop, "flows_batch", side_effect=flows):
+                    self.train(ctx)
+                rows = [row for row in self.semantic_log(ctx) if "loss" in row]
+                self.assertEqual(len(rows), 2)
+                for row in rows:
+                    self.assertEqual("flow" in row, n_out == 4)
+                    self.assertTrue(all(np.isfinite(row[k]) for k in ("loss", "fg", "dist", "flow") if k in row))
+                    if n_out == 4:
+                        self.assertEqual(list(row)[:5], ["step", "loss", "fg", "dist", "flow"])
+                        self.assertGreater(row["flow"], 0.)
+                self.assertEqual(len(seen), 2 if n_out == 4 else 0)
+                for labels in seen:   # the batch's augmented label crops, as fg and gap see them
+                    self.assertEqual((labels.dtype, tuple(labels.shape)), (torch.int64, (2, 16, 16)))
+                self.assertEqual(loop.load_checkpoint(ctx.run_dir / "checkpoints" / "last.pt", "cpu").head.out_channels, n_out)
+
+    def test_candidate_audit_hashes_the_flow_targets(self):
+        from segmodel.train import inputs
+        self.assertIn("tools/segmodel/segmodel/train/flows.py", inputs.SOURCE_FILES)
+        self.assertTrue(all((cli.REPO / name).is_file() for name in inputs.SOURCE_FILES))
+
     def test_resume_snapshot_hash_and_steps_before_checkpoint_are_refused(self):
         ctx = self.ctx(**{"train.steps": 3})
         self.train(ctx)

@@ -191,6 +191,17 @@ class TestReport(unittest.TestCase):
         swatches = doc.findall("s:rect", ns)
         self.assertEqual([node.attrib["fill"] for node in swatches], [node.attrib["stroke"] for node in doc.findall("s:polyline", ns)])
 
+    def test_loss_chart_plots_the_flow_term_only_when_the_log_has_it(self):
+        ctx = self.fixture()
+        for flow in (False, True):
+            rows = [{"step": i, "loss": 1 / i, "fg": .2, "dist": .3, **({"flow": .4} if flow else {}), "lr": .001}
+                    for i in range(1, 4)]
+            paths.atomic_write(ctx.run_dir / "train_log.jsonl", "".join(json.dumps(row) + "\n" for row in rows))
+            html.cmd_report(ctx)
+            text = (ctx.run_dir / "report.html").read_text(encoding="utf-8")
+            self.assertIn('y="35">dist</text>', text)
+            self.assertEqual('y="35">flow</text>' in text, flow)
+
     def test_heatmap_cell_text_contrast_and_neutral_missing(self):
         doc = ElementTree.fromstring(svg.heatmap([[.3, .7, .9, None]], [1, 2, 3, 4], [0]))
         ns = {"s": "http://www.w3.org/2000/svg"}

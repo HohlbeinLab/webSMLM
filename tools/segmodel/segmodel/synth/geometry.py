@@ -13,16 +13,15 @@ from segmodel import seeds
 
 CAPSULE = np.dtype([("ax", "f8"), ("ay", "f8"), ("bx", "f8"), ("by", "f8"), ("r", "f8"), ("septum_d", "f8")])
 
-P_SCATTERED = 0.6        # share of scenes with scattered packing (the rest are colonies)
 P_SEPTUM = 0.2           # share of cells that are dividing and carry a septum
 SEPTUM_D = (0.2, 0.8)    # septum depth d
 P_DEBRIS = 0.5           # share of scenes with debris
 DEBRIS_MEAN = 8          # Poisson mean of the number of debris discs
 DEBRIS_R = (0.1, 0.4)    # um
 W_CLIP, L_CLIP = (0.5, 1.4), (1.0, 8.0)
-AREA_FRACTION = (0.02, 0.35)
 GAP_MAX = 0.1            # um, scattered packing: gap ~ U(0, GAP_MAX)
-COLONY_N = (20, 200)     # cells per colony, inclusive
+# The scattered share, its area fraction and a colony's cell count are [synth.stress] p_scattered, area_fraction and
+# colony_n (default 0.6, U(0.02, 0.35), U{20..200}).
 COLONY_FOUNDERS = (1, 4)
 DIVISION_CV = 0.1        # division length 2 * L_median * N(1, 0.1)
 DAUGHTER_JITTER_DEG = 5.0
@@ -100,7 +99,7 @@ def place_scattered(rng, ex, ey, cfg, frac=None, gap=None):
     A capsule is rejected when its segment distance to a placed one is below r1 + r2 + gap. `frac` and `gap`
     replace the drawn values after the draw (tests), so the stream is the same either way.
     """
-    f, g = rng.uniform(*AREA_FRACTION), rng.uniform(0.0, GAP_MAX)
+    f, g = rng.uniform(*cfg["synth.stress"]["area_fraction"]), rng.uniform(0.0, GAP_MAX)
     f, g = (f if frac is None else frac), (g if gap is None else gap)
     lm = cfg["synth"]["length_um"][0]
     (wm, ws), ls = cfg["synth"]["width_um"], cfg["synth"]["length_um"][1]
@@ -198,14 +197,15 @@ def relax(ctr, th, W, L, iters=RELAX_ITERS, tol=1e-3, omega=0.5, wall=None, stal
 
 
 def place_colony(rng, ex, ey, cfg):
-    """1-4 founders grow and divide until U(20, 200) cells.
+    """1-4 founders grow and divide until U(colony_n) cells (default 20-200).
 
     Each generation every cell first grows to its division length 2 * L_median * N(1, 0.1) (a new draw per cell),
     the colony relaxes (50 push-apart rounds), then cells divide into daughters placed end to end with +-5 degrees
     of jitter. In the last generation only as many cells divide as are missing, so the count is the target exactly.
     """
     lm = cfg["synth"]["length_um"][0]
-    n_t = int(rng.integers(COLONY_N[0], COLONY_N[1] + 1))
+    lo, hi = cfg["synth.stress"]["colony_n"]
+    n_t = int(rng.integers(lo, hi + 1))
     nf = min(int(rng.integers(COLONY_FOUNDERS[0], COLONY_FOUNDERS[1] + 1)), n_t)
     ctr = rng.uniform(0.25, 0.75, (nf, 2)) * (ex, ey)
     th = rng.uniform(0, np.pi, nf)
@@ -466,7 +466,7 @@ def draw_geometry(D, i, cfg, p_nm=None, a=0):
     ny, nx = sy + 2 * mg, sx + 2 * mg
     ex, ey = nx * p_nm / 1000, ny * p_nm / 1000
     rg = seeds.rng(seeds.stage_seed(D, i, "geometry", a))
-    if rg.random() < P_SCATTERED:
+    if rg.random() < cfg["synth.stress"]["p_scattered"]:
         caps, meta = place_scattered(rg, ex, ey, cfg)
     else:
         p_conf = cfg["synth"].get("confluent_p", 0.0)

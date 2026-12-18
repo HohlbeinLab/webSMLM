@@ -1,15 +1,16 @@
 """The synthetic dataset's identity and manifest (spec 13.9.2).
 
 synth hash = sha256 of config_text() (the resolved [synth] text, which leaves out execution-only keys such as
-node_workers, plus [model]'s pixel-size range, which every scene's pixel size is drawn from: spec 13.9.2's list leaves
-it out), GENERATOR_VERSION, the inSiliScope module's sha256 and the sha256 of the sliced camera functions
-(websmlm-bridge ping's sliced_sha256), never the whole webSMLM.html. The dataset lives in <work>/data/synth/<hash>/.
+node_workers, the [synth.stress] keys away from their defaults, plus [model]'s pixel-size range, which every scene's
+pixel size is drawn from: spec 13.9.2's list leaves it out), GENERATOR_VERSION, the inSiliScope module's sha256 and
+the sha256 of the sliced camera functions (websmlm-bridge ping's sliced_sha256), never the whole webSMLM.html. The dataset lives in <work>/data/synth/<hash>/.
 
 manifest.json has exactly the keys KEYS; each scenes entry is {index, split, seeds{geometry, optics, illumination,
 camera, scale}, rejections, sha256{image, labels, dist, meta}} (sha256 of the files as written). The scene folders are
 the record of what is complete: entry() rebuilds a scene's line from its folder, so a manifest lost to Ctrl+C between
 two writes is completed on the next run.
 """
+import functools
 import hashlib
 import json
 from pathlib import Path
@@ -26,9 +27,17 @@ FILES = ("image", "labels", "dist", "meta")
 PIXEL_KEYS = ("pixel_size_min_nm", "pixel_size_max_nm")   # [model] keys the generator reads (geometry step 0)
 
 
+@functools.cache
+def _stress_defaults():
+    return config.load([])["synth.stress"]
+
+
 def config_text(cfg):
-    """The configuration the hash covers: the resolved [synth] text and [model]'s pixel-size range."""
-    return (config.section_text(cfg, "synth") + "[model]\n"
+    """The configuration the hash covers: the resolved [synth] text, the [synth.stress] keys whose values differ from
+    default.toml's (so a dataset made before those keys existed keeps its hash) and [model]'s pixel-size range."""
+    d = _stress_defaults()
+    stress = "".join(f"{k} = {json.dumps(v)}\n" for k, v in sorted(cfg["synth.stress"].items()) if v != d[k])
+    return (config.section_text(cfg, "synth") + (f"[synth.stress]\n{stress}" if stress else "") + "[model]\n"
             + "".join(f"{k} = {json.dumps(cfg['model'][k])}\n" for k in PIXEL_KEYS))
 
 
