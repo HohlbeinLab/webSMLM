@@ -213,6 +213,14 @@ try {
   await page.setInputFiles('#segSourceFile', {name:'separate-brightfield.tif',mimeType:'image/tiff',buffer:sourceImage});
   await page.waitForFunction(() => !segPending && segSourceImage?.name==='separate-brightfield.tif' && $('rawTitle').textContent==='Source image');
   assert.equal(await page.evaluate(() => $('rawInfo').textContent), '— separate-brightfield.tif', 'a one-frame source image is shown on load');
+  // Invert intensity (Watershed) flips the shown image too: the bright pixel at (16,15) turns black and back
+  const shownInvert = await page.evaluate(() => {
+    const at=()=>rawFull.getContext('2d').getImageData(16,15,1,1).data[0];
+    const plain=at(); $('segInvert').checked=true; $('segInvert').dispatchEvent(new Event('change'));
+    const inverted=at(); $('segInvert').checked=false; $('segInvert').dispatchEvent(new Event('change'));
+    return [plain, inverted, at()];
+  });
+  assert.deepEqual(shownInvert, [255, 0, 255], 'the shown source image follows Invert intensity');
   await page.evaluate(() => { $('applySegmentation').checked=true; });
   await page.setInputFiles('#segSourceFile', {name:'separate-brightfield.tif',mimeType:'image/tiff',buffer:sourceImage});
   await page.waitForFunction(() => segSourceImage?.name==='separate-brightfield.tif' && segmentedImageLabels?.source==='watershed' && !segPending);
