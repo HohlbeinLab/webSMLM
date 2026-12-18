@@ -123,7 +123,7 @@ try {
   record('model + 3-frame movie, no source image: live mode on, no committed mask, the right panel keeps the Data projection without overlay controls (untouched)',
     json(await state()) === json({ live: true, mask: null, shown: true, wanted: true }) && live.btn === 'none' && live.mask === null && live.srTitle === 'Data projection' && live.over === false, json({ s: await state(), live }));
   // Track with only a live mask: a hint, not the generic text.
-  const trk = await after(async () => { await page.evaluate(() => { window.__lr = lastResult; lastResult = { locs: [{ x: 5, y: 5, frame: 0 }], px: 100, w: 33, h: 29 }; return runSptTrack(); }); await page.evaluate(() => { lastResult = window.__lr; }); });
+  const trk = await after(async () => { await page.evaluate(() => { window.__lr = lastResult; lastResult = { locs: [{ x: 5, y: 5, frame: 0 }], px: 100, w: 33, h: 29 }; $('segFilterTracks').checked = true; return runSptTrack(); }); await page.evaluate(() => { lastResult = window.__lr; $('segFilterTracks').checked = false; }); });
   record('Track while only a live mask exists says it is a display only and points to Load source image / Load segm. image',
     trk.added.some(s => s.startsWith('!!! Track: Apply segmentation to filter tracks is ticked, but the live per-frame mask is a display only') && s.includes('Load source image') && s.includes('Load segm. image')), json(trk.added));
   // A source image (rule 2): live ends with one line, the model segments that image once, committed.

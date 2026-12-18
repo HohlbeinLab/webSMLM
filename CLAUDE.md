@@ -600,12 +600,15 @@ what makes GUI and command-line use interchangeable.
     line, and that average is the source from then on; `analyze()` does the same); an imported
     mask overrides the watershed until a watershed control changes; `clearSegmentationForNewData()`
     drops source and mask on new data.
-  - **Sidebar**: its own section, **(Advanced) Segmentation** (`segBox`, above `sptBox`; the code stays in MODULE: spt).
+  - **Sidebar**: its own section, **(Advanced) Segmentation** (`segBox`, above `sptBox`; the code stays in MODULE: spt):
+    the load buttons first, the method menu, then the method's own rows indented (padding-left:40px).
     The **Apply segmentation** button (`applySegmentationNow()`, greyed out by `syncSegApplyBtn()` with nothing to segment)
     switches the segmentation on; that state is the hidden checkbox `applySegmentation` (every reader and the tests use it;
     new data clears it, a loaded mask sets it without a run). Once on, a changed setting segments again. **Apply
-    segmentation to filter tracks** (`segFilterTracks`, default on; `segFiltersTracks()`) is the only thing Track and
-    `analyze()` read to track per cell. **Load model…** is the method menu's last entry (`SEG_LOAD_MODEL_OPTION`,
+    segmentation to filter tracks** (`segFilterTracks`, default off, first row of `sptBox`; `segFiltersTracks()`) is what
+    Track reads to track per cell: ticking it opens `segBox`, and `syncSptTrackBtn()` keeps Track greyed out until a mask
+    exists (Track's enabled state goes only through `setSptTrackHasLocs()`/`syncSptTrackBtn()`). Headless, giving a
+    segmentation file or model is what makes `analyze()` track per cell. **Load model…** is the method menu's last entry (`SEG_LOAD_MODEL_OPTION`,
     `pickSegModelFile()`: the menu keeps the previous method; never a `segMethod` value, `segMethodAvailable()` refuses it).
   - **Segmentation method** (`segMethod`: `watershed`, `model:<key>`, or `saved:<key>` for a remembered
     model): anything not `'watershed'` goes to `segmentWithModel()`, never to a silent watershed run.

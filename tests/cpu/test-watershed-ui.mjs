@@ -33,15 +33,16 @@ try {
   }));
   // Segmentation section: the load buttons work before any segmentation; Apply segmentation is enabled with data loaded.
   assert.deepEqual(initial, { method: 'watershed', hMin: 4.5, threshold: 10,
-    peak: 100, invert: false, applied: false, sourceDisabled:false, applyDisabled:false, filterTracks:true });
+    peak: 100, invert: false, applied: false, sourceDisabled:false, applyDisabled:false, filterTracks:false });
   assert.equal(await page.locator('#segMethod').getAttribute('class'), 'sel');
   assert.deepEqual(await page.evaluate(() => ({
     loadsTogether: $('segSourceBtn').parentElement === $('segLoadBtn').parentElement,
     showSeparate: $('segShowBtn').parentElement !== $('segLoadBtn').parentElement,
     showBesideApply: $('segShowBtn').parentElement === $('segApplyBtn').parentElement,
-    inSegBox: $('segMethod').closest('details').id === 'segBox' && $('segFilterTracks').closest('details').id === 'segBox',
+    inSegBox: $('segMethod').closest('details').id === 'segBox' && $('segSourceBtn').parentElement === $('segBox').children[1],
+    filterInSpt: $('segFilterTracks').closest('label') === $('sptBox').children[1],
     noSourceSwitch: !$('segSourceClearBtn'),
-  })), { loadsTogether:true, showSeparate:true, showBesideApply:true, inSegBox:true, noSourceSwitch:true });
+  })), { loadsTogether:true, showSeparate:true, showBesideApply:true, inSegBox:true, filterInSpt:true, noSourceSwitch:true });
   await page.evaluate(() => { $('segBox').open=true; });
 
   await page.evaluate(() => $('segApplyBtn').click());
@@ -222,6 +223,13 @@ try {
   assert.deepEqual(await page.evaluate(() => ({ applied:$('applySegmentation').checked,
     mask:segmentedImageLabels, width:stack.w })), { applied:false, mask:null, width:32 });
 
+  // Apply segmentation to filter tracks: ticking it opens Segmentation and greys Track out until a mask is there.
+  const gate = await page.evaluate(() => {
+    $('segBox').open=false; setSptTrackHasLocs(true);
+    $('segFilterTracks').checked=true; $('segFilterTracks').dispatchEvent(new Event('change'));
+    return { opened:$('segBox').open, trackDisabled:$('sptTrackBtn').disabled, waits:/Waiting for a segmentation/.test($('sptTrackBtn').title) };
+  });
+  assert.deepEqual(gate, { opened:true, trackDisabled:true, waits:true });
   await page.evaluate(async () => {
     $('applySegmentation').checked=true;
     lastResult={locs:[{x:5,y:5,frame:0}],px:100};

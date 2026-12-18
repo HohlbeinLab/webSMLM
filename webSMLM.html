@@ -85,27 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2831  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3875  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4103  synthetic stack generator ("Simulate movie")
-    validation       7248  ground-truth scoring for simulated data ("Compare to GT")
-    detect           8231  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8487  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           9144  super-resolution accumulation, view, colour maps, plots
-    workers         12138  frame-parallel detect/fit worker pool
-    gpu             12981  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          15682  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  16299  astigmatic width-vs-z bead calibration
-    drift           16711  AIM and cross-correlation drift correction
-    locprecision    18610  NeNA and FRC
-    sSMLM           19784  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          20390  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22498  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23635  single-particle tracking and diffusion coefficients
-    pipeline        26071  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   27158  Micro-Manager/pycromanager bridge (experimental)
-    table           30609  localizations table, filters, histograms, clustering
-    headless API    31300  window.webSMLM.analyze()/analyzeBatch()
+    params           2832  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3876  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4104  synthetic stack generator ("Simulate movie")
+    validation       7249  ground-truth scoring for simulated data ("Compare to GT")
+    detect           8232  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8488  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           9145  super-resolution accumulation, view, colour maps, plots
+    workers         12139  frame-parallel detect/fit worker pool
+    gpu             12982  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          15683  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  16300  astigmatic width-vs-z bead calibration
+    drift           16712  AIM and cross-correlation drift correction
+    locprecision    18611  NeNA and FRC
+    sSMLM           19785  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          20391  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22499  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23636  single-particle tracking and diffusion coefficients
+    pipeline        26087  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   27174  Micro-Manager/pycromanager bridge (experimental)
+    table           30625  localizations table, filters, histograms, clustering
+    headless API    31316  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1785,7 +1785,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.9-dev · build 2026-12-18c</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.9-dev · build 2026-12-18d</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2606,24 +2606,25 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
       </details>
       <details class="sim" id="segBox">
         <summary title="Make a cell mask from a bright-field (source) image or the data's projection, with Watershed or a learned model; the mask can filter Single-particle tracking per cell. (Advanced): one specific method with real assumptions">(Advanced) Segmentation</summary>
-        <label class="row" title="Choose how to segment: Watershed, or a learned model (choose Load model… to add one from a .safetensors file). What is segmented is automatic (Watershed: a loaded source image, else the Data projection; a model: a loaded source image, else the frame of one-frame data, once, else the frame shown, live). The log says what is segmented and reports each run; a model's cell splitting cuts touching cells apart from the model's two maps (foreground and distance), it is not the Watershed method">Segmentation method<select id="segMethod" class="sel"><option value="watershed">Watershed</option><option value="model" disabled title="Load a model file with Load model to add it here (the bundled model: https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation)">Model — load a file</option></select></label>
-        <label class="row" title="Keep each model loaded with Load model… in this browser (its local storage; nothing is uploaded), so it is listed under Segmentation method as (saved) after a reload and loaded when chosen. Switching this off deletes the saved models">Remember loaded models <input type="checkbox" id="segRememberModels" checked></label>
-        <div id="segBundledRow" class="btnrow" style="display:none;margin-top:-2px"></div>
-        <label class="row" id="segHMinRow" style="display:none" title="Fiji H_Watershed seed dynamics; larger values merge nearby cells">Seed dynamics (H) <input type="number" id="segHMin" min="0" step="any" class="num"></label>
-        <label class="row" id="segThresholdRow" style="display:none" title="Fiji H_Watershed intensity threshold in the image's own pixel units">Intensity threshold <input type="number" id="segThreshold" step="any" class="num"></label>
-        <label class="row" id="segPeakFloodingRow" style="display:none" title="Fiji H_Watershed peak flooding percentage; 100% reaches the intensity threshold">Peak flooding (%) <input type="number" id="segPeakFlooding" min="0" max="100" step="1" class="num"></label>
-        <label class="row" id="segInvertRow" style="display:none" title="Invert intensity before watershed for images whose cells are darker than their surroundings">Invert intensity <input type="checkbox" id="segInvert"></label>
-        <label class="row" id="segModelInvertRow" style="display:none" title="Flips the image's intensities before the network; use it when the cells are brighter, not darker, than their surroundings in your image (the opposite of the model's training images). The out-of-range warning may not notice a wrong polarity: judge the mask by eye">Invert intensity <input type="checkbox" id="segModelInvert"></label>
-        <label class="row" id="segModelFgRow" style="display:none" title="Pixels whose foreground probability reaches this value belong to cells (0–1); blank = the model's own value">Foreground threshold <input type="number" id="segModelFgThreshold" min="0" max="1" step="0.05" class="num"></label>
-        <label class="row" id="segModelHMinRow" style="display:none" title="Seed dynamics on the model's distance map (0–1); larger values merge touching cells, smaller values split them; blank = the model's own value">Seed dynamics (distance) <input type="number" id="segModelHMin" min="0" max="1" step="0.01" class="num"></label>
-        <label class="row" id="segAreaMinRow" title="Cells smaller than this (mask pixels) are hidden and not tracked: what you see is what Track tracks. The default of 50 hides slivers under 50 px; the area histogram still shows every cell">Min. cell area (px) <input type="number" id="segAreaMin" value="50" min="0" step="1" class="num"></label>
-        <label class="row" id="segAreaMaxRow" title="Cells larger than this (mask pixels) are hidden and not tracked; blank = no upper limit">Max. cell area (px) <input type="number" id="segAreaMax" min="0" step="1" class="num" title="Blank = no upper limit"></label>
-        <label class="row" id="segLiveRow" style="display:none" title="With a model and a movie of several frames (or a live-streaming session) and no source image, Apply segmentation segments the frame shown, live, as you move the Frame slider; untick to segment nothing live">Live segmentation (movies) <input type="checkbox" id="segLiveEnabled" checked></label>
         <div class="btnrow" style="margin-top:2px">
           <button id="segSourceBtn" title="Load a separate image to segment, e.g. bright field; it takes priority over the loaded data, and Apply segmentation segments it. A stack is averaged into its projection, which is then used">Load source image</button>
           <button id="segLoadBtn" title="Load an integer-labelled segmentation image (0 = background, 1/2/3/… = cell number) — same file types as Load data">Load segm. image</button>
         </div>
-        <div class="btnrow" style="margin-top:2px;grid-template-columns:2fr 1fr">
+        <label class="row" title="Choose how to segment: Watershed, or a learned model (choose Load model… to add one from a .safetensors file). What is segmented is automatic (Watershed: a loaded source image, else the Data projection; a model: a loaded source image, else the frame of one-frame data, once, else the frame shown, live). The log says what is segmented and reports each run; a model's cell splitting cuts touching cells apart from the model's two maps (foreground and distance), it is not the Watershed method">Segmentation method<select id="segMethod" class="sel"><option value="watershed">Watershed</option><option value="model" disabled title="Load a model file with Load model to add it here (the bundled model: https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation)">Model — load a file</option></select></label>
+        <label class="row" title="Keep each model loaded with Load model… in this browser (its local storage; nothing is uploaded), so it is listed under Segmentation method as (saved) after a reload and loaded when chosen. Switching this off deletes the saved models">Remember loaded models <input type="checkbox" id="segRememberModels" checked></label>
+        <div id="segBundledRow" class="btnrow" style="display:none;margin-top:-2px"></div>
+        <!-- The selected method's own settings: direct children of details.sim, padding-left:40px marks them as its sub-rows. -->
+        <label class="row" id="segHMinRow" style="display:none;padding-left:40px" title="Fiji H_Watershed seed dynamics; larger values merge nearby cells">Seed dynamics (H) <input type="number" id="segHMin" min="0" step="any" class="num"></label>
+        <label class="row" id="segThresholdRow" style="display:none;padding-left:40px" title="Fiji H_Watershed intensity threshold in the image's own pixel units">Intensity threshold <input type="number" id="segThreshold" step="any" class="num"></label>
+        <label class="row" id="segPeakFloodingRow" style="display:none;padding-left:40px" title="Fiji H_Watershed peak flooding percentage; 100% reaches the intensity threshold">Peak flooding (%) <input type="number" id="segPeakFlooding" min="0" max="100" step="1" class="num"></label>
+        <label class="row" id="segInvertRow" style="display:none;padding-left:40px" title="Invert intensity before watershed for images whose cells are darker than their surroundings">Invert intensity <input type="checkbox" id="segInvert"></label>
+        <label class="row" id="segModelInvertRow" style="display:none;padding-left:40px" title="Flips the image's intensities before the network; use it when the cells are brighter, not darker, than their surroundings in your image (the opposite of the model's training images). The out-of-range warning may not notice a wrong polarity: judge the mask by eye">Invert intensity <input type="checkbox" id="segModelInvert"></label>
+        <label class="row" id="segModelFgRow" style="display:none;padding-left:40px" title="Pixels whose foreground probability reaches this value belong to cells (0–1); blank = the model's own value">Foreground threshold <input type="number" id="segModelFgThreshold" min="0" max="1" step="0.05" class="num"></label>
+        <label class="row" id="segModelHMinRow" style="display:none;padding-left:40px" title="Seed dynamics on the model's distance map (0–1); larger values merge touching cells, smaller values split them; blank = the model's own value">Seed dynamics (distance) <input type="number" id="segModelHMin" min="0" max="1" step="0.01" class="num"></label>
+        <label class="row" id="segLiveRow" style="display:none;padding-left:40px" title="With a model and a movie of several frames (or a live-streaming session) and no source image, Apply segmentation segments the frame shown, live, as you move the Frame slider; untick to segment nothing live">Live segmentation (movies) <input type="checkbox" id="segLiveEnabled" checked></label>
+        <label class="row" id="segAreaMinRow" title="Cells smaller than this (mask pixels) are hidden and not tracked: what you see is what Track tracks. The default of 50 hides slivers under 50 px; the area histogram still shows every cell">Min. cell area (px) <input type="number" id="segAreaMin" value="50" min="0" step="1" class="num"></label>
+        <label class="row" id="segAreaMaxRow" title="Cells larger than this (mask pixels) are hidden and not tracked; blank = no upper limit">Max. cell area (px) <input type="number" id="segAreaMax" min="0" step="1" class="num" title="Blank = no upper limit"></label>
+        <div class="btnrow" style="margin-top:2px">
           <button id="segApplyBtn" disabled title="Segment now: a loaded source image, else the Data projection (Watershed) or, for a model, the one frame of one-frame data or the frame shown of a movie, live. Afterwards a changed setting segments again by itself">Apply segmentation</button>
           <button id="segShowBtn" disabled title="Hold to compare the source image with localizations in the reconstruction; release to restore the segmentation overlay">Show image</button>
         </div>
@@ -2631,17 +2632,16 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <label for="segOpacity" style="display:flex;justify-content:space-between;font-size:12px">Segmentation opacity <span id="segOpacityValue">50%</span></label>
           <input type="range" id="segOpacity" class="scrubslider" min="0" max="100" step="1" value="50" aria-label="Segmentation opacity">
         </div>
-        <label class="row" title="Track links each cell's own localizations separately, with the cells inside Min./Max. cell area; untick to track the whole field of view while keeping the mask">Apply segmentation to filter tracks <input type="checkbox" id="segFilterTracks" checked></label>
         <!-- The state "segmentation is on" (set by Apply segmentation, a loaded mask; cleared by new data): kept as a checkbox so the change handler and the code reading it stay one path. Never shown. -->
         <input type="checkbox" id="applySegmentation" hidden>
         <button type="button" class="infobtn">more info…</button>
         <div class="hint" hidden id="hint-segmentation"><span class="pill">module: spt</span>
           <p>The <b>Segmentation</b> section makes a labelled cell mask (0 = background, 1, 2, 3, … = cells) from a bright-field image or the loaded data, with <b>Watershed</b> or a learned model; <b>Single-particle tracking</b> can then track each cell separately. Choose the method and its settings, load a source image if you have one, then click <b>Apply segmentation</b>. After that, a changed setting segments again by itself, and clicking <b>Apply segmentation</b> again segments at once. Loading another dataset or rotating clears the source image and the mask (a crop cuts them with the region).</p>
+          <p><b>Load source image</b> loads a separate image to segment, e.g. bright field, even while localizations come from the movie or CSV; its width and height must match a loaded movie. A stack is averaged into its projection (as the Data projection), shown in the left panel and used for all further segmentation; a red Caution line in the log says so. A separate image always takes priority. <b>Load segm. image</b>, beside it, loads an integer-labelled mask (0 = background, positive integers = cells) instead of segmenting; it is used at once. Changing a watershed control segments the selected source again. Replacing the mask clears earlier Track results; click <b>Track</b> again.</p>
           <p><b>Segmentation method</b> chooses what makes the mask: <b>Watershed</b> or a learned model. <b>Load model…</b>, the last entry of the menu (also <b>Load data</b>), opens the file picker and adds a <code>.safetensors</code> model file written by <code>tools/segmodel</code> to the list and selects it (the menu keeps the previous method if you cancel), without touching the loaded movie or any result. At most 4 stay loaded (the least recently selected is unloaded). The bundled model is in <a href="https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation" target="_blank">models/segmentation</a> of the repository; on the web page a <b>Download</b> button under <b>Remember loaded models</b> fetches it from the same site, but only after a warning that this is a network request and you accept it. <b>Remember loaded models</b> (on by default, right below the menu) keeps a loaded model in this browser, so after a reload it is listed as <i>(saved)</i> and loaded when chosen; switching it off deletes the remembered models. What a model segments is automatic (see below) and gives an ordinary mask that the preview, <b>Show image</b>, the area limits and per-cell <b>Track</b> use as before; its rows replace the watershed rows, right below the menu. <b>Invert intensity</b> flips the image before the network, for cells brighter than their surroundings (the opposite of the training images): it can help or hurt, and the out-of-range warning may not notice a wrong polarity, so judge the mask by eye. <b>Foreground threshold</b> is the probability from which a pixel belongs to a cell and <b>Seed dynamics (distance)</b> merges (larger) or splits (smaller) touching cells; 0 or blank uses the model's own value, shown as the placeholder, and changing them re-runs only the post-processing, in a background worker (the mask on screen stays until the new one is ready, and the page keeps responding). A model is trained across a range of pixel sizes: inside it the image is used as it is, outside it is resampled to the nearer bound of the range (logged), and a <b>Pixel size (nm)</b> more than 4× outside is refused. When the image's features lie far from the model's training images a <code>!!!</code> line warns that the masks may be wrong; the result is never blocked or changed. The log shows the model and its last run (cells tracked of cells found, GPU with its adapter name / CPU workers / main thread, times: the network, and <b>cell splitting</b>, the model's own step that cuts touching cells apart; it is not the Watershed method).</p>
           <p><b>Seed dynamics (H)</b> suppresses shallow peaks; larger values tend to merge cells. <b>Intensity threshold</b> excludes dim pixels in the source's own units. <b>Peak flooding</b> sets how far peaks grow toward that threshold (100% reaches it). <b>Invert intensity</b> makes dark cells bright peaks. Each source starts with H at 5% of its intensity range, threshold at its minimum, flooding at 100%, and inversion off. At that minimum, watershed may assign visible background to cells; raise the threshold or load a mask with 0-valued background if it should be excluded from Track. Changing a control regenerates the mask without rereading the source.</p>
-          <p><b>Load source image</b> loads a separate image to segment, e.g. bright field, even while localizations come from the movie or CSV; its width and height must match a loaded movie. A stack is averaged into its projection (as the Data projection), shown in the left panel and used for all further segmentation; a red Caution line in the log says so. A separate image always takes priority. <b>Load segm. image</b>, beside it, loads an integer-labelled mask (0 = background, positive integers = cells) instead of segmenting; it is used at once. Changing a watershed control segments the selected source again. Replacing the mask clears earlier Track results; click <b>Track</b> again.</p>
           <p><b>What Apply segmentation segments</b> follows one rule, and the log says what, right now (a <i>Segmenting: …</i> line each time it changes). <b>Watershed</b> segments a loaded source image, else the Data projection. A <b>model</b> segments a loaded source image (once); else, for one-frame data, the frame (once, committed: <b>Track</b>, <b>Show segm.</b> and the histogram use it); else, for a movie of several frames, the frame shown, live, while <b>Live segmentation (movies)</b> is ticked (the default), or the Data projection, once, while it is unticked. Live mode segments the frame while you move the <b>Frame</b> slider, with no source image; it needs <b>Apply segmentation</b>, <b>Live segmentation (movies)</b>, a model and a movie of several frames, or a live-streaming session (then it segments the newest streamed frame as the chunks arrive). Loading a source image or a mask ends it with one log line. The live mask is only a display layer on the raw panel, at <b>Segmentation opacity</b>: it is never the mask used for the reconstruction overlay or <b>Track</b> (to track from a model on a movie, load a source image of the same size or a mask, or untick <b>Live segmentation (movies)</b> to segment the Data projection). Each frame's network output is cached (up to 512 MiB, 64 MiB on a memory-constrained device; the Mem readout counts it), so going back to a frame or changing the model rows or <b>Use GPU acceleration</b> runs no network again, and the four frames on each side are computed when the browser is idle; a frame still being computed shows the nearest cached mask, named in the `Live:` log line. Turning each displayed frame's maps into labels (cell splitting) runs in a background worker, so the page keeps responding. The older <code>segSourceMode</code> setting is ignored with one info line; <code>analyze()</code> has no live mode.</p>
-          <p><b>Show image</b>, the small button beside <b>Apply segmentation</b>: hold it to see the original source in both panels, with reconstruction localizations over it; release to restore the segmentation at the same opacity and zoom. <b>Segmentation opacity</b> blends cell colours over the grayscale source and the reconstruction: 0% shows the source or ordinary reconstruction alone; 100% gives opaque cell colours while localization signal remains visible. This display scaling does not change watershed pixel values. An imported mask with no matching source remains an opaque mask; the hold preview needs a matching source. The raw-panel toggle on the segmentation view shows the cell-area histogram. <b>Min./Max. cell area (px)</b> (default 50 to no limit; inclusive) select the cells that are tracked <i>and</i> drawn, by one rule: what you see is what <b>Track</b> tracks, and the counts read "N cells tracked of M found". Changing a limit repaints at once, without running the model again; press <b>Track</b> again to re-track. The area histogram keeps every cell, because it is where the limits are chosen; the default Min. of 50 px hides slivers on screen too. Blank Max. means no upper limit; a new mask of another kind sets it to its largest cell. <b>Apply segmentation to filter tracks</b> (on by default) makes <b>Track</b> link each cell separately with these limits; untick it to track the whole field of view and keep the mask. <b>Track</b> reports an invalid area range or a missing mask (with only a live mask it points to <b>Load source image</b> or <b>Load segm. image</b>).</p>
+          <p><b>Show image</b>, beside <b>Apply segmentation</b>: hold it to see the original source in both panels, with reconstruction localizations over it; release to restore the segmentation at the same opacity and zoom. <b>Segmentation opacity</b> blends cell colours over the grayscale source and the reconstruction: 0% shows the source or ordinary reconstruction alone; 100% gives opaque cell colours while localization signal remains visible. This display scaling does not change watershed pixel values. An imported mask with no matching source remains an opaque mask; the hold preview needs a matching source. The raw-panel toggle on the segmentation view shows the cell-area histogram. <b>Min./Max. cell area (px)</b> (default 50 to no limit; inclusive) select the cells that are tracked <i>and</i> drawn, by one rule: what you see is what <b>Track</b> tracks, and the counts read "N cells tracked of M found". Changing a limit repaints at once, without running the model again; press <b>Track</b> again to re-track. The area histogram keeps every cell, because it is where the limits are chosen; the default Min. of 50 px hides slivers on screen too. Blank Max. means no upper limit; a new mask of another kind sets it to its largest cell. <b>Apply segmentation to filter tracks</b>, the first row of <b>Single-particle tracking</b>, makes <b>Track</b> link each cell separately with these limits. <b>Track</b> reports an invalid area range or a missing mask (with only a live mask it points to <b>Load source image</b> or <b>Load segm. image</b>).</p>
           <p>Once a segmentation image is loaded, <b>SMLM reconstruction</b>'s panel title gains a <b>Show segm.</b> button — the full mask is blended over the ordinary reconstruction at the same opacity as the raw panel, with sparse localization signal kept visible. Click again, now <b>Show overlay</b>, for the localizations on the source image itself (a loaded source image such as bright field, else the Data projection), as while holding <b>Show image</b> but kept on (offered once there are localizations and a source image of the mask's size); <b>Show recon.</b> goes back. Before Localize the same button blends the cells over the Data projection (with one-frame data and a model as soon as the mask is committed); cells outside the area limits are not drawn. Both panels use the same image-pixel coordinates, and per-cell tracking reads those mask pixels. For CSV data, <b>Pixel size (nm)</b> converts positions in nm to image pixels; use the acquisition's camera calibration. Changing it moves localizations relative to the fixed image, but does not trim the mask, change cell areas or delete CSV rows. The reconstruction keeps all CSV points visible, including those outside the mask. Their count is reported, and <b>Track</b> stops until the coordinates are calibrated. After changing Pixel size, click <b>Track</b> again to recompute previous per-cell results. Watershed itself needs only image pixels; sparse localization bounds cannot establish the camera pixel size exactly.</p>
           <p>CSV detections can leave an empty rim inside the image when localization fitting needs space near its edges. The mask still covers the source image's real pixels; an edge without detections cannot create tracks. The app reports the observed rim when it spans every edge. Keep the image mask at its native size rather than trimming it to the outermost detection.</p>
           <p><b>Crop and zoom.</b> Cropping (and restoring the full frame) keeps the segmentation on and segments the new region: the model sees only the cropped pixels, live mode restarts on the cropped frames, one-frame data gives one mask of the region. A loaded source image or mask of the original movie's size is cut with the same rectangle and restored on uncrop; one of any other size is dropped with a <code>!!!</code> line saying why. When a parameter changes (<b>Foreground threshold</b>, <b>Seed dynamics</b>, <b>Invert intensity</b>, the Watershed's settings, the method), the left panel keeps its zoom and pan, and the reconstruction panel its own; the view is fitted again only for a new image size.</p>
@@ -2649,6 +2649,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
       </details>
       <details class="sim" id="sptBox">
         <summary title="Link localizations into tracks and compute a diffusion coefficient per track, optionally per segmented cell. (Advanced): one specific method with real assumptions">(Advanced) Single-particle tracking</summary>
+        <label class="row" title="Track links each cell's own localizations separately, with the cells inside Min./Max. cell area. Ticking it opens Segmentation; Track waits until a mask is there (Apply segmentation or Load segm. image)">Apply segmentation to filter tracks <input type="checkbox" id="segFilterTracks"></label>
         <label class="row" title="Largest step between frames that can link two localizations into a track">Search range (nm) <input type="number" id="sptSearchRange" value="800" min="10" max="5000" step="10" class="num"></label>
         <label class="row" title="Frames a particle may go undetected and still continue its track; 0 = no gaps">Memory (frames) <input type="number" id="sptMemory" value="0" min="0" max="20" step="1" class="num"></label>
         <label class="row" title="Localization precision subtracted when computing D; Get from NeNA fills it in">Localization error (nm) <input type="number" id="sptLocError" value="35" min="0" max="500" step="1" class="num"></label>
@@ -2673,7 +2674,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         </div>
         <button type="button" class="infobtn">more info…</button>
         <div class="hint" hidden id="hint-spt"><span class="pill">module: spt</span>
-          <p>With <b>Apply segmentation to filter tracks</b> ticked (in <b>Segmentation</b>) and a mask there, <b>Track</b> links each qualifying cell's own localizations SEPARATELY (a track can never cross a cell boundary), rather than one whole-field-of-view pass — ported from the user's own <code>sptPALM-Python</code> pipeline's <code>apply_cell_segmentation_sptPALM.py</code>/<code>tracking_sptPALM.py</code> (<code>use_segmentations</code> branch). Every localization gets a <code>cell_id</code> (−1 if it's background or inside a cell outside the area range — never tracked) and, only once segmentation is applied, a <code>cell_area [px]</code> column alongside it in **Save localisations**/the table.</p>
+          <p><b>Apply segmentation to filter tracks</b> (first row, off by default): ticked, it opens <b>Segmentation</b>, and <b>Track</b> stays greyed out until a mask is there (<b>Apply segmentation</b> or <b>Load segm. image</b>). With it ticked, <b>Track</b> links each qualifying cell's own localizations SEPARATELY (a track can never cross a cell boundary), rather than one whole-field-of-view pass — ported from the user's own <code>sptPALM-Python</code> pipeline's <code>apply_cell_segmentation_sptPALM.py</code>/<code>tracking_sptPALM.py</code> (<code>use_segmentations</code> branch). Every localization gets a <code>cell_id</code> (−1 if it's background or inside a cell outside the area range — never tracked) and, only once segmentation is applied, a <code>cell_area [px]</code> column alongside it in **Save localisations**/the table.</p>
           <p>Links each frame's localizations onto the previous frames' active tracks — a trackpy-<b>inspired</b> variant (same <code>search_range</code>/<code>memory</code> terminology and linking philosophy as the Python <code>trackpy</code> package), not a literal port of its source, since there's no way to call real Python trackpy from a static HTML page. Frame-to-frame candidates within <b>Search range</b> are grouped into small connected clusters and each solved via an optimal (minimum total squared displacement) assignment, which keeps crossing trajectories from swapping identity in the common case. <b>Memory</b> lets a track skip up to that many frames with no detection and still be relinked when it reappears.</p>
           <p>Every localization gets a <code>track_id</code> (even length-1 tracks); track-length filtering happens only at the diffusion-coefficient step. <b>Track</b> is safe to re-run any time — it only sets/overwrites <code>track_id</code>/<code>D_coeff</code>, never drops or replaces rows, so there's no separate "original vs. tracked" state to manage the way sSMLM's Pair/Unpair needs.</p>
           <p>One diffusion coefficient (D, µm²/s) is computed per track with at least <b>Min track length</b> localizations, from the gap-corrected mean of ALL of that track's own single-frame squared displacements (an average, not a linear MSD-vs-lag-time fit) — corrected for <b>Localization error</b>: D = MSD/(4·frame time) − error²/frame time. Changing <b>Frame time</b> (pinned in the sidebar next to <b>Pixel size (nm)</b>, not inside this section) or <b>Localization error</b> after <b>Track</b> has run instantly rescales every already-computed D (and the shown histogram) from cached per-track MSDs, no re-tracking needed — only <b>Search range</b>/<b>Memory</b>/<b>Min track length</b> require a fresh <b>Track</b> click, since those change which tracks/steps exist in the first place.</p>
@@ -3114,7 +3115,7 @@ const PARAMS = {
   // Flips the network input on top of the model's own normalisation.invert (an XOR: on a model that already inverts it turns that off).
   segModelInvert: { type:'bool', id:'segModelInvert', label:'Model invert intensity', default:false },
   segLiveEnabled: { type:'bool', id:'segLiveEnabled', label:'Live segmentation (movies)', default:true },
-  segFilterTracks: { type:'bool', id:'segFilterTracks', label:'Apply segmentation to filter tracks', default:true },
+  segFilterTracks: { type:'bool', id:'segFilterTracks', label:'Apply segmentation to filter tracks', default:false },
 
   // ---- memory / streaming ----
   // memBudgetGB: opt-in total-memory ceiling for the memory guards (default
@@ -23983,7 +23984,7 @@ async function runSptTrack(){
     log('!!! Track: Pixel size and CSV coordinates differ. Change Pixel size in the sidebar to update the loaded CSV.'); return;
   }
   const myEpoch=newEpoch();   // see newEpoch()'s own comment (MODULE: in/out)
-  $('sptTrackBtn').disabled=true;
+  _sptTracking=true; syncSptTrackBtn();
   try{
     const cfg={ sptSearchRange:paramValue('sptSearchRange'), sptMemory:paramValue('sptMemory'),
       frametime:paramValue('frametime'), sptLocError:paramValue('sptLocError'),
@@ -24020,7 +24021,7 @@ async function runSptTrack(){
     // A new locs array rebuilds the overlay cache; redraw if it's showing.
     if(srTracksOverlayOn) drawView();
   }catch(err){ log(`!!! SPT tracking failed: ${err.name}: ${err.message}`); }
-  finally{ $('sptTrackBtn').disabled=false; setProg(null); }
+  finally{ _sptTracking=false; syncSptTrackBtn(); setProg(null); }
 }
 // One row per track (not per loc), from the tracked locs, so every linked
 // track has a row (D_coeff blank if it didn't qualify).
@@ -24611,7 +24612,7 @@ function clearSegmentationResult(restoreRaw=false){
   segmentedImageData=null; segmentedImageLabels=null; rawSegView=false; segSourceShowing=false; segImageHeld=false;
   $('segShowBtn').disabled=true; $('segShowModeBtn').style.display='none'; segShowMode='image';
   srSegOverlayOn=false; srSourceOverlayOn=false; _segOverlayCanvas=null; _segOverlayForLabels=null; _srSourceCanvas=null;
-  $('srSegOverlayBtn').style.display='none'; $('srSegOverlayBtn').textContent='Show segm.';
+  $('srSegOverlayBtn').style.display='none'; $('srSegOverlayBtn').textContent='Show segm.'; syncSptTrackBtn();
   if(!restoreRaw) return;
   if(wasOn && srFull) drawView();
   if(stack){ $('rawCropBtn').disabled=false; showFrame(+$('scrub').value||0); }
@@ -24695,7 +24696,7 @@ function acceptSegmentation(img,w,h,source,resetAreaMax=true){
   if(alignment) log(alignment);
   segShowMode='image'; syncSegShowModeBtn();
   $('segShowBtn').disabled=false;
-  $('srSegOverlayBtn').style.display=''; syncSrSegOverlayBtn();
+  $('srSegOverlayBtn').style.display=''; syncSrSegOverlayBtn(); syncSptTrackBtn();
   if(srSegLayerOn() && srFull) drawView();
 }
 function clearDerivedSptState(){
@@ -25468,8 +25469,22 @@ function changeSegLiveEnabled(){
   syncSegRows();
   if($('applySegmentation').checked) runAutoSegmentation();
 }
-// Whether Track tracks per cell: the segmentation is on and Apply segmentation to filter tracks is ticked.
-function segFiltersTracks(){ return $('applySegmentation').checked && paramValue('segFilterTracks'); }
+// Apply segmentation to filter tracks (Single-particle tracking): Track tracks per cell, and waits for a mask.
+function segFiltersTracks(){ return paramValue('segFilterTracks'); }
+// Ticking it opens Segmentation, where the mask is made; Track stays greyed out until there is one (syncSptTrackBtn()).
+function changeSegFilterTracks(){
+  if(segFiltersTracks()) $('segBox').open=true;
+  syncSptTrackBtn();
+}
+// Track's enabled state: localizations to track (setSptTrackHasLocs()), no Track running, and a mask when Apply segmentation
+// to filter tracks is ticked. Called wherever one of the three changes (a mask is accepted or cleared, the checkbox).
+var _sptHasLocs=false, _sptTracking=false;           // var: clearSegmentationResult() may run before this line at startup
+function setSptTrackHasLocs(on){ _sptHasLocs=!!on; syncSptTrackBtn(); }
+function syncSptTrackBtn(){
+  const wait=segFiltersTracks() && !segmentedImageLabels, b=$('sptTrackBtn');
+  b.disabled=!_sptHasLocs || _sptTracking || wait;
+  b.title=wait ? 'Waiting for a segmentation: Apply segmentation to filter tracks is ticked — click Apply segmentation or Load segm. image in Segmentation, or untick it' : 'Link localizations into trajectories and compute a diffusion coefficient per track';
+}
 // srSegOverlayBtn's segmentation step: SR panel blends cells over the reconstruction (drawView()).
 // Caches: _segOverlayCanvas keyed on segmentedImageLabels identity and the
 // Min./Max. cell area gate (rebuilt only for a new image or new limits); the
@@ -26025,6 +26040,7 @@ $('segAreaMax').addEventListener('change', changeSegArea);
 $('applySegmentation').addEventListener('change', changeApplySegmentation);
 $('segApplyBtn').addEventListener('click', ()=>applySegmentationNow());
 $('segLiveEnabled').addEventListener('change', changeSegLiveEnabled);
+$('segFilterTracks').addEventListener('change', changeSegFilterTracks);
 for(const id of ['segHMin','segThreshold','segPeakFlooding','segInvert','segModelInvert','segModelFgThreshold','segModelHMin'])
   $(id).addEventListener('change',()=>{ if($('applySegmentation').checked) runAutoSegmentation(); });
 $('segMethod').addEventListener('change', changeSegMethod);
@@ -27072,7 +27088,7 @@ async function run(){
   // out from under the loop.
   $('runBtn').disabled=true; $('loadBtn').disabled=true; $('genBtn').disabled=true;
   $('stopBtn').disabled=false; $('saveBtn').disabled=true; $('driftBtn').disabled=true; $('driftShowBtn').disabled=true; $('nenaBtn').disabled=true; $('sptLocErrorFromNenaBtn').disabled=true; $('frcBtn').disabled=true; $('tableBtn').disabled = true; lastDrift=null; calib=null; srIsPlot=false; setRawPlot(false); measureLine=null; measurePt0=null; cropPt0=null; cropRect=null; clearTableState(); $('zmin').value=''; $('zmax').value=''; gtShowing=false; srFullBeforeGT=null;
-  $('sSmlmPreviewBtn').disabled=true; $('sSmlmPairBtn').disabled=true; $('sSmlmUnpairBtn').disabled=true; $('sSmlmHistBtn').disabled=true; $('sSmlmHistModeBtn').style.display='none'; $('sSmlmColorBtn').style.display='none'; $('smfretAlignOverlayBtn').style.display='none'; smfretAlignOverlayCanvas=null; smfretAlignOverlayData=null; smfretAlignOverlayShowing=false; $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false); sSmlmOriginalLocs=null; sSmlmPairedLocs=null; sSmlmShowingRaw=false; sSmlmPrevLut=null; $('sptTrackBtn').disabled=true; $('sptHistBtn').disabled=true; $('sptHistModeBtn').style.display='none'; $('sptSaveBtn').disabled=true; $('sptShowTracksBtn').disabled=true; $('sptShowTrackDataBtn').disabled=true; { const b=$('srTracksOverlayBtn'); if(b){ b.style.display='none'; b.textContent='Show tracks'; } } srTracksOverlayOn=false; selectedTrackId=null; lastSpt=null;
+  $('sSmlmPreviewBtn').disabled=true; $('sSmlmPairBtn').disabled=true; $('sSmlmUnpairBtn').disabled=true; $('sSmlmHistBtn').disabled=true; $('sSmlmHistModeBtn').style.display='none'; $('sSmlmColorBtn').style.display='none'; $('smfretAlignOverlayBtn').style.display='none'; smfretAlignOverlayCanvas=null; smfretAlignOverlayData=null; smfretAlignOverlayShowing=false; $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false); sSmlmOriginalLocs=null; sSmlmPairedLocs=null; sSmlmShowingRaw=false; sSmlmPrevLut=null; setSptTrackHasLocs(false); $('sptHistBtn').disabled=true; $('sptHistModeBtn').style.display='none'; $('sptSaveBtn').disabled=true; $('sptShowTracksBtn').disabled=true; $('sptShowTrackDataBtn').disabled=true; { const b=$('srTracksOverlayBtn'); if(b){ b.style.display='none'; b.textContent='Show tracks'; } } srTracksOverlayOn=false; selectedTrackId=null; lastSpt=null;
   try{
     const method=paramValue('method');
     const localize3D=paramValue('localize3D');
@@ -27141,7 +27157,7 @@ async function run(){
     // real data exactly as NeNA/FRC stay greyed out before a Run.
     $('truthBtn').disabled = r.locs.length===0 || !groundTruthEvents;
     $('sSmlmPreviewBtn').disabled = $('sSmlmPairBtn').disabled = r.locs.length===0;
-    $('sptTrackBtn').disabled = r.locs.length===0;
+    setSptTrackHasLocs(r.locs.length>0);
     if(groundTruth) log(`Ground-truth emitters in structure: ${groundTruth.length}.`);
   }catch(err){
     log(`!!! Run failed: ${err.name}: ${err.message}`);
@@ -27818,7 +27834,7 @@ async function runSimulation(){
     // Saved as generated (unrotated), so the ground truth still matches the saved frames.
     setSimSaved({stack:generated, kind:'movie', name:'webSMLM_simulated', gt:simGt, drift:simDrift, frameTimeS:paramValue('frametime')});
     simMovie.saved=simSaved;
-    $('sSmlmPreviewBtn').disabled=true; $('sSmlmPairBtn').disabled=true; $('sSmlmUnpairBtn').disabled=true; $('sSmlmHistBtn').disabled=true; $('sSmlmHistModeBtn').style.display='none'; $('sSmlmColorBtn').style.display='none'; $('smfretAlignOverlayBtn').style.display='none'; smfretAlignOverlayCanvas=null; smfretAlignOverlayData=null; smfretAlignOverlayShowing=false; $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false); sSmlmOriginalLocs=null; sSmlmPairedLocs=null; sSmlmShowingRaw=false; sSmlmPrevLut=null; $('sptTrackBtn').disabled=true; $('sptHistBtn').disabled=true; $('sptHistModeBtn').style.display='none'; $('sptSaveBtn').disabled=true; $('sptShowTracksBtn').disabled=true; $('sptShowTrackDataBtn').disabled=true; { const b=$('srTracksOverlayBtn'); if(b){ b.style.display='none'; b.textContent='Show tracks'; } } srTracksOverlayOn=false; selectedTrackId=null; lastSpt=null;
+    $('sSmlmPreviewBtn').disabled=true; $('sSmlmPairBtn').disabled=true; $('sSmlmUnpairBtn').disabled=true; $('sSmlmHistBtn').disabled=true; $('sSmlmHistModeBtn').style.display='none'; $('sSmlmColorBtn').style.display='none'; $('smfretAlignOverlayBtn').style.display='none'; smfretAlignOverlayCanvas=null; smfretAlignOverlayData=null; smfretAlignOverlayShowing=false; $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false); sSmlmOriginalLocs=null; sSmlmPairedLocs=null; sSmlmShowingRaw=false; sSmlmPrevLut=null; setSptTrackHasLocs(false); $('sptHistBtn').disabled=true; $('sptHistModeBtn').style.display='none'; $('sptSaveBtn').disabled=true; $('sptShowTracksBtn').disabled=true; $('sptShowTrackDataBtn').disabled=true; { const b=$('srTracksOverlayBtn'); if(b){ b.style.display='none'; b.textContent='Show tracks'; } } srTracksOverlayOn=false; selectedTrackId=null; lastSpt=null;
     // a fresh stack replaces any crop wholesale — a crop rect from a differently-sized
     // previous stack (or the previous stack itself, as originalStack) is meaningless now.
     originalStack=null; rawCropMode=false; rawCropPt0=null; $('rawCropBtn').classList.remove('on');
@@ -28053,7 +28069,7 @@ function clearAnalysisOutputs(){
   clearTableState();
   $('runBtn').disabled=true; $('pcfoBtn').disabled=true; $('gainOffsetFromPcfoBtn').disabled=true; $('rawCropBtn').disabled=true; $('calBtn').disabled=true; $('smfretLocateBtn').disabled=true; $('smfretTimeTracesBtn').disabled=true; $('smfretPairingBtn').disabled=true; $('smfretExportTracesBtn').disabled=$('smfretPlotTracesBtn').disabled=true; $('smfretEHistDexRow').style.display='none'; $('smfretEHistAARow').style.display='none'; pcfoLastGain=null; pcfoLastOffset=null; lastNena=null; lastResult=null; srFull=null; srIsPlot=false; srSpots=null; srLocs=null; setSrRecon(false); rawFull=null; rawIsPlot=false; measureLine=null; measurePt0=null; cropPt0=null; cropRect=null; calib=null; groundTruth=null; simTrueDrift=null; lastDrift=null; $('saveBtn').disabled=true; $('driftBtn').disabled=true; $('driftShowBtn').disabled=true; $('nenaBtn').disabled=true; $('sptLocErrorFromNenaBtn').disabled=true; $('frcBtn').disabled=true; $('tableBtn').disabled = true; groundTruthLocs=null; gtShowing=false; srFullBeforeGT=null;
   setViewGtBtn(false);
-  $('sSmlmPreviewBtn').disabled=true; $('sSmlmPairBtn').disabled=true; $('sSmlmUnpairBtn').disabled=true; $('sSmlmHistBtn').disabled=true; $('sSmlmHistModeBtn').style.display='none'; $('sSmlmColorBtn').style.display='none'; $('smfretAlignOverlayBtn').style.display='none'; smfretAlignOverlayCanvas=null; smfretAlignOverlayData=null; smfretAlignOverlayShowing=false; $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false); sSmlmOriginalLocs=null; sSmlmPairedLocs=null; sSmlmShowingRaw=false; sSmlmPrevLut=null; $('sptTrackBtn').disabled=true; $('sptHistBtn').disabled=true; $('sptHistModeBtn').style.display='none'; $('sptSaveBtn').disabled=true; $('sptShowTracksBtn').disabled=true; $('sptShowTrackDataBtn').disabled=true; { const b=$('srTracksOverlayBtn'); if(b){ b.style.display='none'; b.textContent='Show tracks'; } } srTracksOverlayOn=false; selectedTrackId=null; lastSpt=null;
+  $('sSmlmPreviewBtn').disabled=true; $('sSmlmPairBtn').disabled=true; $('sSmlmUnpairBtn').disabled=true; $('sSmlmHistBtn').disabled=true; $('sSmlmHistModeBtn').style.display='none'; $('sSmlmColorBtn').style.display='none'; $('smfretAlignOverlayBtn').style.display='none'; smfretAlignOverlayCanvas=null; smfretAlignOverlayData=null; smfretAlignOverlayShowing=false; $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false); sSmlmOriginalLocs=null; sSmlmPairedLocs=null; sSmlmShowingRaw=false; sSmlmPrevLut=null; setSptTrackHasLocs(false); $('sptHistBtn').disabled=true; $('sptHistModeBtn').style.display='none'; $('sptSaveBtn').disabled=true; $('sptShowTracksBtn').disabled=true; $('sptShowTrackDataBtn').disabled=true; { const b=$('srTracksOverlayBtn'); if(b){ b.style.display='none'; b.textContent='Show tracks'; } } srTracksOverlayOn=false; selectedTrackId=null; lastSpt=null;
   // a fresh stack replaces any crop wholesale — a crop rect from a differently-sized
   // previous stack (or the previous stack itself, as originalStack) is meaningless now.
   originalStack=null; rawCropMode=false; rawCropPt0=null; $('rawCropBtn').classList.remove('on');
@@ -29326,7 +29342,7 @@ async function loadCsvFile(f, opts={}){
     $('sSmlmPreviewBtn').disabled=false; $('sSmlmPairBtn').disabled=false;
     $('sSmlmUnpairBtn').disabled=true; $('sSmlmHistBtn').disabled=true; $('sSmlmHistModeBtn').style.display='none'; $('sSmlmColorBtn').style.display='none'; $('smfretAlignOverlayBtn').style.display='none'; smfretAlignOverlayCanvas=null; smfretAlignOverlayData=null; smfretAlignOverlayShowing=false; $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false); sSmlmOriginalLocs=null; sSmlmPairedLocs=null; sSmlmShowingRaw=false; sSmlmPrevLut=null;   // a freshly-loaded result invalidates any prior pairing state
     clearSimGroundTruth();   // a CSV-loaded result has no simulated ground truth
-    $('sptTrackBtn').disabled=false; $('sptHistBtn').disabled=true; $('sptHistModeBtn').style.display='none'; $('sptSaveBtn').disabled=true; $('sptShowTracksBtn').disabled=true; $('sptShowTrackDataBtn').disabled=true; { const b=$('srTracksOverlayBtn'); if(b){ b.style.display='none'; b.textContent='Show tracks'; } } srTracksOverlayOn=false; selectedTrackId=null; lastSpt=null;   // Track is safe to re-run even on a CSV that already has track_id/D_coeff columns; the histograms themselves need a fresh Track click (lastSpt isn't reconstructed from a loaded CSV)
+    setSptTrackHasLocs(true); $('sptHistBtn').disabled=true; $('sptHistModeBtn').style.display='none'; $('sptSaveBtn').disabled=true; $('sptShowTracksBtn').disabled=true; $('sptShowTrackDataBtn').disabled=true; { const b=$('srTracksOverlayBtn'); if(b){ b.style.display='none'; b.textContent='Show tracks'; } } srTracksOverlayOn=false; selectedTrackId=null; lastSpt=null;   // Track is safe to re-run even on a CSV that already has track_id/D_coeff columns; the histograms themselves need a fresh Track click (lastSpt isn't reconstructed from a loaded CSV)
     let nFrames=0; for(const L of locs) if(L.frame+1>nFrames) nFrames=L.frame+1;
     $('rawInfo').textContent='— no raw frame data (loaded from a localization file)';
     const has3d=locs.some(L=>isFinite(L.z)), hasDist=locs.some(L=>isFinite(L.dist)), isClustered=locs[0].nMerged!==undefined;
@@ -29358,7 +29374,7 @@ function applyHeadlessResultToSession(result){
   $('nenaBtn').disabled=false; $('sptLocErrorFromNenaBtn').disabled=false; $('frcBtn').disabled=false;
   $('sSmlmPreviewBtn').disabled=false; $('sSmlmPairBtn').disabled=false;
   $('sSmlmUnpairBtn').disabled=true; $('sSmlmHistBtn').disabled=true; $('sSmlmHistModeBtn').style.display='none'; $('sSmlmColorBtn').style.display='none'; $('smfretAlignOverlayBtn').style.display='none'; smfretAlignOverlayCanvas=null; smfretAlignOverlayData=null; smfretAlignOverlayShowing=false; $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false); sSmlmOriginalLocs=null; sSmlmPairedLocs=null; sSmlmShowingRaw=false; sSmlmPrevLut=null;
-  $('sptTrackBtn').disabled=false; $('sptHistBtn').disabled=true; $('sptHistModeBtn').style.display='none'; $('sptSaveBtn').disabled=true; $('sptShowTracksBtn').disabled=true; $('sptShowTrackDataBtn').disabled=true; { const b=$('srTracksOverlayBtn'); if(b){ b.style.display='none'; b.textContent='Show tracks'; } } srTracksOverlayOn=false; selectedTrackId=null; lastSpt=null;
+  setSptTrackHasLocs(true); $('sptHistBtn').disabled=true; $('sptHistModeBtn').style.display='none'; $('sptSaveBtn').disabled=true; $('sptShowTracksBtn').disabled=true; $('sptShowTrackDataBtn').disabled=true; { const b=$('srTracksOverlayBtn'); if(b){ b.style.display='none'; b.textContent='Show tracks'; } } srTracksOverlayOn=false; selectedTrackId=null; lastSpt=null;
   $('rawInfo').textContent='— no raw frame data (result from a log-terminal analyze() call)';
 }
 // The terminal's Up/Down list: every logged command plus every terminal
@@ -30116,7 +30132,7 @@ function resetAfterCropChange(carry=null){
   setRawPlot(false); measureLine=null; measurePt0=null; cropPt0=null; cropRect=null; calib=null; clearSimGroundTruth(); lastDrift=null; lastNena=null;
   $('saveBtn').disabled=true; $('driftBtn').disabled=true; $('driftShowBtn').disabled=true; $('nenaBtn').disabled=true; $('sptLocErrorFromNenaBtn').disabled=true; $('frcBtn').disabled=true; $('tableBtn').disabled = true;
   // Also reset sSMLM pairing state (lastResult is gone).
-  $('sSmlmPreviewBtn').disabled=true; $('sSmlmPairBtn').disabled=true; $('sSmlmUnpairBtn').disabled=true; $('sSmlmHistBtn').disabled=true; $('sSmlmHistModeBtn').style.display='none'; $('sSmlmColorBtn').style.display='none'; $('smfretAlignOverlayBtn').style.display='none'; smfretAlignOverlayCanvas=null; smfretAlignOverlayData=null; smfretAlignOverlayShowing=false; $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false); sSmlmOriginalLocs=null; sSmlmPairedLocs=null; sSmlmShowingRaw=false; sSmlmPrevLut=null; $('sptTrackBtn').disabled=true; $('sptHistBtn').disabled=true; $('sptHistModeBtn').style.display='none'; $('sptSaveBtn').disabled=true; $('sptShowTracksBtn').disabled=true; $('sptShowTrackDataBtn').disabled=true; { const b=$('srTracksOverlayBtn'); if(b){ b.style.display='none'; b.textContent='Show tracks'; } } srTracksOverlayOn=false; selectedTrackId=null; lastSpt=null;
+  $('sSmlmPreviewBtn').disabled=true; $('sSmlmPairBtn').disabled=true; $('sSmlmUnpairBtn').disabled=true; $('sSmlmHistBtn').disabled=true; $('sSmlmHistModeBtn').style.display='none'; $('sSmlmColorBtn').style.display='none'; $('smfretAlignOverlayBtn').style.display='none'; smfretAlignOverlayCanvas=null; smfretAlignOverlayData=null; smfretAlignOverlayShowing=false; $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false); sSmlmOriginalLocs=null; sSmlmPairedLocs=null; sSmlmShowingRaw=false; sSmlmPrevLut=null; setSptTrackHasLocs(false); $('sptHistBtn').disabled=true; $('sptHistModeBtn').style.display='none'; $('sptSaveBtn').disabled=true; $('sptShowTracksBtn').disabled=true; $('sptShowTrackDataBtn').disabled=true; { const b=$('srTracksOverlayBtn'); if(b){ b.style.display='none'; b.textContent='Show tracks'; } } srTracksOverlayOn=false; selectedTrackId=null; lastSpt=null;
   if(carry) segRestoreAfterCrop(carry);   // last: what the segmentation keeps goes back once the results are cleared
 }
 // Applies the raw-panel crop tool's selected rectangle: swaps `stack` for a
@@ -30497,7 +30513,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.9-dev · build 2026-12-18c — segmentation has its own sidebar section, (Advanced) Segmentation, with an Apply segmentation button, Load model… in the method menu, Live segmentation (movies) and Apply segmentation to filter tracks.`);
+log(`webSMLM v0.13.9-dev · build 2026-12-18d — Segmentation: load buttons first, the method's settings indented, standard Apply segmentation / Show image buttons; Apply segmentation to filter tracks is the first row of Single-particle tracking (off by default; Track waits for a mask).`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -31725,7 +31741,6 @@ async function analyze(config){
       segCtx = { labels:{arr:segImg,w:mw,h:mh}, areaMin:cfg.segAreaMin, areaMax:cfg.segAreaMax };
     }
     else if(segLabels) segCtx = { labels:segLabels, areaMin:cfg.segAreaMin, areaMax:cfg.segAreaMax };
-    if(segCtx && cfg.segFilterTracks===false){ segCtx=null; onLog('segFilterTracks is false: tracking the whole field of view (the segmentation does not filter tracks).'); }
     const sr = await runStage('spt', stageCtx,
       () => sptCore(locs, cfg.pxnm, cfg, {onLog, onProgress, onRecord:cfg.onRecord}, segCtx), null);
     locs = sr.locs;
