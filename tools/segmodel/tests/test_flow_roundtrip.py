@@ -2,9 +2,11 @@
 labels -> targets (foreground, per-instance normalised EDT, 5 x the unit flows) -> webSMLM's segPostFlowTracking
 through the bridge -> labels must reach F1 at IoU 0.9 >= 0.98, and at least what segPostDistanceWatershed gets from the
 same ground-truth maps. Prints both F1 values, the per-scene numbers and each scene's worst cells."""
+import re
 import shutil
 import time
 import unittest
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -97,6 +99,16 @@ class TestOracleRoundTrip(unittest.TestCase):
         self.assertGreaterEqual(float(np.median(counts)), 200, "the stress set is not dense")
         self.assertGreaterEqual(f1["flow-tracking"], 0.98)
         self.assertGreaterEqual(f1["flow-tracking"], f1["distance-watershed"])
+
+
+class TestFlowScaleTie(unittest.TestCase):
+    def test_the_kits_flow_target_scale_is_the_apps_flow_scale(self):
+        """The network's flow channels are FLOW_TARGET_SCALE x the unit flow in training and SEG_FLOW_SCALE x in the app's
+        flow-tracking: one number, two files."""
+        html = (Path(__file__).resolve().parents[3] / "webSMLM.html").read_text(encoding="utf-8")
+        m = re.search(r"^const SEG_FLOW_SCALE=([0-9.]+);", html, re.M)
+        self.assertIsNotNone(m, "no `const SEG_FLOW_SCALE=…;` line in webSMLM.html")
+        self.assertEqual(float(m.group(1)), FLOW_TARGET_SCALE)
 
 
 if __name__ == "__main__":
