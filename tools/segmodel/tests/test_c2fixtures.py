@@ -138,6 +138,35 @@ class TestC2Fixtures(unittest.TestCase):
         self.assertLess(64, 100)                                          # a 100 px image is tiled
         self.assertLessEqual(2 * self.files["c2-conv"][1]["tiling"]["halo"] + 8, 64)
 
+    def forward(self, name, ops, feature=None):
+        """(outputs [1,2,H,W], the `feature` op's map [C,h,w]) of fixture `name` run with `ops` in place of its graph."""
+        _, model, tensors = self.files[name]
+        outs, feat = run_graph(ops, model["graph"]["outputs"], deployed(model, tensors),
+                               torch.from_numpy(tensors["selftest.input"]), feature or model["ood"]["feature"])
+        return torch.stack(outs)[None].numpy(), feat.numpy()
+
+    def adds(self):
+        return [(n, o) for n in NAMES for o in self.ops(n) if o["op"] == "add"]
+
+    @staticmethod
+    def with_act(ops, op_id, act):
+        return [{**o, "act": act} if o["id"] == op_id else o for o in ops]
+
+    def test_every_add_has_negative_preactivations_whatever_its_act(self):
+        """A relu add must clip something and a none add must carry negatives, or a runtime that gets `act` wrong passes."""
+        for n, o in self.adds():
+            with self.subTest(n, add=o["id"], act=o["act"]):
+                _, pre = self.forward(n, self.with_act(self.ops(n), o["id"], "none"), feature=o["id"])   # the sum, before any act
+                self.assertGreaterEqual((pre < 0).mean(), 0.10)
+        self.assertEqual({o["act"] for _, o in self.adds()}, {"relu", "none"})
+
+    def test_flipping_an_adds_act_moves_the_output(self):
+        for n, o in self.adds():
+            with self.subTest(n, add=o["id"], act=o["act"]):
+                flipped = self.with_act(self.ops(n), o["id"], "none" if o["act"] == "relu" else "relu")
+                moved = np.abs(self.forward(n, flipped)[0] - self.files[n][2]["selftest.output"]).max()
+                self.assertGreaterEqual(moved, 1e-3)
+
     def test_c2_norm_has_instance_norm_with_relu_and_sigmoid(self):
         norms = [o for o in self.ops("c2-norm") if o["op"] == "instance_norm"]
         self.assertTrue({"relu", "sigmoid"} <= {o["act"] for o in norms})

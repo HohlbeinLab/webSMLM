@@ -99,11 +99,11 @@ def _norm_graph():
 def _addmul_graph():
     g = Graph()
     c1 = g.conv("enc0", "input", 8)
-    c2 = g.conv("enc0.res", c1, 8)
+    c2 = g.conv("enc0.res", c1, 8, act="none")                          # signed, so the relu of the add below clips
     a1 = g.add("enc0.add", c1, c2, "relu")
     gate = g.conv("enc0.gate", a1, 1, k=1, act="sigmoid")
     m1 = g.mul("enc0.mul", a1, gate)                                    # a 1-channel gate over 8 channels
-    b = g.conv("bott", g.pool("enc0.pool", m1), 8)
+    b = g.conv("bott", g.pool("enc0.pool", m1), 8, act="none")          # signed, so the act-none add below carries negatives
     a2 = g.add("dec0.add", m1, g.up("dec0.up", b, "nearest"), "none")
     g.conv("dec0", g.mul("dec0.mul", a2, c1), 8)                        # and a full-width product
     g.conv("head", "dec0", 2, k=1, act="none")
@@ -127,7 +127,7 @@ def _mix_graph():
     """Every static op on two levels: an instance_norm and an add (a gated skip plus the upsampled path) both feed a concat."""
     g = Graph()
     e0 = g.norm("enc0.norm", g.conv("enc0", "input", 8, act="none"), "relu")
-    e1 = g.conv("enc1", g.pool("enc0.pool", e0), 8)
+    e1 = g.conv("enc1", g.pool("enc0.pool", e0), 8, act="none")         # signed, so dec1.add's relu clips
     b = g.conv("bott", g.pool("enc1.pool", e1), 8)
     res = g.add("bott.res", b, g.conv("bott.proj", g.attn("bott.attn", b, 2, 4), 8, k=1, act="none"), "relu")
     up1 = g.up("dec1.up", res, "bilinear")
