@@ -9,6 +9,9 @@ export const FIXTURES = {
   A: { model: join(FIXTURE_DIR, 'tiny-d2-bilinear-f16-1.0.0.safetensors'), cases: join(FIXTURE_DIR, 'tiny-d2-bilinear-f16-1.0.0.cases.safetensors') },
   B: { model: join(FIXTURE_DIR, 'tiny-d3-nearest-i8-1.0.0.safetensors'), cases: join(FIXTURE_DIR, 'tiny-d3-nearest-i8-1.0.0.cases.safetensors') },
 };
+// Four heads (foreground, distance, flow_y, flow_x) and postprocess flow-tracking; kept out of FIXTURES, whose loops run
+// the distance-watershed.
+export const FLOW_FIXTURE = { model: join(FIXTURE_DIR, 'tiny-flow-d2-1.0.0.safetensors'), cases: join(FIXTURE_DIR, 'tiny-flow-d2-1.0.0.cases.safetensors') };
 export const BENCH_MODEL = join(repoRoot, 'temp', 'segmodel', 'bench', 'rod-bf-unet16-seeded-0.0.0.safetensors');
 export const b64 = buf => Buffer.from(buf).toString('base64');
 const sha = b => createHash('sha256').update(b).digest('hex');
@@ -31,13 +34,14 @@ export function readSegModel(buf) {
 }
 
 // The fixtures' companion files (<model>.cases.safetensors): -> {meta:[case ...], t:name => typed array}.
-// meta is the file's `cases` metadata; t() copies a tensor out aligned (F32/F64/I32).
+// meta is the file's `cases` metadata; t() copies a tensor out aligned (F32/F64/I32); has() says whether it exists.
 export function readCases(buf) {
   buf = Buffer.from(buf);
   const n = Number(buf.readBigUInt64LE(0)), header = JSON.parse(buf.subarray(8, 8 + n).toString('utf8'));
   const TA = { F32: Float32Array, F64: Float64Array, I32: Int32Array };
   return {
     meta: JSON.parse(header.__metadata__.cases),
+    has: name => Object.hasOwn(header, name) && name !== '__metadata__',
     t(name) {
       const v = header[name];
       if (!v) throw new Error('readCases: no tensor ' + name);

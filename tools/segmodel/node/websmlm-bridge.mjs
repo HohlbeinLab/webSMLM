@@ -26,10 +26,10 @@ export const APP_FUNCTIONS = [
   'hWatershedLabels',
   'pcg4dInto', 'makeSimNoiseRng', 'simNoiseGauss', 'simNoisePoisson', 'simNoiseGamma', 'applySimCameraNoise',
   'segSelect', 'segPercentile', 'segNormalise', 'segResampleTaps', 'segResample', 'segPadReflect', 'segSizePlan', 'segMinAreaPx',
-  'segPostDistanceWatershed', 'segOodWindows', 'segOodScore',
+  'segPostDistanceWatershed', 'segPostFlowTracking', 'segOodWindows', 'segOodScore',
 ];
 // Single-line top-level constants the functions above read.
-export const APP_CONSTANTS = ['SEG_DW_SCALE'];
+export const APP_CONSTANTS = ['SEG_DW_SCALE', 'SEG_FLOW_SCALE'];
 // The camera chain the synthetic generator runs, in this order (sliced_sha256).
 export const CAMERA_FUNCTIONS = ['pcg4dInto', 'makeSimNoiseRng', 'simNoiseGauss', 'simNoisePoisson', 'simNoiseGamma',
   'applySimCameraNoise'];

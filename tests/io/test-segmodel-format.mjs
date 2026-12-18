@@ -90,10 +90,10 @@ try {
     ['R9', withModel(A, m => { m.graph.outputs[0].from = 'dec0.conv1'; }), {},
       { exact: REFUSED + 'has an invalid graph (node dec0.conv1: output "foreground" must come from a conv2d that no other op reads) — re-export it with tools/segmodel.' }],
     ['R10a', withModel(A, m => { m.postprocess.id = 'flow-euler'; }), {},
-      { exact: REFUSED + 'asks for post-processing "flow-euler", which this build does not have (known: distance-watershed) — update webSMLM.' }],
+      { exact: REFUSED + 'asks for post-processing "flow-euler", which this build does not have (known: distance-watershed, flow-tracking) — update webSMLM.' }],
     // a header value equal to R6's own phrase is header text all the same: its "!!!" is spread out
     ['R10 bangs', withModel(A, m => { m.postprocess.id = 'contains "!!!"'; }), {},
-      { exact: REFUSED + 'asks for post-processing "contains "! ! !"", which this build does not have (known: distance-watershed) — update webSMLM.' }],
+      { exact: REFUSED + 'asks for post-processing "contains "! ! !"", which this build does not have (known: distance-watershed, flow-tracking) — update webSMLM.' }],
     ['R10b', withModel(A, m => { m.postprocess.params.extra = 1; }), {},
       { exact: REFUSED + 'post-processing parameter "extra" is not known for distance-watershed — re-export it with tools/segmodel.' }],
     ['R11a', withTensors(A, ts => ts.map(t => t.name === 'head.bias' ? { name: t.name, dtype: 'BF16', shape: [2], bytes: Buffer.alloc(4) } : t)), {},

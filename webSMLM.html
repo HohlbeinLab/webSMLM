@@ -74,6 +74,24 @@
       3 - Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
 
       THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+  The learned segmentation's post-processing `flow-tracking` (sink detection and region growing after gradient-flow
+  tracking) re-implements in JavaScript the logic of Cellpose, release 4.2.1.1 (dynamics.py: follow_flows,
+  get_masks_torch):
+    https://github.com/MouseLand/cellpose
+  Its BSD-3-Clause copyright notice and licence are retained here:
+
+      Copyright © 2020 Howard Hughes Medical Institute
+
+      Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+      1 - Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+
+      2 - Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+
+      3 - Neither the name of HHMI nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+
+      THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
   ============================================================================
   Algorithm references (phasor, drift/AIM, NeNA, FRC, FTM, sSMLM, …) are not
   repeated here — see docs/DOCUMENTATION.md §9 "References & further
@@ -85,27 +103,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2825  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3867  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4095  synthetic stack generator ("Simulate movie")
-    validation       7240  ground-truth scoring for simulated data ("Compare to GT")
-    detect           8223  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8479  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           9136  super-resolution accumulation, view, colour maps, plots
-    workers         12124  frame-parallel detect/fit worker pool
-    gpu             12967  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          15668  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  16285  astigmatic width-vs-z bead calibration
-    drift           16697  AIM and cross-correlation drift correction
-    locprecision    18596  NeNA and FRC
-    sSMLM           19770  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          20376  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22484  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23621  single-particle tracking and diffusion coefficients
-    pipeline        25972  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   27059  Micro-Manager/pycromanager bridge (experimental)
-    table           30511  localizations table, filters, histograms, clustering
-    headless API    31202  window.webSMLM.analyze()/analyzeBatch()
+    params           2843  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3885  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4113  synthetic stack generator ("Simulate movie")
+    validation       7258  ground-truth scoring for simulated data ("Compare to GT")
+    detect           8241  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8497  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           9154  super-resolution accumulation, view, colour maps, plots
+    workers         12142  frame-parallel detect/fit worker pool
+    gpu             13001  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          15702  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  16319  astigmatic width-vs-z bead calibration
+    drift           16731  AIM and cross-correlation drift correction
+    locprecision    18630  NeNA and FRC
+    sSMLM           19804  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          20410  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22518  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23760  single-particle tracking and diffusion coefficients
+    pipeline        26112  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   27199  Micro-Manager/pycromanager bridge (experimental)
+    table           30651  localizations table, filters, histograms, clustering
+    headless API    31342  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1785,7 +1803,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.8-dev · build 2026-12-10c</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.8-dev · build 2026-12-17a</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -12539,7 +12557,8 @@ function fftWorkerSource(){
 // {segTile, seq, key, tile, EW, EH} -> {seq, out, feat} (both transferred) or {seq, err}; another key than
 // the held one -> {seq, err:'model not loaded'}. The tile arena is reused for any tile no larger than it;
 // {segFree} drops it (the weights stay), {segStat, seq} -> {seq, key, arena:[EW, EH] or null}. Post-processing
-// (segPostRun()): {segPost, seq, fg, dist, w, h, fgThreshold, hMin, minAreaPx} -> {seq, labels, areas, ms} and
+// (segPostRun()): {segPost, seq, fg, dist, w, h, fgThreshold, hMin, minAreaPx} -> {seq, labels, areas, ms}, the same
+// with segFlow and flowY, flowX, iters, minSinkCount, sinkDistMin (flow-tracking), and
 // {segWs, seq, img, w, h, hMin, threshold, peakFlooding, invert} -> {seq, labels, ms} (the buffers are transferred).
 const SEG_WORKER_PRELUDE="let _segNet=null;";
 function segWorkerSource(){
@@ -12547,6 +12566,7 @@ function segWorkerSource(){
     segConvRow3.toString(), segConvRow1.toString(), segMaxPool2.toString(), segUpsample2.toString(),
     segAllocArena.toString(), segForwardTile.toString(), segRunSync.toString(),
     segPostDistanceWatershed.toString(), hWatershedLabels.toString(), segLabelAreas.toString(), `const SEG_DW_SCALE=${SEG_DW_SCALE};`,
+    segPostFlowTracking.toString(), `const SEG_FLOW_SCALE=${SEG_FLOW_SCALE};`,
     `onmessage=function(e){
       const d=e.data;
       if(d.ping){
@@ -12562,6 +12582,10 @@ function segWorkerSource(){
           // The post-processing chain (a missing helper only shows when it runs): two bumps in one foreground row, split by a gap.
           const pl=segPostDistanceWatershed(Float32Array.of(1,1,1,0,1,1,1), Float32Array.of(0.5,0.9,0.5,0,0.5,0.9,0.5), 7, 1, {fgThreshold:0.5, hMin:0.05, minAreaPx:1});
           if(segLabelAreas(pl).length!==3 || pl[1]!==1 || pl[5]!==2) throw new Error('watershed self-test failed');
+          // The same row as flow-tracking: two runs of five pixels flowing to their middles.
+          const ft=segPostFlowTracking(Float32Array.of(1,1,1,1,1,0,1,1,1,1,1), Float32Array.of(0.2,0.5,0.9,0.5,0.2,0,0.2,0.5,0.9,0.5,0.2),
+            new Float32Array(11), Float32Array.of(5,5,0,-5,-5,0,5,5,0,-5,-5), 11, 1, {fgThreshold:0.5, hMin:0.05, minAreaPx:1, iters:10, minSinkCount:1, sinkDistMin:0.1});
+          if(ft.join()!=='1,1,1,1,1,0,2,2,2,2,2') throw new Error('flow-tracking self-test failed');
           postMessage({pong:1});
         }catch(err){ postMessage({pong:0,err:String(err&&err.message||err)}); }
         return;
@@ -12569,6 +12593,13 @@ function segWorkerSource(){
       if(d.segPost){
         try{
           const t0=performance.now(), labels=segPostDistanceWatershed(d.fg, d.dist, d.w, d.h, {fgThreshold:d.fgThreshold, hMin:d.hMin, minAreaPx:d.minAreaPx}), ms=performance.now()-t0, areas=segLabelAreas(labels);
+          postMessage({seq:d.seq, labels, areas, ms},[labels.buffer, areas.buffer]);
+        }catch(err){ postMessage({seq:d.seq, err:String(err&&err.message||err)}); }
+        return;
+      }
+      if(d.segFlow){
+        try{
+          const t0=performance.now(), labels=segPostFlowTracking(d.fg, d.dist, d.flowY, d.flowX, d.w, d.h, d), ms=performance.now()-t0, areas=segLabelAreas(labels);
           postMessage({seq:d.seq, labels, areas, ms},[labels.buffer, areas.buffer]);
         }catch(err){ postMessage({seq:d.seq, err:String(err&&err.message||err)}); }
         return;
@@ -12650,7 +12681,8 @@ function segWorkerRunners(workers, model){
   });
 }
 // Post-processing off the main thread (MODULE: segmodel): a model's distance-watershed (kind 'post', p = {fg, dist, w,
-// h, fgThreshold, hMin, minAreaPx}) and the one-shot Watershed (kind 'ws', p = {img, w, h, hMin, threshold,
+// h, fgThreshold, hMin, minAreaPx}; with flowY, flowX, iters, minSinkCount, sinkDistMin its flow-tracking, the worker
+// message segFlow) and the one-shot Watershed (kind 'ws', p = {img, w, h, hMin, threshold,
 // peakFlooding, invert}) run in one more worker of the segmentation family (the pool's workers hold the model and
 // are busy with tiles), one job at a time. Latest wins per tag: a job still waiting when a newer one with the same
 // tag arrives resolves null (superseded); the job running finishes, and its caller drops a stale result by its own
@@ -12673,7 +12705,7 @@ async function getSegPostWorker(){
 function segPostLocal(kind, p){
   const t0=performance.now();
   if(kind==='ws') return {labels:hWatershedLabels(p.img, p.w, p.h, p), areas:null, ms:performance.now()-t0};
-  const labels=segPostDistanceWatershed(p.fg, p.dist, p.w, p.h, p), ms=performance.now()-t0;
+  const labels=p.flowY ? segPostFlowTracking(p.fg, p.dist, p.flowY, p.flowX, p.w, p.h, p) : segPostDistanceWatershed(p.fg, p.dist, p.w, p.h, p), ms=performance.now()-t0;
   return {labels, areas:segLabelAreas(labels), ms};
 }
 async function segPostRun(kind, p, tag){
@@ -12689,8 +12721,10 @@ function segPostPump(wk){
   if(_segPostBusy || !_segPostQueue.length) return;
   const j=_segPostQueue.shift(), p=j.p; _segPostBusy=true;
   const msg=j.kind==='ws' ? {segWs:1, img:p.img.slice(), w:p.w, h:p.h, hMin:p.hMin, threshold:p.threshold, peakFlooding:p.peakFlooding, invert:p.invert}
+    : p.flowY ? {segFlow:1, fg:p.fg.slice(), dist:p.dist.slice(), flowY:p.flowY.slice(), flowX:p.flowX.slice(), w:p.w, h:p.h, fgThreshold:p.fgThreshold,
+        hMin:p.hMin, minAreaPx:p.minAreaPx, iters:p.iters, minSinkCount:p.minSinkCount, sinkDistMin:p.sinkDistMin}
     : {segPost:1, fg:p.fg.slice(), dist:p.dist.slice(), w:p.w, h:p.h, fgThreshold:p.fgThreshold, hMin:p.hMin, minAreaPx:p.minAreaPx};
-  dispatchSegWorker(wk, msg, j.kind==='ws' ? [msg.img.buffer] : [msg.fg.buffer, msg.dist.buffer])
+  dispatchSegWorker(wk, msg, Object.values(msg).filter(v=>ArrayBuffer.isView(v)).map(v=>v.buffer))
     .then(r=>j.resolve({labels:r.labels, areas:r.areas||null, ms:r.ms}),
       ()=>{ try{ j.resolve(segPostLocal(j.kind, p)); }catch(err){ j.reject(err); } })   // a worker failure: this thread, which rethrows a real error
     .finally(()=>{ _segPostBusy=false; segPostPump(wk); });
@@ -22495,6 +22529,7 @@ const SEG_MAX_PARAMS=33554432;               // R13: 128 MiB as f32
 const SEG_MAX_MAC_PER_PX=1000000;            // R13c: multiply-accumulates per input pixel, sum over convs of cin·cout·k²/4^level
 const SEG_MAX_MODELS=4;                      // main-thread registry, least recently selected evicted
 const SEG_DW_SCALE=1000;                     // hWatershedLabels() floods on trunc(f32): [0,1] maps are scaled
+const SEG_FLOW_SCALE=5;                      // flow-tracking: the network's flow channels are 5 x the unit flow (Cellpose's target scale)
 const SEG_MAX_RESAMPLE=4;
 const SEG_MAX_PIXELS=4096*4096;
 const SEG_GPU_ARENA_BYTES=256*1048576;       // 128 MiB on a memory-constrained device (segGpuArenaBudget, MODULE: gpu)
@@ -22646,6 +22681,95 @@ function segLabelAreas(labels){
   return areas;
 }
 
+// ---- post-processing `flow-tracking` (design v3 §5.3) ----
+
+// Gradient-flow tracking of the foreground pixels to their sinks (Li et al. 2008; Cellpose follow_flows, and for the sink
+// rules get_masks_torch of release 4.2.1.1), the distance map guarding the sinks. fg/dist in [0,1]; flowY/flowX in network
+// units (SEG_FLOW_SCALE x the unit flow, pointing at the cell centre). Doubles, fixed raster order, no randomness: the
+// labels are the same on every machine. Pure (sliced by the kit's bridge, stringified into the segmentation worker).
+function segPostFlowTracking(fg, dist, flowY, flowX, w, h, o){
+  const n=w*h, lab=new Int32Array(n), mask=new Uint8Array(n);
+  let nm=0; for(let i=0;i<n;i++) if(fg[i]>=o.fgThreshold){ mask[i]=1; nm++; }
+  if(!nm) return lab;
+  // Flow of the mask pixels only; a non-finite flow counts as none, so that pixel freezes.
+  const fy=new Float64Array(n), fx=new Float64Array(n);
+  for(let i=0;i<n;i++) if(mask[i]){ const a=flowY[i]/SEG_FLOW_SCALE, b=flowX[i]/SEG_FLOW_SCALE; if(Number.isFinite(a) && Number.isFinite(b)){ fy[i]=a; fx[i]=b; } }
+  // 1. Every mask pixel follows the bilinearly interpolated flow for up to iters steps, clamped to the image, frozen once
+  // the flow is below 1e-3 (Cellpose has no freeze). Its end point is the truncated position (Cellpose .int()); H counts
+  // end points per pixel.
+  const H=new Int32Array(n), end=new Int32Array(n);
+  for(let i=0;i<n;i++){ if(!mask[i]) continue;
+    let py=(i/w)|0, px=i-py*w;
+    for(let k=0;k<o.iters;k++){
+      const y0=Math.floor(py), x0=Math.floor(px), y1=Math.min(y0+1,h-1), x1=Math.min(x0+1,w-1), wy=py-y0, wx=px-x0;
+      const a=y0*w+x0, b=y0*w+x1, c=y1*w+x0, d=y1*w+x1;
+      const vy=(1-wy)*((1-wx)*fy[a]+wx*fy[b])+wy*((1-wx)*fy[c]+wx*fy[d]);
+      const vx=(1-wy)*((1-wx)*fx[a]+wx*fx[b])+wy*((1-wx)*fx[c]+wx*fx[d]);
+      if(!(Math.abs(vy)+Math.abs(vx)>1e-3)) break;
+      py=Math.min(h-1,Math.max(0,py+vy)); px=Math.min(w-1,Math.max(0,px+vx));
+    }
+    const e=Math.trunc(py)*w+Math.trunc(px); end[i]=e; H[e]++;
+  }
+  // 2. Sinks: pixels with H > minSinkCount that are maximal in their 5x5 neighbourhood (ties to the first in raster order),
+  // numbered 1..S in raster order; seedH[s] = the end points of sink s.
+  const reg=new Int32Array(n), seedH=[0]; let S=0;
+  for(let i=0;i<n;i++){ const hi=H[i]; if(hi<=o.minSinkCount) continue;
+    const y=(i/w)|0, x=i-y*w; let ok=true;
+    for(let dy=-2;dy<=2&&ok;dy++){ const yy=y+dy; if(yy<0||yy>=h) continue;
+      for(let dx=-2;dx<=2;dx++){ const xx=x+dx; if(xx<0||xx>=w) continue; const q=yy*w+xx; if(q===i) continue;
+        if(H[q]>hi || (H[q]===hi && q<i)){ ok=false; break; } } }
+    if(ok){ reg[i]=++S; seedH.push(hi); } }
+  if(!S) return lab;
+  // 3. Each sink grows five rounds of 3x3 over pixels with H > 2 (synchronous). A pixel several regions reach takes the
+  // one whose seed has more end points, ties to the lower sink index. A mask pixel takes the region of its end point.
+  for(let r=0;r<5;r++){ const nxt=reg.slice();
+    for(let i=0;i<n;i++){ if(reg[i]||H[i]<=2) continue;
+      const y=(i/w)|0, x=i-y*w; let g=0, gh=-1;
+      for(let dy=-1;dy<=1;dy++){ const yy=y+dy; if(yy<0||yy>=h) continue;
+        for(let dx=-1;dx<=1;dx++){ const xx=x+dx; if(xx<0||xx>=w) continue; const v=reg[yy*w+xx];
+          if(v && (seedH[v]>gh || (seedH[v]===gh && v<g))){ g=v; gh=seedH[v]; } } }
+      if(g) nxt[i]=g; }
+    reg.set(nxt); }
+  for(let i=0;i<n;i++) if(mask[i]) lab[i]=reg[end[i]];
+  // 4a. Distance guard: drop sinks whose peak distance is below sinkDistMin.
+  const peak=new Float64Array(S+1);
+  for(let i=0;i<n;i++){ const l=lab[i]; if(l&&dist[i]>peak[l]) peak[l]=dist[i]; }
+  const alive=new Uint8Array(S+1); for(let l=1;l<=S;l++) alive[l]=peak[l]>=o.sinkDistMin?1:0;
+  for(let i=0;i<n;i++) if(lab[i]&&!alive[lab[i]]) lab[i]=0;
+  // 4b. Merge adjacent labels whose seed dynamics (the lower peak minus the saddle: the best min(dist) over a contact pair)
+  // is <= hMin, lowest first, ties to the lower pair; the lower id absorbs the other.
+  // ponytail: each merge rescans every pair, O(pairs x merges): ~4 s for 10,000 sinks that all merge (in the post worker);
+  // a priority queue keyed by dynamics if real images get there.
+  const sad=new Map(); const key=(a,b)=>a<b?a*(S+1)+b:b*(S+1)+a;
+  const contact=(p,q)=>{ const a=lab[p], b=lab[q]; if(!a||!b||a===b) return;
+    const v=Math.min(dist[p],dist[q]), k=key(a,b); const c=sad.get(k); if(c===undefined||v>c) sad.set(k,v); };
+  for(let y=0;y<h;y++) for(let x=0;x<w;x++){ const p=y*w+x; if(x+1<w) contact(p,p+1); if(y+1<h) contact(p,p+w); }
+  const parent=new Int32Array(S+1); for(let l=0;l<=S;l++) parent[l]=l;
+  const find=l=>{ while(parent[l]!==l){ parent[l]=parent[parent[l]]; l=parent[l]; } return l; };
+  for(;;){ let best=Infinity, bk=-1;
+    for(const [k,s] of sad){ const a=Math.floor(k/(S+1)), b=k%(S+1); const dyn=Math.min(peak[a],peak[b])-s;
+      if(dyn<=o.hMin && (dyn<best || (dyn===best && k<bk))){ best=dyn; bk=k; } }
+    if(bk<0) break;
+    const a=Math.floor(bk/(S+1)), b=bk%(S+1);               // a < b: b is absorbed into a
+    parent[b]=a; peak[a]=Math.max(peak[a],peak[b]); sad.delete(bk);
+    for(const [k,s] of [...sad]){ const x=Math.floor(k/(S+1)), z=k%(S+1);
+      if(x===b||z===b){ sad.delete(k); const other=x===b?z:x; if(other===a) continue;
+        const nk=key(a,other), c=sad.get(nk); if(c===undefined||s>c) sad.set(nk,s); } }
+  }
+  for(let i=0;i<n;i++) if(lab[i]) lab[i]=find(lab[i]);
+  // 5. Edges: leftover mask pixels take a labelled neighbour within 2 px (two synchronous passes: up, left, right, down).
+  for(let pass=0;pass<2;pass++){ const nxt=lab.slice();
+    for(let i=0;i<n;i++){ if(lab[i]||!mask[i]) continue; const y=(i/w)|0, x=i-y*w;
+      const v=(y>0&&lab[i-w])||(x>0&&lab[i-1])||(x+1<w&&lab[i+1])||(y+1<h&&lab[i+w]); if(v) nxt[i]=v; }
+    lab.set(nxt); }
+  // 6. Area filter, then ids 1..N by first pixel in raster order.
+  const area=new Int32Array(S+1); for(let i=0;i<n;i++) if(lab[i]) area[lab[i]]++;
+  const remap=new Int32Array(S+1); let next=0;
+  for(let i=0;i<n;i++){ const l=lab[i]; if(!l) continue; if(area[l]<o.minAreaPx){ lab[i]=0; continue; }
+    if(!remap[l]) remap[l]=++next; lab[i]=remap[l]; }
+  return lab;
+}
+
 // ---- out-of-range score (§11.2) ----
 
 // Window means of the feature map F (C×FW×FH, CHW, block 2^lv input px) over windows of winPx
@@ -22686,10 +22810,10 @@ function segOodScore(windows, mean, std, ref, nRef, k){
 // ---- model file validation (§3.9), graph compiler, halo, tiles, buffer plan (§4, §7.3) ----
 
 function segFail(code, ...args){ const e=new Error(code+': '+args.join(' | ')); e.segCode=code; e.segArgs=args; throw e; }
-// The refusal texts of §3.9 in one place (R10p: unknown post-processing parameter; R13c/R13m/R13w: the
-// operations, working-memory and weights checks of R13). Substituted values are header text, so each is cut at
-// 120 characters, has its control characters blanked (a model file cannot start a line of its own
-// in the log) and any run of three or more "!" spread out (the log marks every "!!!" as a warning).
+// The refusal texts of §3.9 in one place (R10p: unknown post-processing parameter; R10o: an output flow-tracking
+// reads is missing; R13c/R13m/R13w: the operations, working-memory and weights checks of R13). Substituted values
+// are header text, so each is cut at 120 characters, has its control characters blanked (a model file cannot start
+// a line of its own in the log) and any run of three or more "!" spread out (the log marks every "!!!" as a warning).
 // R6's problem text (its second value) is the app's own and passes through: it may be the fixed phrase
 // that contains "!!!", so every R6 problem text that embeds a header value must pattern- or range-check
 // that value first.
@@ -22710,8 +22834,9 @@ function segRefusal(code, file, ...a){
     case 'R7':  return `${m} uses op "${a[0]}" (node ${a[1]}), which contract 1 does not have — export with conv2d, maxpool2d, upsample2d and concat only.`;
     case 'R8':  return `${m} node ${a[0]}: ${a[1]}=${a[2]} is not supported — ${a[3]}`;
     case 'R9':  return `${m} has an invalid graph (node ${a[0]}: ${a[1]}) — re-export it with tools/segmodel.`;
-    case 'R10': return `${m} asks for post-processing "${a[0]}", which this build does not have (known: distance-watershed) — update webSMLM.`;
-    case 'R10p':return `${m} post-processing parameter "${a[0]}" is not known for distance-watershed — re-export it with tools/segmodel.`;
+    case 'R10': return `${m} asks for post-processing "${a[0]}", which this build does not have (known: distance-watershed, flow-tracking) — update webSMLM.`;
+    case 'R10p':return `${m} post-processing parameter "${a[0]}" is not known for ${a[1]} — re-export it with tools/segmodel.`;
+    case 'R10o':return `${m} has no output named "${a[0]}", which post-processing flow-tracking needs — re-export it with tools/segmodel.`;
     case 'R11': return `${m} tensor ${a[0]}: ${a[1]}; contract 1 accepts F32, F16, and I8 with <op>.weight_scale — re-export it.`;
     case 'R12': return `${m} contains non-finite values in ${a[0]} — re-export it.`;
     case 'R13': return `${m} has ${a[0]} M parameters, over the 33.5 M limit of this runtime — use a smaller model.`;
@@ -22839,21 +22964,26 @@ function segValidateModel(desc){
   check(par,'rtol','parity',v=>isNum(v) && v>=0,'must be a number ≥ 0');
   obj(desc,'tensors','');
 }
-// R10: the post-processing section (contract 1 knows distance-watershed only) and the outputs it reads.
+// R10: the post-processing section (distance-watershed, or flow-tracking of design v3 §5.3 with three more parameters,
+// two of them integers) and the outputs it reads.
 function segCheckPostprocess(desc){
   const pp=desc.postprocess, bad=(path,why)=>segFail('R6',path,why);
   if(!segIsObj(pp)) bad('postprocess','is missing');
   for(const k of Object.keys(pp)) if(k!=='id' && k!=='params') bad('postprocess.'+k,'is not a contract-1 key');
-  if(pp.id!=='distance-watershed') segFail('R10',pp.id);
+  const flow=pp.id==='flow-tracking';
+  if(pp.id!=='distance-watershed' && !flow) segFail('R10',pp.id);
   if(!segIsObj(pp.params)) bad('postprocess.params','must be an object');
   const P=[['fg_threshold',0.05,0.95],['h_min',0,1],['min_area_um2',0,10]];
-  for(const k of Object.keys(pp.params)) if(!P.some(([n])=>n===k)) segFail('R10p',k);
-  for(const [k,lo,hi] of P){
+  if(flow) P.push(['iters',1,2000,true],['min_sink_count',1,10000,true],['sink_dist_min',0,1]);
+  for(const k of Object.keys(pp.params)) if(!P.some(([n])=>n===k)) segFail('R10p',k,pp.id);
+  for(const [k,lo,hi,int] of P){
     const v=pp.params[k];
     if(v===undefined) bad('postprocess.params.'+k,'is missing');
-    if(!(typeof v==='number' && v>=lo && v<=hi)) bad('postprocess.params.'+k,`must be a number from ${lo} to ${hi}`);
+    if(!(typeof v==='number' && v>=lo && v<=hi && (!int || Number.isInteger(v))))
+      bad('postprocess.params.'+k,`must be ${int?'an integer':'a number'} from ${lo} to ${hi}`);
   }
-  if(!['foreground','distance'].every(n=>desc.graph.outputs.some(q=>q.name===n)))
+  if(flow){ for(const n of ['foreground','distance','flow_y','flow_x']) if(!desc.graph.outputs.some(q=>q.name===n)) segFail('R10o',n); }
+  else if(!['foreground','distance'].every(n=>desc.graph.outputs.some(q=>q.name===n)))
     bad('graph.outputs','distance-watershed needs outputs named foreground and distance');
 }
 // R11 before anything is decoded (§3.6): names, dtypes and the scale pairing, from the safetensors header.
@@ -23491,16 +23621,17 @@ async function segNetwork(model, input, Wp, Hp, o={}){
 }
 // One segmentation (§5, §6, §11): sizes and their refusals before any per-pixel work, percentiles and
 // normalisation on the native grid, resampling into the trained pixel-size range, the tiled network,
-// crop and resample back, the OOD score, then the distance-watershed on the native grid. DOM-free;
+// crop and resample back, the OOD score, then the post-processing (postprocess.id: distance-watershed, or
+// flow-tracking on the two flow maps as well) on the native grid. DOM-free;
 // throws Error(<refusal>). fgThreshold/hMin 0 = the model's postprocess.params. invert: flip the input on top of
 // the model's own normalisation.invert (segEffectiveNorm()); false = the model's file as is. maps: a cached
-// {fg, dist, ood, info} of an earlier run on the same image, which skips the network and its log line.
+// {fg, dist, (flowY, flowX,) ood, info} of an earlier run on the same image, which skips the network and its log line.
 // memBudgetGB/residentBytes: B and R of §4.5, the caller's. useGpu, cpuOnly and stageTimings pick and time
 // the network's path (segNetwork()); onPath(text) hears which engine it picked; limitsOverride and wg2D are GPU test options. postProcess=false (the
-// live prefetch) stops after the OOD score: no distance-watershed, no labels and no run line. postRunner(post) → a
-// promise of {labels, areas, ms} or null (superseded): the distance-watershed runs there instead of on this thread
+// live prefetch) stops after the OOD score: no post-processing, no labels and no run line. postRunner(post) → a
+// promise of {labels, areas, ms} or null (superseded): the post-processing runs there instead of on this thread
 // (segPostRun() in the app), with the same labels; null makes the call return {cancelled:true}.
-// → {cancelled:true} | {labels, nCells, areas (pixels per label, segLabelAreas()), maps:{fg, dist},
+// → {cancelled:true} | {labels, nCells, areas (pixels per label, segLabelAreas()), maps:{fg, dist} (flow-tracking: and flowY, flowX),
 //    ood:{score, threshold, flagged, windows, features}, info:{f, pT, W2, H2, resampled, path, adapter (the GPU's name on the GPU path, else ''), tiles, msNetwork, msPost}}
 //    (postProcess=false: without labels, nCells, areas)
 async function segmentWithModelCore(model, img, w, h, {pxnm, useGpu=false, fgThreshold=0, hMin=0,
@@ -23509,9 +23640,9 @@ async function segmentWithModelCore(model, img, w, h, {pxnm, useGpu=false, fgThr
   if(shouldStop()) return {cancelled:true};          // stopped before it started: no work, no log line
   const d=model.desc, c=model.compiled, P=1<<c.D, rng=d.input.pixel_size_nm, norm=segEffectiveNorm(d.input.normalisation, invert), pp=d.postprocess.params;
   const fgT=fgThreshold || pp.fg_threshold, hM=hMin || pp.h_min;
-  const refuse=s=>{ throw new Error('!!! Segmentation model: '+s); };
-  let fg, dist, ood, info;
-  if(maps){ ({fg, dist, ood}=maps); info={...maps.info}; }
+  const refuse=s=>{ throw new Error('!!! Segmentation model: '+s); }, flow=d.postprocess.id==='flow-tracking';
+  let fg, dist, flowY, flowX, ood, info;
+  if(maps){ ({fg, dist, flowY, flowX, ood}=maps); info={...maps.info}; }
   else {
     const {pT, f, W2, H2}=segSizePlan(rng, w, h, pxnm), range=`${model.name}'s ${rng.min}–${rng.max} nm range`;
     if(!(f<=SEG_MAX_RESAMPLE && f>=1/SEG_MAX_RESAMPLE)) refuse(`Pixel size ${pxnm} nm is more than 4× outside ${range} — check Pixel size (nm).`);
@@ -23535,6 +23666,7 @@ async function segmentWithModelCore(model, img, w, h, {pxnm, useGpu=false, fgThr
       return f!==1 ? segResample(o, W2, H2, w, h) : o;
     };
     fg=plane('foreground'); dist=plane('distance');
+    if(flow){ flowY=plane('flow_y'); flowX=plane('flow_x'); }   // not rescaled by f: a tracking step is one native px
     const msNetwork=performance.now()-t0, l=c.featLevel;
     const features=segOodWindows(net.feat, c.featCh, Wp>>l, Hp>>l, l, W2, H2, d.ood.window_px);
     const sc=segOodScore(features, model.ood.mean, model.ood.std, model.ood.ref, model.ood.nRef, model.ood.k);
@@ -23542,8 +23674,12 @@ async function segmentWithModelCore(model, img, w, h, {pxnm, useGpu=false, fgThr
     if(ood.flagged) onLog(`!!! Segmentation model: this image looks unlike ${model.name}'s training images (feature distance ${ood.score.toFixed(2)}, typical ≤ ${ood.threshold.toFixed(2)}) — check the result, the image type and Pixel size (nm); masks may be wrong.`);
     info={f, pT, W2, H2, resampled:f!==1, path:net.path, adapter:net.adapter||'', tiles:net.tiles, msNetwork, msPost:0};
   }
-  if(!postProcess) return {maps:{fg, dist}, ood, info};
+  const outMaps=flow ? {fg, dist, flowY, flowX} : {fg, dist};
+  if(!postProcess) return {maps:outMaps, ood, info};
   const post={fg, dist, w, h, fgThreshold:fgT, hMin:hM, minAreaPx:segMinAreaPx(pp.min_area_um2, pxnm)};
+  // flow-tracking's working memory, ~41 B/px (~0.7 GB at SEG_MAX_PIXELS), is of the distance-watershed's order: no
+  // budget check of its own.
+  if(flow) Object.assign(post, {flowY, flowX, iters:pp.iters, minSinkCount:pp.min_sink_count, sinkDistMin:pp.sink_dist_min});
   let labels, areas;
   if(postRunner){                                    // off this thread; null = superseded by a newer request
     const r=await postRunner(post);
@@ -23551,21 +23687,21 @@ async function segmentWithModelCore(model, img, w, h, {pxnm, useGpu=false, fgThr
     ({labels, areas}=r); info.msPost=r.ms;
   } else {
     const t1=performance.now();
-    labels=segPostDistanceWatershed(fg, dist, w, h, post);
+    labels=flow ? segPostFlowTracking(fg, dist, flowY, flowX, w, h, post) : segPostDistanceWatershed(fg, dist, w, h, post);
     info.msPost=performance.now()-t1;
     areas=segLabelAreas(labels);
   }
   const nCells=areas.length-1;
   if(!maps) onLog(`Segmentation model ${model.name} ${model.version}: ${nCells} cell(s) in ${w}×${h} px; pixel size ${pxnm} nm`
     +(info.resampled ? `, resampled ×${String(+info.f.toFixed(4))} to ${info.pT} nm (${info.W2}×${info.H2} px)` : '')
-    +`; network on ${SEG_PATH_NAMES[info.path]} in ${info.tiles} tile(s), ${Math.round(info.msNetwork)} ms; distance-watershed (foreground ≥ ${fgT.toFixed(2)}, seed dynamics ${hM.toFixed(2)}) ${Math.round(info.msPost)} ms.`);
-  return {labels, nCells, areas, maps:{fg, dist}, ood, info};
+    +`; network on ${SEG_PATH_NAMES[info.path]} in ${info.tiles} tile(s), ${Math.round(info.msNetwork)} ms; ${d.postprocess.id} (foreground ≥ ${fgT.toFixed(2)}, seed dynamics ${hM.toFixed(2)}) ${Math.round(info.msPost)} ms.`);
+  return {labels, nCells, areas, maps:outMaps, ood, info};
 }
 
 // ---- live per-frame map cache (§8.6): key, entry and LRU functions pure; segLiveCacheBudgetBytes() takes its budget and resident bytes as arguments but reads the viewport and heap limit (isMemoryConstrainedDevice(), effectiveMemBudgetBytes()); MODULE: spt's segLive* functions schedule and display ----
 
 const SEG_LIVE_CACHE_MAX_BYTES=512*1048576;   // 64 MiB on a memory-constrained device (segLiveCacheBudgetBytes)
-const SEG_LIVE_ENTRY_OVERHEAD=1024;           // bytes counted per entry besides its two maps (ood, info, key): an estimate
+const SEG_LIVE_ENTRY_OVERHEAD=1024;           // bytes counted per entry besides its maps (ood, info, key): an estimate
 // The normalisation the network input gets: the model's own, with its invert flag flipped when the Invert intensity
 // setting is on (an XOR, so on a model that already inverts it turns that off). Off returns the model's object itself.
 function segEffectiveNorm(norm, invert){ return invert ? {...norm, invert:!norm.invert} : norm; }
@@ -23580,9 +23716,12 @@ function segLiveKey(model, frame, pxnm, rev, invert=false){ return segLiveFamily
 // core's maps path recomputes them at the current thresholds.
 function segLiveEntry(frame, modelKey, w, h, r){
   const {score, threshold, flagged, windows}=r.ood;
-  return {frame, modelKey, w, h, fg:r.maps.fg, dist:r.maps.dist, ood:{score, threshold, flagged, windows}, info:r.info,
-    bytes:r.maps.fg.byteLength+r.maps.dist.byteLength+SEG_LIVE_ENTRY_OVERHEAD};
+  return {frame, modelKey, w, h, ...r.maps, ood:{score, threshold, flagged, windows}, info:r.info,
+    bytes:segLiveEntryBytes(Object.keys(r.maps).length, w, h)};
 }
+// The bytes a live cache entry counts: nMaps native-grid Float32 maps of w×h (two; four for flow-tracking) and the
+// overhead. segLivePrefetch() sizes the next entry with it before the run.
+function segLiveEntryBytes(nMaps, w, h){ return 4*nMaps*w*h+SEG_LIVE_ENTRY_OVERHEAD; }
 // Byte-budgeted LRU over a Map, whose insertion order is the recency order.
 function makeSegLiveCache(){ return {map:new Map(), bytes:0}; }
 // The entry, refreshed to most recently used; null on a miss.
@@ -24541,7 +24680,7 @@ function hWatershedLabels(src,w,h,{hMin,threshold,peakFlooding,invert=false}){
 // segmentedImageData = one row per cell (id, centre of mass, area in px).
 let segmentedImageData=null, segmentedImageLabels=null;
 let segSource=null, segSourceLoading=null, segSourceImage=null, segDefaultsFor=null, segJob=0, segPending=false;
-// The last model run's network maps {key, sourceRef, f, invert, w, h, fg, dist, ood, info}: reused while the model,
+// The last model run's network maps {key, sourceRef, f, invert, w, h, fg, dist, (flowY, flowX,) ood, info}: reused while the model,
 // the source image (identity), the size factor f and the Invert intensity setting are unchanged, so threshold,
 // seed-dynamics and in-range Pixel size edits re-run only the post-processing.
 let segModelMapCache=null, _segBypassMapCache=false;   // test hook: _segBypassMapCache forces the network
@@ -25106,7 +25245,7 @@ async function segmentWithModel(resetAreaMax=false){
       postRunner:p=>segPostRun('post', p, 'oneshot'), onPath:busy.path, onProgress:p=>{ if(job===segJob){ barMoved=true; setProg(p); busy.progress(p); } }});
     if(r.cancelled || shouldStop() || source.key!==currentWatershedSourceKey(st)) return;
     acceptSegmentation(r.labels, source.w, source.h, 'model', resetAreaMax || segmentedImageLabels?.source!=='model');   // Max. follows a new kind of mask
-    segModelMapCache={key:model.key, sourceRef:source.img, f:r.info.f, invert:inv, w:source.w, h:source.h, fg:r.maps.fg, dist:r.maps.dist, ood:r.ood, info:r.info};
+    segModelMapCache={key:model.key, sourceRef:source.img, f:r.info.f, invert:inv, w:source.w, h:source.h, ...r.maps, ood:r.ood, info:r.info};
     committed=true;
     model.lastRunInfo={nCells:r.nCells, cells:segAreaRows(r.areas), path:r.info.path, adapter:r.info.adapter, msNetwork:r.info.msNetwork, msPost:r.info.msPost,
       resampled:r.info.resampled, f:r.info.f, flagged:r.ood.flagged};
@@ -25325,8 +25464,9 @@ function segLiveSchedulePrefetch(seq, retry=false){
 // schedules the next. Stops when the next entry would evict, when live mode ends, and when a request bumps seq.
 function segLivePrefetch(frame, seq=segLive.seq, retry=false){
   if(seq!==segLive.seq || !segLiveOn()) return;
-  if(segLive.cache.bytes+8*stack.w*stack.h+SEG_LIVE_ENTRY_OVERHEAD>segLiveBudget()) return;
   const model=segSelectedModel(), pxnm=paramValue('pxnm'), fgV=paramValue('segModelFgThreshold'), hV=paramValue('segModelHMin'), inv=paramValue('segModelInvert');
+  const nMaps=model.desc.postprocess.id==='flow-tracking' ? 4 : 2;   // the maps segmentWithModelCore() returns
+  if(segLive.cache.bytes+segLiveEntryBytes(nMaps, stack.w, stack.h)>segLiveBudget()) return;
   for(let d=1; d<=SEG_LIVE_PREFETCH; d++) for(const f of [frame+segLive.dir*d, frame-segLive.dir*d]){
     const key=segLiveKey(model, f, pxnm, segLive.rev, inv);
     if(f>=0 && f<stack.n && !segLive.cache.map.has(key)){ segLiveCompute({seq, model, frame:f, key, pxnm, fgV, hV, inv, retry}, true); return; }
@@ -30399,7 +30539,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.8-dev · build 2026-12-10c — the bundled segmentation model can be picked directly on the web page; a segmentation run on the CPU while Use GPU acceleration is on says why; a busy panel shows only for slow runs.`);
+log(`webSMLM v0.13.8-dev · build 2026-12-17a — a segmentation model file can ask for the post-processing flow-tracking (outputs foreground, distance, flow_y, flow_x); the bundled segmentation model can be picked directly on the web page.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
