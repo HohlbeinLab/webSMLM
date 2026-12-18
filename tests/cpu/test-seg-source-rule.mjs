@@ -125,7 +125,7 @@ try {
   // Track with only a live mask: a hint, not the generic text.
   const trk = await after(async () => { await page.evaluate(() => { window.__lr = lastResult; lastResult = { locs: [{ x: 5, y: 5, frame: 0 }], px: 100, w: 33, h: 29 }; return runSptTrack(); }); await page.evaluate(() => { lastResult = window.__lr; }); });
   record('Track while only a live mask exists says it is a display only and points to Load source image / Load segm. image',
-    trk.added.some(s => s.startsWith('!!! Track: Apply segmentation is checked, but the live per-frame mask is a display only') && s.includes('Load source image') && s.includes('Load segm. image')), json(trk.added));
+    trk.added.some(s => s.startsWith('!!! Track: Apply segmentation to filter tracks is ticked, but the live per-frame mask is a display only') && s.includes('Load source image') && s.includes('Load segm. image')), json(trk.added));
   // A source image (rule 2): live ends with one line, the model segments that image once, committed.
   const src = await after(async () => { await page.setInputFiles('#segSourceFile', { name: 'src.tif', mimeType: 'image/tiff', buffer: sourceImage }); await committed('model'); return state(); });
   const srcLabels = await page.evaluate(() => Array.from(segmentedImageLabels.arr)), srcCore = await coreLabels('src');

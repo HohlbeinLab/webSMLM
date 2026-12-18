@@ -85,27 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2826  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3868  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4096  synthetic stack generator ("Simulate movie")
-    validation       7241  ground-truth scoring for simulated data ("Compare to GT")
-    detect           8224  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8480  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           9137  super-resolution accumulation, view, colour maps, plots
-    workers         12131  frame-parallel detect/fit worker pool
-    gpu             12974  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          15675  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  16292  astigmatic width-vs-z bead calibration
-    drift           16704  AIM and cross-correlation drift correction
-    locprecision    18603  NeNA and FRC
-    sSMLM           19777  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          20383  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22491  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23628  single-particle tracking and diffusion coefficients
-    pipeline        26033  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   27120  Micro-Manager/pycromanager bridge (experimental)
-    table           30572  localizations table, filters, histograms, clustering
-    headless API    31263  window.webSMLM.analyze()/analyzeBatch()
+    params           2831  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3875  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4103  synthetic stack generator ("Simulate movie")
+    validation       7248  ground-truth scoring for simulated data ("Compare to GT")
+    detect           8231  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8487  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           9144  super-resolution accumulation, view, colour maps, plots
+    workers         12138  frame-parallel detect/fit worker pool
+    gpu             12981  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          15682  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  16299  astigmatic width-vs-z bead calibration
+    drift           16711  AIM and cross-correlation drift correction
+    locprecision    18610  NeNA and FRC
+    sSMLM           19784  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          20390  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22498  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23635  single-particle tracking and diffusion coefficients
+    pipeline        26071  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   27158  Micro-Manager/pycromanager bridge (experimental)
+    table           30609  localizations table, filters, histograms, clustering
+    headless API    31300  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1785,7 +1785,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.9-dev · build 2026-12-18b</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.9-dev · build 2026-12-18c</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2604,38 +2604,51 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <p><i>If <b>Average # of frames</b> is set higher than the loaded movie's own frame count, it's silently clamped to the whole movie.</i></p>
         </div>
       </details>
+      <details class="sim" id="segBox">
+        <summary title="Make a cell mask from a bright-field (source) image or the data's projection, with Watershed or a learned model; the mask can filter Single-particle tracking per cell. (Advanced): one specific method with real assumptions">(Advanced) Segmentation</summary>
+        <label class="row" title="Choose how to segment: Watershed, or a learned model (choose Load model… to add one from a .safetensors file). What is segmented is automatic (Watershed: a loaded source image, else the Data projection; a model: a loaded source image, else the frame of one-frame data, once, else the frame shown, live). The log says what is segmented and reports each run; a model's cell splitting cuts touching cells apart from the model's two maps (foreground and distance), it is not the Watershed method">Segmentation method<select id="segMethod" class="sel"><option value="watershed">Watershed</option><option value="model" disabled title="Load a model file with Load model to add it here (the bundled model: https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation)">Model — load a file</option></select></label>
+        <label class="row" title="Keep each model loaded with Load model… in this browser (its local storage; nothing is uploaded), so it is listed under Segmentation method as (saved) after a reload and loaded when chosen. Switching this off deletes the saved models">Remember loaded models <input type="checkbox" id="segRememberModels" checked></label>
+        <div id="segBundledRow" class="btnrow" style="display:none;margin-top:-2px"></div>
+        <label class="row" id="segHMinRow" style="display:none" title="Fiji H_Watershed seed dynamics; larger values merge nearby cells">Seed dynamics (H) <input type="number" id="segHMin" min="0" step="any" class="num"></label>
+        <label class="row" id="segThresholdRow" style="display:none" title="Fiji H_Watershed intensity threshold in the image's own pixel units">Intensity threshold <input type="number" id="segThreshold" step="any" class="num"></label>
+        <label class="row" id="segPeakFloodingRow" style="display:none" title="Fiji H_Watershed peak flooding percentage; 100% reaches the intensity threshold">Peak flooding (%) <input type="number" id="segPeakFlooding" min="0" max="100" step="1" class="num"></label>
+        <label class="row" id="segInvertRow" style="display:none" title="Invert intensity before watershed for images whose cells are darker than their surroundings">Invert intensity <input type="checkbox" id="segInvert"></label>
+        <label class="row" id="segModelInvertRow" style="display:none" title="Flips the image's intensities before the network; use it when the cells are brighter, not darker, than their surroundings in your image (the opposite of the model's training images). The out-of-range warning may not notice a wrong polarity: judge the mask by eye">Invert intensity <input type="checkbox" id="segModelInvert"></label>
+        <label class="row" id="segModelFgRow" style="display:none" title="Pixels whose foreground probability reaches this value belong to cells (0–1); blank = the model's own value">Foreground threshold <input type="number" id="segModelFgThreshold" min="0" max="1" step="0.05" class="num"></label>
+        <label class="row" id="segModelHMinRow" style="display:none" title="Seed dynamics on the model's distance map (0–1); larger values merge touching cells, smaller values split them; blank = the model's own value">Seed dynamics (distance) <input type="number" id="segModelHMin" min="0" max="1" step="0.01" class="num"></label>
+        <label class="row" id="segAreaMinRow" title="Cells smaller than this (mask pixels) are hidden and not tracked: what you see is what Track tracks. The default of 50 hides slivers under 50 px; the area histogram still shows every cell">Min. cell area (px) <input type="number" id="segAreaMin" value="50" min="0" step="1" class="num"></label>
+        <label class="row" id="segAreaMaxRow" title="Cells larger than this (mask pixels) are hidden and not tracked; blank = no upper limit">Max. cell area (px) <input type="number" id="segAreaMax" min="0" step="1" class="num" title="Blank = no upper limit"></label>
+        <label class="row" id="segLiveRow" style="display:none" title="With a model and a movie of several frames (or a live-streaming session) and no source image, Apply segmentation segments the frame shown, live, as you move the Frame slider; untick to segment nothing live">Live segmentation (movies) <input type="checkbox" id="segLiveEnabled" checked></label>
+        <div class="btnrow" style="margin-top:2px">
+          <button id="segSourceBtn" title="Load a separate image to segment, e.g. bright field; it takes priority over the loaded data, and Apply segmentation segments it. A stack is averaged into its projection, which is then used">Load source image</button>
+          <button id="segLoadBtn" title="Load an integer-labelled segmentation image (0 = background, 1/2/3/… = cell number) — same file types as Load data">Load segm. image</button>
+        </div>
+        <div class="btnrow" style="margin-top:2px;grid-template-columns:2fr 1fr">
+          <button id="segApplyBtn" disabled title="Segment now: a loaded source image, else the Data projection (Watershed) or, for a model, the one frame of one-frame data or the frame shown of a movie, live. Afterwards a changed setting segments again by itself">Apply segmentation</button>
+          <button id="segShowBtn" disabled title="Hold to compare the source image with localizations in the reconstruction; release to restore the segmentation overlay">Show image</button>
+        </div>
+        <div id="segOpacityRow" style="margin:6px 0" title="Opacity of segmented cells over the source image and SMLM reconstruction; 0% hides the cells, 100% makes them opaque">
+          <label for="segOpacity" style="display:flex;justify-content:space-between;font-size:12px">Segmentation opacity <span id="segOpacityValue">50%</span></label>
+          <input type="range" id="segOpacity" class="scrubslider" min="0" max="100" step="1" value="50" aria-label="Segmentation opacity">
+        </div>
+        <label class="row" title="Track links each cell's own localizations separately, with the cells inside Min./Max. cell area; untick to track the whole field of view while keeping the mask">Apply segmentation to filter tracks <input type="checkbox" id="segFilterTracks" checked></label>
+        <!-- The state "segmentation is on" (set by Apply segmentation, a loaded mask; cleared by new data): kept as a checkbox so the change handler and the code reading it stay one path. Never shown. -->
+        <input type="checkbox" id="applySegmentation" hidden>
+        <button type="button" class="infobtn">more info…</button>
+        <div class="hint" hidden id="hint-segmentation"><span class="pill">module: spt</span>
+          <p>The <b>Segmentation</b> section makes a labelled cell mask (0 = background, 1, 2, 3, … = cells) from a bright-field image or the loaded data, with <b>Watershed</b> or a learned model; <b>Single-particle tracking</b> can then track each cell separately. Choose the method and its settings, load a source image if you have one, then click <b>Apply segmentation</b>. After that, a changed setting segments again by itself, and clicking <b>Apply segmentation</b> again segments at once. Loading another dataset or rotating clears the source image and the mask (a crop cuts them with the region).</p>
+          <p><b>Segmentation method</b> chooses what makes the mask: <b>Watershed</b> or a learned model. <b>Load model…</b>, the last entry of the menu (also <b>Load data</b>), opens the file picker and adds a <code>.safetensors</code> model file written by <code>tools/segmodel</code> to the list and selects it (the menu keeps the previous method if you cancel), without touching the loaded movie or any result. At most 4 stay loaded (the least recently selected is unloaded). The bundled model is in <a href="https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation" target="_blank">models/segmentation</a> of the repository; on the web page a <b>Download</b> button under <b>Remember loaded models</b> fetches it from the same site, but only after a warning that this is a network request and you accept it. <b>Remember loaded models</b> (on by default, right below the menu) keeps a loaded model in this browser, so after a reload it is listed as <i>(saved)</i> and loaded when chosen; switching it off deletes the remembered models. What a model segments is automatic (see below) and gives an ordinary mask that the preview, <b>Show image</b>, the area limits and per-cell <b>Track</b> use as before; its rows replace the watershed rows, right below the menu. <b>Invert intensity</b> flips the image before the network, for cells brighter than their surroundings (the opposite of the training images): it can help or hurt, and the out-of-range warning may not notice a wrong polarity, so judge the mask by eye. <b>Foreground threshold</b> is the probability from which a pixel belongs to a cell and <b>Seed dynamics (distance)</b> merges (larger) or splits (smaller) touching cells; 0 or blank uses the model's own value, shown as the placeholder, and changing them re-runs only the post-processing, in a background worker (the mask on screen stays until the new one is ready, and the page keeps responding). A model is trained across a range of pixel sizes: inside it the image is used as it is, outside it is resampled to the nearer bound of the range (logged), and a <b>Pixel size (nm)</b> more than 4× outside is refused. When the image's features lie far from the model's training images a <code>!!!</code> line warns that the masks may be wrong; the result is never blocked or changed. The log shows the model and its last run (cells tracked of cells found, GPU with its adapter name / CPU workers / main thread, times: the network, and <b>cell splitting</b>, the model's own step that cuts touching cells apart; it is not the Watershed method).</p>
+          <p><b>Seed dynamics (H)</b> suppresses shallow peaks; larger values tend to merge cells. <b>Intensity threshold</b> excludes dim pixels in the source's own units. <b>Peak flooding</b> sets how far peaks grow toward that threshold (100% reaches it). <b>Invert intensity</b> makes dark cells bright peaks. Each source starts with H at 5% of its intensity range, threshold at its minimum, flooding at 100%, and inversion off. At that minimum, watershed may assign visible background to cells; raise the threshold or load a mask with 0-valued background if it should be excluded from Track. Changing a control regenerates the mask without rereading the source.</p>
+          <p><b>Load source image</b> loads a separate image to segment, e.g. bright field, even while localizations come from the movie or CSV; its width and height must match a loaded movie. A stack is averaged into its projection (as the Data projection), shown in the left panel and used for all further segmentation; a red Caution line in the log says so. A separate image always takes priority. <b>Load segm. image</b>, beside it, loads an integer-labelled mask (0 = background, positive integers = cells) instead of segmenting; it is used at once. Changing a watershed control segments the selected source again. Replacing the mask clears earlier Track results; click <b>Track</b> again.</p>
+          <p><b>What Apply segmentation segments</b> follows one rule, and the log says what, right now (a <i>Segmenting: …</i> line each time it changes). <b>Watershed</b> segments a loaded source image, else the Data projection. A <b>model</b> segments a loaded source image (once); else, for one-frame data, the frame (once, committed: <b>Track</b>, <b>Show segm.</b> and the histogram use it); else, for a movie of several frames, the frame shown, live, while <b>Live segmentation (movies)</b> is ticked (the default), or the Data projection, once, while it is unticked. Live mode segments the frame while you move the <b>Frame</b> slider, with no source image; it needs <b>Apply segmentation</b>, <b>Live segmentation (movies)</b>, a model and a movie of several frames, or a live-streaming session (then it segments the newest streamed frame as the chunks arrive). Loading a source image or a mask ends it with one log line. The live mask is only a display layer on the raw panel, at <b>Segmentation opacity</b>: it is never the mask used for the reconstruction overlay or <b>Track</b> (to track from a model on a movie, load a source image of the same size or a mask, or untick <b>Live segmentation (movies)</b> to segment the Data projection). Each frame's network output is cached (up to 512 MiB, 64 MiB on a memory-constrained device; the Mem readout counts it), so going back to a frame or changing the model rows or <b>Use GPU acceleration</b> runs no network again, and the four frames on each side are computed when the browser is idle; a frame still being computed shows the nearest cached mask, named in the `Live:` log line. Turning each displayed frame's maps into labels (cell splitting) runs in a background worker, so the page keeps responding. The older <code>segSourceMode</code> setting is ignored with one info line; <code>analyze()</code> has no live mode.</p>
+          <p><b>Show image</b>, the small button beside <b>Apply segmentation</b>: hold it to see the original source in both panels, with reconstruction localizations over it; release to restore the segmentation at the same opacity and zoom. <b>Segmentation opacity</b> blends cell colours over the grayscale source and the reconstruction: 0% shows the source or ordinary reconstruction alone; 100% gives opaque cell colours while localization signal remains visible. This display scaling does not change watershed pixel values. An imported mask with no matching source remains an opaque mask; the hold preview needs a matching source. The raw-panel toggle on the segmentation view shows the cell-area histogram. <b>Min./Max. cell area (px)</b> (default 50 to no limit; inclusive) select the cells that are tracked <i>and</i> drawn, by one rule: what you see is what <b>Track</b> tracks, and the counts read "N cells tracked of M found". Changing a limit repaints at once, without running the model again; press <b>Track</b> again to re-track. The area histogram keeps every cell, because it is where the limits are chosen; the default Min. of 50 px hides slivers on screen too. Blank Max. means no upper limit; a new mask of another kind sets it to its largest cell. <b>Apply segmentation to filter tracks</b> (on by default) makes <b>Track</b> link each cell separately with these limits; untick it to track the whole field of view and keep the mask. <b>Track</b> reports an invalid area range or a missing mask (with only a live mask it points to <b>Load source image</b> or <b>Load segm. image</b>).</p>
+          <p>Once a segmentation image is loaded, <b>SMLM reconstruction</b>'s panel title gains a <b>Show segm.</b> button — the full mask is blended over the ordinary reconstruction at the same opacity as the raw panel, with sparse localization signal kept visible. Click again, now <b>Show overlay</b>, for the localizations on the source image itself (a loaded source image such as bright field, else the Data projection), as while holding <b>Show image</b> but kept on (offered once there are localizations and a source image of the mask's size); <b>Show recon.</b> goes back. Before Localize the same button blends the cells over the Data projection (with one-frame data and a model as soon as the mask is committed); cells outside the area limits are not drawn. Both panels use the same image-pixel coordinates, and per-cell tracking reads those mask pixels. For CSV data, <b>Pixel size (nm)</b> converts positions in nm to image pixels; use the acquisition's camera calibration. Changing it moves localizations relative to the fixed image, but does not trim the mask, change cell areas or delete CSV rows. The reconstruction keeps all CSV points visible, including those outside the mask. Their count is reported, and <b>Track</b> stops until the coordinates are calibrated. After changing Pixel size, click <b>Track</b> again to recompute previous per-cell results. Watershed itself needs only image pixels; sparse localization bounds cannot establish the camera pixel size exactly.</p>
+          <p>CSV detections can leave an empty rim inside the image when localization fitting needs space near its edges. The mask still covers the source image's real pixels; an edge without detections cannot create tracks. The app reports the observed rim when it spans every edge. Keep the image mask at its native size rather than trimming it to the outermost detection.</p>
+          <p><b>Crop and zoom.</b> Cropping (and restoring the full frame) keeps the segmentation on and segments the new region: the model sees only the cropped pixels, live mode restarts on the cropped frames, one-frame data gives one mask of the region. A loaded source image or mask of the original movie's size is cut with the same rectangle and restored on uncrop; one of any other size is dropped with a <code>!!!</code> line saying why. When a parameter changes (<b>Foreground threshold</b>, <b>Seed dynamics</b>, <b>Invert intensity</b>, the Watershed's settings, the method), the left panel keeps its zoom and pan, and the reconstruction panel its own; the view is fitted again only for a new image size.</p>
+        </div>
+      </details>
       <details class="sim" id="sptBox">
         <summary title="Link localizations into tracks and compute a diffusion coefficient per track, optionally per segmented cell. (Advanced): one specific method with real assumptions">(Advanced) Single-particle tracking</summary>
-        <label class="row" title="Generate a cell mask from the loaded image or movie projection (watershed or a learned model), then track each cell separately">Apply segmentation <input type="checkbox" id="applySegmentation"></label>
-        <label class="row" title="Choose how to segment: Watershed, or a learned model added with Load model. What is segmented is automatic (Watershed: a loaded source image, else the Data projection; a model: a loaded source image, else the frame of one-frame data, once, else the frame shown, live). The log says what is segmented and reports each run; a model's cell splitting cuts touching cells apart from the model's two maps (foreground and distance), it is not the Watershed method">Segmentation method<select id="segMethod" class="sel"><option value="watershed">Watershed</option><option value="model" disabled title="Load a model file with Load model to add it here (the bundled model: https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation)">Model — load a file</option></select></label>
-        <div class="btnrow" style="margin-top:2px">
-          <button id="segSourceBtn" disabled title="Load a separate image to segment; it takes priority over the loaded data. A stack is averaged into its projection, which is then used">Load source image</button>
-          <button id="segModelBtn" disabled title="Load a learned segmentation model (.safetensors from tools/segmodel); it is added to Segmentation method and selected. The bundled model (rod-shaped bacteria, bright field) is in models/segmentation of the webSMLM repository: https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation">Load model</button>
-          <button id="segLoadBtn" disabled style="grid-column:2" title="Load an integer-labelled segmentation image (0 = background, 1/2/3/… = cell number) — same file types as Load data">Load segm. image</button>
-        </div>
-        <div id="segBundledRow" class="btnrow" style="display:none;margin-top:-2px"></div>
-        <label class="row" title="Keep each model loaded with Load model in this browser (its local storage; nothing is uploaded), so it is listed under Segmentation method as (saved) after a reload and loaded when chosen. Switching this off deletes the saved models">Remember loaded models <input type="checkbox" id="segRememberModels" checked></label>
-        <div id="segLoadRow" style="display:none">
-          <div class="btnrow" style="margin-top:2px">
-          <button id="segShowBtn" disabled style="grid-column:1 / -1" title="Hold to compare the source image with localizations in the reconstruction; release to restore the segmentation overlay">Show image</button>
-          </div>
-          <div id="segOpacityRow" style="margin:6px 0" title="Opacity of segmented cells over the source image and SMLM reconstruction; 0% hides the cells, 100% makes them opaque">
-            <label for="segOpacity" style="display:flex;justify-content:space-between;font-size:12px">Segmentation opacity <span id="segOpacityValue">50%</span></label>
-            <input type="range" id="segOpacity" class="scrubslider" min="0" max="100" step="1" value="50" aria-label="Segmentation opacity">
-          </div>
-        </div>
-        <label class="row" id="segHMinRow" style="display:none;padding-left:40px" title="Fiji H_Watershed seed dynamics; larger values merge nearby cells">Seed dynamics (H) <input type="number" id="segHMin" min="0" step="any" class="num"></label>
-        <label class="row" id="segThresholdRow" style="display:none;padding-left:40px" title="Fiji H_Watershed intensity threshold in the image's own pixel units">Intensity threshold <input type="number" id="segThreshold" step="any" class="num"></label>
-        <label class="row" id="segPeakFloodingRow" style="display:none;padding-left:40px" title="Fiji H_Watershed peak flooding percentage; 100% reaches the intensity threshold">Peak flooding (%) <input type="number" id="segPeakFlooding" min="0" max="100" step="1" class="num"></label>
-        <label class="row" id="segInvertRow" style="display:none;padding-left:40px" title="Invert intensity before watershed for images whose cells are darker than their surroundings">Invert intensity <input type="checkbox" id="segInvert"></label>
-        <label class="row" id="segModelInvertRow" style="display:none;padding-left:40px" title="Flips the image's intensities before the network; use it when the cells are brighter, not darker, than their surroundings in your image (the opposite of the model's training images). The out-of-range warning may not notice a wrong polarity: judge the mask by eye">Invert intensity <input type="checkbox" id="segModelInvert"></label>
-        <label class="row" id="segModelFgRow" style="display:none;padding-left:40px" title="Pixels whose foreground probability reaches this value belong to cells (0–1); blank = the model's own value">Foreground threshold <input type="number" id="segModelFgThreshold" min="0" max="1" step="0.05" class="num"></label>
-        <label class="row" id="segModelHMinRow" style="display:none;padding-left:40px" title="Seed dynamics on the model's distance map (0–1); larger values merge touching cells, smaller values split them; blank = the model's own value">Seed dynamics (distance) <input type="number" id="segModelHMin" min="0" max="1" step="0.01" class="num"></label>
-        <!-- A direct child of details.sim (not inside #segLoadRow), so the
-             indent rule applies; the extra padding-left:40px marks them as
-             sub-rows of "Apply segmentation", toggled by the same handler. -->
-        <label class="row" id="segAreaMinRow" style="display:none;padding-left:40px" title="Cells smaller than this (mask pixels) are hidden and not tracked: what you see is what Track tracks. The default of 50 hides slivers under 50 px; the area histogram still shows every cell">Min. cell area (px) <input type="number" id="segAreaMin" value="50" min="0" step="1" class="num"></label>
-        <label class="row" id="segAreaMaxRow" style="display:none;padding-left:40px" title="Cells larger than this (mask pixels) are hidden and not tracked; blank = no upper limit">Max. cell area (px) <input type="number" id="segAreaMax" min="0" step="1" class="num" title="Blank = no upper limit"></label>
         <label class="row" title="Largest step between frames that can link two localizations into a track">Search range (nm) <input type="number" id="sptSearchRange" value="800" min="10" max="5000" step="10" class="num"></label>
         <label class="row" title="Frames a particle may go undetected and still continue its track; 0 = no gaps">Memory (frames) <input type="number" id="sptMemory" value="0" min="0" max="20" step="1" class="num"></label>
         <label class="row" title="Localization precision subtracted when computing D; Get from NeNA fills it in">Localization error (nm) <input type="number" id="sptLocError" value="35" min="0" max="500" step="1" class="num"></label>
@@ -2660,15 +2673,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         </div>
         <button type="button" class="infobtn">more info…</button>
         <div class="hint" hidden id="hint-spt"><span class="pill">module: spt</span>
-          <p>Load a movie or CSV for localizations. In <b>Single-particle tracking</b>, check <b>Apply segmentation</b> to make a labelled mask with <b>Watershed</b> and enable the two image-loading buttons. By default a single loaded image or the movie's average Data projection supplies the pixels. <b>Load source image</b> uses a separate image instead, even while localizations come from the movie or CSV; its width and height must match a loaded movie. A stack is averaged into its projection (as the Data projection), shown in the left panel and used for all further segmentation; a red Caution line in the log says so. A separate image always takes priority until loading another dataset or rotating clears the source and mask (a crop cuts it with the region).</p>
-          <p><b>Segmentation method</b> chooses what makes the mask: <b>Watershed</b> or a learned model. <b>Load model</b> (also <b>Load data</b>) adds a <code>.safetensors</code> model file written by <code>tools/segmodel</code> to the list and selects it, without touching the loaded movie or any result. At most 4 stay loaded (the least recently selected is unloaded). The bundled model is in <a href="https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation" target="_blank">models/segmentation</a> of the repository; on the web page a <b>Download</b> button under <b>Load model</b> fetches it from the same site, but only after a warning that this is a network request and you accept it. <b>Remember loaded models</b> (on by default) keeps a loaded model in this browser, so after a reload it is listed as <i>(saved)</i> and loaded when chosen; switching it off deletes the remembered models. What a model segments is automatic (see below) and gives an ordinary mask that the preview, <b>Show image</b>, the area limits and per-cell <b>Track</b> use as before; its three rows replace the watershed rows. <b>Invert intensity</b> flips the image before the network, for cells brighter than their surroundings (the opposite of the training images): it can help or hurt, and the out-of-range warning may not notice a wrong polarity, so judge the mask by eye. <b>Foreground threshold</b> is the probability from which a pixel belongs to a cell and <b>Seed dynamics (distance)</b> merges (larger) or splits (smaller) touching cells; 0 or blank uses the model's own value, shown as the placeholder, and changing them re-runs only the post-processing, in a background worker (the mask on screen stays until the new one is ready, and the page keeps responding). A model is trained across a range of pixel sizes: inside it the image is used as it is, outside it is resampled to the nearer bound of the range (logged), and a <b>Pixel size (nm)</b> more than 4× outside is refused. When the image's features lie far from the model's training images a <code>!!!</code> line warns that the masks may be wrong; the result is never blocked or changed. The log shows the model and its last run (cells tracked of cells found, GPU with its adapter name / CPU workers / main thread, times: the network, and <b>cell splitting</b>, the model's own step that cuts touching cells apart; it is not the Watershed method).</p>
-          <p><b>What is segmented is automatic</b>, and the log says what, right now (a <i>Segmenting: …</i> line each time it changes). <b>Watershed</b> segments a loaded source image, else the Data projection. A <b>model</b> segments a loaded source image (once); else, for one-frame data, the frame (once, committed: <b>Track</b>, <b>Show segm.</b> and the histogram use it); else, for a movie of several frames, the frame shown, live. Live mode segments the frame while you move the <b>Frame</b> slider, with no source image; it needs <b>Apply segmentation</b>, a model and a movie of several frames, or a live-streaming session (then it segments the newest streamed frame as the chunks arrive). Loading a source image or a mask ends it with one log line. The live mask is only a display layer on the raw panel, at <b>Segmentation opacity</b>: it is never the mask used for the reconstruction overlay or <b>Track</b> (to track from a model on a movie, load a source image of the same size, or a mask). Each frame's network output is cached (up to 512 MiB, 64 MiB on a memory-constrained device; the Mem readout counts it), so going back to a frame or changing the model rows or <b>Use GPU acceleration</b> runs no network again, and the four frames on each side are computed when the browser is idle; a frame still being computed shows the nearest cached mask, named in the `Live:` log line. Turning each displayed frame's maps into labels (cell splitting) runs in a background worker, so the page keeps responding. The older <code>segSourceMode</code> setting is ignored with one info line; <code>analyze()</code> has no live mode.</p>
-          <p><b>Crop and zoom.</b> Cropping (and restoring the full frame) keeps <b>Apply segmentation</b> ticked and segments the new region: the model sees only the cropped pixels, live mode restarts on the cropped frames, one-frame data gives one mask of the region. A loaded source image or mask of the original movie's size is cut with the same rectangle and restored on uncrop; one of any other size is dropped with a <code>!!!</code> line saying why. When a parameter changes (<b>Foreground threshold</b>, <b>Seed dynamics</b>, <b>Invert intensity</b>, the Watershed's settings, the method), the left panel keeps its zoom and pan, and the reconstruction panel its own; the view is fitted again only for a new image size.</p>
-          <p><b>Seed dynamics (H)</b> suppresses shallow peaks; larger values tend to merge cells. <b>Intensity threshold</b> excludes dim pixels in the source's own units. <b>Peak flooding</b> sets how far peaks grow toward that threshold (100% reaches it). <b>Invert intensity</b> makes dark cells bright peaks. Each source starts with H at 5% of its intensity range, threshold at its minimum, flooding at 100%, and inversion off. At that minimum, watershed may assign visible background to cells; raise the threshold or load a mask with 0-valued background if it should be excluded from Track. Changing a control regenerates the mask without rereading the source.</p>
-          <p><b>Load segm. image</b>, beside <b>Load source image</b>, overrides watershed with an integer-labelled mask (0 = background, positive integers = cells). Changing a watershed control generates from the selected source again without changing opacity. Replacing the mask clears earlier Track results; click <b>Track</b> again. <b>Segmentation opacity</b> blends cell colours over the grayscale source and the reconstruction: 0% shows the source or ordinary reconstruction alone; 100% gives opaque cell colours while localization signal remains visible. Hold <b>Show image</b> to see the original source in both panels, with reconstruction localizations over it; release to restore the segmentation at the same opacity and zoom. This display scaling does not change watershed pixel values. An imported mask with no matching source remains an opaque mask; the hold preview needs a matching source. The raw-panel toggle on the segmentation view shows the cell-area histogram. <b>Min./Max. cell area (px)</b> (default 50 to no limit; inclusive) select the cells that are tracked <i>and</i> drawn, by one rule: what you see is what <b>Track</b> tracks, and the counts read "N cells tracked of M found". Changing a limit repaints at once, without running the model again; press <b>Track</b> again to re-track. The area histogram keeps every cell, because it is where the limits are chosen; the default Min. of 50 px hides slivers on screen too. Blank Max. means no upper limit; a new mask of another kind sets it to its largest cell. <b>Track</b> reports an invalid area range or a missing mask (with only a live mask it points to <b>Load source image</b> or <b>Load segm. image</b>).</p>
-          <p>Once a segmentation image is loaded, <b>SMLM reconstruction</b>'s panel title gains a <b>Show segm.</b> button — the full mask is blended over the ordinary reconstruction at the same opacity as the raw panel, with sparse localization signal kept visible. Click again, now <b>Show overlay</b>, for the localizations on the source image itself (a loaded source image such as bright field, else the Data projection), as while holding <b>Show image</b> but kept on (offered once there are localizations and a source image of the mask's size); <b>Show recon.</b> goes back. Before Localize the same button blends the cells over the Data projection (with one-frame data and a model as soon as the mask is committed); cells outside the area limits are not drawn. Both panels use the same image-pixel coordinates, and per-cell tracking reads those mask pixels. For CSV data, <b>Pixel size (nm)</b> converts positions in nm to image pixels; use the acquisition's camera calibration. Changing it moves localizations relative to the fixed image, but does not trim the mask, change cell areas or delete CSV rows. The reconstruction keeps all CSV points visible, including those outside the mask. Their count is reported, and <b>Track</b> stops until the coordinates are calibrated. After changing Pixel size, click <b>Track</b> again to recompute previous per-cell results. Watershed itself needs only image pixels; sparse localization bounds cannot establish the camera pixel size exactly.</p>
-          <p>CSV detections can leave an empty rim inside the image when localization fitting needs space near its edges. The mask still covers the source image's real pixels; an edge without detections cannot create tracks. The app reports the observed rim when it spans every edge. Keep the image mask at its native size rather than trimming it to the outermost detection.</p>
-          <p>With segmentation applied, <b>Track</b> links each qualifying cell's own localizations SEPARATELY (a track can never cross a cell boundary), rather than one whole-field-of-view pass — ported from the user's own <code>sptPALM-Python</code> pipeline's <code>apply_cell_segmentation_sptPALM.py</code>/<code>tracking_sptPALM.py</code> (<code>use_segmentations</code> branch). Every localization gets a <code>cell_id</code> (−1 if it's background or inside a cell outside the area range — never tracked) and, only once segmentation is applied, a <code>cell_area [px]</code> column alongside it in **Save localisations**/the table.</p>
+          <p>With <b>Apply segmentation to filter tracks</b> ticked (in <b>Segmentation</b>) and a mask there, <b>Track</b> links each qualifying cell's own localizations SEPARATELY (a track can never cross a cell boundary), rather than one whole-field-of-view pass — ported from the user's own <code>sptPALM-Python</code> pipeline's <code>apply_cell_segmentation_sptPALM.py</code>/<code>tracking_sptPALM.py</code> (<code>use_segmentations</code> branch). Every localization gets a <code>cell_id</code> (−1 if it's background or inside a cell outside the area range — never tracked) and, only once segmentation is applied, a <code>cell_area [px]</code> column alongside it in **Save localisations**/the table.</p>
           <p>Links each frame's localizations onto the previous frames' active tracks — a trackpy-<b>inspired</b> variant (same <code>search_range</code>/<code>memory</code> terminology and linking philosophy as the Python <code>trackpy</code> package), not a literal port of its source, since there's no way to call real Python trackpy from a static HTML page. Frame-to-frame candidates within <b>Search range</b> are grouped into small connected clusters and each solved via an optimal (minimum total squared displacement) assignment, which keeps crossing trajectories from swapping identity in the common case. <b>Memory</b> lets a track skip up to that many frames with no detection and still be relinked when it reappears.</p>
           <p>Every localization gets a <code>track_id</code> (even length-1 tracks); track-length filtering happens only at the diffusion-coefficient step. <b>Track</b> is safe to re-run any time — it only sets/overwrites <code>track_id</code>/<code>D_coeff</code>, never drops or replaces rows, so there's no separate "original vs. tracked" state to manage the way sSMLM's Pair/Unpair needs.</p>
           <p>One diffusion coefficient (D, µm²/s) is computed per track with at least <b>Min track length</b> localizations, from the gap-corrected mean of ALL of that track's own single-frame squared displacements (an average, not a linear MSD-vs-lag-time fit) — corrected for <b>Localization error</b>: D = MSD/(4·frame time) − error²/frame time. Changing <b>Frame time</b> (pinned in the sidebar next to <b>Pixel size (nm)</b>, not inside this section) or <b>Localization error</b> after <b>Track</b> has run instantly rescales every already-computed D (and the shown histogram) from cached per-track MSDs, no re-tracking needed — only <b>Search range</b>/<b>Memory</b>/<b>Min track length</b> require a fresh <b>Track</b> click, since those change which tracks/steps exist in the first place.</p>
@@ -3108,6 +3113,8 @@ const PARAMS = {
   segModelHMin: { type:'number', id:'segModelHMin', label:'Model seed dynamics (distance)', min:0, max:1, step:0.01, default:0, blankAtDefault:true },
   // Flips the network input on top of the model's own normalisation.invert (an XOR: on a model that already inverts it turns that off).
   segModelInvert: { type:'bool', id:'segModelInvert', label:'Model invert intensity', default:false },
+  segLiveEnabled: { type:'bool', id:'segLiveEnabled', label:'Live segmentation (movies)', default:true },
+  segFilterTracks: { type:'bool', id:'segFilterTracks', label:'Apply segmentation to filter tracks', default:true },
 
   // ---- memory / streaming ----
   // memBudgetGB: opt-in total-memory ceiling for the memory guards (default
@@ -23960,18 +23967,18 @@ let lastSpt=null;
 // the result in lastSpt, and shows the default (MSD-vs-lag) histogram.
 async function runSptTrack(){
   if(!lastResult||!lastResult.locs.length){ log('!!! Track: no localisations — run Localize or load them with Load data.'); return; }
-  if($('applySegmentation').checked && (segPending || !segmentedImageLabels)){
-    log(segLiveOn() ? '!!! Track: Apply segmentation is checked, but the live per-frame mask is a display only — click Load source image (the model segments it once) or Load segm. image, or untick Apply segmentation.'
-      : '!!! Track: Apply segmentation is checked, but no segmentation mask is ready. Load an image or import a mask.');
+  if(segFiltersTracks() && (segPending || !segmentedImageLabels)){
+    log(segLiveOn() ? '!!! Track: Apply segmentation to filter tracks is ticked, but the live per-frame mask is a display only — click Load source image (the model segments it once) or Load segm. image, untick Live segmentation (movies) to segment the Data projection, or untick Apply segmentation to filter tracks.'
+      : '!!! Track: Apply segmentation to filter tracks is ticked, but no segmentation mask is ready. Click Apply segmentation or Load segm. image, or untick Apply segmentation to filter tracks.');
     return;
   }
-  if($('applySegmentation').checked && paramValue('segAreaMin')>paramValue('segAreaMax')){
+  if(segFiltersTracks() && paramValue('segAreaMin')>paramValue('segAreaMax')){
     log('!!! Track: Min. cell area cannot exceed Max. cell area.'); return;
   }
-  if($('applySegmentation').checked && lastResult.fromCsv && segmentedImageLabels.csvOutside){
+  if(segFiltersTracks() && lastResult.fromCsv && segmentedImageLabels.csvOutside){
     log(`!!! Track: ${segmentedImageLabels.csvOutside} CSV localizations fall outside the segmentation image. Check Pixel size (nm) against the acquisition calibration; CSV rows remain loaded.`); return;
   }
-  if($('applySegmentation').checked && lastResult.fromCsv && lastResult.csvCoordinatePx!==undefined
+  if(segFiltersTracks() && lastResult.fromCsv && lastResult.csvCoordinatePx!==undefined
       && lastResult.csvCoordinatePx!==lastResult.px){
     log('!!! Track: Pixel size and CSV coordinates differ. Change Pixel size in the sidebar to update the loaded CSV.'); return;
   }
@@ -23981,11 +23988,11 @@ async function runSptTrack(){
     const cfg={ sptSearchRange:paramValue('sptSearchRange'), sptMemory:paramValue('sptMemory'),
       frametime:paramValue('frametime'), sptLocError:paramValue('sptLocError'),
       sptTrackLenMin:paramValue('sptTrackLenMin') };
-    // Per-cell tracking only when ticked and a segmentation is loaded.
-    const segCtx = ($('applySegmentation').checked&&segmentedImageLabels)
+    // Per-cell tracking only when the segmentation filters tracks and a mask is there.
+    const segCtx = (segFiltersTracks()&&segmentedImageLabels)
       ? { labels:segmentedImageLabels, areaMin:paramValue('segAreaMin'), areaMax:paramValue('segAreaMax') }
       : null;
-    const maskAtStart=segmentedImageLabels, applyAtStart=$('applySegmentation').checked;
+    const maskAtStart=segmentedImageLabels, applyAtStart=segFiltersTracks();
     // Logged before sptCore(), as runSptTrack() (tracks the existing locs; the
     // analyze() form would re-Localize). The segmentation mask isn't in the
     // command.
@@ -23994,7 +24001,7 @@ async function runSptTrack(){
     const r=await sptCore(lastResult.locs, lastResult.px, cfg, {onLog:log, onProgress:setProg}, segCtx);
     // Superseded while sptCore() was running — `lastResult` may now be a
     // DIFFERENT object; see newEpoch()'s own comment.
-    if(staleEpoch(myEpoch) || segmentedImageLabels!==maskAtStart || $('applySegmentation').checked!==applyAtStart) return;
+    if(staleEpoch(myEpoch) || segmentedImageLabels!==maskAtStart || segFiltersTracks()!==applyAtStart) return;
     lastResult.locs=r.locs; lastSpt=r; lastSpt.usedSegmentation=!!segCtx;
     clearTableState();   // reset filters, as for every action that replaces locs
     // A fresh Track opens on the MSD plot; falls back to D, then to the
@@ -24620,7 +24627,6 @@ function clearSegmentationForNewData(){
   segLiveReset();
   segJob++; segPending=false; segSource=null; segSourceLoading=null; segSourceImage=null; segDefaultsFor=null; segModelMapCache=null;
   $('applySegmentation').checked=false;
-  $('segSourceBtn').disabled=true; $('segLoadBtn').disabled=true; $('segModelBtn').disabled=true;
   syncSegRows();
   clearSegmentationResult();
   $('segAreaMax').value='';
@@ -24659,7 +24665,6 @@ function segRestoreAfterCrop(carry){
   for(const line of carry.lines) log(line);
   if(!carry.apply) return;
   $('applySegmentation').checked=true;
-  $('segSourceBtn').disabled=false; $('segLoadBtn').disabled=false; $('segModelBtn').disabled=false;
   if(carry.source) segSourceImage=carry.source;
   if(carry.keepDefaults) segDefaultsFor=segSourceImage||stack;   // the Watershed's settings stay (not recomputed from the new region)
   syncSegRows();
@@ -24764,7 +24769,6 @@ async function runAutoSegmentation(resetAreaMax=false){
 // ---- Segmentation method: Watershed or a loaded model (MODULE: segmodel holds the models and the core) ----
 // The one info line for a settings file, autorun URL or analyze() config that still carries the removed segSourceMode.
 const SEG_SOURCE_LEGACY_LINE='Segmentation source: "segSourceMode" is ignored — the source is automatic now (a loaded source image, else the frame of one-frame data, else for a movie with a model the frame shown, live).';
-const SEG_ROWS_COMMON=['segLoadRow','segAreaMinRow','segAreaMaxRow'];
 const SEG_ROWS_WATERSHED=['segHMinRow','segThresholdRow','segPeakFloodingRow','segInvertRow'];
 const SEG_ROWS_MODEL=['segModelInvertRow','segModelFgRow','segModelHMinRow'];
 let _segUseClock=0;                            // LRU order of model selection
@@ -24781,7 +24785,9 @@ const SEG_SAVED_DB='webSMLM-segmodels', SEG_REMEMBER_KEY='webSMLM.segRememberMod
 let segSavedModels=new Map();   // key -> {key, name, version, fileName, savedAt}
 function segSelectedModel(){ const v=$('segMethod').value; return v.startsWith('model:') ? segModels.get(v.slice(6))||null : null; }
 // Rebuilds the Segmentation method list from the registry; keeps the selection while it is still an enabled
-// option, else Watershed. Header text goes in with textContent/title only.
+// option, else Watershed. Header text goes in with textContent/title only. The last entry is Load model….
+const SEG_LOAD_MODEL_OPTION='load-model';
+let _segMethodShown='watershed';                     // the method selected before Load model… (restored when it is chosen)
 function syncSegMethodOptions(){
   const sel=$('segMethod'), prev=sel.value;
   sel.textContent='';
@@ -24794,7 +24800,6 @@ function syncSegMethodOptions(){
   const saved=[...segSavedModels.values()].filter(x=>!segModels.has(x.key));
   const have=new Set([...segModels.values(), ...segSavedModels.values()].map(x=>x.fileName));
   const bundled=segBundledAvailable() ? SEG_BUNDLED_MODELS.filter(b=>!have.has(b.file)) : [];
-  if(segModels.size===0 && !saved.length) add('model','Model — load a file',`Load a model file with Load model to add it here (the bundled model: ${bundled.length ? 'the Download button below Load model, or ' : ''}${SEG_MODELS_URL})`,true);
   for(const m of segModels.values()){
     const t=`${m.name} ${m.version}`, r=m.desc.input.pixel_size_nm;
     add('model:'+m.key, t.length>28 ? t.slice(0,27)+'…' : t, `${t} — ${m.desc.input.modality.join(', ')}, ${r.min}–${r.max} nm/px (${m.key})`);
@@ -24803,14 +24808,17 @@ function syncSegMethodOptions(){
     const t=`${x.name} ${x.version}`;
     add('saved:'+x.key, (t.length>20 ? t.slice(0,19)+'…' : t)+' (saved)', `${t} (${x.key}) — remembered in this browser; choosing it loads and checks the file`);
   }
-  sel.value=[...sel.options].some(o=>o.value===prev && !o.disabled) ? prev : 'watershed';
+  // An action, not a method: choosing it opens the file picker (pickSegModelFile()) and the selection goes back at once.
+  add(SEG_LOAD_MODEL_OPTION,'Load model…',`Add a learned segmentation model from a .safetensors file (written by tools/segmodel); it is then listed here and selected. The bundled model: ${bundled.length ? 'the Download button below, or ' : ''}${SEG_MODELS_URL}`);
+  sel.value=[...sel.options].some(o=>o.value===prev && !o.disabled && o.value!==SEG_LOAD_MODEL_OPTION) ? prev : 'watershed';
+  _segMethodShown=sel.value;
   // The bundled models that can still be downloaded: one small button each, never a menu entry (picking a method must not
   // make a request). A click runs loadBundledSegModel(), which asks before anything is requested.
   const row=$('segBundledRow'); row.textContent='';
   for(const b of bundled){
     const btn=document.createElement('button'); btn.style.gridColumn='1 / -1';
     btn.textContent=`Download ${b.label}`;
-    btn.title=`Download the bundled model ${b.label} (${b.file}, about ${b.mb} MB) from this site and load it like Load model. It asks first: this is a network request, and nothing is uploaded`;
+    btn.title=`Download the bundled model ${b.label} (${b.file}, about ${b.mb} MB) from this site and load it like Load model…. It asks first: this is a network request, and nothing is uploaded`;
     btn.addEventListener('click', ()=>loadBundledSegModel(b.file));
     row.appendChild(btn);
   }
@@ -24822,7 +24830,7 @@ function segSourceText(){
   if(liveStreamState && (liveStreamState.active || liveStreamKept()) && !segSourceImage){
     const n=liveStreamState.frameOffset||0, what=liveStreamState.active ? `the newest streamed frame, live (${n ? `stream of ${n} frame${n===1 ? '' : 's'} so far` : 'no frames yet'})`
       : `the frame shown of the stopped stream, live as you scrub (${liveStreamState.rawFrames.length} of ${n} frames kept)`;
-    if(!$('applySegmentation').checked) return `Apply segmentation is off — it would segment ${what}`;
+    if(!$('applySegmentation').checked) return `Not segmented yet — Apply segmentation would segment ${what}`;
     return segSelectedModel() ? `Segmenting: ${what}` : liveStreamState.active ? 'Segmenting: nothing while live streaming runs with the Watershed — choose a model, or load a source image to segment it' : 'Segmenting: nothing from the stopped live-streaming session with the Watershed — choose a model, or load a source image to segment it';
   }
   if(!stack && !segSourceImage) return 'Segmenting: nothing loaded yet';
@@ -24830,10 +24838,10 @@ function segSourceText(){
   let what;
   if(segSourceImage) what=segSourceImage.projection ? `the projection of source stack ${segSourceImage.name} (average of ${segProjUsedText(segSourceImage.projection.used, segSourceImage.projection.n)} frames)` : `source image ${segSourceImage.name}`;
   else if(stack.n===1) what='the loaded image (frame 1 of 1)';
-  else if($('segMethod').value!=='watershed' && segSelectedModel()) what=`the frame shown, live (movie of ${stack.n} frames)`;
+  else if($('segMethod').value!=='watershed' && segSelectedModel() && $('segLiveEnabled').checked) what=`the frame shown, live (movie of ${stack.n} frames)`;
   else{ const used=segSource && segSource.stack===stack ? segSource.used : Math.min(stack.n, paramValue('stackProjCap'));
     what=`the Data projection (average of ${used===stack.n ? '' : used+' of '}${stack.n} frames)`; }
-  return ($('applySegmentation').checked ? 'Segmenting: ' : 'Apply segmentation is off — it would segment ')+what+region;
+  return ($('applySegmentation').checked ? 'Segmenting: ' : 'Not segmented yet — Apply segmentation would segment ')+what+region;
 }
 // The status lines (what is segmented, the selected model, its last run, the live frame) are LOG lines, not panel text: each is
 // logged when its text changes (the many sync calls repeat the same text), the live frame's line at most once per
@@ -24844,19 +24852,19 @@ const _segLogged={source:'', model:'', run:'', liveAt:-Infinity};
 function segLogStatus(kind, text){ if(text && _segLogged[kind]!==text){ _segLogged[kind]=text; log(text); } }
 // Not before liveStreamState exists (the first syncSegRows() runs at startup, above the liveStreaming module).
 let _segInfoReady=false;
-// Logs what is segmented, but not "nothing loaded yet", not the Apply-off wording (every load unticks Apply) and not the live
+// Logs what is segmented, but not "nothing loaded yet", not the not-yet wording (every load switches the segmentation off) and not the live
 // wording (live mode's own start line says that, and a stream's frame count changes with every chunk).
 function syncSegSourceInfo(){
+  syncSegApplyBtn();
   if(!_segInfoReady) return;
   const t=segSourceText();
   if(/^Segmenting: (?!nothing loaded)(?!.*, live)/.test(t)) segLogStatus('source', t);
 }
-// Row visibility, and the model inputs' placeholders (the model's own postprocess values).
+// Row visibility (the selected method's rows), and the model inputs' placeholders (the model's own postprocess values).
 function syncSegRows(){
-  const on=$('applySegmentation').checked, ws=$('segMethod').value==='watershed', m=segSelectedModel();
+  const ws=$('segMethod').value==='watershed', m=segSelectedModel();
   const show=(ids,v)=>{ for(const id of ids) $(id).style.display=v?'':'none'; };
-  show(SEG_ROWS_COMMON,on); show(SEG_ROWS_WATERSHED,on&&ws);
-  for(const id of SEG_ROWS_MODEL) $(id).style.display = on && !ws && m ? '' : 'none';
+  show(SEG_ROWS_WATERSHED,ws); show(SEG_ROWS_MODEL,!ws && !!m); show(['segLiveRow'],!ws && !!m);
   const pp=m&&m.desc.postprocess.params;
   // The bare number: the 58 px field has ~39 px of text room, so a "model: 0.50" prefix was cut off (the row titles say blank = the model's value).
   $('segModelFgThreshold').placeholder=pp ? pp.fg_threshold.toFixed(2) : '';
@@ -24880,7 +24888,7 @@ function segModelLine(m){
 function segModelInfoText(){
   const m=segSelectedModel(), line2=segLiveOn() ? segLiveStatus() : m && (segLastRunText(m)+(segPending ? (m.lastRun ? ' · ' : '')+'computing…' : ''));
   return !m
-    ? (segModels.size ? 'Model: none selected — choose one in Segmentation method' : 'Model: none loaded — Load model adds one')
+    ? (segModels.size ? 'Model: none selected — choose one in Segmentation method' : 'Model: none loaded — Load model… in Segmentation method adds one')
     : segModelLine(m)+(line2 ? '\n'+line2 : '');
 }
 // Logs the model when the selection changes, its last run when that text changes (also when Min./Max. cell area changes the
@@ -24902,13 +24910,18 @@ function selectSegMethod(value){
   value=String(value);
   if(value.startsWith('saved:') && segSavedModels.has(value.slice(6))) return loadSavedSegModel(value.slice(6));
   if(value!=='watershed' && !(value.startsWith('model:') && segModels.has(value.slice(6)))){
-    log('!!! Segmentation model: no model selected — click Load model and choose a .safetensors file (the bundled model: '+SEG_MODELS_URL+').'); return; }
+    log('!!! Segmentation model: no model selected — choose Load model… in Segmentation method and pick a .safetensors file (the bundled model: '+SEG_MODELS_URL+').'); return; }
   syncSegMethodOptions(); $('segMethod').value=value; changeSegMethod();
 }
 // Whether a value is an enabled Segmentation method option here (Load settings and autorun apply only those).
-function segMethodAvailable(v){ return [...$('segMethod').options].some(o=>!o.disabled && o.value===String(v)); }
+function segMethodAvailable(v){ return String(v)!==SEG_LOAD_MODEL_OPTION && [...$('segMethod').options].some(o=>!o.disabled && o.value===String(v)); }
+// Segmentation method → Load model…: the previous method stays selected; the picked file goes to loadSegModel(), which
+// selects the new model.
+function pickSegModelFile(){ $('segMethod').value=_segMethodShown; $('segModelFile').click(); }
 function changeSegMethod(){
   const v=$('segMethod').value;
+  if(v===SEG_LOAD_MODEL_OPTION) return pickSegModelFile();
+  _segMethodShown=v;
   if(v.startsWith('saved:')){ loadSavedSegModel(v.slice(6)).then(m=>{ if(!m) selectSegMethod('watershed'); }); return; }
   const m=segSelectedModel(); if(m) m.lastUsed=++_segUseClock;
   syncSegRows(); syncSegModelInfo();
@@ -24923,7 +24936,7 @@ function segEvictModels(){
     segLiveCacheDrop(segLive.cache, e=>e.modelKey===old.key);
     // after any GPU work in flight (a run may still be using the cache); the key is checked again then
     const key=old.key; runGpuExclusive(()=>{ if(_segGpuCache && _segGpuCache.key===key) destroySegGpuCache(); });
-    log(`Segmentation model ${old.name} ${old.version} (${old.key}) unloaded — at most ${SEG_MAX_MODELS} models stay loaded; Load model adds it again.`);
+    log(`Segmentation model ${old.name} ${old.version} (${old.key}) unloaded — at most ${SEG_MAX_MODELS} models stay loaded; Load model… adds it again.`);
   }
 }
 // parseSegModel()'s runSelfTest on the first segmentation worker (R14 off this thread, §3.9), which then frees
@@ -24980,17 +24993,17 @@ async function saveSegModelFile(model, file){
     if(drop.length) await segSavedTx('readwrite', (m,f)=>{ for(const d of drop){ m.delete(d.key); f.delete(d.key); } });
     for(const d of drop) segSavedModels.delete(d.key);
     if(fresh) log(`Segmentation model ${model.name} ${model.version} is remembered in this browser (Remember loaded models): after a reload choose it under Segmentation method.`);
-  }catch(err){ log(`!!! Segmentation model ${model.name} ${model.version} could not be remembered in this browser (${err&&err.message||err}) — Load model it again after a reload.`); }
+  }catch(err){ log(`!!! Segmentation model ${model.name} ${model.version} could not be remembered in this browser (${err&&err.message||err}) — load it again with Load model… after a reload.`); }
 }
 // Segmentation method → a "(saved)" entry: loads the remembered file like Load model. → the model, or null.
 async function loadSavedSegModel(key){
   const meta=segSavedModels.get(key);
-  if(!meta){ log(`!!! Segmentation model: no remembered model ${key} — click Load model.`); return null; }
+  if(!meta){ log(`!!! Segmentation model: no remembered model ${key} — choose Load model… in Segmentation method.`); return null; }
   let bytes=null;
   try{ bytes=await segSavedTx('readonly', (m,f)=>f.get(key)); }catch(_){}
   if(!bytes){
     segSavedModels.delete(key); try{ await segSavedTx('readwrite', m=>{ m.delete(key); }); }catch(_){}
-    syncSegMethodOptions(); log(`!!! Segmentation model ${meta.name} ${meta.version}: its remembered file is gone from this browser — Load model it again.`); return null;
+    syncSegMethodOptions(); log(`!!! Segmentation model ${meta.name} ${meta.version}: its remembered file is gone from this browser — load it again with Load model….`); return null;
   }
   return loadSegModel(new File([bytes], meta.fileName, {type:'application/octet-stream'}));
 }
@@ -25001,10 +25014,10 @@ async function loadSavedSegModel(key){
 // logged with the way to get the file by hand. → the model, or null (declined, failed or not available).
 async function loadBundledSegModel(file){
   const b=SEG_BUNDLED_MODELS.find(x=>x.file===file);
-  if(!b || !segBundledAvailable()){ log(`!!! Segmentation model: ${file} is not a bundled model of this page — download it from ${SEG_MODELS_URL} and click Load model.`); return null; }
+  if(!b || !segBundledAvailable()){ log(`!!! Segmentation model: ${file} is not a bundled model of this page — download it from ${SEG_MODELS_URL} and choose Load model… in Segmentation method.`); return null; }
   const url=new URL('models/segmentation/'+b.file, location.href);
   if(!confirm(`Download ${b.label}?\n\nThis makes a network request: webSMLM will fetch ${url.href} (about ${b.mb} MB) from ${url.host}, the site this page was loaded from (GitHub Pages for the online version), and that site sees the request. Nothing you loaded is uploaded, and nothing is requested unless you accept.\n\nDownload it now?`)){
-    log(`Download of ${b.file} cancelled — nothing was requested. Load model adds a model file you already have.`); return null; }
+    log(`Download of ${b.file} cancelled — nothing was requested. Load model… in Segmentation method adds a model file you already have.`); return null; }
   log(`Downloading ${b.file} (about ${b.mb} MB) from ${url.href} …`);
   const busy=segBusyStart(`Loading ${b.label}`);
   try{
@@ -25012,7 +25025,7 @@ async function loadBundledSegModel(file){
     if(!r.ok) throw new Error(`the site answered ${r.status}`);
     return await loadSegModel(new File([await r.arrayBuffer()], b.file, {type:'application/octet-stream'}));
   }catch(err){
-    log(`!!! Segmentation model: could not download ${b.file} (${err&&err.message||err}) — download it from ${SEG_MODELS_URL} and click Load model.`); return null;
+    log(`!!! Segmentation model: could not download ${b.file} (${err&&err.message||err}) — download it from ${SEG_MODELS_URL} and choose Load model… in Segmentation method.`); return null;
   }finally{ busy.end(); }
 }
 // Remember loaded models off (or the terminal): deletes every remembered model; the loaded ones stay for this session.
@@ -25098,7 +25111,7 @@ function segBusyStart(label){
 // dropped.
 async function segmentWithModel(resetAreaMax=false){
   const st=stack, job=++segJob, model=segSelectedModel();
-  if(!model){ segPending=false; clearSegmentationResult(true); log('!!! Segmentation model: no model selected — click Load model and choose a .safetensors file (the bundled model: '+SEG_MODELS_URL+').'); return; }
+  if(!model){ segPending=false; clearSegmentationResult(true); log('!!! Segmentation model: no model selected — choose Load model… in Segmentation method and pick a .safetensors file (the bundled model: '+SEG_MODELS_URL+').'); return; }
   if(!st && !segSourceImage){ segPending=false; clearSegmentationResult(true); log('!!! Segmentation model: no image to segment — load a movie or image, or click Load source image.'); return; }
   segPending=true; syncSegModelInfo();
   let committed=false, barMoved=false;
@@ -25170,12 +25183,12 @@ function segLiveSrc(){
   return null;
 }
 function segLiveResident(){ const s=segLiveSrc(); return s ? s.resident : 0; }
-// Whether the rule of runAutoSegmentation() makes the model segment the frame shown, live: Apply segmentation is
-// ticked, a model is the method, no separate source image is loaded (the model segments that once) and either a
+// Whether the rule of runAutoSegmentation() makes the model segment the frame shown, live: the segmentation is on
+// (Apply segmentation), Live segmentation (movies) is ticked, a model is the method, no separate source image is loaded (the model segments that once) and either a
 // live-streaming session is active (the newest streamed frame, as the chunks arrive) or a movie of more than one frame is
 // loaded (a one-frame movie is segmented once, committed). The one place the live source is decided.
 function segLiveWanted(){
-  if(!$('applySegmentation').checked || !segSelectedModel() || segSourceImage) return false;
+  if(!$('applySegmentation').checked || !$('segLiveEnabled').checked || !segSelectedModel() || segSourceImage) return false;
   return (liveStreamState && (liveStreamState.active || liveStreamKept())) ? true : !!stack && stack.n>1;
 }
 // Live mode is on while segLiveWanted() holds and the model it started with is still the selected method.
@@ -25427,14 +25440,36 @@ function segLiveEndsFor(reason){
   segLiveStop();
   log(`Segmentation: live per-frame segmentation is off (${reason}).`);
 }
-// Apply segmentation: the buttons and rows, then a run; unticked, live mode, the mask and any run in flight end.
+// The segmentation switches on (Apply segmentation, applySegmentationNow()) or off (new data, a test): a run, or live mode,
+// the mask and any run in flight end.
 function changeApplySegmentation(){
   const on=$('applySegmentation').checked;
-  $('segSourceBtn').disabled=!on; $('segLoadBtn').disabled=!on; $('segModelBtn').disabled=!on;
   syncSegRows();
   if(on) runAutoSegmentation();
   else{ segLiveStop(); segJob++; segPending=false; clearSegmentationResult(true); }
 }
+// Apply segmentation (segApplyBtn): switches the segmentation on and segments what the rule of runAutoSegmentation() names
+// (live mode for a model on a movie with Live segmentation ticked); once on, a changed setting segments again by itself and
+// a click segments again at once.
+function applySegmentationNow(){
+  if(!segApplyPossible()){ log('!!! Apply segmentation: nothing to segment — load a movie, an image or a CSV with a source image (Load source image), or import a mask with Load segm. image.'); return; }
+  if(!$('applySegmentation').checked){ $('applySegmentation').checked=true; changeApplySegmentation(); }
+  else runAutoSegmentation(true);
+}
+// Something Apply segmentation can segment: a source image, a loaded movie or image, or (a model, live) a streaming session.
+function segApplyPossible(){
+  if(segSourceImage || stack) return true;
+  return !!(_segInfoReady && liveStreamState && (liveStreamState.active || liveStreamKept()) && segSelectedModel() && $('segLiveEnabled').checked);
+}
+function syncSegApplyBtn(){ $('segApplyBtn').disabled=!segApplyPossible(); }
+// Live segmentation (movies): with the segmentation on, the rule is applied again (live mode starts, or ends and the model
+// segments the Data projection once instead).
+function changeSegLiveEnabled(){
+  syncSegRows();
+  if($('applySegmentation').checked) runAutoSegmentation();
+}
+// Whether Track tracks per cell: the segmentation is on and Apply segmentation to filter tracks is ticked.
+function segFiltersTracks(){ return $('applySegmentation').checked && paramValue('segFilterTracks'); }
 // srSegOverlayBtn's segmentation step: SR panel blends cells over the reconstruction (drawView()).
 // Caches: _segOverlayCanvas keyed on segmentedImageLabels identity and the
 // Min./Max. cell area gate (rebuilt only for a new image or new limits); the
@@ -25885,7 +25920,9 @@ async function loadSegmentedImage(file){
     if(stack && (segStack.w!==stack.w || segStack.h!==stack.h))
       log(`!!! Segmented image size (${segStack.w}×${segStack.h}) doesn't match the loaded movie (${stack.w}×${stack.h}) — pixel correspondence will be off.`);
     segLiveEndsFor('a segmentation mask was loaded');
+    $('applySegmentation').checked=true;           // a loaded mask is the segmentation: on, without a run (it would replace the mask)
     acceptSegmentation(img,segStack.w,segStack.h,'imported');
+    syncSegRows();
   }catch(err){ if(job===segJob) log(`!!! Segmented image load failed: ${err.message}`); }
   finally{ if(job===segJob) segPending=false; }
 }
@@ -25986,6 +26023,8 @@ $('segAreaMin').addEventListener('change', changeSegArea);
 $('segAreaMax').addEventListener('input', inputSegArea);
 $('segAreaMax').addEventListener('change', changeSegArea);
 $('applySegmentation').addEventListener('change', changeApplySegmentation);
+$('segApplyBtn').addEventListener('click', ()=>applySegmentationNow());
+$('segLiveEnabled').addEventListener('change', changeSegLiveEnabled);
 for(const id of ['segHMin','segThreshold','segPeakFlooding','segInvert','segModelInvert','segModelFgThreshold','segModelHMin'])
   $(id).addEventListener('change',()=>{ if($('applySegmentation').checked) runAutoSegmentation(); });
 $('segMethod').addEventListener('change', changeSegMethod);
@@ -25995,7 +26034,6 @@ for(const id of ['alexEnabled','alexFirstFrame','alexProjToggleBtn'])
   });
 $('segLoadBtn').addEventListener('click', ()=>$('segFile').click());
 $('segSourceBtn').addEventListener('click', ()=>$('segSourceFile').click());
-$('segModelBtn').addEventListener('click', ()=>$('segModelFile').click());
 $('segRememberModels').checked=segRememberOn();
 $('segRememberModels').addEventListener('change', e=>setRememberSegModels(e.target.checked));
 restoreSavedSegModelList();
@@ -28687,7 +28725,7 @@ async function loadSettingsJson(f){
     const unknownKeys=[];
     for(const id in v){
       if(id==='segSourceMode'){ log(SEG_SOURCE_LEGACY_LINE); continue; }   // removed: the source is automatic
-      if(id==='segMethod' && !segMethodAvailable(v[id])){ log(`!!! Segmentation method: "${v[id]}" is not available here — kept "${$('segMethod').value}". For a segmentation model, click Load model first.`); continue; }
+      if(id==='segMethod' && !segMethodAvailable(v[id])){ log(`!!! Segmentation method: "${v[id]}" is not available here — kept "${$('segMethod').value}". For a segmentation model, choose Load model… in Segmentation method first.`); continue; }
       const spec=PARAMS[id]; if(!spec){ unknownKeys.push(id); continue; }   // unknown/legacy key — ignore
       if(spec.id){
         const el=$(spec.id); if(!el) continue;
@@ -29473,7 +29511,6 @@ const DROP_TARGETS=[
   {btn:'loadCalBtn',   input:'calFile',       hint:'3D calibration (.json)'},
   {btn:'gtLoadBtn',    input:'gtFileInput',   hint:'ground truth (.json)'},
   {btn:'segSourceBtn', input:'segSourceFile', hint:'image or stack to segment'},
-  {btn:'segModelBtn',  input:'segModelFile',  hint:'segmentation model (.safetensors)'},
   {btn:'segLoadBtn',   input:'segFile',       hint:'labelled mask image'},
 ];
 const DND_NEAR_PX=36, DND_STICKY_PX=8, DND_IDLE_MS=1500;
@@ -30460,7 +30497,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.9-dev · build 2026-12-18b — the button under the reconstruction cycles Show segm. → Show overlay (localizations on the source image, kept on) → Show recon.`);
+log(`webSMLM v0.13.9-dev · build 2026-12-18c — segmentation has its own sidebar section, (Advanced) Segmentation, with an Apply segmentation button, Load model… in the method menu, Live segmentation (movies) and Apply segmentation to filter tracks.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -31118,14 +31155,14 @@ function wireFilterAutocomplete(inp, box, getCols, onCommit){
   });
 }
 // Hotkeys: Alt+1..0 hint badges and clicks for the 10 action buttons,
-// Alt+Shift+1..0 for the 10 module sections, Alt+T the terminal. Alt, not Ctrl
+// Alt+Shift+1..0 and Alt+Shift+- for the 11 module sections, Alt+T the terminal. Alt, not Ctrl
 // (Ctrl+digit switches tabs); modifier-gated, so no input-focus guard needed.
 // Numbering is fixed to on-screen position. Matched by e.code: macOS changes
 // e.key for digits while Option is held.
-const HOTKEY_DIGITS=['1','2','3','4','5','6','7','8','9','0'];
-const HOTKEY_CODES=['Digit1','Digit2','Digit3','Digit4','Digit5','Digit6','Digit7','Digit8','Digit9','Digit0'];
+const HOTKEY_DIGITS=['1','2','3','4','5','6','7','8','9','0','-'];
+const HOTKEY_CODES=['Digit1','Digit2','Digit3','Digit4','Digit5','Digit6','Digit7','Digit8','Digit9','Digit0','Minus'];
 const HOTKEY_BUTTONS=['loadBtn','genBtn','loadSetBtn','saveSetBtn','runBtn','stopBtn','saveBtn','saveImgBtn','tableBtn','helpBtn'];
-const HOTKEY_SECTIONS=['locBox','renderBox','driftBox','memBox','pcfoBox','calibBox','simBox','sSmlmBox','smfretBox','sptBox'];
+const HOTKEY_SECTIONS=['locBox','renderBox','driftBox','memBox','pcfoBox','calibBox','simBox','sSmlmBox','smfretBox','segBox','sptBox'];
 // Alt+<letter> fixed bindings (either Shift state, badges shown with both hint
 // sets). 'focus' focuses and selects an input; 'click' clicks a button.
 const HOTKEY_LETTERS={
@@ -31182,8 +31219,8 @@ function wireHotkeys(){
       return;
     }
     const i=HOTKEY_CODES.indexOf(e.code); if(i<0) return;
+    const id=(e.shiftKey?HOTKEY_SECTIONS:HOTKEY_BUTTONS)[i], el=id && $(id); if(!el) return;   // Alt+- alone is no hotkey (Option+- types a dash)
     e.preventDefault();
-    const id=(e.shiftKey?HOTKEY_SECTIONS:HOTKEY_BUTTONS)[i], el=$(id); if(!el) return;
     if(e.shiftKey){
       el.open=!el.open;
       if(el.open){
@@ -31688,6 +31725,7 @@ async function analyze(config){
       segCtx = { labels:{arr:segImg,w:mw,h:mh}, areaMin:cfg.segAreaMin, areaMax:cfg.segAreaMax };
     }
     else if(segLabels) segCtx = { labels:segLabels, areaMin:cfg.segAreaMin, areaMax:cfg.segAreaMax };
+    if(segCtx && cfg.segFilterTracks===false){ segCtx=null; onLog('segFilterTracks is false: tracking the whole field of view (the segmentation does not filter tracks).'); }
     const sr = await runStage('spt', stageCtx,
       () => sptCore(locs, cfg.pxnm, cfg, {onLog, onProgress, onRecord:cfg.onRecord}, segCtx), null);
     locs = sr.locs;
@@ -31861,7 +31899,7 @@ async function runAutorun(){
   for(const [key,val] of qp){
     if(key==='autorun'||key==='fileUrl'||key==='calibrationUrl') continue;
     if(key==='segSourceMode'){ log(SEG_SOURCE_LEGACY_LINE); continue; }
-    if(key==='segMethod' && !segMethodAvailable(val)){ log(`!!! Segmentation method: "${val}" is not available here — kept "${$('segMethod').value}". For a segmentation model, click Load model first.`); continue; }
+    if(key==='segMethod' && !segMethodAvailable(val)){ log(`!!! Segmentation method: "${val}" is not available here — kept "${$('segMethod').value}". For a segmentation model, choose Load model… in Segmentation method first.`); continue; }
     const spec=PARAMS[key];
     if(spec){ config[key] = spec.type==='bool' ? (val==='1'||val==='true')
                           : (spec.type==='enum'||spec.type==='text') ? val : +val; continue; }
@@ -32049,7 +32087,7 @@ if(document.readyState==='loading') window.addEventListener('DOMContentLoaded',i
     </ol>
 
     <h3>Keyboard hotkeys</h3>
-    <p>Hold <b>Alt</b> (the same key macOS labels Option/⌥) to show numbered hints over the action buttons above — tap a digit to click one. Add <b>Shift</b> and the same digits instead open or close one of the sidebar sections below, scrolling to it and focusing its header so the next Tab press lands straight on its first field.</p>
+    <p>Hold <b>Alt</b> (the same key macOS labels Option/⌥) to show numbered hints over the action buttons above — tap a digit to click one. Add <b>Shift</b> and the same digits (and <b>-</b> for the last one) instead open or close one of the sidebar sections below, scrolling to it and focusing its header so the next Tab press lands straight on its first field.</p>
 
     <h3>Acknowledgements</h3>
     <ul>

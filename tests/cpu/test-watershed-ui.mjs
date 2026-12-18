@@ -28,21 +28,23 @@ try {
     invert: $('segInvert')?.checked,
     applied: $('applySegmentation').checked,
     sourceDisabled: $('segSourceBtn').disabled,
+    applyDisabled: $('segApplyBtn').disabled,
+    filterTracks: $('segFilterTracks').checked,
   }));
+  // Segmentation section: the load buttons work before any segmentation; Apply segmentation is enabled with data loaded.
   assert.deepEqual(initial, { method: 'watershed', hMin: 4.5, threshold: 10,
-    peak: 100, invert: false, applied: false, sourceDisabled:true });
+    peak: 100, invert: false, applied: false, sourceDisabled:false, applyDisabled:false, filterTracks:true });
   assert.equal(await page.locator('#segMethod').getAttribute('class'), 'sel');
   assert.deepEqual(await page.evaluate(() => ({
     loadsTogether: $('segSourceBtn').parentElement === $('segLoadBtn').parentElement,
     showSeparate: $('segShowBtn').parentElement !== $('segLoadBtn').parentElement,
+    showBesideApply: $('segShowBtn').parentElement === $('segApplyBtn').parentElement,
+    inSegBox: $('segMethod').closest('details').id === 'segBox' && $('segFilterTracks').closest('details').id === 'segBox',
     noSourceSwitch: !$('segSourceClearBtn'),
-  })), { loadsTogether:true, showSeparate:true, noSourceSwitch:true });
-  await page.evaluate(() => { $('sptBox').open=true; });
+  })), { loadsTogether:true, showSeparate:true, showBesideApply:true, inSegBox:true, noSourceSwitch:true });
+  await page.evaluate(() => { $('segBox').open=true; });
 
-  await page.evaluate(() => {
-    $('applySegmentation').checked = true;
-    $('applySegmentation').dispatchEvent(new Event('change'));
-  });
+  await page.evaluate(() => $('segApplyBtn').click());
   await page.waitForFunction(() => segmentedImageLabels?.w === 32);
   assert.equal(await page.evaluate(() => $('segSourceBtn').disabled), false);
   const generated = await page.evaluate(() => {
@@ -79,7 +81,7 @@ try {
   const reset = await page.evaluate(() => ({ applied: $('applySegmentation').checked,
     mask: segmentedImageLabels, w: stack.w, hMin: +$('segHMin').value,
     sourceDisabled:$('segSourceBtn').disabled }));
-  assert.deepEqual(reset, { applied: false, mask: null, w: W, hMin: 2.25, sourceDisabled:true });
+  assert.deepEqual(reset, { applied: false, mask: null, w: W, hMin: 2.25, sourceDisabled:false });
   await page.evaluate(() => { $('applySegmentation').checked = true; $('applySegmentation').dispatchEvent(new Event('change')); });
   await page.waitForFunction(() => segmentedImageLabels?.w === 32);
   const projection = await page.evaluate(() => {
@@ -225,7 +227,7 @@ try {
     lastResult={locs:[{x:5,y:5,frame:0}],px:100};
     await runSptTrack();
   });
-  const error = await page.evaluate(() => $('logText').textContent);
+  const error = await page.evaluate(() => logHistory.map(e => e.text).join('\n'));   // unwrapped (the #logText box wraps at 80 columns)
   assert.match(error, /no segmentation mask is ready/);
 
   await page.evaluate(() => { clearSegmentationForNewData(); stack=null; lastResult={locs:[{x:16,y:15,frame:0}],px:100}; });

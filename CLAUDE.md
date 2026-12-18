@@ -132,7 +132,7 @@ what makes GUI and command-line use interchangeable.
     with the previous parser, synthetic `.smlm`, the real ShareLoc file when present).
   - `makeCroppedStack()` (raw-panel crop) replaces `stack` with a sliced wrapper (original kept in
     `originalStack`), so nothing downstream needs offsets; crop bounds ride on the stack for logged
-    commands (`cropCmdFields()`). A crop or uncrop does not start the segmentation over: Apply segmentation stays ticked and
+    commands (`cropCmdFields()`). A crop or uncrop does not start the segmentation over: the segmentation stays on and
     the segmentation runs again on the new stack (**spt**: `segCropCarry()`, `segRestoreAfterCrop()`, `segAfterCrop()`);
     headless, `analyze({crop*})` cuts a `segmentationSource`/`segmentationFile` of the uncropped size with the crop.
   - **Play** (`rawPlayBtn`, left of the raw crop tool; `toggleMoviePlayback()`/`playMovie()`/`stopMovie()`):
@@ -600,11 +600,19 @@ what makes GUI and command-line use interchangeable.
     line, and that average is the source from then on; `analyze()` does the same); an imported
     mask overrides the watershed until a watershed control changes; `clearSegmentationForNewData()`
     drops source and mask on new data.
+  - **Sidebar**: its own section, **(Advanced) Segmentation** (`segBox`, above `sptBox`; the code stays in MODULE: spt).
+    The **Apply segmentation** button (`applySegmentationNow()`, greyed out by `syncSegApplyBtn()` with nothing to segment)
+    switches the segmentation on; that state is the hidden checkbox `applySegmentation` (every reader and the tests use it;
+    new data clears it, a loaded mask sets it without a run). Once on, a changed setting segments again. **Apply
+    segmentation to filter tracks** (`segFilterTracks`, default on; `segFiltersTracks()`) is the only thing Track and
+    `analyze()` read to track per cell. **Load model…** is the method menu's last entry (`SEG_LOAD_MODEL_OPTION`,
+    `pickSegModelFile()`: the menu keeps the previous method; never a `segMethod` value, `segMethodAvailable()` refuses it).
   - **Segmentation method** (`segMethod`: `watershed`, `model:<key>`, or `saved:<key>` for a remembered
     model): anything not `'watershed'` goes to `segmentWithModel()`, never to a silent watershed run.
-    What is segmented is automatic (`runAutoSegmentation()`, `segLiveWanted()`): a source image, else
+    What is segmented is one rule (`runAutoSegmentation()`, `segLiveWanted()`): a source image, else
     the Data projection (Watershed) or, for a model, the one frame of one-frame data or, for a movie,
-    the frame shown, live. The live mask is a raw-panel display layer, never committed through
+    the frame shown, live while **Live segmentation (movies)** (`segLiveEnabled`, default on) is ticked, else the Data
+    projection once. The live mask is a raw-panel display layer, never committed through
     `acceptSegmentation()`. Status goes to the log once per change (`segLogStatus()`); a model's
     post-processing is "cell splitting", never "watershed". `analyze()` has no live mode.
   - **SR panel button** (`srSegOverlayBtn`, `cycleSrSegOverlay()`): reconstruction → segmentation (`srSegOverlayOn`) →
@@ -663,9 +671,9 @@ what makes GUI and command-line use interchangeable.
     `result.segmentation` and feeds per-cell tracking; the CLI's `--segmentationModel`/`--segmentationSource`
     upload through two hidden inputs, and `segmentation.tif` (uint16, ≤ 65,535 cells) streams through
     `onRecord` as the binary record kind `segtif` (`onRecordBlob()`).
-  - Hotkeys (`wireHotkeys()`, matched by `e.code`): Alt+1..0 action buttons, Alt+Shift+1..0 module
-    sections in sidebar order (`HOTKEY_SECTIONS`: Localisation, Rendering, Drift, Memory, PCFO, 3D
-    calibration, Simulation, sSMLM, smFRET, SPT — reorder it with any section move), Alt+T terminal,
+  - Hotkeys (`wireHotkeys()`, matched by `e.code`): Alt+1..0 action buttons, Alt+Shift+1..0 and Alt+Shift+-
+    module sections in sidebar order (`HOTKEY_SECTIONS`: Localisation, Rendering, Drift, Memory, PCFO, 3D
+    calibration, Simulation, sSMLM, smFRET, Segmentation, SPT — reorder it with any section move), Alt+T terminal,
     Alt+P/F/S pixel size, frame time, panel layout (any Shift state).
   - `makeNavigator()` handles pan/zoom; click tools check `wasDrag()` so a pan doesn't plant points.
   - Mem readout (`updateMemReadout()`, polled): webSMLM's estimate (movie cache, locs, render, PSF kernel,
@@ -682,7 +690,7 @@ what makes GUI and command-line use interchangeable.
   Point cloud the render cadence updates only the point cloud (`rerender(true,false,true)`, see render); the
   idle and the final render make the bitmap.
   `liveStream.pushSourceImage(file?)` hands a source image to `loadSegmentationSource()` (segmented
-  once per source, never per chunk). With Apply segmentation ticked, a model and no source image, the
+  once per source, never per chunk). With the segmentation on, Live segmentation ticked, a model and no source image, the
   newest streamed frame is segmented live (`segLiveSrc()`: the session's ring of frames; newest wins).
   Details: `docs/SEGMENTATION_DEV.md`.
 

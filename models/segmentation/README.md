@@ -72,10 +72,11 @@ were passed.
 1. Get the file from this folder (download it, or use your clone). Optionally check it (see "Check your download").
 2. Open webSMLM, set **Pixel size (nm)** at the top of the sidebar to your image's pixel size, and load your
    brightfield image with **Load data**.
-3. Open the section **(Advanced) Single-particle tracking**, tick **Apply segmentation**, and press **Load model**.
-   Choose the `.safetensors` file. (Choosing it with **Load data** does the same.) The model is added to
-   **Segmentation method** and selected. What is segmented is automatic: a loaded source image once; otherwise a
-   one-frame image once; otherwise, for a movie, the frame you are looking at, live.
+3. Open the section **(Advanced) Segmentation**, choose **Load model…** in **Segmentation method** and pick the
+   `.safetensors` file. (Choosing it with **Load data** does the same.) The model is added to **Segmentation
+   method** and selected. Click **Apply segmentation**. What is segmented follows one rule: a loaded source image
+   once; otherwise a one-frame image once; otherwise, for a movie, the frame you are looking at, live (untick
+   **Live segmentation (movies)** to segment the movie's Data projection once instead).
 4. Optional: **Foreground threshold** and **Seed dynamics (distance)** (blank or 0 = the model's own 0.5 and
    0.5; a change re-runs only the cell splitting), **Invert intensity** (flips the image the network sees; only
    for images whose contrast is the opposite of the training images), and **Min./Max. cell area (px)** (only the

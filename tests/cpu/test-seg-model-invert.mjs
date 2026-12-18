@@ -72,9 +72,9 @@ try {
   const ui0 = await page.evaluate(() => ({ param: JSON.stringify(PARAMS.segModelInvert), inRows: SEG_ROWS_MODEL.includes('segModelInvertRow'), parent: $('segModelInvertRow').parentElement.id,
     first: SEG_ROWS_MODEL.indexOf('segModelInvertRow') === 1, title: $('segModelInvertRow').title, text: $('segModelInvertRow').textContent.trim(), checked: $('segModelInvert').checked,
     hidden: $('segModelInvertRow').style.display === 'none' }));
-  record('PARAMS.segModelInvert: a bool on #segModelInvert, default false; the row is a direct child of #sptBox in SEG_ROWS_MODEL, titled, hidden without Apply',
-    ui0.param === json({ type: 'bool', id: 'segModelInvert', label: 'Model invert intensity', default: false }) && ui0.inRows && ui0.parent === 'sptBox' && ui0.title.length > 40
-    && /brighter/.test(ui0.title) && /by eye/.test(ui0.title) && ui0.text === 'Invert intensity' && !ui0.checked && ui0.hidden, json(ui0));
+  record('PARAMS.segModelInvert: a bool on #segModelInvert, default false; the row is a direct child of #segBox in SEG_ROWS_MODEL, titled, shown with a model selected (the rows follow the method, not Apply)',
+    ui0.param === json({ type: 'bool', id: 'segModelInvert', label: 'Model invert intensity', default: false }) && ui0.inRows && ui0.parent === 'segBox' && ui0.title.length > 40
+    && /brighter/.test(ui0.title) && /by eye/.test(ui0.title) && ui0.text === 'Invert intensity' && !ui0.checked && !ui0.hidden, json(ui0));
 
   // ---- 4. The one-shot run: source image, model A; ticking Invert re-runs the network and equals the core. ----
   const vis = () => page.evaluate(() => $('segModelInvertRow').style.display !== 'none');

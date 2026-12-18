@@ -40,7 +40,7 @@ try {
   record('loading a model alone changes nothing about the source line', (await info()) === 'Segmenting: nothing loaded yet', await info());
 
   await load(one, 1);
-  record('one-frame data, Apply unticked: says it is off and what it would segment', (await info()) === 'Apply segmentation is off — it would segment the loaded image (frame 1 of 1)', await info());
+  record('one-frame data, Apply unticked: says it is off and what it would segment', (await info()) === 'Not segmented yet — Apply segmentation would segment the loaded image (frame 1 of 1)', await info());
   await tick(true);
   await page.waitForFunction(() => segmentedImageLabels?.source === 'model' && !segPending, null, { timeout: 60000 });
   record('model + one-frame data: "Segmenting: the loaded image (frame 1 of 1)"', (await info()) === 'Segmenting: the loaded image (frame 1 of 1)', await info());
@@ -64,8 +64,8 @@ try {
   record('Watershed + one-frame data: the same loaded image', (await info()) === 'Segmenting: the loaded image (frame 1 of 1)', await info());
 
   await load(three, 3);
-  record('three frames, Watershed selected, Apply unticked: "Apply segmentation is off — it would segment the Data projection (average of 3 frames)"',
-    (await info()) === 'Apply segmentation is off — it would segment the Data projection (average of 3 frames)', await info());
+  record('three frames, Watershed selected, Apply unticked: "Not segmented yet — Apply segmentation would segment the Data projection (average of 3 frames)"',
+    (await info()) === 'Not segmented yet — Apply segmentation would segment the Data projection (average of 3 frames)', await info());
   await tick(true);
   await page.waitForFunction(() => segmentedImageLabels?.source === 'watershed' && !segPending, null, { timeout: 60000 });
   record('Watershed + three frames: "Segmenting: the Data projection (average of 3 frames)"', (await info()) === 'Segmenting: the Data projection (average of 3 frames)', await info());
@@ -91,7 +91,7 @@ try {
   await page.waitForFunction(() => segmentedImageLabels?.source === 'model' && segmentedImageLabels.w === 64 && !segPending, null, { timeout: 60000 });
   record('a source image under a crop: the name and the region', (await info()) === 'Segmenting: source image src.tif · cropped region x 8–72, y 16–80', await info());
   await tick(false);
-  record('Apply unticked again: off, naming what it would segment', (await info()).startsWith('Apply segmentation is off — it would segment source image src.tif'), await info());
+  record('Apply unticked again: off, naming what it would segment', (await info()).startsWith('Not segmented yet — Apply segmentation would segment source image src.tif'), await info());
   // The crop's drop line says "load one of the original size" once, not twice.
   const lines = await page.evaluate(() => logHistory.filter(e => e.type === 'log').map(e => e.text));
   record('no dropped-file line repeats the original size twice', !lines.some(x => /of the original size\./.test(x) && /original movie's size/.test(x)), json(lines.filter(x => x.startsWith('!!!')).slice(-3)));
