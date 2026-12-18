@@ -460,3 +460,18 @@ class TestContract2Format(unittest.TestCase):
         rest = lambda d: {k: v for k, v in d.items() if k not in ("schema", "input", "tiling")}
         self.assertEqual(rest(two), rest(one))
         self.assertEqual(two["input"]["normalisation"], one["input"]["normalisation"])
+
+    def test_describe_contract_2_refuses_tiling_the_runtime_would_refuse(self):
+        """spec 4.1: canonical_tile and halo are multiples of 2^D and canonical_tile >= 2*halo + 2^D (here D = 2, halo 28)."""
+        spec = cases.FIXTURES[0]
+        ops = SegUNet(spec["levels"], spec["base"], spec["convs"], spec["upsample"], True, 1, len(spec["outputs"])).to_graph()
+        halo, stride = cases.receptive_halo(ops), 2 ** cases.graph_depth(ops)
+        self.assertEqual((halo, stride), (28, 4))
+        for tile, h, why in ((66, halo, "canonical_tile 66"), (64, 30, "halo 30"), (56, halo, "canonical_tile 56"),
+                             (24, None, "canonical_tile 24")):
+            with self.subTest(tile=tile, halo=h):
+                with self.assertRaisesRegex(ValueError, why):
+                    cases.describe(spec, ops, .5, 1., 8, contract=2, canonical_tile=tile, halo=h)
+        exact = 2 * halo + stride                                              # the boundary is allowed
+        self.assertEqual(cases.describe(spec, ops, .5, 1., 8, contract=2, canonical_tile=exact)["tiling"],
+                         {"canonical_tile": exact, "halo": halo})

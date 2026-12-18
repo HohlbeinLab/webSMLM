@@ -12,6 +12,16 @@ export const FIXTURES = {
 // Four heads (foreground, distance, flow_y, flow_x) and postprocess flow-tracking; kept out of FIXTURES, whose loops run
 // the distance-watershed.
 export const FLOW_FIXTURE = { model: join(FIXTURE_DIR, 'tiny-flow-d2-1.0.0.safetensors'), cases: join(FIXTURE_DIR, 'tiny-flow-d2-1.0.0.cases.safetensors') };
+// Random-weight contract-2 models of the static ops (kit: segmodel.py fixtures --contract2). No cases file: the file's own
+// selftest.input/output (the kit's run_graph) is the oracle. The temporal fixture gets its own export when it exists.
+export const C2_FIXTURES = {
+  'c2-conv': { model: join(FIXTURE_DIR, 'c2-conv.safetensors') },
+  'c2-norm': { model: join(FIXTURE_DIR, 'c2-norm.safetensors') },
+  'c2-addmul': { model: join(FIXTURE_DIR, 'c2-addmul.safetensors') },
+  'c2-attn': { model: join(FIXTURE_DIR, 'c2-attn.safetensors') },
+  'c2-attn-global': { model: join(FIXTURE_DIR, 'c2-attn-global.safetensors') },
+  'c2-mix': { model: join(FIXTURE_DIR, 'c2-mix.safetensors') },
+};
 export const BENCH_MODEL = join(repoRoot, 'temp', 'segmodel', 'bench', 'rod-bf-unet16-seeded-0.0.0.safetensors');
 export const b64 = buf => Buffer.from(buf).toString('base64');
 const sha = b => createHash('sha256').update(b).digest('hex');

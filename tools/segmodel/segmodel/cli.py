@@ -154,6 +154,7 @@ def _parser():
     f.add_argument("--out", type=Path)
     f.add_argument("--bench", action="store_true")
     f.add_argument("--trained", action="store_true")
+    f.add_argument("--contract2", action="store_true", help="the six random-weight contract-2 fixtures (static ops) into --out")
     f.add_argument("--work-dir", metavar="DIR", help="default: [run] work_dir, else <repo>/temp/segmodel")
     sub.add_parser("test", help="the kit's unit tests")
     return p
@@ -495,6 +496,15 @@ def _test():
 
 
 def _fixtures(a):
+    if a.contract2:
+        if not a.out or a.bench or a.trained:
+            raise SegmodelError("fixtures", "--contract2 takes --out DIR only", "drop --bench and --trained.")
+        from .export import c2fixtures
+        paths = c2fixtures.make_c2_fixtures(a.out)
+        for p in paths.values():
+            print(f"{p}  {p.stat().st_size:,} bytes")
+        print(f"total {sum(p.stat().st_size for p in paths.values()):,} bytes")
+        return 0
     if not a.out and not a.bench:
         raise SegmodelError("fixtures", "give --out DIR and/or --bench", "see spec §14.")
     from .export import cases

@@ -88,7 +88,7 @@ needs the weights: `download --only omnipose-bact-phase`).
 All commands run as `python tools/segmodel/segmodel.py <command>` from the repository root. Every step
 command (all but `fixtures` and `test`) accepts `--config FILE` (repeatable), `--set SECTION.KEY=VALUE`
 (repeatable), `--run ID`, `--work-dir DIR` and `--force STEP` (only `all` uses `--force`); `--help` after a
-command lists them. `fixtures` takes `--out`, `--bench`, `--trained` and `--work-dir`; `test` takes nothing.
+command lists them. `fixtures` takes `--out`, `--bench`, `--trained`, `--contract2` and `--work-dir`; `test` takes nothing.
 
 | Command | What it does | Writes (under `temp/segmodel/`) |
 |---|---|---|
@@ -105,7 +105,7 @@ command lists them. `fixtures` takes `--out`, `--bench`, `--trained` and `--work
 | `check [--headless]` | Browser parity test. A Chrome window opens unless `--headless` (or `--set check.headless=true`). | `runs/<id>/check.json` |
 | `report [--compare RUN ...]` | The report page. `--compare` writes tables comparing several finished runs (ablations, seeds). | `runs/<id>/report.html`, `runs/compare-<date>.html` and `.json` |
 | `all [--from STEP] [--to STEP] ...` | Every step in order. Takes the options of `download` too. | all of the above |
-| `fixtures --out DIR [--trained] [--bench] [--work-dir DIR]` | Developer: the small model files the browser tests use (`tests/fixtures/segmodel/`). | the given folder |
+| `fixtures --out DIR [--trained] [--bench] [--work-dir DIR]` | Developer: the small model files the browser tests use (`tests/fixtures/segmodel/`). `fixtures --contract2 --out DIR` alone writes the six random-weight contract-2 models of the static ops (`c2-*.safetensors`, 250 KB budget, no Node needed). | the given folder |
 | `test` | Developer: the kit's unit tests. | nothing |
 
 ### Options that change what runs

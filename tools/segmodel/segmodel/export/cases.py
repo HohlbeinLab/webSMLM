@@ -159,12 +159,18 @@ def receptive_halo(ops):
 
 def as_contract(desc, contract, canonical_tile, halo):
     """Contract 1: `desc` unchanged. Contract 2 (spec 4.1): schema /2, `input.frames` (one frame, no interval), the
-    graph's own stride as `pad.multiple`, and `tiling` right after `graph` (halo defaults to receptive_halo())."""
+    graph's own stride as `pad.multiple`, and `tiling` right after `graph` (halo defaults to receptive_halo()). Tiling the
+    runtime would refuse (spec 4.1: both multiples of 2^D, canonical_tile >= 2*halo + 2^D) raises ValueError."""
     if contract not in (1, 2):
         raise ValueError(f"contract must be 1 or 2, not {contract!r}")
     if contract == 1:
         return desc
     ops, out = desc["graph"]["ops"], {}
+    halo = halo or receptive_halo(ops)
+    stride = 2 ** graph_depth(ops)
+    if canonical_tile % stride or halo % stride or canonical_tile < 2 * halo + stride:
+        raise ValueError(f"tiling: canonical_tile {canonical_tile} and halo {halo} must be multiples of 2^D = {stride} "
+                         f"with canonical_tile >= 2*halo + 2^D = {2 * halo + stride}")
     for key, value in desc.items():
         if key == "schema":
             value = "webSMLM-segmodel/2"
@@ -173,7 +179,7 @@ def as_contract(desc, contract, canonical_tile, halo):
                      "frames": {"count": 1, "interval_s": None}}
         out[key] = value
         if key == "graph":
-            out["tiling"] = {"canonical_tile": canonical_tile, "halo": halo or receptive_halo(ops)}
+            out["tiling"] = {"canonical_tile": canonical_tile, "halo": halo}
     return out
 
 
