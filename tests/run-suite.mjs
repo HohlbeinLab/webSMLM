@@ -93,6 +93,7 @@ const ROSTER = [
   T('livestream', 'sim-mm-chain', 'test-sim-mm-chain.mjs'),
   T('livestream', 'sim-scope', 'test-sim-scope.mjs'),
   T('cpu', 'pixel-convention', 'test-pixel-convention.mjs'),
+  T('cpu', 'ftm-contrast', 'test-ftm-contrast.mjs'),
   T('harness', 'report', 'test-report-generation.mjs'),
   T('harness', 'dashboard-inputs', 'test-dashboard-inputs.mjs'),
   T('harness', 'mm-real', 'test-mm-real.mjs'),

@@ -316,8 +316,11 @@ dark to match the rest of the UI.
   a bounded random sample of frames (for the slider's own outer bound) and
   frame 0's own actual min/max (for the initial handle positions); dragging
   either handle redraws instantly from the last-fetched frame's pixel data,
-  no re-fetch. **Auto** (`rawContrastAutoBtn`) resets both handles back to
-  that same estimate on demand. Purely a display convenience, local to the
+  no re-fetch. **Auto** (`rawContrastAutoBtn`, `autoRawContrast()`) resets both handles back to
+  that same estimate on demand. On the **Show FTM corrected** view it takes the
+  corrected frame on screen instead (its own min/max: the background is removed
+  and the values sit just above Camera offset), and switching between Show FTM
+  corrected and Show raw sets the newly shown view's range. Purely a display convenience, local to the
   current session — deliberately **not** a `PARAMS` entry, not part of
   Save/Load Settings, and not exposed to the headless `analyze()` config
   (same carve-out as UI theme/panel-layout choice, [§3](#3-parameters-params-registry)).
