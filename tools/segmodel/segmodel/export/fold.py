@@ -19,6 +19,8 @@ def check_modules(model):
                        and module.padding == ((k - 1) // 2,) * 2)
         elif isinstance(module, nn.BatchNorm2d):
             allowed = module.affine and module.track_running_stats
+        elif isinstance(module, nn.InstanceNorm2d):      # the runtime's instance_norm: per-tile statistics, eps 1e-5
+            allowed = module.affine and not module.track_running_stats and module.eps == 1e-5
         elif isinstance(module, nn.MaxPool2d):
             allowed = (module.kernel_size in (2, (2, 2)) and module.stride in (2, (2, 2))
                        and module.padding in (0, (0, 0)) and module.dilation in (1, (1, 1)) and not module.ceil_mode)
@@ -35,12 +37,25 @@ def check_modules(model):
                                     "use only the contract-1 layers of spec 13.11")
 
 
+# Tensors of the non-conv ops (spec 4.2), as attributes of the module `model.op_module[op id]`; the other ops carry none.
+OP_TENSORS = {"instance_norm": ("weight", "bias"), "tattn": ("bias_t",)}
+NO_TENSORS = ("maxpool2d", "upsample2d", "concat", "add", "mul", "attn")
+
+
 def fold_bn(model):
     """op id -> (w [cout,cin,k,k] f32, b [cout] f32): w' = w·γ/sqrt(var+ε), b' = (b-mean)·γ/sqrt(var+ε)+β,
-    computed in float64 from the eval-mode statistics. A conv followed by BN has no bias of its own (b = 0)."""
+    computed in float64 from the eval-mode statistics. A conv followed by BN has no bias of its own (b = 0).
+    An instance_norm or tattn op passes its tensors through unchanged as {name: f32 array} (nothing to fold); an op
+    that is neither of those nor in NO_TENSORS raises ValueError."""
     out = {}
     for o in model.to_graph():
+        if o["op"] in OP_TENSORS:
+            module = model.op_module[o["id"]]
+            out[o["id"]] = {n: getattr(module, n).detach().cpu().numpy().astype(np.float32) for n in OP_TENSORS[o["op"]]}
+            continue
         if o["op"] != "conv2d":
+            if o["op"] not in NO_TENSORS:
+                raise ValueError(f"fold_bn: op {o['id']!r} has the unknown type {o['op']!r}")
             continue
         conv = model.conv[o["id"]]
         w = conv.weight.detach().double()
@@ -56,11 +71,19 @@ def fold_bn(model):
 
 def quantise(folded, dtype):
     """-> (stored: tensor name -> array in its file dtype, deployed: op id -> (w f32, b f32)).
+    Only convs are cast: a dict entry from fold_bn (instance_norm γ/β, tattn bias_t) is stored as `<id>.<name>` in F32
+    whatever `dtype` is, and deployed as its (first, second) tensors, the second None when there is only one.
     F16: a tensor with any |w| > 65504 stays F32 (printed). I8: symmetric per output channel,
     s = max|w|/127 (1 for an all-zero channel), q = round(w/s) clipped to ±127; deployed = f32(q)*s in f32,
     which equals the runtime's Math.fround(q*s[co]). Biases are always F32."""
     stored, deployed = {}, {}
-    for op_id, (w, b) in folded.items():
+    for op_id, entry in folded.items():
+        if isinstance(entry, dict):
+            arrays = [a.astype(np.float32) for a in entry.values()]
+            stored.update({f"{op_id}.{name}": a for name, a in zip(entry, arrays)})
+            deployed[op_id] = (arrays[0], arrays[1] if len(arrays) > 1 else None)
+            continue
+        w, b = entry
         b = b.astype(np.float32)
         stored[f"{op_id}.bias"] = b
         if dtype == "F16" and np.abs(w).max() <= 65504:

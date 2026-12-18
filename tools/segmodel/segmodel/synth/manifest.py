@@ -32,13 +32,17 @@ def _stress_defaults():
     return config.load([])["synth.stress"]
 
 
-def config_text(cfg):
-    """The configuration the hash covers: the resolved [synth] text, the [synth.stress] keys whose values differ from
-    default.toml's (so a dataset made before those keys existed keeps its hash) and [model]'s pixel-size range."""
+def synth_text(cfg):
+    """The resolved [synth] text plus the [synth.stress] keys whose values differ from default.toml's (so a dataset made
+    before those keys existed keeps its hash)."""
     d = _stress_defaults()
     stress = "".join(f"{k} = {json.dumps(v)}\n" for k, v in sorted(cfg["synth.stress"].items()) if v != d[k])
-    return (config.section_text(cfg, "synth") + (f"[synth.stress]\n{stress}" if stress else "") + "[model]\n"
-            + "".join(f"{k} = {json.dumps(cfg['model'][k])}\n" for k in PIXEL_KEYS))
+    return config.section_text(cfg, "synth") + (f"[synth.stress]\n{stress}" if stress else "")
+
+
+def config_text(cfg):
+    """The configuration the hash covers: synth_text() and [model]'s pixel-size range."""
+    return synth_text(cfg) + "[model]\n" + "".join(f"{k} = {json.dumps(cfg['model'][k])}\n" for k in PIXEL_KEYS)
 
 
 def synth_hash(cfg, module_sha256, sliced_sha256):

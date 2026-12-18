@@ -26,12 +26,18 @@ def checker_scene(w, h):
     return np.where(((xx // 2) + (yy // 2)) % 2 == 0, 0.0, 4095.0).astype(np.float32)
 
 
-def make_selftest(desc, weights, size, seed, bridge):
-    """-> (input [1,1,size,size] f32 normalised with webSMLM's own JS, output [1,n_out,size,size] f32)."""
+def make_selftest(desc, weights, size, seed, bridge, frames=1):
+    """-> (input [frames,1,size,size] f32, output [1,n_out,size,size] f32). Frame tau (oldest first, the last is the
+    current one) is rod_scene(seed+tau), normalised alone with webSMLM's own JS (spec R10); frames=1 is the single-image
+    pair. The output is the current frame's, run on that frame alone: right for a static graph; a graph that reads the
+    clip (tattn) needs run_graph's clip mode."""
     norm = desc["input"]["normalisation"]
-    img = rod_scene(size, size, seed).ravel()
-    lo, hi = bridge.call("segPercentile", img, [norm["lo"], norm["hi"]])
-    x = bridge.call("segNormalise", img, float(lo), float(hi), norm).reshape(1, 1, size, size)
+    frame = []
+    for tau in range(frames):
+        img = rod_scene(size, size, seed + tau).ravel()
+        lo, hi = bridge.call("segPercentile", img, [norm["lo"], norm["hi"]])
+        frame.append(bridge.call("segNormalise", img, float(lo), float(hi), norm).reshape(1, size, size))
+    x = np.stack(frame)
     g = desc["graph"]
-    outs, _ = run_graph(g["ops"], g["outputs"], weights, torch.from_numpy(x), desc["ood"]["feature"])
+    outs, _ = run_graph(g["ops"], g["outputs"], weights, torch.from_numpy(x[-1:]), desc["ood"]["feature"])
     return x.astype(np.float32), torch.stack(outs)[None].numpy().astype(np.float32)

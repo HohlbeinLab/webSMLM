@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
+MAX_HEADER = 100_000_000   # bytes, the runtime's ST_MAX_HEADER (it reads the padded length)
 _ST = {("f", 8): "F64", ("f", 4): "F32", ("i", 4): "I32", ("f", 2): "F16", ("i", 1): "I8"}
 
 
@@ -30,6 +31,8 @@ def layout(tensors):
 def frame(metadata, entries, data):
     h = dumps({"__metadata__": metadata, **entries}).encode("utf-8")
     h += b" " * (-(8 + len(h)) % 8)                      # (8+N) % 8 == 0
+    if len(h) > MAX_HEADER:
+        raise ValueError(f"safetensors header is {len(h):,} bytes, over the runtime's {MAX_HEADER:,} limit")
     return len(h).to_bytes(8, "little") + h + data
 
 
@@ -46,11 +49,15 @@ def write_safetensors(path, metadata, tensors):
 
 
 def write_segmodel(out_dir, model, tensors, producer):
-    """Writes <id>-<version>.safetensors; model["tensors"] is set to the exact header entries."""
+    """Writes <id>-<version>.safetensors; model["tensors"] is set to the exact header entries. meta.contract is the
+    number after the schema's last slash ("webSMLM-segmodel/2" -> "2"); any other schema is refused."""
+    contract = model["schema"].rsplit("/", 1)[-1]
+    if model["schema"] != "webSMLM-segmodel/" + contract or contract not in ("1", "2"):
+        raise ValueError(f"model schema {model['schema']!r} is not webSMLM-segmodel/1 or /2")
     entries, data = layout(tensors)
     model = {**model, "tensors": entries}
     text = dumps(model)
-    meta = {"format": "webSMLM-segmodel", "contract": "1", "model": text,
+    meta = {"format": "webSMLM-segmodel", "contract": contract, "model": text,
             "model_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
             "data_sha256": hashlib.sha256(data).hexdigest(), "producer": producer}
     path = Path(out_dir) / f"{model['id']}-{model['version']}.safetensors"

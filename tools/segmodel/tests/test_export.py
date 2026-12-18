@@ -1,4 +1,5 @@
 """Two-pass writer, pure-Python reader, quantisation (spec §3.1-§3.7, §13.11 step 3)."""
+import copy
 import hashlib
 import argparse
 import json
@@ -11,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import torch
 from segmodel import cli, config, paths
-from segmodel.export import cases
+from segmodel.export import cases, writer
 from segmodel.export.fold import fold_bn
 from segmodel.train.model import SegUNet
 from segmodel.log import SegmodelError
@@ -26,6 +27,23 @@ from segmodel.export.writer import write_segmodel
 
 def tiny_model():
     return {"schema": "webSMLM-segmodel/1", "id": "t", "name": "T", "version": "1.0.0"}
+
+
+def tiny_tensors():
+    return {"a.weight": np.ones((2, 1, 3, 3), np.float16), "a.bias": np.zeros(2, np.float32)}
+
+
+def write_mismatched(directory, contract="1", schema="webSMLM-segmodel/2"):
+    """A file framed by the writer's own helpers whose safetensors metadata says `contract` while its model JSON says
+    `schema` (default: contract 1 over schema /2). Every hash is valid, so only the schema/contract check can refuse it."""
+    entries, data = writer.layout(tiny_tensors())
+    text = writer.dumps({**tiny_model(), "schema": schema, "tensors": entries})
+    meta = {"format": "webSMLM-segmodel", "contract": contract, "model": text,
+            "model_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            "data_sha256": hashlib.sha256(data).hexdigest(), "producer": "test"}
+    path = Path(directory) / "mismatch.safetensors"
+    writer.write_atomic(path, writer.frame(meta, entries, data))
+    return path
 
 
 class TestWriterReader(unittest.TestCase):
@@ -210,6 +228,36 @@ class TestProductionExport(unittest.TestCase):
     def test_known_answer_mac_per_pixel_includes_the_bottleneck_level(self):
         self.assertEqual(cases.mac_per_px(self.model.to_graph()), 548.)
 
+    def test_describe_model_contract_2_has_no_mac_cap_and_carries_frames_and_tiling(self):
+        graph = [conv("bott.conv0", "input", 1024, 512), conv("head", "bott.conv0", 512, 2, 1, "none")]   # 4.7 M MAC/px
+        with self.assertRaisesRegex(SegmodelError, "MAC"):
+            cases.describe_model(self.cfg, graph, self.tuned, self.manifest, [self.evaluation])
+        big = cases.describe_model(self.cfg, graph, self.tuned, self.manifest, [self.evaluation], contract=2)
+        self.assertEqual(big["tiling"]["halo"], 1)               # one k=3 conv at level 0 (the head's k=1 adds nothing)
+        one = cases.describe_model(self.cfg, self.model.to_graph(), self.tuned, self.manifest, [self.evaluation],
+                                   created="2026-12-18T00:00:00Z")
+        two = cases.describe_model(self.cfg, self.model.to_graph(), self.tuned, self.manifest, [self.evaluation],
+                                   created="2026-12-18T00:00:00Z", contract=2, canonical_tile=64)
+        self.assertEqual(two["schema"], "webSMLM-segmodel/2")
+        self.assertEqual(two["tiling"], {"canonical_tile": 64, "halo": cases.receptive_halo(self.model.to_graph())})
+        self.assertEqual(two["input"]["frames"], {"count": 1, "interval_s": None})
+        self.assertEqual(two["input"]["pad"]["multiple"], 2 ** cases.graph_depth(self.model.to_graph()))
+        rest = lambda d: {k: v for k, v in d.items() if k not in ("schema", "tiling", "input")}
+        self.assertEqual(rest(two), rest(one))
+        self.assertEqual(one["schema"], "webSMLM-segmodel/1")
+        self.assertNotIn("tiling", one)
+
+    def test_synth_config_hash_keeps_old_hashes_and_follows_the_stress_levers(self):
+        def digest(cfg):
+            return cases.describe_model(cfg, self.model.to_graph(), self.tuned, self.manifest,
+                                        [self.evaluation])["training_data"]["sources"][0]["config_sha256"]
+        before = "02a172689ae7ed5a84d9ab4c92c79292983534390ae23ee620ba03b3235ebd90"   # sections_sha256(default, ["synth"]) at HEAD
+        self.assertEqual(config.sections_sha256(config.load([]), ["synth"]), before)
+        self.assertEqual(digest(self.cfg), before)
+        moved = copy.deepcopy(self.cfg)
+        moved["synth.stress"]["shot_scale"] = 2.0
+        self.assertNotEqual(digest(moved), before)
+
     def test_cmd_export_missing_eval_is_a_named_refusal(self):
         work = paths.Work(Path(self.tmp.name))
         ctx = cli.Ctx(self.cfg, argparse.Namespace(), work, "tiny", work.run("tiny"), cli.REPO, cli.KIT)
@@ -250,3 +298,119 @@ class TestProductionExport(unittest.TestCase):
         with patch.dict("sys.modules", {"segmodel.synth.generate": broken_generator}):
             with self.assertRaises(ImportError):
                 cases._fixture_scenes(repo)
+
+
+def conv(op_id, src, cin, cout, k=3, act="relu"):
+    return {"id": op_id, "op": "conv2d", "in": [src], "cin": cin, "cout": cout, "k": k, "act": act}
+
+
+class TestContract2Format(unittest.TestCase):
+    def _model(self, schema):
+        m = tiny_model()
+        m["schema"] = schema
+        return m
+
+    def test_contract_follows_the_schema_string(self):
+        for schema, contract in (("webSMLM-segmodel/1", "1"), ("webSMLM-segmodel/2", "2")):
+            with tempfile.TemporaryDirectory() as d:
+                path = write_segmodel(d, self._model(schema), tiny_tensors(), "test")
+                self.assertEqual(read_segmodel(path)[0]["contract"], contract)
+
+    def test_unknown_schema_is_refused_by_the_writer(self):
+        for schema in ("webSMLM-segmodel/3", "webSMLM-segmodel/", "garbage"):
+            with tempfile.TemporaryDirectory() as d, self.assertRaises(ValueError, msg=schema):
+                write_segmodel(d, self._model(schema), tiny_tensors(), "test")
+
+    def test_reader_refuses_a_schema_contract_mismatch_and_an_unknown_contract(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(ValueError, "contract"):
+                read_segmodel(write_mismatched(d))
+            with self.assertRaisesRegex(ValueError, "contract"):
+                read_segmodel(write_mismatched(d, contract="3", schema="webSMLM-segmodel/3"))
+
+    def test_frame_refuses_a_header_over_the_runtime_limit(self):
+        self.assertEqual(writer.MAX_HEADER, 100_000_000)       # webSMLM.html ST_MAX_HEADER
+        with patch.object(writer, "MAX_HEADER", 100):
+            writer.frame({}, {}, b"")
+            with self.assertRaisesRegex(ValueError, "header"):
+                writer.frame({"k": "x" * 200}, {}, b"")
+
+    def test_mac_cap_is_contract_one_only_and_unknown_ops_raise(self):
+        big = [conv("a", "input", 1024, 1024)]
+        with self.assertRaises(ValueError):
+            cases.mac_per_px(big, 1)
+        self.assertGreater(cases.mac_per_px(big, 2), 1e6)
+        bogus = [{"id": "x", "op": "bogus", "in": ["input"]}]
+        for contract in (1, 2):
+            with self.assertRaises(ValueError):
+                cases.mac_per_px(bogus, contract)
+        for walk in (cases.graph_depth, cases.receptive_halo):
+            with self.assertRaises(ValueError):
+                walk(bogus)
+
+    def test_mac_per_op_known_answers(self):
+        pooled = [conv("c", "input", 1, 13, 1, "none"), {"id": "p", "op": "maxpool2d", "in": ["c"]},
+                  {"id": "a", "op": "attn", "in": ["p"], "heads": 2, "window": 4},        # C = (13-1)/3 = 4, level 1
+                  {"id": "n", "op": "instance_norm", "in": ["a"], "act": "relu"},
+                  {"id": "s", "op": "add", "in": ["n", "a"], "act": "none"},
+                  {"id": "m", "op": "mul", "in": ["s", "a"]}]
+        self.assertEqual(cases.mac_per_px(pooled, 2), 13 + 2 * 4 * 16 / 4)               # conv + attn; norm/add/mul cost 0
+        pooled[2]["window"] = 0                                                           # whole tile = 1024 tokens
+        self.assertEqual(cases.mac_per_px(pooled, 2), 13 + 2 * 4 * 1024 / 4)
+        temporal = [conv("q", "input", 1, 4, 1, "none"), conv("kvg", "input", 1, 9, 1, "none"),
+                    {"id": "t", "op": "tattn", "in": ["q", "kvg"], "heads": 2, "radius": 1}]
+        self.assertEqual(cases.mac_per_px(temporal, 2), 4 + 9 + 2 * 4 * 1 * 9)           # frames defaults to 1
+        self.assertEqual(cases.mac_per_px(temporal, 2, frames=3), 4 + 9 + 2 * 4 * 3 * 9)
+
+    def test_receptive_halo_of_a_two_level_graph(self):
+        ops = [conv("a", "input", 1, 1), conv("b", "a", 1, 1), {"id": "p", "op": "maxpool2d", "in": ["b"]},
+               conv("c", "p", 1, 1), conv("d", "c", 1, 1), {"id": "u", "op": "upsample2d", "in": ["d"], "mode": "nearest"},
+               conv("e", "u", 1, 1)]
+        self.assertEqual(cases.graph_depth(ops), 1)
+        self.assertEqual(cases.receptive_halo(ops), 8)   # 1+1 (level 0) + 2·(1+1) (level 1) + 1 = 7, rounded up to a multiple of 2
+        self.assertEqual(cases.graph_depth([]), 0)
+        # k = 1 convs add nothing; a concat keeps its first input's level
+        flat = [conv("a", "input", 1, 2, 1), {"id": "k", "op": "concat", "in": ["a", "input"]}, conv("h", "k", 3, 1, 1)]
+        self.assertEqual((cases.graph_depth(flat), cases.receptive_halo(flat)), (0, 0))
+
+    def test_receptive_halo_of_the_kit_model_is_a_multiple_of_its_stride(self):
+        for levels in (1, 2, 4):
+            ops = SegUNet(levels=levels, base=4, convs=2).to_graph()
+            self.assertEqual(cases.graph_depth(ops), levels)
+            self.assertEqual(cases.receptive_halo(ops) % 2 ** levels, 0)
+        ops = SegUNet(levels=1, base=4, convs=1).to_graph()   # enc0 (1) + bott (2) + dec0 (1) + head (k=1: 0) = 4
+        self.assertEqual(cases.receptive_halo(ops), 4)
+
+    def test_contract_one_header_is_unchanged(self):
+        """describe() with the default contract rebuilds committed fixture A's model JSON byte for byte. The three values
+        the fixture takes from its trained weights (fg_threshold, OOD threshold, n_reference) and its training_data (a hash
+        of the training scenes) are read from the file; every other key and the key order come from describe()."""
+        spec = cases.FIXTURES[0]
+        path = cli.REPO / "tests" / "fixtures" / "segmodel" / f"{spec['id']}-{spec['version']}.safetensors"
+        meta, fixture, _ = read_segmodel(path)
+        ops = SegUNet(spec["levels"], spec["base"], spec["convs"], spec["upsample"], True, 1, len(spec["outputs"])).to_graph()
+        self.assertEqual(ops, fixture["graph"]["ops"])
+        desc = cases.describe(spec, ops, fixture["postprocess"]["params"]["fg_threshold"], fixture["ood"]["threshold"],
+                              fixture["ood"]["n_reference"], trained=True)
+        desc["training_data"] = fixture["training_data"]
+        self.assertEqual(writer.dumps({**desc, "tensors": fixture["tensors"]}), meta["model"])
+        self.assertEqual(desc["schema"], "webSMLM-segmodel/1")
+        self.assertNotIn("tiling", desc)
+        self.assertNotIn("frames", desc["input"])
+
+    def test_describe_contract_2_adds_frames_tiling_and_the_graph_stride(self):
+        spec = cases.FIXTURES[0]
+        ops = SegUNet(spec["levels"], spec["base"], spec["convs"], spec["upsample"], True, 1, len(spec["outputs"])).to_graph()
+        one = cases.describe(spec, ops, .5, 1., 8)
+        two = cases.describe(spec, ops, .5, 1., 8, contract=2, canonical_tile=64)
+        self.assertEqual(two["schema"], "webSMLM-segmodel/2")
+        self.assertEqual(two["input"]["frames"], {"count": 1, "interval_s": None})
+        self.assertEqual(two["input"]["pad"], {"multiple": 2 ** cases.graph_depth(ops), "mode": "reflect"})
+        self.assertEqual(two["tiling"], {"canonical_tile": 64, "halo": cases.receptive_halo(ops)})
+        self.assertEqual(cases.describe(spec, ops, .5, 1., 8, contract=2, canonical_tile=128, halo=12)["tiling"],
+                         {"canonical_tile": 128, "halo": 12})
+        keys = list(two)
+        self.assertEqual(keys[keys.index("graph") + 1], "tiling")
+        rest = lambda d: {k: v for k, v in d.items() if k not in ("schema", "input", "tiling")}
+        self.assertEqual(rest(two), rest(one))
+        self.assertEqual(two["input"]["normalisation"], one["input"]["normalisation"])

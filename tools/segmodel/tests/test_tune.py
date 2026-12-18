@@ -2,6 +2,7 @@
 import copy
 import argparse
 import json
+import types
 import tempfile
 import unittest
 from collections import OrderedDict
@@ -14,11 +15,13 @@ from torch import nn
 
 from segmodel import cli, config, paths
 from segmodel.log import SegmodelError
+from segmodel.bridge import Bridge
 from segmodel.eval import tune
 from segmodel.eval.pipeline import desc_for
 from segmodel.export.fold import check_modules, fold_bn, quantise
 from segmodel.export.graph import run_graph, to_torch
-from segmodel.export import proxy32, ood
+from segmodel.export import cases, ood, proxy32
+from segmodel.export.selftest import make_selftest, rod_scene
 from segmodel.train.model import OUTPUT_NAMES, SegUNet, randomise_bn
 from tests.test_train import scenes
 
@@ -218,6 +221,80 @@ class TestTune(unittest.TestCase):
             with self.assertRaisesRegex(SegmodelError, "4.*n_reference"):
                 tune.tune_model(ctx, scenes(), val)
             self.assertEqual(old, (run / "tune.json").read_bytes())
+
+
+class TestContract2Tools(unittest.TestCase):
+    """Contract-2 additions to the fold/quantise/self-test tools; the ops' own executors are Task 2's."""
+
+    def test_check_modules_accepts_only_the_instance_norm_the_runtime_implements(self):
+        check_modules(nn.Sequential(nn.InstanceNorm2d(3, affine=True, track_running_stats=False, eps=1e-5)))
+        for module in (nn.InstanceNorm2d(3), nn.InstanceNorm2d(3, affine=True, track_running_stats=True),
+                       nn.InstanceNorm2d(3, affine=True, eps=1e-3), nn.InstanceNorm1d(3, affine=True)):
+            with self.subTest(module=module):
+                with self.assertRaisesRegex(SegmodelError, "unsupported module offender:"):
+                    check_modules(nn.Sequential(OrderedDict(offender=module)))
+
+    def _norm_model(self):
+        torch.manual_seed(5)
+        conv = nn.Conv2d(1, 3, 3, padding=1)
+        norm = nn.InstanceNorm2d(3, affine=True, track_running_stats=False)
+        temporal = nn.Module()
+        temporal.bias_t = nn.Parameter(torch.randn(2, 3))
+        with torch.no_grad():
+            norm.weight.uniform_(.5, 1.5)
+            norm.bias.normal_()
+        ops = [{"id": "c", "op": "conv2d", "in": ["input"], "cin": 1, "cout": 3, "k": 3, "act": "relu"},
+               {"id": "n", "op": "instance_norm", "in": ["c"], "act": "relu"},
+               {"id": "s", "op": "add", "in": ["n", "c"], "act": "none"}, {"id": "m", "op": "mul", "in": ["s", "c"]},
+               {"id": "a", "op": "attn", "in": ["m"], "heads": 1, "window": 0},
+               {"id": "t", "op": "tattn", "in": ["a", "m"], "heads": 2, "radius": 1}]
+        model = types.SimpleNamespace(to_graph=lambda: ops, conv={"c": conv}, bn={}, op_module={"n": norm, "t": temporal})
+        return model, norm, temporal
+
+    def test_fold_bn_passes_non_conv_tensors_through_and_quantise_keeps_them_f32(self):
+        model, norm, temporal = self._norm_model()
+        folded = fold_bn(model)
+        self.assertEqual(set(folded), {"c", "n", "t"})            # add, mul and attn carry no tensors
+        self.assertEqual(folded["c"][0].shape, (3, 1, 3, 3))
+        want = {"n.weight": norm.weight, "n.bias": norm.bias, "t.bias_t": temporal.bias_t}
+        for dtype in ("F16", "I8", "F32"):
+            with self.subTest(dtype=dtype):
+                stored, deployed = quantise(folded, dtype)
+                self.assertEqual(stored["c.weight"].dtype, {"F16": np.float16, "I8": np.int8, "F32": np.float32}[dtype])
+                self.assertEqual(set(stored) - {"c.weight", "c.bias", "c.weight_scale"}, set(want))
+                for name, parameter in want.items():
+                    self.assertEqual(stored[name].dtype, np.float32)
+                    np.testing.assert_array_equal(stored[name], parameter.detach().numpy())
+                np.testing.assert_array_equal(deployed["n"][0], norm.weight.detach().numpy())
+                np.testing.assert_array_equal(deployed["n"][1], norm.bias.detach().numpy())
+                np.testing.assert_array_equal(deployed["t"][0], temporal.bias_t.detach().numpy())
+                self.assertIsNone(deployed["t"][1])
+
+    def test_fold_bn_refuses_an_op_it_does_not_know(self):
+        model = types.SimpleNamespace(to_graph=lambda: [{"id": "x", "op": "bogus", "in": ["input"]}], conv={}, bn={})
+        with self.assertRaisesRegex(ValueError, "bogus"):
+            fold_bn(model)
+
+    def test_make_selftest_stacks_frames_and_keeps_the_single_frame_pair(self):
+        torch.manual_seed(6)
+        model = SegUNet(2, 4, 2, "bilinear", True, 1, 2).eval()
+        randomise_bn(model, torch.Generator().manual_seed(7))
+        weights, desc = to_torch(fold_bn(model)), cases.describe(cases.FIXTURES[0], model.to_graph(), .5, 1., 8)
+        norm = desc["input"]["normalisation"]
+        with Bridge() as bridge:
+            x1, y1 = make_selftest(desc, weights, 16, 5, bridge)
+            img = rod_scene(16, 16, 5).ravel()                 # the pre-frames implementation, spelled out
+            lo, hi = bridge.call("segPercentile", img, [norm["lo"], norm["hi"]])
+            ref = bridge.call("segNormalise", img, float(lo), float(hi), norm).reshape(1, 1, 16, 16)
+            x3, y3 = make_selftest(desc, weights, 16, 5, bridge, frames=3)
+            last, y_last = make_selftest(desc, weights, 16, 7, bridge)
+        np.testing.assert_array_equal(x1, ref.astype(np.float32))
+        self.assertEqual((x1.shape, y1.shape, x1.dtype, y1.dtype), ((1, 1, 16, 16), (1, 2, 16, 16), np.float32, np.float32))
+        self.assertEqual((x3.shape, y3.shape), ((3, 1, 16, 16), (1, 2, 16, 16)))
+        np.testing.assert_array_equal(x3[0], x1[0])            # frame tau is scene seed+tau, each normalised alone
+        np.testing.assert_array_equal(x3[2], last[0])
+        self.assertFalse(np.array_equal(x3[0], x3[1]))
+        np.testing.assert_array_equal(y3, y_last)              # the output is the current (last) frame's
 
 
 if __name__ == "__main__":

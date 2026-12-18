@@ -24,11 +24,13 @@ def read_segmodel(path):
     name = Path(path).name
     if meta.get("format") != "webSMLM-segmodel":
         raise ValueError(f"{name}: not a webSMLM segmentation model")
-    if meta.get("contract") != "1":
-        raise ValueError(f"{name}: model contract {meta.get('contract')}, expected 1")
+    if meta.get("contract") not in ("1", "2"):
+        raise ValueError(f"{name}: model contract {meta.get('contract')}, expected 1 or 2")
     if hashlib.sha256(meta["model"].encode("utf-8")).hexdigest() != meta.get("model_sha256"):
         raise ValueError(f"{name}: model_sha256 does not match")
     model = json.loads(meta["model"])
+    if model.get("schema") != "webSMLM-segmodel/" + meta["contract"]:
+        raise ValueError(f"{name}: schema {model.get('schema')!r} does not match contract {meta['contract']}")
     if model.get("tensors") != header:
         raise ValueError(f"{name}: tensor table does not match")
     if hashlib.sha256(data).hexdigest() != meta.get("data_sha256"):

@@ -18,6 +18,7 @@ from ..eval import results
 from ..eval.pipeline import desc_for
 from ..log import SegmodelError, skip
 from ..registry import load as load_registry
+from ..synth.manifest import synth_text
 from ..train.data import arrays, split_records, synth_directory, refuse_frozen_run
 from ..eval.pipeline import finish, forward_maps
 from ..train.model import SegUNet, head_outputs, randomise_bn
@@ -71,9 +72,9 @@ BENCH = {"id": "rod-bf-unet16-seeded", "name": "Seeded v1 topology (latency benc
          "h_min": 0.2, "min_area_um2": 0.1, "ood_feature": "bott.conv1", "window_px": 256, "k": 5}
 
 
-def describe(spec, ops, fg_threshold, ood_threshold, n_ref, trained=False):
+def describe(spec, ops, fg_threshold, ood_threshold, n_ref, trained=False, contract=1, canonical_tile=512, halo=None):
     """The model description (§3.4 key order; the writer appends `tensors`)."""
-    return {
+    desc = {
         "schema": "webSMLM-segmodel/1",
         "id": spec["id"], "name": spec["name"], "version": spec["version"],
         "created": "2026-11-12T00:00:00Z",
@@ -97,8 +98,68 @@ def describe(spec, ops, fg_threshold, ood_threshold, n_ref, trained=False):
         "metrics": {"evaluated": "2026-11-12", "sets": []},
         "parity": {"atol": 1e-4, "rtol": 1e-3},
     }
+    return as_contract(desc, contract, canonical_tile, halo)
 
 
+_OPS = ("conv2d", "maxpool2d", "upsample2d", "concat", "instance_norm", "add", "mul", "attn", "tattn")
+
+
+def _level_channels(ops):
+    """op id -> (level, output channels), following each op's `in` links from `input` (level 0, 1 channel): maxpool2d
+    goes one level down, upsample2d one up, every other op keeps its first input's level. An op outside contracts 1 and 2
+    raises ValueError, so no graph walk can skip it."""
+    info = {"input": (0, 1)}
+    for op in ops:
+        kind = op["op"]
+        if kind not in _OPS:
+            raise ValueError(f"op {op.get('id')!r}: {kind!r} is not a contract 1 or 2 op")
+        level, ch = info[op["in"][0]]
+        if kind == "conv2d":
+            ch = op["cout"]
+        elif kind == "maxpool2d":
+            level += 1
+        elif kind == "upsample2d":
+            level -= 1
+        elif kind == "concat":
+            ch = sum(info[s][1] for s in op["in"])
+        elif kind == "attn":
+            ch = (ch - 1) // 3          # the input holds q, k, v (C each) and a gate logit
+        info[op["id"]] = (level, ch)    # instance_norm, add, mul and tattn keep in[0]'s channels (tattn: C of q)
+    return info
+
+
+def graph_depth(ops):
+    """Deepest pooling level D of the graph; the network stride is 2**D."""
+    return max(level for level, _ in _level_channels(ops).values())
+
+
+def receptive_halo(ops):
+    """Conservative one-sided halo in full-resolution px (RP10): the sum over convs of (k//2)·2^level, rounded up to a
+    multiple of 2**graph_depth(ops). Pool, upsample and attention stencils are not counted."""
+    info = _level_channels(ops)
+    total = sum((op["k"] // 2) << info[op["id"]][0] for op in ops if op["op"] == "conv2d")
+    stride = 1 << max(level for level, _ in info.values())
+    return -(-total // stride) * stride
+
+
+def as_contract(desc, contract, canonical_tile, halo):
+    """Contract 1: `desc` unchanged. Contract 2 (spec 4.1): schema /2, `input.frames` (one frame, no interval), the
+    graph's own stride as `pad.multiple`, and `tiling` right after `graph` (halo defaults to receptive_halo())."""
+    if contract not in (1, 2):
+        raise ValueError(f"contract must be 1 or 2, not {contract!r}")
+    if contract == 1:
+        return desc
+    ops, out = desc["graph"]["ops"], {}
+    for key, value in desc.items():
+        if key == "schema":
+            value = "webSMLM-segmodel/2"
+        elif key == "input":
+            value = {**value, "pad": {**value["pad"], "multiple": 2 ** graph_depth(ops)},
+                     "frames": {"count": 1, "interval_s": None}}
+        out[key] = value
+        if key == "graph":
+            out["tiling"] = {"canonical_tile": canonical_tile, "halo": halo or receptive_halo(ops)}
+    return out
 
 
 def _rejection(fin, thr):
@@ -316,19 +377,22 @@ def training_data_sha256(manifest):
     return hashlib.sha256(("\n".join(sorted(lines) + [f"synth {digest}"]) + "\n").encode("utf-8")).hexdigest()
 
 
-def mac_per_px(graph):
-    levels, total = {"input": 0}, 0.
-    for op in graph:
-        level = levels[op["in"][0]]
+def mac_per_px(ops, contract=1, frames=1):
+    """Multiply-accumulates per full-resolution pixel (a level-l op counts 1/4^l). conv: cin·cout·k²; attn: 2·C·T_w with
+    T_w = window² tokens (1024 for the whole-tile window 0); tattn: 2·C·frames·(2·radius+1)²; instance_norm, add and mul
+    cost 0. Contract 1 raises ValueError above 1e6 (its runtime cap); contract 2 has no cap. An unknown op raises
+    ValueError for every contract."""
+    info, total = _level_channels(ops), 0.
+    for op in ops:
+        level, ch = info[op["id"]]
         if op["op"] == "conv2d":
             total += op["cin"] * op["cout"] * op["k"] ** 2 / 4 ** level
-        elif op["op"] == "maxpool2d":
-            level += 1
-        elif op["op"] == "upsample2d":
-            level -= 1
-        levels[op["id"]] = level
-    if total > 1e6:
-        raise SegmodelError("export", f"graph MAC per pixel {total:g} exceeds 1000000", "use a smaller topology")
+        elif op["op"] == "attn":
+            total += 2 * ch * (op["window"] ** 2 if op["window"] else 1024) / 4 ** level
+        elif op["op"] == "tattn":
+            total += 2 * ch * frames * (2 * op["radius"] + 1) ** 2 / 4 ** level
+    if contract == 1 and total > 1e6:
+        raise ValueError(f"graph MAC per pixel {total:g} exceeds 1000000")
     return total
 
 
@@ -363,8 +427,9 @@ def _header_strings(value, location="model"):
             _header_strings(child, location)
 
 
-def describe_model(cfg, graph, tuned, manifest, evaluation, created=None):
-    """Full contract-1 header; accuracy/agreement values come exclusively from saved eval results."""
+def describe_model(cfg, graph, tuned, manifest, evaluation, created=None, contract=1, canonical_tile=512, halo=None):
+    """Full header of a contract-1 or contract-2 file (see as_contract); accuracy/agreement values come exclusively
+    from saved eval results."""
     for obj in evaluation:
         results.validate(obj)
     by_set = {obj["set"]: obj for obj in evaluation}
@@ -378,12 +443,15 @@ def describe_model(cfg, graph, tuned, manifest, evaluation, created=None):
         raise SegmodelError("export", "model.name must be 1–60 plain characters without !!!", "choose a display name")
     if not re.fullmatch(r"\d+\.\d+\.\d+", m["version"]):
         raise SegmodelError("export", "model.version must be major.minor.patch", "use a numeric semantic version")
-    mac_per_px(graph)
+    try:
+        mac_per_px(graph, contract)
+    except ValueError as exc:
+        raise SegmodelError("export", str(exc), "use a smaller topology and only the contract's ops") from None
     base = desc_for(cfg, graph)
     feature = next((op for op in graph if op["id"] == tuned["ood"]["feature"]), None)
     if feature is None or feature.get("cout", 0) > 512:
         raise SegmodelError("export", "ood.feature must name a feature with at most 512 channels", "choose a supported feature op")
-    if tuned["ood"]["threshold"] <= 0 or cfg["ood"]["window_px"] % (2 ** m["levels"]):
+    if tuned["ood"]["threshold"] <= 0 or cfg["ood"]["window_px"] % (2 ** (m["levels"] if contract == 1 else graph_depth(graph))):
         raise SegmodelError("export", "OOD needs a positive threshold and a window divisible by the graph stride", "rerun tune with valid OOD settings")
     moment = created or datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
     quantisation = dict(tuned["quantisation"])
@@ -402,7 +470,7 @@ def describe_model(cfg, graph, tuned, manifest, evaluation, created=None):
             {"text": "inSiliScope brightfield optics; BCM3D 2.0 distance targets; SC-MAPS kNN OOD reference", "doi": None}],
         "training_data": {"sha256": training_data_sha256(manifest), "sources": [{"name": "synth", "kind": "synthetic",
             "licence": "MIT", "n_images": sum(s["split"] == "train" and s.get("kind") != "real" for s in manifest["scenes"]),
-            "config_sha256": config.sections_sha256(cfg, ["synth"])}],
+            "config_sha256": hashlib.sha256(synth_text(cfg).encode("utf-8")).hexdigest()}],
             "split_rule": "synthetic: dataset seed and scene-index range; real sets: test only",
             "test_only": [name for name in cfg["data"]["test_sets"] if name != "synth-test"]},
         **base,
@@ -426,7 +494,7 @@ def describe_model(cfg, graph, tuned, manifest, evaluation, created=None):
              if any(s["n_images"] for s in manifest["real_sources"]) else
              "synthetic gradient training with field-held-out real validation."))
     _header_strings(desc)
-    return desc
+    return as_contract(desc, contract, canonical_tile, halo)
 
 
 def make_parity_cases(out, desc, weights, ood, inputs, bridge, model_sha256=""):
