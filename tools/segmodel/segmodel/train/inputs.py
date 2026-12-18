@@ -18,7 +18,8 @@ SOURCE_FILES = ["webSMLM.html", "tools/segmodel/datasets.toml", "tools/segmodel/
     *["tools/segmodel/segmodel/eval/" + name + ".py" for name in ("pipeline", "tune", "evaluate", "selection")],
     "tools/segmodel/segmodel/export/ood.py", "tools/segmodel/segmodel/export/fold.py",
     "tools/segmodel/segmodel/export/cases.py", "tools/segmodel/segmodel/export/graph.py",
-    "tools/segmodel/segmodel/export/proxy32.py", "tools/segmodel/segmodel/export/selftest.py",
+    "tools/segmodel/segmodel/export/proxy32.py", "tools/segmodel/segmodel/export/ops.py",
+    "tools/segmodel/segmodel/export/selftest.py",
     "tools/segmodel/segmodel/export/writer.py", "tools/segmodel/segmodel/export/reader.py"]
 
 

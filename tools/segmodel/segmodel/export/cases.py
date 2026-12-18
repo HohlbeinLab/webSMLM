@@ -123,7 +123,11 @@ def _level_channels(ops):
         elif kind == "concat":
             ch = sum(info[s][1] for s in op["in"])
         elif kind == "attn":
-            ch = (ch - 1) // 3          # the input holds q, k, v (C each) and a gate logit
+            c = (ch - 1) // 3           # the input holds q, k, v (C each) and a gate logit
+            if c < 1 or ch != 3 * c + 1 or c % op["heads"]:
+                raise ValueError(f"op {op['id']!r}: attn input has {ch} channels, need 3C+1 with C divisible by "
+                                 f"heads={op['heads']}")
+            ch = c
         info[op["id"]] = (level, ch)    # instance_norm, add, mul and tattn keep in[0]'s channels (tattn: C of q)
     return info
 

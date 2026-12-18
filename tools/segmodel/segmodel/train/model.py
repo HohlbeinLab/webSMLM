@@ -43,6 +43,7 @@ class SegUNet(nn.Module):
         # The graph names the modules above (state_dict keys unchanged): op id -> conv, op id -> its BN.
         # Plain dicts, so the modules are not registered twice.
         self.conv, self.bn, ops = {}, {}, []
+        self.op_module = {}   # op id -> module of an instance_norm/tattn op (fold_bn reads it); this graph has none
 
         def conv_op(op_id, src, c, act):
             ops.append({"id": op_id, "op": "conv2d", "in": [src], "cin": c.in_channels, "cout": c.out_channels,

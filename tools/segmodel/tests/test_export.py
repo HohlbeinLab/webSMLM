@@ -363,6 +363,17 @@ class TestContract2Format(unittest.TestCase):
         self.assertEqual(cases.mac_per_px(temporal, 2), 4 + 9 + 2 * 4 * 1 * 9)           # frames defaults to 1
         self.assertEqual(cases.mac_per_px(temporal, 2, frames=3), 4 + 9 + 2 * 4 * 3 * 9)
 
+    def test_attn_input_must_be_3c_plus_1_channels_with_c_divisible_by_heads(self):
+        for channels, heads in ((12, 1), (13, 3), (7, 4), (1, 1)):         # 12 is not 3C+1; C = 4 or 2 is not divisible; C = 0
+            attn = [conv("c", "input", 1, channels, 1, "none"),
+                    {"id": "a", "op": "attn", "in": ["c"], "heads": heads, "window": 0}]
+            for walk in (cases.mac_per_px, cases.graph_depth, cases.receptive_halo):
+                with self.subTest(channels=channels, heads=heads, walk=walk.__name__):
+                    with self.assertRaisesRegex(ValueError, "'a'"):
+                        walk(attn)
+        good = [conv("c", "input", 1, 13, 1, "none"), {"id": "a", "op": "attn", "in": ["c"], "heads": 4, "window": 0}]
+        self.assertEqual(cases._level_channels(good)["a"], (0, 4))
+
     def test_receptive_halo_of_a_two_level_graph(self):
         ops = [conv("a", "input", 1, 1), conv("b", "a", 1, 1), {"id": "p", "op": "maxpool2d", "in": ["b"]},
                conv("c", "p", 1, 1), conv("d", "c", 1, 1), {"id": "u", "op": "upsample2d", "in": ["d"], "mode": "nearest"},

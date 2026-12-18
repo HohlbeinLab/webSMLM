@@ -3,10 +3,11 @@ import numpy as np
 import torch
 from torch import nn
 from .. import log
+from . import ops
 
 
 def check_modules(model):
-    """Refuse modules the contract-1 graph cannot express; replace Dropout with Identity."""
+    """Refuse modules the contract-1/2 graph cannot express; replace Dropout with Identity."""
     containers = (nn.Sequential, nn.ModuleList, nn.ModuleDict)
     for name, module in list(model.named_modules()):
         if not name or isinstance(module, containers):
@@ -21,6 +22,9 @@ def check_modules(model):
             allowed = module.affine and module.track_running_stats
         elif isinstance(module, nn.InstanceNorm2d):      # the runtime's instance_norm: per-tile statistics, eps 1e-5
             allowed = module.affine and not module.track_running_stats and module.eps == 1e-5
+        elif isinstance(module, ops.MaskAttention):      # the runtime's attn: exactly this class, only heads and window
+            allowed = (type(module) is ops.MaskAttention and not module._parameters and not module._buffers
+                       and set(vars(module)) - set(vars(nn.Module())) == {"heads", "window"})
         elif isinstance(module, nn.MaxPool2d):
             allowed = (module.kernel_size in (2, (2, 2)) and module.stride in (2, (2, 2))
                        and module.padding in (0, (0, 0)) and module.dilation in (1, (1, 1)) and not module.ceil_mode)

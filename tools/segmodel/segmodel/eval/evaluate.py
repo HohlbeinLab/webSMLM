@@ -219,7 +219,8 @@ class Predictor:
         self.desc["postprocess"]["params"].update({key: tuned["post"][key] for key in ("fg_threshold", "h_min")})
         self.desc["ood"].update(tuned["ood"])
         self.threshold = tuned["ood"]["threshold"]
-        self.weights = {key: tuple(value.to(self.device) for value in pair) for key, pair in to_torch(deployed["weights"]).items()}
+        self.weights = {key: tuple(None if value is None else value.to(self.device) for value in pair)
+                        for key, pair in to_torch(deployed["weights"]).items()}
         self.bridge, self.model = bridge, model.to(self.device).eval() if model is not None else None
         self.feature_module = _feature_module(self.model, deployed["graph"], self.desc["ood"]["feature"]) if self.model else None
 

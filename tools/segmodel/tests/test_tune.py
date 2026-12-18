@@ -223,6 +223,23 @@ class TestTune(unittest.TestCase):
             self.assertEqual(old, (run / "tune.json").read_bytes())
 
 
+class NormNet(nn.Module):
+    """conv -> relu -> instance_norm -> relu -> 1x1 head: the smallest model with an instance_norm op (`op_module` as in fold_bn)."""
+    def __init__(self):
+        super().__init__()
+        self.c1, self.norm = nn.Conv2d(1, 3, 3, padding=1), nn.InstanceNorm2d(3, affine=True, track_running_stats=False)
+        self.head = nn.Conv2d(3, 2, 1)
+        self.conv, self.bn, self.op_module = {"c1": self.c1, "head": self.head}, {}, {"n": self.norm}
+
+    def to_graph(self):
+        return [{"id": "c1", "op": "conv2d", "in": ["input"], "cin": 1, "cout": 3, "k": 3, "act": "relu"},
+                {"id": "n", "op": "instance_norm", "in": ["c1"], "act": "relu"},
+                {"id": "head", "op": "conv2d", "in": ["n"], "cin": 3, "cout": 2, "k": 1, "act": "none"}]
+
+    def forward(self, x):
+        return self.head(torch.relu(self.norm(torch.relu(self.c1(x)))))
+
+
 class TestContract2Tools(unittest.TestCase):
     """Contract-2 additions to the fold/quantise/self-test tools; the ops' own executors are Task 2's."""
 
@@ -274,6 +291,30 @@ class TestContract2Tools(unittest.TestCase):
         model = types.SimpleNamespace(to_graph=lambda: [{"id": "x", "op": "bogus", "in": ["input"]}], conv={}, bn={})
         with self.assertRaisesRegex(ValueError, "bogus"):
             fold_bn(model)
+
+    def test_to_torch_takes_fold_bn_entries_and_deployed_pairs_alike(self):
+        model, norm, temporal = self._norm_model()
+        for name, weights in (("folded", fold_bn(model)), ("deployed", quantise(fold_bn(model), "F16")[1])):
+            with self.subTest(weights=name):
+                t = to_torch(weights)
+                self.assertEqual({k: len(v) for k, v in t.items()}, {"c": 2, "n": 2, "t": 2})
+                torch.testing.assert_close(t["n"][0], norm.weight.detach())
+                torch.testing.assert_close(t["n"][1], norm.bias.detach())
+                torch.testing.assert_close(t["t"][0], temporal.bias_t.detach())
+                self.assertIsNone(t["t"][1])
+
+    def test_fold_check_runs_a_graph_with_an_instance_norm(self):
+        torch.manual_seed(8)
+        model = NormNet().eval()
+        with torch.no_grad():
+            model.norm.weight.uniform_(.5, 1.5)
+            model.norm.bias.normal_()
+        cfg = {"run": {"seed": 1}, "ood": {"feature": "n"}}
+        self.assertLessEqual(tune.fold_check(model, cfg, fold_bn(model)), 1e-5)
+        broken = fold_bn(model)
+        broken["n"]["weight"] = broken["n"]["weight"] * 1.01          # a wrong gamma must be caught, not skipped
+        with self.assertRaisesRegex(SegmodelError, "fold relative error"):
+            tune.fold_check(model, cfg, broken)
 
     def test_make_selftest_stacks_frames_and_keeps_the_single_frame_pair(self):
         torch.manual_seed(6)

@@ -1,4 +1,7 @@
-"""Independent NumPy f32 graph executor with fixed (ci, ky, kx) convolution accumulation."""
+"""Independent NumPy f32 graph executor with fixed (ci, ky, kx) convolution accumulation. It shares no code with
+graph.py/ops.py (the torch reference): its gate is proxy32.check against that reference, not bit-exactness."""
+import math
+
 import numpy as np
 
 from ..log import SegmodelError
@@ -42,6 +45,38 @@ def _activation(x, name):
     return x
 
 
+def _instance_norm(x, gamma, beta, act):
+    """Spec 4.2 in float32: per-channel mean and biased variance over the tile, eps 1e-5."""
+    mean = x.mean((2, 3), keepdims=True, dtype=np.float32)
+    var = ((x - mean) ** 2).mean((2, 3), keepdims=True, dtype=np.float32)
+    y = (x - mean) / np.sqrt(var + np.float32(1e-5)) * gamma[None, :, None, None] + beta[None, :, None, None]
+    return _activation(y, act)
+
+
+def _attention(x, heads, window):
+    """Spec 4.3 in float32 with the maximum subtracted before the exponential; window 0 = the whole tile."""
+    n, ch, h, w = x.shape
+    c = (ch - 1) // 3
+    if c < 1 or ch != 3 * c + 1 or c % heads:
+        raise SegmodelError("tune", f"attn input has {ch} channels, need 3C+1 with C divisible by heads={heads}",
+                            "fix the graph's attn input")
+    d = c // heads
+    q, k, v, g = x[:, :c], x[:, c:2 * c], x[:, 2 * c:3 * c], x[:, 3 * c]
+    logm = np.minimum(g, np.float32(0)) - np.log1p(np.exp(-np.abs(g)))      # log sigmoid(g), no overflow
+    scale = np.float32(1 / math.sqrt(d))
+    ww = window or max(h, w)
+    out = np.empty((n, c, h, w), np.float32)
+    for y0 in range(0, h, ww):
+        for x0 in range(0, w, ww):
+            ys, xs = slice(y0, y0 + ww), slice(x0, x0 + ww)
+            qq, kk, vv = (a[:, :, ys, xs].reshape(n, heads, d, -1) for a in (q, k, v))
+            logit = np.matmul(qq.transpose(0, 1, 3, 2), kk) * scale + logm[:, ys, xs].reshape(n, 1, 1, -1)
+            e = np.exp(logit - logit.max(-1, keepdims=True))
+            a = e / e.sum(-1, keepdims=True)
+            out[:, :, ys, xs] = np.matmul(vv, a.transpose(0, 1, 3, 2)).reshape(out[:, :, ys, xs].shape)
+    return out
+
+
 def forward(ops, outputs, weights, x, feature=None):
     """Match graph.run_graph's maps/feature return contract using only NumPy arithmetic."""
     tensors = {"input": np.asarray(x, np.float32)}
@@ -59,8 +94,23 @@ def forward(ops, outputs, weights, x, feature=None):
             y = _up(sources[0], op["mode"])
         elif kind == "concat":
             y = np.concatenate(sources, axis=1)
+        elif kind == "instance_norm":
+            gamma, beta = weights[op["id"]]
+            y = _instance_norm(sources[0], np.asarray(gamma, np.float32), np.asarray(beta, np.float32), op["act"])
+        elif kind == "add":
+            if sources[0].shape != sources[1].shape or op["act"] not in ("none", "relu"):
+                raise SegmodelError("tune", f"add {op['id']!r} needs inputs of one shape and act none or relu",
+                                    "fix the graph's add op")
+            y = _activation(sources[0] + sources[1], op["act"])
+        elif kind == "mul":
+            if sources[1].shape[1] not in (1, sources[0].shape[1]) or sources[0].shape[2:] != sources[1].shape[2:]:
+                raise SegmodelError("tune", f"mul {op['id']!r}: the second input must have the first's channels or 1",
+                                    "fix the graph's mul op")
+            y = sources[0] * sources[1]
+        elif kind == "attn":
+            y = _attention(sources[0], op["heads"], op["window"])
         else:
-            raise SegmodelError("tune", f"proxy cannot execute op {kind}", "use contract-1 graph operations")
+            raise SegmodelError("tune", f"proxy cannot execute op {kind}", "use an op the proxy implements")
         tensors[op["id"]] = np.asarray(y, np.float32)
     maps = [_activation(tensors[o["from"]][0, o["channel"]], o["act"]) for o in outputs]
     return maps, tensors[feature][0] if feature else None

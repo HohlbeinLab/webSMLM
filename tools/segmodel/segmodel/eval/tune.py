@@ -33,7 +33,8 @@ def fold_check(model, cfg, folded):
     reference = copy.deepcopy(model).double()
     generator = torch.Generator().manual_seed(cfg["run"]["seed"])
     outputs = [{**q, "act": "none"} for q in head_outputs(model.head.out_channels)]
-    weights = {name: tuple(tensor.double() for tensor in pair) for name, pair in to_torch(folded).items()}
+    weights = {name: tuple(None if tensor is None else tensor.double() for tensor in pair)
+               for name, pair in to_torch(folded).items()}
     feature = cfg["ood"]["feature"]
     maximum = 0.
     for _ in range(4):
