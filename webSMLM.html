@@ -92,20 +92,20 @@
     detect           8224  band-pass (wavelet/DoG/box) + local-maxima detection
     fit              8480  phasor, LSQ and Poisson-MLE fitters; aperture photometry
     render           9137  super-resolution accumulation, view, colour maps, plots
-    workers         12125  frame-parallel detect/fit worker pool
-    gpu             12968  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          15669  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  16286  astigmatic width-vs-z bead calibration
-    drift           16698  AIM and cross-correlation drift correction
-    locprecision    18597  NeNA and FRC
-    sSMLM           19771  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          20377  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22485  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23622  single-particle tracking and diffusion coefficients
-    pipeline        25988  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   27075  Micro-Manager/pycromanager bridge (experimental)
-    table           30527  localizations table, filters, histograms, clustering
-    headless API    31218  window.webSMLM.analyze()/analyzeBatch()
+    workers         12131  frame-parallel detect/fit worker pool
+    gpu             12974  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          15675  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  16292  astigmatic width-vs-z bead calibration
+    drift           16704  AIM and cross-correlation drift correction
+    locprecision    18603  NeNA and FRC
+    sSMLM           19777  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          20383  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22491  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23628  single-particle tracking and diffusion coefficients
+    pipeline        26033  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   27120  Micro-Manager/pycromanager bridge (experimental)
+    table           30572  localizations table, filters, histograms, clustering
+    headless API    31263  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1785,7 +1785,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.9-dev · build 2026-12-18a</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.9-dev · build 2026-12-18b</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2666,7 +2666,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <p><b>Crop and zoom.</b> Cropping (and restoring the full frame) keeps <b>Apply segmentation</b> ticked and segments the new region: the model sees only the cropped pixels, live mode restarts on the cropped frames, one-frame data gives one mask of the region. A loaded source image or mask of the original movie's size is cut with the same rectangle and restored on uncrop; one of any other size is dropped with a <code>!!!</code> line saying why. When a parameter changes (<b>Foreground threshold</b>, <b>Seed dynamics</b>, <b>Invert intensity</b>, the Watershed's settings, the method), the left panel keeps its zoom and pan, and the reconstruction panel its own; the view is fitted again only for a new image size.</p>
           <p><b>Seed dynamics (H)</b> suppresses shallow peaks; larger values tend to merge cells. <b>Intensity threshold</b> excludes dim pixels in the source's own units. <b>Peak flooding</b> sets how far peaks grow toward that threshold (100% reaches it). <b>Invert intensity</b> makes dark cells bright peaks. Each source starts with H at 5% of its intensity range, threshold at its minimum, flooding at 100%, and inversion off. At that minimum, watershed may assign visible background to cells; raise the threshold or load a mask with 0-valued background if it should be excluded from Track. Changing a control regenerates the mask without rereading the source.</p>
           <p><b>Load segm. image</b>, beside <b>Load source image</b>, overrides watershed with an integer-labelled mask (0 = background, positive integers = cells). Changing a watershed control generates from the selected source again without changing opacity. Replacing the mask clears earlier Track results; click <b>Track</b> again. <b>Segmentation opacity</b> blends cell colours over the grayscale source and the reconstruction: 0% shows the source or ordinary reconstruction alone; 100% gives opaque cell colours while localization signal remains visible. Hold <b>Show image</b> to see the original source in both panels, with reconstruction localizations over it; release to restore the segmentation at the same opacity and zoom. This display scaling does not change watershed pixel values. An imported mask with no matching source remains an opaque mask; the hold preview needs a matching source. The raw-panel toggle on the segmentation view shows the cell-area histogram. <b>Min./Max. cell area (px)</b> (default 50 to no limit; inclusive) select the cells that are tracked <i>and</i> drawn, by one rule: what you see is what <b>Track</b> tracks, and the counts read "N cells tracked of M found". Changing a limit repaints at once, without running the model again; press <b>Track</b> again to re-track. The area histogram keeps every cell, because it is where the limits are chosen; the default Min. of 50 px hides slivers on screen too. Blank Max. means no upper limit; a new mask of another kind sets it to its largest cell. <b>Track</b> reports an invalid area range or a missing mask (with only a live mask it points to <b>Load source image</b> or <b>Load segm. image</b>).</p>
-          <p>Once a segmentation image is loaded, <b>SMLM reconstruction</b>'s panel title gains a <b>Show segm.</b> button — the full mask is blended over the ordinary reconstruction at the same opacity as the raw panel, with sparse localization signal kept visible (click again, now <b>Show recon.</b>, to go back). Before Localize the same button blends the cells over the Data projection (with one-frame data and a model as soon as the mask is committed); cells outside the area limits are not drawn. Both panels use the same image-pixel coordinates, and per-cell tracking reads those mask pixels. For CSV data, <b>Pixel size (nm)</b> converts positions in nm to image pixels; use the acquisition's camera calibration. Changing it moves localizations relative to the fixed image, but does not trim the mask, change cell areas or delete CSV rows. The reconstruction keeps all CSV points visible, including those outside the mask. Their count is reported, and <b>Track</b> stops until the coordinates are calibrated. After changing Pixel size, click <b>Track</b> again to recompute previous per-cell results. Watershed itself needs only image pixels; sparse localization bounds cannot establish the camera pixel size exactly.</p>
+          <p>Once a segmentation image is loaded, <b>SMLM reconstruction</b>'s panel title gains a <b>Show segm.</b> button — the full mask is blended over the ordinary reconstruction at the same opacity as the raw panel, with sparse localization signal kept visible. Click again, now <b>Show overlay</b>, for the localizations on the source image itself (a loaded source image such as bright field, else the Data projection), as while holding <b>Show image</b> but kept on (offered once there are localizations and a source image of the mask's size); <b>Show recon.</b> goes back. Before Localize the same button blends the cells over the Data projection (with one-frame data and a model as soon as the mask is committed); cells outside the area limits are not drawn. Both panels use the same image-pixel coordinates, and per-cell tracking reads those mask pixels. For CSV data, <b>Pixel size (nm)</b> converts positions in nm to image pixels; use the acquisition's camera calibration. Changing it moves localizations relative to the fixed image, but does not trim the mask, change cell areas or delete CSV rows. The reconstruction keeps all CSV points visible, including those outside the mask. Their count is reported, and <b>Track</b> stops until the coordinates are calibrated. After changing Pixel size, click <b>Track</b> again to recompute previous per-cell results. Watershed itself needs only image pixels; sparse localization bounds cannot establish the camera pixel size exactly.</p>
           <p>CSV detections can leave an empty rim inside the image when localization fitting needs space near its edges. The mask still covers the source image's real pixels; an edge without detections cannot create tracks. The app reports the observed rim when it spans every edge. Keep the image mask at its native size rather than trimming it to the outermost detection.</p>
           <p>With segmentation applied, <b>Track</b> links each qualifying cell's own localizations SEPARATELY (a track can never cross a cell boundary), rather than one whole-field-of-view pass — ported from the user's own <code>sptPALM-Python</code> pipeline's <code>apply_cell_segmentation_sptPALM.py</code>/<code>tracking_sptPALM.py</code> (<code>use_segmentations</code> branch). Every localization gets a <code>cell_id</code> (−1 if it's background or inside a cell outside the area range — never tracked) and, only once segmentation is applied, a <code>cell_area [px]</code> column alongside it in **Save localisations**/the table.</p>
           <p>Links each frame's localizations onto the previous frames' active tracks — a trackpy-<b>inspired</b> variant (same <code>search_range</code>/<code>memory</code> terminology and linking philosophy as the Python <code>trackpy</code> package), not a literal port of its source, since there's no way to call real Python trackpy from a static HTML page. Frame-to-frame candidates within <b>Search range</b> are grouped into small connected clusters and each solved via an optimal (minimum total squared displacement) assignment, which keeps crossing trajectories from swapping identity in the common case. <b>Memory</b> lets a track skip up to that many frames with no detection and still be relinked when it reappears.</p>
@@ -2738,7 +2738,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         <h4><span id="srTitle">SMLM reconstruction</span></h4>
         <div class="panel-body">
           <canvas id="sr"></canvas>
-          <h4><span style="display:flex;align-items:center;gap:6px"><button id="view3dBtn" class="logbtn" style="display:none" title="Tilt and rotate the 3D reconstruction of what is in the current field of view (frozen at activation); Tilt 0° is the top view, 90° the side view">Tilt/rotate view</button><button id="srProjToggleBtn" class="logbtn" style="display:none" title="Switch the panel to the Data projection (the averaged raw frames) and back, keeping the same field of view; the reconstruction is kept, not re-rendered">Show data projection</button><button id="alexProjToggleBtn" class="logbtn" style="display:none" title="Before Localize SOI: toggles the Data projection between averaging only direct donor- and only direct acceptor-excitation frames. Once sites of interest exist: cycles the reconstruction panel between the DD+DA composite, the AA composite, and — once Get traces has produced real DD+DA data — the E (or E vs S) histogram. Without Alternating-laser excitation: switches between the E histogram and the SOI composite.">Show acceptor dir. exc.</button><button id="sSmlmColorBtn" class="logbtn" style="display:none" title="Swap between the standard reconstruction and the spectral view (colour = inter-order distance) — also switches the Colour map between whichever you had on Standard and the spectral convention (HSV blue loop)">Show spectral</button><button id="smfretAlignOverlayBtn" class="logbtn" style="display:none" title="Swap between the SOI composite and a registration check: the donor channel (green) warped through the fitted transform, overlaid on the acceptor/DA channel (magenta) — genuine overlap reads white, a real misalignment shows as separated green/magenta fringes.">Show alignment</button><button id="srSegOverlayBtn" class="logbtn" style="display:none" title="Show segmented cells over the ordinary reconstruction at the opacity set in Single-particle tracking">Show segm.</button><button id="srTracksOverlayBtn" class="logbtn" style="display:none" title="Toggle the SPT tracks overlay on the reconstruction">Show tracks</button><button id="calViewBtn" class="logbtn" style="display:none" title="Switch the calibration graph between PSF width σ(z) and phasor magnitude(z)">Show phasor mag.</button><button id="measureBtn" class="linetool" disabled title="Measure a line profile — click a start then an end point in this window"><svg width="15" height="11" viewBox="0 0 15 11" aria-hidden="true"><line x1="2" y1="9" x2="13" y2="2" stroke="currentColor" stroke-width="1.6"/><circle cx="2" cy="9" r="1.7" fill="currentColor"/><circle cx="13" cy="2" r="1.7" fill="currentColor"/></svg></button><button id="cropBtn" class="linetool" disabled title="Crop to a region — click two opposite corners in this window (adds an x/y filter, same as the data table)"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 0 V9 H12" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M9 12 V3 H0" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button></span> <small id="srInfo">— run localization to reconstruct</small></h4>
+          <h4><span style="display:flex;align-items:center;gap:6px"><button id="view3dBtn" class="logbtn" style="display:none" title="Tilt and rotate the 3D reconstruction of what is in the current field of view (frozen at activation); Tilt 0° is the top view, 90° the side view">Tilt/rotate view</button><button id="srProjToggleBtn" class="logbtn" style="display:none" title="Switch the panel to the Data projection (the averaged raw frames) and back, keeping the same field of view; the reconstruction is kept, not re-rendered">Show data projection</button><button id="alexProjToggleBtn" class="logbtn" style="display:none" title="Before Localize SOI: toggles the Data projection between averaging only direct donor- and only direct acceptor-excitation frames. Once sites of interest exist: cycles the reconstruction panel between the DD+DA composite, the AA composite, and — once Get traces has produced real DD+DA data — the E (or E vs S) histogram. Without Alternating-laser excitation: switches between the E histogram and the SOI composite.">Show acceptor dir. exc.</button><button id="sSmlmColorBtn" class="logbtn" style="display:none" title="Swap between the standard reconstruction and the spectral view (colour = inter-order distance) — also switches the Colour map between whichever you had on Standard and the spectral convention (HSV blue loop)">Show spectral</button><button id="smfretAlignOverlayBtn" class="logbtn" style="display:none" title="Swap between the SOI composite and a registration check: the donor channel (green) warped through the fitted transform, overlaid on the acceptor/DA channel (magenta) — genuine overlap reads white, a real misalignment shows as separated green/magenta fringes.">Show alignment</button><button id="srSegOverlayBtn" class="logbtn" style="display:none" title="Cycle the panel: the reconstruction, the segmented cells over it (at Segmentation opacity), and, with localizations and a source image, the overlay of the localizations on the source image (bright field or Data projection)">Show segm.</button><button id="srTracksOverlayBtn" class="logbtn" style="display:none" title="Toggle the SPT tracks overlay on the reconstruction">Show tracks</button><button id="calViewBtn" class="logbtn" style="display:none" title="Switch the calibration graph between PSF width σ(z) and phasor magnitude(z)">Show phasor mag.</button><button id="measureBtn" class="linetool" disabled title="Measure a line profile — click a start then an end point in this window"><svg width="15" height="11" viewBox="0 0 15 11" aria-hidden="true"><line x1="2" y1="9" x2="13" y2="2" stroke="currentColor" stroke-width="1.6"/><circle cx="2" cy="9" r="1.7" fill="currentColor"/><circle cx="13" cy="2" r="1.7" fill="currentColor"/></svg></button><button id="cropBtn" class="linetool" disabled title="Crop to a region — click two opposite corners in this window (adds an x/y filter, same as the data table)"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 0 V9 H12" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M9 12 V3 H0" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button></span> <small id="srInfo">— run localization to reconstruct</small></h4>
           <div id="segAlignmentNote" role="status" style="display:none;color:var(--accent2);font-size:12px;margin-top:4px"></div>
           <div id="view3dCtl" style="display:none;flex-wrap:nowrap;align-items:center;gap:6px 10px;margin-top:6px" title="Turntable view of the localizations inside the field of view frozen at activation. Shift-drag the image to orbit.">
             <label style="display:flex;flex:1 1 0;min-width:0;align-items:center;gap:6px;font-size:12px" title="Tilt about the horizontal axis: 0° top view, 90° side view, 180° from below">Tilt <input type="range" id="view3dTilt" class="scrubslider" min="0" max="180" step="1" value="0" style="flex:1;min-width:40px;width:auto"><span id="view3dTiltVal" style="min-width:34px">0°</span></label>
@@ -11145,7 +11145,8 @@ function drawView(){
   $('smfretEHistDexRow').style.display='none'; $('smfretEHistAARow').style.display='none';   // E/E-S-plot-only rows — a real reconstruction/composite reclaiming this panel supersedes them
   ctx.fillStyle='#000'; ctx.fillRect(0,0,DW,DH);
   syncSaveImg();
-  const alignment=srSegOverlayOn ? segmentationAlignmentNote() : '';
+  const alignment=srSegLayerOn() ? segmentationAlignmentNote() : '';
+  syncSrSegOverlayBtn();
   $('segAlignmentNote').textContent=alignment;
   $('segAlignmentNote').style.display=alignment?'block':'none';
   if(!srFull) return;
@@ -11163,7 +11164,12 @@ function drawView(){
     const mag=lastResult.mag||1;
     ctx.drawImage(rawFull, sx/mag,sy/mag,sw/mag,sh/mag, 0,0,DW,DH);
     srDrawImage(ctx, sx,sy,sw,sh, DW,DH, true);
-  } else if(srSegOverlayOn && !view3d.on && segmentedImageLabels && (srIsRecon ? !!lastResult : segOverlayOverProjection())){
+  } else if(srSourceOverlayOn && srIsRecon && !view3d.on && segmentedImageLabels && lastResult && srSourceOverlaySource()){
+    // Show overlay: what holding Show image shows, kept on — the source image (camera px) under the localizations.
+    const mag=lastResult.mag||1;
+    ctx.drawImage(srSourceOverlayCanvas(srSourceOverlaySource()), sx/mag,sy/mag,sw/mag,sh/mag, 0,0,DW,DH);
+    srDrawImage(ctx, sx,sy,sw,sh, DW,DH, true);
+  } else if(srSegLayerOn() && !view3d.on && segmentedImageLabels && (srIsRecon ? !!lastResult : segOverlayOverProjection())){
     // Over the reconstruction (mag = its magnification) or over the Data projection (one srFull px = one mask px).
     const segOverlay=buildSegOverlayCanvas(), mag=srIsRecon ? (lastResult.mag||1) : 1;
     srDrawImage(ctx, sx,sy,sw,sh, DW,DH, false);
@@ -24594,10 +24600,10 @@ async function ensureSegSource(st){
   finally{ if(segSourceLoading?.promise===promise) segSourceLoading=null; }
 }
 function clearSegmentationResult(restoreRaw=false){
-  const wasOn=srSegOverlayOn;
+  const wasOn=srSegLayerOn();
   segmentedImageData=null; segmentedImageLabels=null; rawSegView=false; segSourceShowing=false; segImageHeld=false;
   $('segShowBtn').disabled=true; $('segShowModeBtn').style.display='none'; segShowMode='image';
-  srSegOverlayOn=false; _segOverlayCanvas=null; _segOverlayForLabels=null;
+  srSegOverlayOn=false; srSourceOverlayOn=false; _segOverlayCanvas=null; _segOverlayForLabels=null; _srSourceCanvas=null;
   $('srSegOverlayBtn').style.display='none'; $('srSegOverlayBtn').textContent='Show segm.';
   if(!restoreRaw) return;
   if(wasOn && srFull) drawView();
@@ -24684,8 +24690,8 @@ function acceptSegmentation(img,w,h,source,resetAreaMax=true){
   if(alignment) log(alignment);
   segShowMode='image'; syncSegShowModeBtn();
   $('segShowBtn').disabled=false;
-  $('srSegOverlayBtn').style.display='';
-  if(srSegOverlayOn && srFull) drawView();
+  $('srSegOverlayBtn').style.display=''; syncSrSegOverlayBtn();
+  if(srSegLayerOn() && srFull) drawView();
 }
 function clearDerivedSptState(){
   lastSpt=null; sptMsdData=null; sptMsdView=null;
@@ -25429,11 +25435,56 @@ function changeApplySegmentation(){
   if(on) runAutoSegmentation();
   else{ segLiveStop(); segJob++; segPending=false; clearSegmentationResult(true); }
 }
-// srSegOverlayBtn: SR panel blends cells over the reconstruction (drawView()).
+// srSegOverlayBtn's segmentation step: SR panel blends cells over the reconstruction (drawView()).
 // Caches: _segOverlayCanvas keyed on segmentedImageLabels identity and the
 // Min./Max. cell area gate (rebuilt only for a new image or new limits); the
 // transparent-recon canvas keyed on srFull.
 let srSegOverlayOn=false, _segOverlayCanvas=null, _segOverlayForLabels=null, _segOverlayGate=null;
+// The button's third step, Show overlay (srSourceOverlayOn): the source image (a loaded source image, else the Data
+// projection; the same image Show image shows while held) with the reconstruction's localizations on top, kept on.
+// Offered only over a reconstruction whose mask has the source's size; elsewhere (the Data projection shown, 3D view)
+// it draws as the segmentation step. _srSourceCanvas: the source's greyscale canvas, keyed on the source object.
+let srSourceOverlayOn=false, _srSourceCanvas=null;
+function srSegLayerOn(){ return srSegOverlayOn || srSourceOverlayOn; }
+function srSourceOverlaySource(){
+  const s=cachedSegDisplaySource(), L=segmentedImageLabels;
+  return s && L && s.w===L.w && s.h===L.h ? s : null;
+}
+function srSourceOverlayPossible(){
+  const L=segmentedImageLabels;
+  return !!(L && srIsRecon && lastResult && !view3d.on && (srSourceOverlaySource() || (stack && stack.w===L.w && stack.h===L.h)));
+}
+function srSourceOverlayCanvas(source){
+  if(_srSourceCanvas?.source===source) return _srSourceCanvas.cv;
+  const {img,w,h}=source;
+  let lo=Infinity, hi=-Infinity;
+  for(const v of img){ if(v<lo)lo=v; if(v>hi)hi=v; }
+  const scale=hi>lo ? 255/(hi-lo) : 0;              // min–max, as paintSegSource() shows it
+  const cv=document.createElement('canvas'); cv.width=w; cv.height=h;
+  const ctx=cv.getContext('2d'), im=ctx.createImageData(w,h);
+  for(let i=0;i<w*h;i++){ const g=Math.max(0,Math.min(255,(img[i]-lo)*scale)); im.data[i*4]=im.data[i*4+1]=im.data[i*4+2]=g; im.data[i*4+3]=255; }
+  ctx.putImageData(im,0,0);
+  _srSourceCanvas={source,cv};
+  return cv;
+}
+// The button names the next step: Show segm. → Show overlay (when possible) → Show recon.
+function syncSrSegOverlayBtn(){
+  $('srSegOverlayBtn').textContent = srSourceOverlayOn ? 'Show recon.' : srSegOverlayOn ? (srSourceOverlayPossible() ? 'Show overlay' : 'Show recon.') : 'Show segm.';
+}
+// srSegOverlayBtn: reconstruction → segmentation → overlay (when possible) → reconstruction.
+async function cycleSrSegOverlay(){
+  if(!segmentedImageLabels){ log('!!! Show segm.: no segmentation mask. Apply watershed or import a mask.'); return; }
+  if(srSourceOverlayOn) srSourceOverlayOn=false;
+  else if(srSegOverlayOn){
+    srSegOverlayOn=false;
+    if(srSourceOverlayPossible()){
+      if(!srSourceOverlaySource() && stack){ try{ await ensureSegSource(stack); }catch(err){ log(`!!! Show overlay failed: ${err.message}`); } }
+      srSourceOverlayOn=!!srSourceOverlaySource();
+    }
+  } else srSegOverlayOn=true;
+  syncSrSegOverlayBtn();
+  if(srFull) drawView();
+}
 function segmentationAlignmentNote(){
   if(!segmentedImageLabels) return '';
   const notes=[];
@@ -25909,7 +25960,7 @@ function updateSegOpacity(){
     }
   }
   if(segLive.shown) segLiveRedraw();
-  if(srSegOverlayOn && srFull) drawView();
+  if(srSegLayerOn() && srFull) drawView();
 }
 // Min./Max. cell area: the cells shown are the cells Track tracks (segAreaPasses()). Repaints whatever shows cells (the
 // committed Segmented image, the SR overlay, the live mask) and the cell counts from the label areas already held: no
@@ -25923,7 +25974,7 @@ function changeSegArea(){
       if(segmentedImageLabels.paintedFor!==segAreaGate().key) paintSegmentedMask();
       $('rawInfo').textContent=segRawInfoText(); drawRawView(); syncSaveImg();
     }
-    if(srSegOverlayOn && srFull) drawView();
+    if(srSegLayerOn() && srFull) drawView();
   }
   if(segLive.shown) segLiveRedraw();
   syncSegModelInfo();
@@ -25974,14 +26025,8 @@ segShowBtn.addEventListener('blur',restoreSegmentationAfterHold);
 $('segOpacity').addEventListener('input', updateSegOpacity);
 $('segOpacity').addEventListener('change', updateSegOpacity);
 $('segShowModeBtn').addEventListener('click', ()=>{ segShowMode = segShowMode==='hist' ? 'image' : 'hist'; drawSegShow(); });
-// Toggles the SR panel between the reconstruction and the segmentation
-// overlay (text-swap button).
-$('srSegOverlayBtn').addEventListener('click', ()=>{
-  if(!segmentedImageLabels){ log('!!! Show segm.: no segmentation mask. Apply watershed or import a mask.'); return; }
-  srSegOverlayOn=!srSegOverlayOn;
-  $('srSegOverlayBtn').textContent = srSegOverlayOn ? 'Show recon.' : 'Show segm.';
-  drawView();
-});
+// The SR panel's reconstruction / segmentation / overlay cycle (cycleSrSegOverlay()).
+$('srSegOverlayBtn').addEventListener('click', cycleSrSegOverlay);
 syncSegRows();   // after syncParamControls(): rows and the model placeholders as the current state says
 
 /* ===========================================================================
@@ -30415,7 +30460,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.9-dev · build 2026-12-18a — development version after v0.13.8.`);
+log(`webSMLM v0.13.9-dev · build 2026-12-18b — the button under the reconstruction cycles Show segm. → Show overlay (localizations on the source image, kept on) → Show recon.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));

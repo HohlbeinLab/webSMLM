@@ -607,6 +607,10 @@ what makes GUI and command-line use interchangeable.
     the frame shown, live. The live mask is a raw-panel display layer, never committed through
     `acceptSegmentation()`. Status goes to the log once per change (`segLogStatus()`); a model's
     post-processing is "cell splitting", never "watershed". `analyze()` has no live mode.
+  - **SR panel button** (`srSegOverlayBtn`, `cycleSrSegOverlay()`): reconstruction → segmentation (`srSegOverlayOn`) →
+    overlay (`srSourceOverlayOn`: the source image, a loaded one else the Data projection, under the localizations — Show
+    image's hold view kept on) → reconstruction; the overlay step only when `srSourceOverlayPossible()`, and wherever it can't
+    draw it draws as the segmentation step (`srSegLayerOn()`). Test: `tests/cpu/test-seg-source-rule.mjs`.
   - Details (crop, caches, texts, live scheduling): `docs/SEGMENTATION_DEV.md`.
 
 - **pipeline** — Localize, drift and calibration are each a DOM-free `*Core(config, stack, hooks)`
