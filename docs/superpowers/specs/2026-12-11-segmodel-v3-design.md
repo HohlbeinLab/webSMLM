@@ -33,7 +33,7 @@ score against simulated lineage.
 
 | # | Decision |
 |---|---|
-| U1 | Flows + distance + gradient-flow tracking, as Cellpose implements the flow targets. One deliberate difference was ruled by the implementer (§5.1 step 3: the gradient reads only a cell's own heat; gate G1b 0.8476 → 0.9946): **it awaits the maintainer's approval** (§14 item 4). |
+| U1 | Flows + distance + gradient-flow tracking, as Cellpose implements the flow targets. One deliberate difference (§5.1 step 3: the gradient reads only a cell's own heat; gate G1b 0.8476 → 0.9946), **approved by the maintainer on 2026-12-18**: "if lightly deviating from cellpose gives us better result for each cells gradient its ok but keep that exactly documented and why and how it differs" (§14 item 4). |
 | U2 | Instance norm, repositioned pooling (tunnel block), attention gates, residual blocks. |
 | U3 | Early division through attention that suppresses temporal segments (noise, future data) before they reach later layers: approach B, shared per-frame encoder + causal temporal attention. |
 | U4 | The file contract may be broken (contract 2); the earlier recommendation of a single-frame, contract-1 model is overridden. |
@@ -432,11 +432,13 @@ phase contrast, 3D, multi-class labels, future-frame (non-causal) models, and an
    films are sufficient if nothing usable exists. Division timing is validated on simulation either way.
 2. Resolved: the maintainer's failing images stay sealed (G3c) so that no bias toward them enters.
 3. The real frame interval of the DeepBacs time series (for `interval_s`): read it from the dataset's Zenodo record.
-4. **Needs the maintainer's decision.** The own-heat flow target (§5.1 step 3) departs from U1's "as Cellpose implements
+4. **Resolved (2026-12-18, approved).** The own-heat flow target (§5.1 step 3) departs from U1's "as Cellpose implements
    the flow targets". The measured reason is gate G1b (0.8476 with Cellpose 4.2.1.1's whole-image gradient, 0.9946 with
-   the own-heat gradient, 0.9749 for the distance-watershed on the same maps). Until the maintainer approves it, it
-   stands as an implementer ruling (Task 7), not as an approved decision. Reverting touches `flows.py` (the reference
-   and the batched path) and the tests that pin it.
+   the own-heat gradient, 0.9749 for the distance-watershed on the same maps). The maintainer approved it on condition
+   that it stays exactly documented: what differs, why and how (`docs/superpowers/notes/cellpose-flows-verification.md`
+   "Deliberate difference", the `flows.py` header, `CLAUDE.md` Flow targets, `docs/DOCUMENTATION.md` "How the training
+   kit's flow targets differ from Cellpose"). Reverting touches `flows.py` (the reference and the batched path) and the
+   tests that pin it.
 
 ## 15. Carried from the P1 final review into P2–P3
 

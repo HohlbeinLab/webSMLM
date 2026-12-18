@@ -2740,6 +2740,23 @@ each path against the reference within 1e-4 on the sigmoid maps and 1e-4 + 1e-3�
 others, and end-to-end labels equal up to max(1, ⌊1 %⌋) cells (IoU ≥ 0.95
 per matched cell), because a label can flip at a tie.
 
+**How the training kit's flow targets differ from Cellpose.** The flows a
+`flow-tracking` model is trained on (`tools/segmodel`, `train/flows.py`) are a port of
+Cellpose 4.2.1.1's `masks_to_flows_gpu` (BSD-3-Clause; centre, heat diffusion, iteration
+count, normalisation and the 5× scale are Cellpose's, and agree with it to 3e-8 away from
+contacts), with two differences. (1) The gradient of the heat reads only a cell's own
+heat: a neighbouring pixel that belongs to another cell or to the background counts 0.
+Cellpose 4.2.1.1 reads the whole image's heat, so at a contact it reads the touching
+cell's; on a dense rod colony that turns 36–37 % of the contact pixels into flows that
+point into the neighbour (round trip from ground-truth maps through `flow-tracking`:
+F1 at IoU 0.9 is 0.8476, against 0.9946 with the own-heat gradient). The own-heat gradient
+is the definition of the Cellpose paper and of Cellpose 1.x. (2) The targets are computed
+on the augmented training crop, not on the full image before augmenting, so the diffusion
+count and the centre of a cell cut by the crop edge come from the crop. The first
+difference is pinned by `tools/segmodel/tests/test_flows.py` and
+`test_flow_roundtrip.py`; the measurements and the comparison with Cellpose are in
+`docs/superpowers/notes/cellpose-flows-verification.md`.
+
 **Versioning.** A new op, op parameter, dtype or required field needs a new
 contract number (an older reader refuses the file with R3); a changed
 post-processing algorithm needs a new post-processing id (R10); retraining,

@@ -80,6 +80,20 @@ residue at r = 3).
 
 ## Deliberate difference: own-heat gradient
 
+**Approved by the maintainer on 2026-12-18** (spec decision U1, §14 item 4), on condition that it stays exactly documented.
+In one table, Cellpose 4.2.1.1 against `flows.py`; only the gradient row is a difference of rule (the last row is a choice of where
+the targets are computed, spec §5.1):
+
+| | Cellpose 4.2.1.1 | `flows.py` (webSMLM) |
+|---|---|---|
+| Heat diffusion (centre, 3×3 same-instance Jacobi average, iteration count, no `log(1+T)`) | as listed above | the same |
+| Gradient at pixel p | `T[p+e] − T[p−e]` read from the **whole-image** heat: a neighbour in a touching instance contributes **its** heat | the same difference, but a neighbour in another instance or in the background contributes **0** (`T[nb] · same`) |
+| Effect at a contact | 36–37 % of contact pixels of a dense colony flow into the neighbour; G1b F1@0.9 0.8476 | contact pixels flow to their own centre; G1b F1@0.9 0.9946 |
+| Away from contacts | equal | equal: max abs difference 2.98e-8 (G1a) |
+| Targets computed on | the full image before augmentation | the augmented crop |
+
+To revert: drop the `· same` / `nb_same` masks in `masks_to_flows_ref` and `flows_batch`, and the two tests named below.
+
 Spec §5.1 step 3: the gradient reads only the instance's own heat. A 4-neighbour in another instance or in the
 background counts 0 (`T[nb] · same` in `masks_to_flows_ref`, `T[nb_same]` in `flows_batch`). That is the per-mask
 definition of the Cellpose paper and of 1.x. 4.2.1.1 reads the whole-image array, so at a contact it reads the touching
