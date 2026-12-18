@@ -60,6 +60,9 @@ const ROSTER = [
   T('cpu', 'watershed-ui', 'test-watershed-ui.mjs'),
   T('cpu', 'segmodel-cpu', 'test-segmodel-cpu.mjs'),
   T('cpu', 'segmodel-conv-exact', 'test-segmodel-conv-exact.mjs'),
+  T('cpu', 'segmodel-regression', 'test-segmodel-regression.mjs'),
+  T('cpu', 'segmodel-flow-tracking', 'test-segmodel-flow-tracking.mjs'),
+  T('cpu', 'segmodel-flow-model', 'test-segmodel-flow-model.mjs'),
   T('cpu', 'segmodel-ui', 'test-segmodel-ui.mjs'),
   T('cpu', 'segmodel-live', 'test-segmodel-live.mjs'),
   T('cpu', 'seg-area-gate', 'test-seg-area-gate.mjs'),
@@ -133,6 +136,8 @@ const LIVE_HARDWARE = [
 // Optional software validation joins only the explicit "everything" run.
 // cross-validate exits successfully with SKIP when Python/Picasso is unavailable.
 const OPTIONAL_VALIDATION = [
+  // Trains a four-head flow model with the kit (~90 s, needs its training environment), then runs it in the page (segmodel v3 G1c).
+  T('cpu', 'segmodel-flow-e2e', 'test-segmodel-flow-e2e.mjs'),
     B('validation', 'regimes', 'bench-regime-matrix.mjs', full ? ['--full'] : []),
   B('validation', 'picasso-independent', 'cross-validate.mjs', full ? ['--full'] : []),
   B('validation', 'picasso-simulator', 'cross-validate.mjs', ['--truth=simulator', ...(full ? ['--full'] : [])]),

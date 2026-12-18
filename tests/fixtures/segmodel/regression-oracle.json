@@ -1,0 +1,127 @@
+{
+  "models": [
+    {
+      "model": "models/segmentation/rod-bf-unet16-2.0.0.safetensors",
+      "cases": [
+        {
+          "name": "256x256",
+          "w": 256,
+          "h": 256,
+          "seed": 101,
+          "mapSha256": {
+            "foreground": "d2cf5910f524d3dfc347af314b6811920e7225521e1107a2099de91a08ea014c",
+            "distance": "b5e48cb3624ca023f9445407b6175a5ae6211975432fc5c014fc2ff6ca58eec1"
+          },
+          "labelsSha256": "58a461228e7ef647052e643ef370bbb751166c99e12806ec12e30f9c6e399d9c",
+          "nCells": 11
+        },
+        {
+          "name": "640x512",
+          "w": 640,
+          "h": 512,
+          "seed": 102,
+          "mapSha256": {
+            "foreground": "94a69f9a558eca811857870600e76ad6d5e64d27bc881e8efefe942aea2390e8",
+            "distance": "a9624295dcdeec354614a37c104b205cf67aa23fa863ee29f9d35a5fa1195280"
+          },
+          "labelsSha256": "7163cc7e96e65cf4817c829381ddda0091c9537b067a666b3978ebbb244ed220",
+          "nCells": 50
+        },
+        {
+          "name": "1100x900",
+          "w": 1100,
+          "h": 900,
+          "seed": 103,
+          "mapSha256": {
+            "foreground": "3a230974291a0ad728ea3e46775c09676e3b53b3e4d81b0e5d1d3c971d44ac98",
+            "distance": "cb39497f50f6aaa0299a0cda071a295583ddd3d458881fc26e423a377abb1acc"
+          },
+          "labelsSha256": "c0adafd563f6c70d0de3c0e343868be5ea8a66a00b166d622de0de5e600f5e47",
+          "nCells": 157
+        }
+      ]
+    },
+    {
+      "model": "tests/fixtures/segmodel/tiny-d2-bilinear-f16-1.0.0.safetensors",
+      "cases": [
+        {
+          "name": "256x256",
+          "w": 256,
+          "h": 256,
+          "seed": 101,
+          "mapSha256": {
+            "foreground": "f006e279ef3297515537c2694c93efc24652f3149fb27295afe459cec60b65a1",
+            "distance": "8e400a2ca57863661c149d4090539fea92b9f8a7747a99510e0f45869a5372ac"
+          },
+          "labelsSha256": "14c403c803fbdadf813a2b05fbfe97f86e207c99a0d502c256009cc3ef9f5837",
+          "nCells": 31
+        },
+        {
+          "name": "640x512",
+          "w": 640,
+          "h": 512,
+          "seed": 102,
+          "mapSha256": {
+            "foreground": "5e16b485375893e3aff7c8fe3ba6dc0dc8bc23932ec46b63a7409e23884a0fb8",
+            "distance": "9916e7538f436916cfb7e55089960992d143a613ee512b3f11837d1dbf399aad"
+          },
+          "labelsSha256": "977913cafa94220601323ac4c75e234cc6f358d4742e2aacd2ee083931b24a49",
+          "nCells": 138
+        },
+        {
+          "name": "1100x900",
+          "w": 1100,
+          "h": 900,
+          "seed": 103,
+          "mapSha256": {
+            "foreground": "15c80bea100f0b618b4f4f1f22a1a97230b417e01a3640e4de264a970f3b0b9c",
+            "distance": "743fa04cea7d2f199244498ee5031e6ed1008fd6d5b10fda5707bc199bb5b7fd"
+          },
+          "labelsSha256": "6c77fc9736a8a68e04bd94fd9c487a9f622d897c05f9fb73b7010810dec7c0a7",
+          "nCells": 412
+        }
+      ]
+    },
+    {
+      "model": "tests/fixtures/segmodel/tiny-d3-nearest-i8-1.0.0.safetensors",
+      "cases": [
+        {
+          "name": "256x256",
+          "w": 256,
+          "h": 256,
+          "seed": 101,
+          "mapSha256": {
+            "foreground": "982c3be41e0c15378ce74fe27487cfed432be8530dfe78e06c8bdff03bdce658",
+            "distance": "1c02da3f3d30b3b05c17c0c5a5889c86545c1c7631bf60a7ef3f18fb8ffb79ab"
+          },
+          "labelsSha256": "befda28742dc9584ba92ff387d2a7134948cb14d1ee9ce495b7164f87559d52d",
+          "nCells": 180
+        },
+        {
+          "name": "640x512",
+          "w": 640,
+          "h": 512,
+          "seed": 102,
+          "mapSha256": {
+            "foreground": "2a79c52675a53262a6d31114b65673009f5a8e3f1c87b901628a62084eccf054",
+            "distance": "e459b2fa7b7d7d78be455b0276ebbd7c94f99012949955969d846028b67f3b83"
+          },
+          "labelsSha256": "6adfe2a6cc5d80b99884d003012eb5212cf2eac3fb8f28a6554f2664f1e93795",
+          "nCells": 685
+        },
+        {
+          "name": "1100x900",
+          "w": 1100,
+          "h": 900,
+          "seed": 103,
+          "mapSha256": {
+            "foreground": "96e8ad9b7e2e7d34345951e1eb2c43f3ab2b86c9742b1fb34528b8903ff3273e",
+            "distance": "1ddad04449b52f52c903eb379ccf2782a29faac53870b9ce9c97369f3059ac7a"
+          },
+          "labelsSha256": "1fa4124fa5ce736dfc613aa53ed2b3e1aad448774661f23784d89bdbebe1abcf",
+          "nCells": 1775
+        }
+      ]
+    }
+  ]
+}
