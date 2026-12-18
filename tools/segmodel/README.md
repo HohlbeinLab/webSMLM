@@ -157,6 +157,43 @@ runs, two configurations of three seeds each, at 30,000 steps). No recipe arm re
 0.02 mAP over the default; the shipped model is the `p1-wgap0` finalist of seed 1236 (run
 `20261127-0410-f-wgap0-s3`). The results are in §13.10 of `docs/design/live-segmentation.md`. `report --compare RUN1 RUN2 ...` puts the runs side by side.
 
+### Flow heads and `flow-tracking`
+
+`[model] heads = "fg-dist-flow"` gives the network two more outputs, `flow_y` and `flow_x` (1,962,388 parameters instead of 1,962,354 with
+the default `"fg-dist"`); the outputs are found by name (`OUTPUT_NAMES` in `train/model.py`). They are trained on Cellpose's flows, computed on
+the device after augmentation from the label image (`train/flows.py`: a port of `masks_to_flows_gpu` of Cellpose 4.2.1.1, BSD-3-Clause, with
+one deliberate difference: the gradient reads only the cell's own heat, because the whole-image gradient of 4.2.1.1 points about a third of a dense
+colony's contact pixels into the neighbouring cell; `docs/superpowers/notes/cellpose-flows-verification.md`). The loss is
+`w_flow` × (flow MSE / 2) added to the existing terms (`[train] w_flow`, default 1.0, used only with the flow heads).
+
+`[postprocess]` chooses what the exported file asks webSMLM to do with the maps: `id = "distance-watershed"` (default) or `"flow-tracking"`
+(it needs the flow heads: the configuration check refuses the combination otherwise), and for `flow-tracking` `iters` (1 to 2000, default
+200), `min_sink_count` (1 to 10000, default 10) and `sink_dist_min` (0 to 1, default 0.1), written into the file. The foreground threshold and the
+seed dynamics still come from `tune`, the minimum area from `[tune] min_area_um2`. `train` reads `[postprocess]`, because the best checkpoint
+is chosen by the validation mAP after post-processing: set it before training (a change after `train` has finished is refused). `eval`,
+`tune`, `export` and `check` run the chosen post-processing through the bridge (`segPostFlowTracking`).
+
+A flow training step is about 2.8 times slower (0.0916 to 0.2528 s per step at batch 32, crop 256, bf16 on the RTX 4500 Ada), so the default
+30,000 steps take about 2.1 hours. A four-head short run, the one `tests/cpu/test-segmodel-flow-e2e.mjs` makes (200 steps; about 90 seconds
+on a CUDA card, where `run.device=auto` picks it; a model that segments badly and is not kept):
+
+```sh
+python tools/segmodel/segmodel.py all --config config/smoke.toml --from download --offline --no-baseline --to export   --set run.device=auto --set train.steps=200 --set model.heads=fg-dist-flow --set postprocess.id=flow-tracking   --set model.id=p1-flow-smoke --set model.version=0.0.0
+```
+
+The full comparison of this model against 2.0.0 (ablation A1, gate G1d) is planned in `docs/superpowers/notes/p1-ablation-a1.md`; it has not
+been run.
+
+### The dense stress set
+
+`[synth.stress]` holds the generator's packing and noise levers, with the former constants as defaults, so at the defaults every scene and
+every dataset hash is unchanged: `colony_n` (cells of an ordinary colony, an integer range), `area_fraction` (the scattered packing's area
+fraction), `p_scattered` (the share of scenes with scattered packing) and `shot_scale` / `read_scale` (shot noise and read noise multipliers at
+the same mean ADU). A key away from its default enters the synthetic dataset's hash. The stress set of gate G1b is defined in
+`segmodel/synth/generate.py` (`STRESS_SEED`, `STRESS_OVERRIDE`, `stress_cfg()`): every scene a confluent monolayer covering half to all of a
+512 px field at 65 nm per pixel (232 to 407 cells in the 12 scenes the test uses), low camera fill, its own seed. It is not a pipeline step:
+`tests/test_flow_roundtrip.py` uses its labels only, and no command renders and scores it yet.
+
 ### Making a run faster on one PC
 
 The defaults train exactly as before. The settings below change only how fast a run goes; set them with `--set`
@@ -335,8 +372,9 @@ python tools/segmodel/segmodel.py test
 `WEBSMLM_SEGMODEL_SKIP_SMOKE=1` leaves the short run out (a reviewer sets it). The whole run took 448 s on a quiet
 PC (561 tests, the short run 55 s of it).
 
-The small model files for the browser tests, regenerated (the same bytes every time, under 200 KB in total;
-two models trained for 300 steps on synthetic images, plus their reference cases):
+The small model files for the browser tests, regenerated (the same bytes every time, under 300 KB in total;
+three models trained for 300 steps on synthetic images, the third with four heads and flow-tracking, plus their
+reference cases):
 
 ```sh
 python tools/segmodel/segmodel.py fixtures --trained --out tests/fixtures/segmodel
@@ -344,7 +382,7 @@ python tools/segmodel/segmodel.py fixtures --bench       # the latency-bench mod
 ```
 
 `fixtures --trained` needs Node and the downloaded inSiliScope module. The command stops with a message when
-the fixtures exceed their 200 KB budget: shrink the cases, do not raise the budget.
+the fixtures exceed their 300 KB budget: shrink the cases, do not raise the budget.
 
 The browser tests and the bench that use these files live in `tests/` (see `tests/README.md`):
 
@@ -354,6 +392,10 @@ node tests/cpu/test-segmodel-cpu.mjs
 node tests/cpu/test-segmodel-ui.mjs
 node tests/cpu/test-segmodel-headless.mjs
 node tests/cpu/test-segmodel-parity.mjs [--adapter default|high|both] [--no-gpu]
+node tests/cpu/test-segmodel-regression.mjs    # contract-1 outputs pinned by SHA-256 (the bundled 2.0.0 and the fixtures)
+node tests/cpu/test-segmodel-flow-tracking.mjs
+node tests/cpu/test-segmodel-flow-model.mjs
+node tests/cpu/test-segmodel-flow-e2e.mjs      # trains a 200-step four-head model with this kit; prints SKIP and the command without the environment
 node tests/gpu/test-segmodel-gpu.mjs          # needs WebGPU; prints SKIP without it
 node tests/livestream/test-segmodel-livestream.mjs
 node tests/gpu/bench-segmodel.mjs [--full] [--model FILE]

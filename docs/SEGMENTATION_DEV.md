@@ -16,7 +16,7 @@ the code changes.
   CPU time) and R13m before the self-test allocates its arena; the memory checks R13m/R13w need `cpuArenaBudget`/`availBytes`/`copies` from
   the caller, whose defaults make them unreachable, so `loadSegModel()` and `analyze()` always pass them)
   that holds a graph of `conv2d`/`maxpool2d`/`upsample2d`/
-  `concat`, its weights, a post-processing id (`distance-watershed`) and an out-of-range reference; the app
+  `concat`, its weights, a post-processing id (`distance-watershed`, or `flow-tracking` for a model with two more outputs) and an out-of-range reference; the app
   runs it with its own interpreter and kernels and never executes code from the file. Everything in the
   module is DOM-free. `loadFiles()` routes a sniffed model file to `loadSegModel()` before
   `loadMovieFiles()` (which clears the outputs first). `segCompileGraph()` makes one buffer plan used by CPU
@@ -29,7 +29,8 @@ the code changes.
   each Load model file in IndexedDB `webSMLM-segmodels` (stores `meta`/`files`, ≤ 4; `saveSegModelFile()`), listed after a
   reload as `saved:<key>` options (`segSavedModels`, names only at startup) and loaded on choice through `loadSegModel()`
   (`loadSavedSegModel()`); off → `forgetSegModels()`. The bundled model's folder is `SEG_MODELS_URL` (tooltips, refusals); `segModelMapCache` holds the maps of the last run so a threshold,
-  seed-dynamics or in-range Pixel size edit re-runs only `segPostDistanceWatershed()`; `segJob` guards
+  seed-dynamics or in-range Pixel size edit re-runs only the post-processing (`segPostDistanceWatershed()` or
+  `segPostFlowTracking()`; the cache keeps `flowY`/`flowX` too for a flow model); `segJob` guards
   every run like the watershed's. `analyze()` keeps its model local to the call.
   - The CPU conv `segConv2dCHW()` is register-tiled (output channel pairs × 4-pixel runs of f64 sums in locals;
     a 3×3 conv reads a zero-bordered f64 row band) and must stay **bit-identical** to the oracle
@@ -42,10 +43,28 @@ the code changes.
   - **Pure functions** that the training kit slices out of `webSMLM.html` by name
     (`tools/segmodel/node/websmlm-bridge.mjs`, `APP_FUNCTIONS`: `hWatershedLabels`, the camera-noise chain,
     `segSelect`, `segPercentile`, `segNormalise`, `segResampleTaps`, `segResample`, `segPadReflect`,
-    `segSizePlan`, `segMinAreaPx`, `segPostDistanceWatershed`, `segOodWindows`, `segOodScore`; constant
-    `SEG_DW_SCALE`) must stay pure (no module state, no DOM), keep the constants they read on lines of their
+    `segSizePlan`, `segMinAreaPx`, `segPostDistanceWatershed`, `segPostFlowTracking`, `segOodWindows`, `segOodScore`; constants
+    `SEG_DW_SCALE`, `SEG_FLOW_SCALE`) must stay pure (no module state, no DOM), keep the constants they read on lines of their
     own, and are never ported to Python: the kit calls this exact code, so renaming or splitting one breaks
     `python tools/segmodel/segmodel.py test`.
+  - **Post-processing ids and `flow-tracking`.** `segCheckPostprocess()` accepts `distance-watershed` (outputs `foreground`, `distance`;
+    parameters `fg_threshold`, `h_min`, `min_area_um2`) and `flow-tracking` (those three plus `iters` 1–2000, `min_sink_count` 1–10000,
+    `sink_dist_min` 0–1, and the outputs `flow_y`, `flow_x`, read by name); an unknown id is R10 (it lists both), an unknown parameter R10p
+    (names the id), a missing required output R10o. `segmentWithModelCore()` returns `maps:{fg, dist, flowY, flowX}` for such a model,
+    resampled back to the native grid like the others, and the flow channels are not rescaled by the resampling factor. The sidebar's
+    Foreground threshold and Seed dynamics are `fg_threshold` and `h_min` for both ids; the other parameters are file values.
+    `segPostFlowTracking(fg, dist, flowY, flowX, w, h, o)` in six steps (all doubles, fixed raster order, no randomness):
+    (1) the mask is `fg ≥ fgThreshold`, flows divided by `SEG_FLOW_SCALE`, a non-finite flow counts as none; (2) every mask pixel follows
+    the bilinearly interpolated flow up to `iters` steps, clamped to the image, frozen once |vy| + |vx| ≤ 1e-3; (3) end points (truncated) are
+    counted into a histogram `H`, a sink is a pixel with `H > minSinkCount` that is the maximum of its 5×5 neighbourhood (ties to the first
+    in raster order), regions grow five 3×3 rounds over `H > 2` (the seed with more end points wins), and each mask pixel takes the label
+    of the region holding its end point (Cellpose 4.2.1.1 `get_masks_torch`); (4) the distance map guards the sinks: a region whose peak
+    `dist` is below `sinkDistMin` is dropped, and adjacent labels whose dynamics (min of the two peaks minus the saddle) are at most
+    `hMin` merge, lowest first; (5) unlabelled mask pixels take a labelled neighbour's label within two 4-neighbour passes (up, left, right,
+    down); (6) labels below `minAreaPx` are removed and the rest numbered 1..N by first pixel in raster order (`Int32Array`). Cost is
+    O(pixels × `iters`) plus the merge loop, which is O(contact pairs × merges): about 4 s for 10,000 sinks that all merge, which costs
+    time but not a frozen panel because it runs in the post worker (`analyze()` runs it on the main thread). Memory is about 41 B/px of transient arrays; there is no size check beyond
+    `SEG_MAX_PIXELS`.
   - **Invert intensity** (`segModelInvert`, a PARAMS bool and the first of `SEG_ROWS_MODEL`'s rows, default off) flips the
     network input on top of the model's own `normalisation.invert`: an XOR, `segEffectiveNorm()`, which returns the
     model's own object when off, so the default is the file as it was (gate-2 parity unchanged). The core takes it as
@@ -86,8 +105,9 @@ the code changes.
   load's worker self-test, `segWorkerSelfTest()`); it keeps only the weights of the model it last ran, counted
   while that model is selected. One more worker of the family, outside the pool, runs the post-processing
   (`segPostRun(kind, p, tag)`, `getSegPostWorker()`): `segPost` = the model's distance-watershed (+ the label
-  areas), `segWs` = the one-shot Watershed (`hWatershedLabels()`); both stringified into `segWorkerSource()` with
-  `SEG_DW_SCALE`, so the labels are those of the main-thread functions bit for bit, and the startup self-test runs
+  areas), `segFlow` = its flow-tracking (`segPostRun()` sends it for a job whose `p` carries `flowY`),
+  `segWs` = the one-shot Watershed (`hWatershedLabels()`); all three stringified into `segWorkerSource()` with
+  `SEG_DW_SCALE` and `SEG_FLOW_SCALE`, so the labels are those of the main-thread functions bit for bit, and the startup self-test runs
   the chain. One job at a time; of the jobs waiting, only the newest per tag survives (older ones resolve null =
   superseded, `segmentWithModelCore()` then returns `{cancelled:true}`); the running job finishes and its caller
   drops a stale result by its own `seq`/`segJob` check. The maps are copied to the worker (the cache keeps its
@@ -196,7 +216,7 @@ the code changes.
     count) and, in live mode, `Live: …` (`segLiveStatus()`) at most once per `SEG_STATUS_LIVE_LOG_MS` (10 s) and only between
     runs, never per mask. `segModelInfoText()` (the model line and line 2, with "computing…") and `segSourceText()` stay readable
     for the terminal, the tests and the simulated live experiment. A model's lines call its post-processing "cell splitting"
-    (the distance-watershed that cuts touching cells apart from the model's two maps), never "watershed", which is the Watershed
+    (the post-processing that cuts touching cells apart: the distance-watershed on the model's two maps, flow-tracking on its four), never "watershed", which is the Watershed
     method's word; the Segmentation method row's tooltip says so. The removed
     `segSourceMode` key is ignored with one info line in a settings file, an autorun URL and an `analyze()` config
     (`SEG_SOURCE_LEGACY_LINE`); `selectSegSource()` remains as a shim that only says the source is automatic. The right
@@ -295,6 +315,20 @@ the code changes.
   `tests/cpu/test-segmodel-conv-exact.mjs` (the CPU conv and upsample against their oracles bit for bit at the
   model's shapes and tile sizes, and the conv scratch inside the arena; `--model <abs>` reads the shapes from a
   file's header; about 110 s),
+  `tests/cpu/test-segmodel-regression.mjs` (the regression oracle for contract-1 models: the bundled 2.0.0 and the tiny fixtures
+  on three generated images, SHA-256 of both maps and the labels pinned in `tests/fixtures/segmodel/regression-oracle.json`,
+  CPU workers = main thread bit for bit, GPU within 1e-4 and gate 2c, SKIP without WebGPU; `--record` rewrites the oracle,
+  only for a deliberate change of what such a model outputs),
+  `tests/cpu/test-segmodel-flow-tracking.mjs` (`segPostFlowTracking()`: analytic discs and hand-built walker scenes that pin each sink rule, the distance guard
+  incl. the three-cell merge bookkeeping, the NaN guard, the edge rule, the area filter, determinism, the 2048² time, a real Worker),
+  `tests/cpu/test-segmodel-flow-model.mjs` (the four-head fixture `tiny-flow-d2`: load, the R10/R10o/R10p and range refusals with their exact
+  texts, gate 2 incl. the flow maps, the map cache, the post worker = the main thread bit for bit, Load model → Apply segmentation →
+  threshold edits, live entries),
+  `tests/cpu/test-segmodel-flow-e2e.mjs` (gate G1c: the kit trains a 200-step four-head model, the kit's parity check and the page's Load
+  model run on it, three image sizes × three repeated runs through the workers = the main thread bit for bit, a parameter sweep and NaN
+  flows leave valid repeatable labels, then the regression oracle; it checks plumbing, not mask quality; the model goes to
+  `WEBSMLM_FLOW_E2E_DIR` (default `<tmp>/webSMLM-flow-e2e`), is never committed, and only `--everything` runs it in the suite; without the
+  training environment it prints SKIP and the command),
   `tests/cpu/test-segmodel-ui.mjs`, `tests/cpu/test-segmodel-headless.mjs` (`analyze()` and the CLI),
   `tests/cpu/test-segmodel-live.mjs` (the live source: cache units, live labels = one-shot labels bit for bit on CPU and
   GPU, scheduling, marker rule, retry, refusals, new-data clears, no detect/fit pool; GPU rows SKIP without WebGPU),
@@ -322,7 +356,8 @@ the code changes.
   (`python tools/segmodel/segmodel.py test`, in the training venv, about five minutes: the files of
   `tools/segmodel/tests/` are `test_baselines`, `test_bridge`, `test_check`, `test_cli`, `test_config`,
   `test_deepbacs_split`, `test_dist_targets`, `test_download`, `test_downstream`, `test_env`, `test_eval`, `test_export`,
-  `test_gate4_export`, `test_gate4_protocol`, `test_gate4_score`, `test_metrics`, `test_model`, `test_norm`,
+  `test_flow_roundtrip` (gate G1b: the oracle round trip on the dense stress set), `test_flows` (the flow targets: Cellpose parity away from
+  contacts, own-heat rule, batched = reference, CUDA), `test_gate4_export`, `test_gate4_protocol`, `test_gate4_score`, `test_metrics`, `test_model`, `test_norm`,
   `test_overlays`, `test_paths`, `test_prepare`, `test_registry`, `test_report`, `test_results`, `test_seeds`,
   `test_smoke`, `test_synth`, `test_targets`, `test_throughput`, `test_train`, `test_tune` and
   `test_tune_parallel`). That run includes `test_smoke`, the end-to-end `all --config config/smoke.toml --from

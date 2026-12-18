@@ -436,7 +436,7 @@ the message text. `loadSegModel()` logs it.
 | R7 | op vocabulary | `!!! Load model: <file> uses op "<op>" (node <id>), which contract 1 does not have — export with conv2d, maxpool2d, upsample2d and concat only.` |
 | R8 | op parameters | `!!! Load model: <file> node <id>: <param>=<value> is not supported — <fix>`. For example: `upsample2d with align_corners=true is not supported — export with nn.Upsample(mode='bilinear', align_corners=False)`. |
 | R9 | graph rules (§4.1) | `!!! Load model: <file> has an invalid graph (node <id>: <rule>) — re-export it with tools/segmodel.` |
-| R10 | post-processing id and params | `!!! Load model: <file> asks for post-processing "<id>", which this build does not have (known: distance-watershed) — update webSMLM.` For unknown params: `… post-processing parameter "<p>" is not known for distance-watershed — re-export it with tools/segmodel.` |
+| R10 | post-processing id and params | `!!! Load model: <file> asks for post-processing "<id>", which this build does not have (known: distance-watershed, flow-tracking) — update webSMLM.` For unknown params: `… post-processing parameter "<p>" is not known for <id> — re-export it with tools/segmodel.` For a `flow-tracking` file without an output it reads (R10o): `… has no output named "<name>", which post-processing flow-tracking needs — re-export it with tools/segmodel.` |
 | R11 | tensors (names, dtypes, shapes) | `!!! Load model: <file> tensor <name>: <problem>; contract 1 accepts F32, F16, and I8 with <op>.weight_scale — re-export it.` |
 | R12 | finite weights | `!!! Load model: <file> contains non-finite values in <tensor> — re-export it.` |
 | R13 | size and memory caps | `!!! Load model: <file> has <n> M parameters, over the 33.5 M limit of this runtime — use a smaller model.` / `!!! Load model: <file> needs <size> of working memory for its smallest tile, over the <budget> per segmentation worker — use a smaller model.` / `!!! Load model: <file> needs <size> for its weights (<k> copies), over the memory budget — free memory or raise Total memory budget.` |
@@ -469,6 +469,9 @@ asynchronously (§7.6).
 | Retraining, new weights, new defaults or new metrics | A model `version` bump (semver: major for a changed graph, minor for retraining, patch for header-only changes). No code change. |
 
 A build that knows contract 2 still loads contract-1 files.
+
+`flow-tracking` (§6.5) is the second post-processing id and uses exactly this rule: the file stays contract 1 (its graph is the same ops,
+with two more `none`-activation outputs), a reader that only knows `distance-watershed` refuses it with R10, this build loads it.
 
 ---------------------------------------------------------------------------------------------------
 
@@ -742,6 +745,19 @@ source, or when replacing an imported mask, exactly as for watershed.
 - `loadSettingsJson()` and `runAutorun()` gain a guard for `segMethod` only: a value that matches
   no enabled `<option>` is not applied. Instead they log
   `!!! Segmentation method: "<value>" is not available here — kept "<current>". For a segmentation model, click Load model first.`
+
+### 6.5 Post-processing `flow-tracking` (the second id)
+
+A contract-1 file whose `postprocess.id` is `flow-tracking` has the outputs `foreground` and `distance` (sigmoid) and `flow_y`,
+`flow_x` (activation `none`: Cellpose's flows, 5× the unit vector pointing at the cell centre, y down), and the parameters
+`fg_threshold`, `h_min`, `min_area_um2`, `iters` (1–2000), `min_sink_count` (1–10000), `sink_dist_min` (0–1). The sidebar keeps its two
+rows (Foreground threshold = `fg_threshold`, Seed dynamics = `h_min`). `segPostFlowTracking(fg, dist, flowY, flowX, w, h, {fgThreshold,
+hMin, minAreaPx, iters, minSinkCount, sinkDistMin})` is pure, doubles in a fixed order, sliced into the kit by name like
+`segPostDistanceWatershed()`: foreground pixels follow the interpolated flow for `iters` steps, the histogram of their end points gives
+the sinks (Cellpose 4.2.1.1's rules), the distance map drops weak sinks and merges sinks whose seed dynamics are at most `h_min`, edge
+pixels take a neighbour's label, small labels go. The algorithm in steps is in `docs/SEGMENTATION_DEV.md`; the design and gates
+(G1a–G1d) of the kit side (the flow targets of `train/flows.py`, the `fg-dist-flow` heads) are in
+`docs/superpowers/specs/2026-12-11-segmodel-v3-design.md` §5.
 
 ---------------------------------------------------------------------------------------------------
 
@@ -2446,12 +2462,14 @@ GPU; on a CI-style Linux machine without a display, run them as
 reason, when `checkGpu()` reports no WebGPU. They write results with `writeResults()` and add
 package scripts named as below.
 
-The committed fixtures live in `tests/fixtures/segmodel/` (≤ 200 KB in total) and are made by
+The committed fixtures live in `tests/fixtures/segmodel/` (≤ 300 KB in total) and are made by
 `segmodel.py fixtures`:
 - **A** `tiny-d2-bilinear-f16`: D = 2, c0 = 4, n = 2, bilinear, F16, two sigmoid outputs, C = 16
   OOD, 32² self-test.
 - **B** `tiny-d3-nearest-i8`: D = 3, c0 = 6, n = 1, nearest, I8 with scales, plus a third
   `aux` output with act `none`, and different post-processing defaults. This is gate 3.
+- **F** `tiny-flow-d2`: D = 2, c0 = 4, n = 2, bilinear, F16, the four outputs `foreground`, `distance`, `flow_y`, `flow_x`, the
+  post-processing `flow-tracking`; its cases hold the flow maps too.
 
 **Phase 1** makes them with seeded-init weights, so the runtime does not wait for the kit. The
 minimum kit for that is: `segmodel.py` with `setup` (training env) and `fixtures`; the writer and
@@ -2465,7 +2483,7 @@ geometric mean of the two OOD cases' scores, so one lies below it and one above.
 latency bench. **Phase 2** regenerated A and B with `fixtures --trained`: eight fixed 64² generator scenes
 (it needs Node and the vendor module), batch 4, 300 CPU updates with a 30-step warm-up and two loader workers,
 then the same post-training rules (centred head scaling, median foreground threshold, geometric-mean OOD
-threshold), names and checks. Two runs give identical bytes (192,452 bytes in total); the headers say "trained
+threshold), names and checks. Two runs give identical bytes (286,452 bytes for the three fixtures); the headers say "trained
 300 steps on synthetic scenes", and their provenance hashes the generated array bytes (a fixture's scenes have
 no on-disk manifest). The command is `python tools/segmodel/segmodel.py fixtures --trained --out
 tests/fixtures/segmodel`; no browser test pins a file hash, and the UI test pins the citation line.

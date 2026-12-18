@@ -552,7 +552,7 @@ what makes GUI and command-line use interchangeable.
 - **segmodel** (learned cell segmentation; design `docs/design/live-segmentation.md`, code map
   `docs/SEGMENTATION_DEV.md`, user view `docs/DOCUMENTATION.md` §2) — a model is one checksummed
   safetensors file (`parseSegModel()`, refusals in `segRefusal()`) holding a conv/pool/upsample/concat
-  graph, its weights, a post-processing id and an out-of-range reference; the app runs it with its own
+  graph, its weights, a post-processing id (`distance-watershed` or `flow-tracking`) and an out-of-range reference; the app runs it with its own
   interpreter and never executes code from the file. DOM-free; `segmentWithModelCore()` is the one
   entry point. `segModels` (≤ 4) is the registry; **Remember loaded models** keeps the files in
   IndexedDB `webSMLM-segmodels`; `SEG_MODELS_URL` points to the bundled model. `SEG_BUNDLED_MODELS` (a new bundled model is one more
@@ -565,6 +565,32 @@ what makes GUI and command-line use interchangeable.
     bit: never reorder bias → ci → ky → kx or sum in f32 (`tests/cpu/test-segmodel-conv-exact.mjs`).
   - The training kit slices pure functions out of `webSMLM.html` by name (`APP_FUNCTIONS` in
     `tools/segmodel/node/websmlm-bridge.mjs`): keep them pure, never rename, split or port them.
+  - **Post-processing ids** (`segCheckPostprocess()`; `segmentWithModelCore()` branches on `postprocess.id`).
+    `distance-watershed`: outputs `foreground`, `distance`. `flow-tracking`: a contract-1 file whose graph also has the outputs
+    `flow_y` and `flow_x` (the kit's `[model] heads = "fg-dist-flow"`, `OUTPUT_NAMES` in `train/model.py`), in network units =
+    `SEG_FLOW_SCALE` (5) × the unit flow, y down, x right, pointing at the cell centre. `segPostFlowTracking(fg, dist, flowY, flowX, w, h,
+    {fgThreshold, hMin, minAreaPx, iters, minSinkCount, sinkDistMin})` is pure, in `APP_FUNCTIONS` (with `SEG_FLOW_SCALE`) and
+    stringified into `segWorkerSource()` like `segPostDistanceWatershed()`: every foreground pixel follows the bilinearly interpolated
+    flow for `iters` steps (it freezes below 1e-3), end points are histogrammed, sinks are histogram peaks above `min_sink_count`
+    (Cellpose 4.2.1.1's rules, BSD-3 notice in the head banner), the distance map guards them (`sink_dist_min`; `h_min` merges sinks as
+    the seed dynamics do), edge pixels take a neighbour's label, then the area filter. Doubles, fixed raster order, no randomness:
+    identical labels on every machine and thread. File parameters: `fg_threshold`, `h_min`, `min_area_um2`, `iters` (1–2000),
+    `min_sink_count` (1–10000), `sink_dist_min` (0–1); the sidebar keeps Foreground threshold and Seed dynamics, the other four are file
+    values. Such a core returns `maps:{fg, dist, flowY, flowX}` (`segModelMapCache`; a live entry counts 16 B/px); the post worker takes
+    a `segFlow` message (`segPostRun()` sends it for a job that carries `flowY`). Refusals: R10 lists both ids, R10p names the id whose
+    parameter is unknown, R10o names a missing output. Tests: `tests/cpu/test-segmodel-flow-tracking.mjs`,
+    `tests/cpu/test-segmodel-flow-model.mjs`, and `tests/cpu/test-segmodel-flow-e2e.mjs` (trains a 200-step model with the kit, so it
+    joins only `--everything`; plumbing and determinism, never mask quality).
+  - **Regression oracle** (`tests/cpu/test-segmodel-regression.mjs`, `tests/fixtures/segmodel/regression-oracle.json`): the SHA-256 of
+    the maps and labels of the bundled 2.0.0 and the tiny fixtures on three generated images; a page change that moves a contract-1
+    model's output by one bit fails it. `--record` rewrites it, only for a deliberate change of what such a model outputs.
+  - **Flow targets** (kit `train/flows.py`: `masks_to_flows_ref`, the batched on-device `flows_batch`, `FLOW_TARGET_SCALE` 5, computed after
+    augmentation): a port of Cellpose 4.2.1.1 `masks_to_flows_gpu` (BSD-3, notice in the file) with **one deliberate difference**: the
+    gradient reads only the instance's own heat, a neighbour in another instance or the background counts 0 (the paper's per-mask
+    definition). Cellpose 4.2.1.1 reads the whole-image heat, which at a contact points a large share of a dense colony's pixels into
+    the neighbouring cell (gate G1b fails with it; numbers in `CHANGELOG.md`); never restore it. Tests `tools/segmodel/tests/test_flows.py`
+    (every pixel away from contacts matches Cellpose to 1e-4 when `cellpose==4.2.1.1` is installed) and `test_flow_roundtrip.py` (the oracle round
+    trip); evidence in `docs/superpowers/notes/cellpose-flows-verification.md`.
   - Refusals are logged verbatim with `!!!`, other failures as `!!! Segmentation model failed: <reason>`;
     header text is shown only via `textContent`.
   - **GPU or CPU is never silent**: `segNetwork()` (runStage's `segModel` stage) logs one `!!! … Use GPU acceleration is on,

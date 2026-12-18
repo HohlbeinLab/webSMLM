@@ -2375,8 +2375,9 @@ terminal to read the current text, with `· computing…` while a run is in flig
 GPU is named by its WebGPU adapter (vendor and architecture, for example `intel
 xe-lpg` or `nvidia lovelace`), so a slow integrated chip is visible at once.
 **Cell splitting** is the model's own post-processing: it cuts touching cells
-apart from the network's foreground and distance maps (the log's
-"distance-watershed"); it is not the **Watershed** method, which is a separate
+apart from the network's maps: the foreground and distance maps (the log's
+"distance-watershed"), or those two and the flow maps for a model whose
+post-processing is "flow-tracking"; it is not the **Watershed** method, which is a separate
 choice in **Segmentation method**. After a re-run from the cache the network
 time is that of the run which made the maps. The network
 runs in tiles on the GPU when **Use GPU acceleration** is ticked and the model
@@ -2511,7 +2512,7 @@ pixel at the largest 256×256 self-test): minutes, not hours, on one worker, and
 on the main-thread fallback long enough to freeze the page.
 Segmentation workers free their tile arena after every run and keep only the
 weights of the model they last ran, which the memory figures count only while
-that model is selected; the cached maps (about 8 bytes per source pixel) and the
+that model is selected; the cached maps (about 8 bytes per source pixel, 16 for a `flow-tracking` model) and the
 Data projection they keep alive are not in the Mem readout either. While it
 runs, a segmentation also holds about ten full-size float planes of the image
 (the float32 source, the normalised, resampled and padded input, the network
@@ -2639,8 +2640,10 @@ the header's tensor entries. Without `crypto.subtle` (a page opened over plain
 at load), `training_data` (provenance), `input` (`channels` 1; `modality`;
 `pixel_size_nm` with `min`, `max` and an optional `nominal`; `normalisation`:
 percentile `lo`/`hi`, `clip`, `invert`; `pad`: `multiple` = 2^D and mode
-`reflect`), `graph` (`ops`, `outputs`), `postprocess` (`distance-watershed` with
-`fg_threshold`, `h_min`, `min_area_um2`, all three required), `ood` (the
+`reflect`), `graph` (`ops`, `outputs`), `postprocess` (`id` and `params`:
+`distance-watershed` with `fg_threshold`, `h_min`, `min_area_um2`; `flow-tracking`
+with those three and `iters`, `min_sink_count`, `sink_dist_min`; every parameter of
+the id is required), `ood` (the
 feature op, `window_px`, `k`, `metric`, `threshold`, `margin`, `n_reference`,
 `n_calibration`), `metrics` (informational), `parity` (`atol` > 0, `rtol` ≥ 0;
 used capped at 1e-3 and 1e-2) and `tensors`. Unknown keys are refused inside `input`, `graph`, the ops,
@@ -2678,7 +2681,7 @@ the numbering suggests). Sizes in these lines are rounded to whole MB (GB above
 | R7 | an op is not `conv2d`, `maxpool2d`, `upsample2d` or `concat` |
 | R8 | an op parameter is unsupported (`k` not 1 or 3, `align_corners` true, …; the fix is in the line) |
 | R9 | the graph breaks a rule (below) |
-| R10 | the post-processing id is not `distance-watershed`, or one of its parameters is unknown |
+| R10 | the post-processing id is not `distance-watershed` or `flow-tracking` (the line lists both), one of its parameters is unknown for that id (the line names the id), or `flow-tracking` lacks one of the outputs it reads (the line names it) |
 | R11 | a tensor name, dtype, shape or size is wrong |
 | R12 | a weight is not finite |
 | R13 | more than 33,554,432 parameters (33.5 M); or the working memory of its smallest tile (the self-test tile when that is larger) is over the per-worker arena budget; or the weights (once on the main thread and once per segmentation worker) do not fit the memory budget |
@@ -2696,7 +2699,8 @@ writes the same concat. Every op contributes to an output or the OOD feature.
 Every output comes from a conv at level 0 that no other op reads, an output with
 a `sigmoid` needs its conv's activation `none`, its channel is below
 min(`cout`, 32), and the OOD feature op has at most 512 channels. The
-post-processing needs the outputs `foreground` and `distance`.
+post-processing needs the outputs `foreground` and `distance`; `flow-tracking` also
+`flow_y` and `flow_x` (found by name).
 
 **Running it.** The image is normalised by its `lo`/`hi` percentiles on the
 native grid (a flat image is refused), inverted and clipped as the file says,
@@ -2714,7 +2718,24 @@ worker, 64 MiB there, less what the memory budget leaves). **Post-processing
 `distance` map (× 1000) as height, the same H-watershed as **Watershed** floods
 it (seed dynamics `h_min` × 1000, threshold 0, peak flooding 100), cells with an
 area below `min_area_um2` (µm², at the current Pixel size) are removed, and the
-labels are renumbered 1…N in raster order of their first pixel. Results agree between paths to float32 rounding:
+labels are renumbered 1…N in raster order of their first pixel. **Post-processing
+`flow-tracking`** (a model with the outputs `foreground`, `distance`, `flow_y` and
+`flow_x`; the flows are 5× the unit vector pointing from a pixel to its cell's
+centre, `flow_y` along the rows downwards, `flow_x` along the columns): the pixels
+with `foreground` ≥ the threshold each follow the bilinearly interpolated flow for
+`iters` steps (1–2000; a pixel stops when the flow there is nearly zero) and the end
+points are counted per pixel. A pixel that more than `min_sink_count` (1–10000) end
+points reach, and that is the largest in its 5×5 neighbourhood, is a sink; the
+sinks grow five rounds over pixels reached by more than two end points, and each
+foreground pixel takes the label of the sink region holding its end point. A sink
+whose region's largest `distance` is below `sink_dist_min` (0–1) is dropped, and
+touching cells whose seed dynamics (the lower of the two peak `distance` values
+minus the best `distance` along their contact) are at most `h_min` are merged
+(the sidebar's **Seed dynamics (distance)** is `h_min`). A foreground pixel left
+without a label takes that of a labelled neighbour within two pixels, cells below
+`min_area_um2` are removed and the labels are renumbered as above. It uses doubles
+and a fixed pixel order, so the labels are the same on every machine, thread and
+repeat. Results agree between paths to float32 rounding:
 each path against the reference within 1e-4 on the sigmoid maps and 1e-4 + 1e-3·|value| on the
 others, and end-to-end labels equal up to max(1, ⌊1 %⌋) cells (IoU ≥ 0.95
 per matched cell), because a label can flip at a tie.
@@ -2726,8 +2747,10 @@ new weights, defaults or metrics change only the model `version`.
 
 `tools/segmodel` writes these files and runs the reference forward pass; see its
 `README.md`. The two fixture files under `tests/fixtures/segmodel/` are valid
-examples of the format (a depth-2 F16 file and a depth-3 I8 file with a third
-output), and `tests/io/test-segmodel-format.mjs` triggers every refusal above.
+examples of the format (a depth-2 F16 file, a depth-3 I8 file with a third
+output, and a depth-2 file with four outputs and the post-processing
+`flow-tracking`), and `tests/io/test-segmodel-format.mjs` triggers every refusal
+above.
 
 ### Pipeline (`pipeline`) {#pipeline}
 
