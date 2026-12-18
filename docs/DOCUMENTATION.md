@@ -2251,7 +2251,11 @@ Data-projection frame sample cap, all frames, no ALEX parity); that average is s
 in the left panel as **Source image projection**, a red `!!! Caution` line in the
 log says so, and it is the source for every further segmentation and per-cell
 tracking (it is not a single frame). Once loaded, that image always takes
-priority until another dataset is loaded or rotated (a crop cuts it with the region); it does not
+priority until the data is rotated or a simulation replaces it (a crop cuts it with the region). Loading
+a movie or a localization file afterwards keeps it, with the mask made from it (or an imported
+mask), **Apply segmentation** and the cell-area limits, so you can segment first and load the
+movie second; one of another pixel size than the new movie is dropped with a `!!!` line. A mask
+made from the previous movie (its Data projection, a live frame) is dropped with it. It does not
 replace the Data projection view or the localization stack. When a movie is
 loaded, its width and height must match the source image exactly.
 For CSV localizations, no raw stack exists, so the source image supplies the

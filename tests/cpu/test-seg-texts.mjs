@@ -97,6 +97,7 @@ try {
   record('no dropped-file line repeats the original size twice', !lines.some(x => /of the original size\./.test(x) && /original movie's size/.test(x)), json(lines.filter(x => x.startsWith('!!!')).slice(-3)));
 
   // The same words twice in a row: a second dataset states what is segmented again (the once-per-change memory resets with the data).
+  await page.evaluate(() => clearSegmentationForNewData());   // the source image above would be kept by a load (segLoadCarry())
   const sameCount = () => page.evaluate(() => logHistory.filter(e => e.type === 'log' && e.text === 'Segmenting: the loaded image (frame 1 of 1)').length);
   await load(one, 1); await tick(true);
   await page.waitForFunction(() => segmentedImageLabels?.source === 'model' && !segPending, null, { timeout: 60000 });

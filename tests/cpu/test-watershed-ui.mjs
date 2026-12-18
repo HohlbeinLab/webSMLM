@@ -225,6 +225,15 @@ try {
   await page.setInputFiles('#segSourceFile', {name:'separate-brightfield.tif',mimeType:'image/tiff',buffer:sourceImage});
   await page.waitForFunction(() => segSourceImage?.name==='separate-brightfield.tif' && segmentedImageLabels?.source==='watershed' && !segPending);
 
+  // Segment first, then load the movie: a source image and its mask belong to no dataset, so a load of the same size keeps them
+  // (and Track, with Apply segmentation to filter tracks ticked, is not held back); a load of another size drops them, saying why.
+  const cellsBefore = await page.evaluate(() => segmentedImageData.length);
+  await page.setInputFiles('#file', {name:'again.tif',mimeType:'image/tiff',buffer:single});
+  await page.waitForFunction(() => stack?.w===32 && !$('runBtn').disabled && logHistory.some(e=>e.type==='log' && /^Segmentation kept for the movie: source image separate-brightfield\.tif, its mask/.test(e.text)));
+  assert.deepEqual(await page.evaluate(() => ({ source:segSourceImage?.name, kind:segmentedImageLabels?.source, cells:segmentedImageData.length, applied:$('applySegmentation').checked })),
+    { source:'separate-brightfield.tif', kind:'watershed', cells:cellsBefore, applied:true });
+  await page.waitForFunction(() => !segPending);
+
   await page.evaluate(() => applyCropToRaw(0,0,24,24));
   // A crop keeps Apply segmentation and segments the region, cutting the source image with it (tests/cpu/test-seg-crop.mjs covers it in full).
   await page.waitForFunction(() => segmentedImageLabels && segmentedImageLabels.w===24 && !segPending);

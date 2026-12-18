@@ -102,10 +102,10 @@
     smFRET          20391  sites of interest, time traces, pairing, E(S) (experimental)
     segmodel        22499  learned cell-segmentation models: file contract, graph, CPU/GPU inference
     spt             23636  single-particle tracking and diffusion coefficients
-    pipeline        26154  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   27241  Micro-Manager/pycromanager bridge (experimental)
-    table           30692  localizations table, filters, histograms, clustering
-    headless API    31387  window.webSMLM.analyze()/analyzeBatch()
+    pipeline        26184  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   27271  Micro-Manager/pycromanager bridge (experimental)
+    table           30726  localizations table, filters, histograms, clustering
+    headless API    31421  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1785,7 +1785,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.9-dev · build 2026-12-18i</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.9-dev · build 2026-12-18j</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -24679,6 +24679,36 @@ async function segAfterCrop(carry){
   if(carry.mask){ if(segLiveWanted()) await runAutoSegmentation(); return; }
   await runAutoSegmentation(true);
 }
+// ---- Loading new data (a movie, a localization file) keeps a segmentation that belongs to no dataset ----
+// A loaded source image, the committed mask made from it (Watershed or a model: with a source image the rule segments
+// that image, never the movie) and an imported mask are carried over to the new data, with Apply segmentation and the
+// cell-area limits, so "segment first, then load the movie" works. A mask of the old movie (its Data projection, a live
+// frame) is not: it is dropped with the old data. The uncropped planes are carried (the new data is uncropped).
+function segLoadCarry(){
+  const L=segmentedImageLabels, si=segSourceImage;
+  const maskFromSource = !!(L && si && (L.source==='watershed' || L.source==='model'));
+  if(!si && !(L && L.source==='imported')) return null;
+  const full=x=>x && (x.full ? {...x, ...x.full, full:undefined} : x);
+  return { apply:$('applySegmentation').checked, source:full(si), keepDefaults:segDefaultsFor!==null,
+    mask: L && (L.source==='imported' || maskFromSource) ? {...full(L), kind:L.source} : null,
+    areaMax:$('segAreaMax').value };
+}
+// Puts the carried segmentation back on the new data (w×h: a movie's frame size; null for a localization file, whose
+// size is only estimated); one of another size is dropped with a line saying why.
+function segLoadRestore(carry, w, h, what){
+  if(!carry) return;
+  const size=carry.source || carry.mask;
+  if(w && (size.w!==w || size.h!==h)){
+    log(`!!! Segmentation: the ${carry.source ? `source image ${carry.source.name}` : 'imported segmentation mask'} is ${size.w}×${size.h}, not the ${w}×${h} of the ${what} — dropped. Load a source image or mask of the same pixel size.`);
+    return;
+  }
+  if(carry.source){ segSourceImage=carry.source; if(carry.keepDefaults) segDefaultsFor=segSourceImage; }
+  $('applySegmentation').checked=carry.apply;
+  $('segAreaMax').value=carry.areaMax;
+  syncSegRows();
+  if(carry.mask){ acceptSegmentation(carry.mask.arr, carry.mask.w, carry.mask.h, carry.mask.kind, false); }
+  log(`Segmentation kept for the ${what}: ${[carry.source && `source image ${carry.source.name}`, carry.mask && `its mask (${segmentedImageData.length} cells)`].filter(Boolean).join(', ')}.`);
+}
 function acceptSegmentation(img,w,h,source,resetAreaMax=true){
   const hadSpt=!!lastSpt, hadCellIds=!!lastResult?.locs.some(L=>L.cell_id!==undefined);
   if(hadSpt || hadCellIds){
@@ -28316,6 +28346,7 @@ async function loadMovieFiles(fs){
   fs.forEach(f=>registerTerminalFile(f));   // makes this exact selection recallable-by-name in the log terminal, see registerTerminalFile()'s own comment
   const myEpoch=newEpoch();   // see newEpoch()'s own comment (MODULE: in/out)
   const multi=fs.length>1;
+  const segCarry=segLoadCarry();   // a source image / its mask / an imported mask survive the load (segLoadRestore() below)
   clearAnalysisOutputs(); setSimMovie(null);   // a loaded movie replaces the simulated one (frees its memory)
   syncSaveImg();   // the previous stack's content (if any) is gone; disable Save image until showFrame(0) below draws something new
   stackName = multi ? `${fs[0].name} (+${fs.length-1} more)` : fs[0].name;
@@ -28333,6 +28364,7 @@ async function loadMovieFiles(fs){
     // Superseded while decoding: don't overwrite the newer state.
     if(staleEpoch(myEpoch)) return;
     stack = rotateNewStack(loaded);
+    segLoadRestore(segCarry, stack.w, stack.h, 'movie');   // before presentStack(): its frame 1 then takes the panel
     if(!(await presentStack(myEpoch))) return;
     log(`Ready to localize (${stack.px} nm/px). ${stack.n>1?'Drag the Frame slider, type a frame number, or scroll over the image to browse the stack.':''}`);
   }catch(err){
@@ -29394,6 +29426,7 @@ async function loadCsvFile(f, opts={}){
       if(px>0 && px!==paramValue('pxnm')){ log(`Pixel size set to ${px} nm from the file's metadata (${parsed.picassoMeta.source}).`); $('pxnm').value=px; }
       px=paramValue('pxnm');
     }
+    const segCarry=segLoadCarry();
     liveStreamEndHold(); clearSegmentationForNewData(); stack=null; rawFull=null; rawPixelData=null;
     srFull=null; srIsPlot=false; srSpots=null; srLocs=null; setSrRecon(false);
     setRawPlot(false); measureLine=null; measurePt0=null; cropPt0=null; cropRect=null;
@@ -29417,6 +29450,7 @@ async function loadCsvFile(f, opts={}){
         `${nFrames.toLocaleString()} frames (${(locs.length/Math.max(1,nFrames)).toFixed(1)} loc/frame)`+
         `${has3d?' (3D)':''}${hasDist?' (sSMLM paired)':''} — using the current Pixel size (${px} nm) and Magnification to render; `+
         `no raw frame data, so re-detection/live preview aren't available for this data.`);
+    segLoadRestore(segCarry, null, null, 'localization file');
   }catch(err){ setProg(null); log('!!! Load data failed: '+err.message+'.'); }
 }
 // Pushes an analyze() result (from the log terminal) into the live session,
@@ -30580,7 +30614,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.9-dev · build 2026-12-18i — Segmentation: load buttons first, the method's settings indented, standard Apply segmentation / Show image buttons; Apply segmentation to filter tracks is the first row of Single-particle tracking (off by default; Track waits for a mask).`);
+log(`webSMLM v0.13.9-dev · build 2026-12-18j — Segmentation: load buttons first, the method's settings indented, standard Apply segmentation / Show image buttons; Apply segmentation to filter tracks is the first row of Single-particle tracking (off by default; Track waits for a mask).`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));

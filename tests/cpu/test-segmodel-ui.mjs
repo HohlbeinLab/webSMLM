@@ -549,6 +549,7 @@ try {
   await toggleAlex(); await settle();
 
   // 3 (cont.) and F-9: the movie's Data projection as source; file: is the movie, not the last-registered settings file.
+  await page.evaluate(() => { const m = $('segMethod').value; clearSegmentationForNewData(); selectSegMethod(m); });   // a loaded source image or mask would be kept by the load
   await page.setInputFiles('#file', { name: 'movie.tif', mimeType: 'image/tiff', buffer: movieBytes });
   await page.waitForFunction(() => stack?.w === 33 && !$('runBtn').disabled);
   await page.evaluate(() => loadSettingsJson(new File([JSON.stringify({ format: 'webSMLM-settings', values: { segOpacity: 50 } })], 'later.json')));

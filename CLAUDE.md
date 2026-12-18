@@ -599,7 +599,8 @@ what makes GUI and command-line use interchangeable.
     averaged into its projection, `segSourceProjection()`, shown on the left with a `!!! Caution` log
     line, and that average is the source from then on; `analyze()` does the same); an imported
     mask overrides the watershed until a watershed control changes; `clearSegmentationForNewData()`
-    drops source and mask on new data.
+    drops source and mask on new data, except that a movie or localization-file load first carries a loaded source image, the
+    mask made from it or an imported mask (same pixel size) over to the new data (`segLoadCarry()`/`segLoadRestore()`).
   - **Sidebar**: its own section, **(Advanced) Segmentation** (`segBox`, above `sptBox`; the code stays in MODULE: spt):
     the load buttons first, the method menu, then the method's own rows indented (padding-left:40px).
     The **Apply segmentation** button (`applySegmentationNow()`, greyed out by `syncSegApplyBtn()` with nothing to segment)

@@ -108,6 +108,7 @@ try {
   record('with a source image: the mouse crop cuts it (kept, named), a click on the button restores it whole', s1.w === cw && s1.full && s2.w === W && !s2.full, json({ s1, s2 }));
 
   // ---- 5. Live mode (three frames): the frame is on the panel; crop and uncrop with the mouse. ----
+  await page.evaluate(() => { const m = $('segMethod').value; clearSegmentationForNewData(); selectSegMethod(m); });   // the source image above would be kept by the load
   await load(three, 3); await tick(true);
   await page.waitForFunction(() => segLiveInfo().live && segLive.shown && !segLiveInfo().pending, null, { timeout: 60000 });
   await realCrop();
