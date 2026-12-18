@@ -210,6 +210,9 @@ try {
   await page.setInputFiles('#segSourceFile', {name:'two-frame-source.tif',mimeType:'image/tiff',buffer:Buffer.from(movie,'base64')});
   await page.waitForFunction(() => !segPending && $('rawTitle').textContent==='Source image projection');
   assert.match(await page.evaluate(() => $('rawInfo').textContent), /average of 2 frames of two-frame-source\.tif/);
+  await page.setInputFiles('#segSourceFile', {name:'separate-brightfield.tif',mimeType:'image/tiff',buffer:sourceImage});
+  await page.waitForFunction(() => !segPending && segSourceImage?.name==='separate-brightfield.tif' && $('rawTitle').textContent==='Source image');
+  assert.equal(await page.evaluate(() => $('rawInfo').textContent), '— separate-brightfield.tif', 'a one-frame source image is shown on load');
   await page.evaluate(() => { $('applySegmentation').checked=true; });
   await page.setInputFiles('#segSourceFile', {name:'separate-brightfield.tif',mimeType:'image/tiff',buffer:sourceImage});
   await page.waitForFunction(() => segSourceImage?.name==='separate-brightfield.tif' && segmentedImageLabels?.source==='watershed' && !segPending);

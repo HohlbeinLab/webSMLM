@@ -102,10 +102,10 @@
     smFRET          20391  sites of interest, time traces, pairing, E(S) (experimental)
     segmodel        22499  learned cell-segmentation models: file contract, graph, CPU/GPU inference
     spt             23636  single-particle tracking and diffusion coefficients
-    pipeline        26133  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   27220  Micro-Manager/pycromanager bridge (experimental)
-    table           30671  localizations table, filters, histograms, clustering
-    headless API    31366  window.webSMLM.analyze()/analyzeBatch()
+    pipeline        26134  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   27221  Micro-Manager/pycromanager bridge (experimental)
+    table           30672  localizations table, filters, histograms, clustering
+    headless API    31367  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1785,7 +1785,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.9-dev · build 2026-12-18f</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.9-dev · build 2026-12-18g</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -25890,8 +25890,8 @@ async function loadSegmentationSource(file){
     segSourceImage={name:file.name,img,w:image.w,h:image.h, projection:proj ? {used:proj.used, n:image.n} : null};
     setSegmentationDefaults(img,segSourceImage);
     syncSegSourceInfo();
+    showSegSourceImage();
     if(proj){
-      showSegSourceProjection();
       log(`!!! Caution: ${file.name} is a stack of ${image.n} frames — the segmentation source is its Data projection (average of ${segProjUsedText(proj.used,image.n)} frames), shown in the left panel, and every further segmentation and per-cell tracking uses that average, not a single frame.`);
     }else log(`Segmentation source image: ${file.name} (${image.w}×${image.h}).`);
     if($('applySegmentation').checked) await runAutoSegmentation(true);
@@ -25902,9 +25902,10 @@ async function loadSegmentationSource(file){
 // projection (the whole stack, no ALEX parity: a source image is one channel). Not tied to the global stack.
 async function segSourceProjection(st, cap){ return averageFrames(st, 0, st.n, cap, false); }
 function segProjUsedText(used, n){ return used===n ? `${n}` : `${used} of ${n}`; }
-// Show a projected source image in the raw panel (greyscale, full range) until a mask or a frame takes the panel.
-function showSegSourceProjection(){
-  const s=segSourceImage; if(!s || !s.projection) return;
+// Show a loaded source image (a stack: its projection) in the raw panel (greyscale, full range) until a mask or a frame
+// takes the panel.
+function showSegSourceImage(){
+  const s=segSourceImage; if(!s) return;
   let lo=Infinity, hi=-Infinity;
   for(const v of s.img){ if(v<lo)lo=v; if(v>hi)hi=v; }
   const scale=hi>lo ? 255/(hi-lo) : 0;
@@ -25917,8 +25918,8 @@ function showSegSourceProjection(){
   leavePsfPreviewMode(); hideOtherRawToggleBtns(null);
   rawPixelData={arr:s.img,w:s.w,h:s.h}; rawSpots=null; rawLocs=null;
   rawSegView=false; rawShownFrame=null; setRawPlot(false); _rawPanelClaim++; stopMovie();
-  $('rawTitle').textContent='Source image projection';
-  $('rawInfo').textContent=`— average of ${segProjUsedText(s.projection.used,s.projection.n)} frames of ${s.name}`;
+  $('rawTitle').textContent=s.projection ? 'Source image projection' : 'Source image';
+  $('rawInfo').textContent=s.projection ? `— average of ${segProjUsedText(s.projection.used,s.projection.n)} frames of ${s.name}` : `— ${s.name}`;
   if(!keepView){ rawCropPt0=null; fitRawView(); }
   clampRawView(); drawRawView(); syncSaveImg();
 }
@@ -30559,7 +30560,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.9-dev · build 2026-12-18f — Segmentation: load buttons first, the method's settings indented, standard Apply segmentation / Show image buttons; Apply segmentation to filter tracks is the first row of Single-particle tracking (off by default; Track waits for a mask).`);
+log(`webSMLM v0.13.9-dev · build 2026-12-18g — Segmentation: load buttons first, the method's settings indented, standard Apply segmentation / Show image buttons; Apply segmentation to filter tracks is the first row of Single-particle tracking (off by default; Track waits for a mask).`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));

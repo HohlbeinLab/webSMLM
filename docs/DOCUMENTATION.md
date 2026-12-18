@@ -2244,7 +2244,8 @@ or the same sampled average **Data projection** shown for a movie (the selected
 excitation channel when ALEX is on). **Load source image** and **Load segm. image**
 work at any time. Load source image optionally supplies
 a separate TIFF/ND2/FITS image for watershed, while the movie
-or CSV remains the localization data. A file of several frames is averaged into its
+or CSV remains the localization data. A loaded image is shown in the left panel
+as **Source image** until a segmentation or a frame takes the panel. A file of several frames is averaged into its
 projection, the same sampled average as the **Data projection** (up to the
 Data-projection frame sample cap, all frames, no ALEX parity); that average is shown
 in the left panel as **Source image projection**, a red `!!! Caution` line in the
