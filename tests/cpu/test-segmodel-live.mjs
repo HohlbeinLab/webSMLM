@@ -202,8 +202,10 @@ try {
   const cmds = () => page.evaluate(() => logHistory.filter(e => e.type === 'cmd').map(e => e.jsOverride || jsCommandFor(e.config)));
   const after = async action => { const before = (await lines()).length; const r = await action(); return { r, added: (await lines()).slice(before) }; };
   const tickApply = on => page.evaluate(on => { $('applySegmentation').checked = on; $('applySegmentation').dispatchEvent(new Event('change')); }, on);
-  // New data resets the segmentation (Apply unticked, no source image, empty cache); Apply then starts live mode again.
+  // New data resets the segmentation (Apply unticked, no source image, empty cache); Apply then starts live mode again. A load keeps a
+  // loaded source image (segLoadCarry()), so the helper clears the segmentation first, keeping the method.
   const reloadMovie = async () => {
+    await page.evaluate(() => { const m = $('segMethod').value; clearSegmentationForNewData(); selectSegMethod(m); });
     await page.setInputFiles('#file', { name: 'movie.tif', mimeType: 'image/tiff', buffer: movieBytes });
     await page.waitForFunction(() => stack?.n === 24 && stack.w === 33 && !$('runBtn').disabled);
   };
