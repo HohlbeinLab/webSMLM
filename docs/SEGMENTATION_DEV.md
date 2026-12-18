@@ -131,7 +131,7 @@ the code changes.
      no limit) is one rule, `segAreaPasses()`, behind two things: the per-cell tracking gate in
      `linkTracksPerCell()` (headless `analyze()` too) and every cell overlay (committed Segmented image, SR
      overlay, live raw-panel mask), so what is shown is what Track tracks. The area histogram keeps all cells
-     (the limits are chosen on it); Track rejects Min. > Max. The counts read "N cells tracked of M found"
+     (the limits are chosen on it) and dims those outside them (`segAreaHistGate()`, redrawn by `changeSegArea()`); Track rejects Min. > Max. The counts read "N cells tracked of M found"
      (`segCountText()`). A limits change (`changeSegArea()`) repaints and recounts from the label areas held
      (`segmentedImageData`; the live mask's `areas`, which `segmentWithModelCore()` returns), never re-segments;
      the cached cell sets and the SR overlay canvas are keyed on the limits (`segAreaGate()`), the cells' hues on

@@ -59,10 +59,15 @@ try {
     const overlayWidth=buildSegOverlayCanvas().width;
     segShowMode='hist'; drawSegShow();
     const histogram=rawIsPlot;
+    // the histogram follows Min. cell area: every cell kept, those below the limit no longer counted as within it
+    const min0=$('segAreaMin').value, all=histData.n, kept0=histData.nKept;
+    $('segAreaMin').value=String(Math.max(...segmentedImageData.map(c=>c.areaPx))+1); $('segAreaMin').dispatchEvent(new Event('change'));
+    const follows={all:histData.n, kept:histData.nKept, stillHist:rawIsPlot && segShowMode==='hist', marker:histData.markers.some(m=>m.label==='Min.')};
+    $('segAreaMin').value=min0; $('segAreaMin').dispatchEvent(new Event('change'));
     segShowMode='image'; drawSegShow();
-    return {overlayWidth,histogram,restored:rawSegView};
+    return {overlayWidth,histogram,restored:rawSegView, follows:follows.all===all && follows.kept===0 && kept0>0 && follows.stillHist && follows.marker};
   });
-  assert.deepEqual(views, {overlayWidth:32,histogram:true,restored:true});
+  assert.deepEqual(views, {overlayWidth:32,histogram:true,restored:true,follows:true});
 
   await page.setInputFiles('#segFile', {name:'mask.tif',mimeType:'image/tiff',buffer:mask});
   await page.waitForFunction(() => segmentedImageLabels?.source === 'imported' && segmentedImageData?.length === 1);
