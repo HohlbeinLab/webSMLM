@@ -21,6 +21,7 @@ from tests.test_results import result as result_fixture
 from tests.test_train import scenes
 
 from segmodel.export.fold import quantise
+from segmodel.export.graph import run_graph
 from segmodel.export.reader import read_segmodel
 from segmodel.export.writer import write_segmodel
 
@@ -367,7 +368,13 @@ class TestContract2Format(unittest.TestCase):
                conv("c", "p", 1, 1), conv("d", "c", 1, 1), {"id": "u", "op": "upsample2d", "in": ["d"], "mode": "nearest"},
                conv("e", "u", 1, 1)]
         self.assertEqual(cases.graph_depth(ops), 1)
-        self.assertEqual(cases.receptive_halo(ops), 8)   # 1+1 (level 0) + 2·(1+1) (level 1) + 1 = 7, rounded up to a multiple of 2
+        # convs: 1+1 (level 0) + 2·(1+1) (level 1) + 1 (level 0) = 7; the upsample to level 0 adds 2^0 = 1 (nearest) or
+        # 2^1 = 2 (bilinear; also when the op records no mode); the pool adds nothing. 8 and 9 round up to a multiple of 2.
+        self.assertEqual(cases.receptive_halo(ops), 8)
+        ops[5]["mode"] = "bilinear"
+        self.assertEqual(cases.receptive_halo(ops), 10)
+        del ops[5]["mode"]
+        self.assertEqual(cases.receptive_halo(ops), 10)
         self.assertEqual(cases.graph_depth([]), 0)
         # k = 1 convs add nothing; a concat keeps its first input's level
         flat = [conv("a", "input", 1, 2, 1), {"id": "k", "op": "concat", "in": ["a", "input"]}, conv("h", "k", 3, 1, 1)]
@@ -378,8 +385,36 @@ class TestContract2Format(unittest.TestCase):
             ops = SegUNet(levels=levels, base=4, convs=2).to_graph()
             self.assertEqual(cases.graph_depth(ops), levels)
             self.assertEqual(cases.receptive_halo(ops) % 2 ** levels, 0)
-        ops = SegUNet(levels=1, base=4, convs=1).to_graph()   # enc0 (1) + bott (2) + dec0 (1) + head (k=1: 0) = 4
-        self.assertEqual(cases.receptive_halo(ops), 4)
+        # enc0 (1) + bott (2) + dec0 (1) + head (k=1: 0) = 4, plus the upsample to level 0: nearest 1 (5 -> 6), bilinear 2
+        for mode, halo in (("nearest", 6), ("bilinear", 6)):
+            self.assertEqual(cases.receptive_halo(SegUNet(levels=1, base=4, convs=1, upsample=mode).to_graph()), halo)
+
+    def test_receptive_halo_bounds_the_measured_reach_of_kit_graphs(self):
+        """The oracle: run_graph on SegUNet's graph with positive random weights and zero biases (so a one-pixel impulse
+        survives every ReLU and max-pool and nothing else is non-zero), perturb one input pixel at every alignment modulo
+        2^D and take the farthest output pixel that changes. The halo must cover it, be a multiple of the stride and not be
+        absurdly loose (reach + 3·(2^D - 1) + 2^D)."""
+        torch.manual_seed(0)
+        size, out = 384, [{"from": "head", "channel": 0, "act": "none"}]
+        for mode in ("nearest", "bilinear"):
+            for depth in (1, 2, 3):
+                for convs in (1, 2, 3):
+                    with self.subTest(mode=mode, depth=depth, convs=convs):
+                        ops = SegUNet(levels=depth, base=2, convs=convs, upsample=mode, batchnorm=False).to_graph()
+                        weights = {o["id"]: ((torch.rand(o["cout"], o["cin"], o["k"], o["k"]) + .5) / o["cin"],
+                                             torch.zeros(o["cout"])) for o in ops if o["op"] == "conv2d"}
+                        run = lambda x: run_graph(ops, out, weights, x, "head")[0][0]
+                        centre, reach = size // 2, 0
+                        for phase in range(2 ** depth):
+                            x = torch.zeros(1, 1, size, size)
+                            x[..., centre + phase, centre + phase] = 1
+                            ys, xs = torch.nonzero(run(x) != 0, as_tuple=True)
+                            self.assertGreater(ys.numel(), 0)
+                            reach = max(reach, int((ys - centre - phase).abs().max()), int((xs - centre - phase).abs().max()))
+                        halo = cases.receptive_halo(ops)
+                        self.assertGreaterEqual(halo, reach)
+                        self.assertEqual(halo % 2 ** depth, 0)
+                        self.assertLessEqual(halo, reach + 3 * (2 ** depth - 1) + 2 ** depth)
 
     def test_contract_one_header_is_unchanged(self):
         """describe() with the default contract rebuilds committed fixture A's model JSON byte for byte. The three values

@@ -134,10 +134,21 @@ def graph_depth(ops):
 
 
 def receptive_halo(ops):
-    """Conservative one-sided halo in full-resolution px (RP10): the sum over convs of (k//2)·2^level, rounded up to a
-    multiple of 2**graph_depth(ops). Pool, upsample and attention stencils are not counted."""
+    """Conservative one-sided halo in full-resolution px (RP10): how far an output pixel can depend on an input pixel,
+    rounded up to a multiple of 2**graph_depth(ops). Following the dependence backwards from one output pixel, as an
+    interval of level-l pixel blocks: a conv at level l widens it by (k//2)·2^l per side; a max-pool reads exactly the
+    blocks of its output, so it adds nothing; an upsample to level l rounds the interval out to the coarser grid, up to
+    2^l per side for nearest, and reads one more coarse pixel for bilinear, up to 2^(l+1) per side (also when the op
+    records no mode). Every op is summed, so a skip path is never undercounted (the longest path is the bound). Attention
+    and instance_norm are not spatial stencils here. Test: perturbation oracle in tests/test_export.py."""
     info = _level_channels(ops)
-    total = sum((op["k"] // 2) << info[op["id"]][0] for op in ops if op["op"] == "conv2d")
+    total = 0
+    for op in ops:
+        level = info[op["id"]][0]
+        if op["op"] == "conv2d":
+            total += (op["k"] // 2) << level
+        elif op["op"] == "upsample2d":
+            total += (1 if op.get("mode") == "nearest" else 2) << level
     stride = 1 << max(level for level, _ in info.values())
     return -(-total // stride) * stride
 
