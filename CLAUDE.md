@@ -201,15 +201,14 @@ what makes GUI and command-line use interchangeable.
     0.11's `_estimator_terms`); LSQ `gaussianFit()` is separate. Separable fast path for the
     spherical/axis-aligned models; the rotated model is point-sampled (as Picasso).
   - Convergence: x,y within `eps` (`PARAMS.mleEps`) **and** Newton decrement `λ² = g·d <
-    MLE_CONV_DECREMENT_TOL` (0.05), from the raw pre-clamp step. The constant is duplicated as a
-    literal in the four GPU fit kernels and `WORKER_PRELUDE`.
+    MLE_CONV_DECREMENT_TOL` (0.05), from the raw pre-clamp step. The fit constants are defined once
+    and interpolated into the GPU kernels and `WORKER_PRELUDE`.
   - `fixed`: indices pinned by zeroing their Fisher row/column and gradient (reduced-system CRLB);
     used for the anchored background and the pinned angle, identically on the GPU.
   - Rejection: not converged; amplitude at its floor; σ pinned at `MLE_MIN_SIGMA`/`MLE_MAX_SIGMA`
     (0.5/6 px); position beyond `FIT_MAX_DRIFT_SIGMA_MULT` (2) × the *seed* σ_PSF (not the window
     radius). `mleFitAccepted()` is the one rule for the four CPU MLE fitters and the four GPU wrappers (smFRET's
-    fixed-background and pinned-angle kernels included); the kernels clamp σ to the same bounds. These constants are
-    also in `WORKER_PRELUDE`. Test: `tests/gpu/test-run-guards.mjs`.
+    fixed-background and pinned-angle kernels included); the kernels clamp σ to the same bounds. Test: `tests/gpu/test-run-guards.mjs`.
   - **Shape test** (`shapeTest`/`shapeTestThr`, on at −1, MLE methods only; Smith et al. 2010): the
     fitters return `llr`, the mean per-pixel log-likelihood ratio over the window, in the *Stirling form*
     `x·ln(μ/x) − μ + x` (x = 0 → −μ) — the exact Poisson likelihood of SI eq. 7 is never above −1, so
@@ -247,10 +246,10 @@ what makes GUI and command-line use interchangeable.
 
   - **Excess noise F²** (`cameraExcessNoise`): `runCore()` hands every fitter `gain/F²` (fitting in
     F²-photon units, where EMCCD data is Poisson again) and `applyExcessNoise()` scales
-    photons/bg/bgstd back by F²; positions are untouched, the CRLB widens by exactly F. Applied at
-    every dispatch site that fits real data — worker, serial loop, live preview, GPU result loop
-    (`makeGpuFitAccumulator()`; its seeds are packed with the already-divided gain). **A new fit
-    dispatch path must do the same.** PCFO measures gain·F² on EMCCD data and warns instead of
+    photons/bg/bgstd back by F²; positions are untouched, the CRLB widens by exactly F. `fitCandidate()`
+    applies it, the one "which fitter" function of every CPU path (worker, serial loop, live preview, shape-test probe, GPU
+    fallback; `addFitZ()` is the one z step), and the GPU result loop does (`makeGpuFitAccumulator()`; its seeds are packed
+    with the already-divided gain). **A new fit dispatch path uses these two functions.** PCFO measures gain·F² on EMCCD data and warns instead of
     dividing.
   - PSF-model fitting (`psfmle`) and `detection_mergeRadius` live on the `psf_fitting` branch.
 
@@ -384,7 +383,8 @@ what makes GUI and command-line use interchangeable.
 - **workers** — frame-parallel detect/fit; see the Web Worker gotcha below. `getPool()`: up to
   `min(12, hardwareConcurrency)` workers, 2 on a memory-constrained device (each holds a cloned batch).
   A separate single render worker (`getRenderWorker()`, OffscreenCanvas) runs `renderSuperResPixels()`
-  with its own `RENDER_WORKER_PRELUDE`. Both self-test on startup and fall back to single-threaded.
+  with its own `RENDER_WORKER_PRELUDE`. Every worker family starts through `startWorkers()`
+  (startup self-test, worker count, log line and banner; concurrent calls share one start) and falls back to the main thread.
   Two more pools serve the simulator (both capped at 2 on a memory-constrained device: each worker holds kernel planes): the PSF pool (`psfWorkerSource()`/`getPsfWorkerPool()`: kernel
   planes, and `widthFit` for `psfUsableZRange()`) and the simulation pool (`simWorkerSource()`/
   `SIM_WORKER_PRELUDE`/`getSimWorkerPool()`: `simInit`/`simBatch` for movies, `calibInit`/`calibBatch`
@@ -408,8 +408,9 @@ what makes GUI and command-line use interchangeable.
   (`pcfoTilePointsGpu()`, stage `pcfo`: mirror fill with the tile mean removed, batched row FFTs,
   per-tile transpose, masked power sum; up to eight frames per submission (bounded by the frame buffer's storage limit too), twiddles from a CPU table) match the CPU to ~1e-7; its jackknife is the exact
   O(n log n) `pcfoJackknife()`. `initGpuEngine()` measures the browser's readback round trip once (`engine.readbackMs`: ~5 ms Chrome, ~100 ms Firefox) and `pcfoGpuEligible()` takes the GPU only when its readbacks (one per 8 frames) cost less than the CPU's ~25 ns per FFT sample; unmeasured keeps the GPU. Test: `tests/gpu/test-pcfo.mjs`. The simulator's two GPU stages
-  (frames, PSF planes) are described under **Simulation**. WGSL strings can't share
-  functions (e.g. `erfApprox()` is duplicated); no backticks or `${` in comments inside them.
+  (frames, PSF planes) are described under **Simulation**. Functions several kernels need are interpolated
+  into the WGSL strings (`WGSL_GINT`, `WGSL_IS_FIN`, `wgslGaussJordan(n)`), as are the fit constants; no backticks or
+  `${` in comments inside them.
   The segmentation network has its own kernels (`wgslSegConv()`, `WGSL_SEG_POOL`, `WGSL_SEG_UP`, stage
   `segModel`), sized to the default limits too; see **segmodel**.
 
@@ -429,10 +430,9 @@ what makes GUI and command-line use interchangeable.
   PNG and SVG); one hint, `logNoPickerHint()`. Test: `tests/io/test-browser-fallbacks.mjs`. Optional columns appear only when a loc carries the field (`sigma_x/y`, `angle`, `x2/y2/
   pairAngle`, `sx0th…`, `sx_AA/sy_AA`, `cell_id/cell_area`, `track_id/D_coeff`, `llr`). `analyze()` returns
   `csvParts` always and `csvText` only below `CSV_TEXT_MAX_CHARS`; `config.exportCsvRows` streams
-  chunks via `onRecord('csv', …)` (the CLI always sets it). **The worker message protocol (16
-  floats/loc, 17 with the candidate audit) must be widened at all 3 sites together** — the worker's `out.push(...)` and both
-  `wk.onmessage` unpack loops (plain pool and FTM barrier) — or a new per-loc field is silently lost
-  on the worker path only.
+  chunks via `onRecord('csv', …)` (the CLI always sets it). **A new per-loc field from the
+  workers goes into `packFit()`, `unpackFit()` and `FIT_RECORD`** (MODULE: fit; the candidate audit appends one more
+  number), or it is silently lost on the worker path only.
 
 - **3D calibration** — astigmatic σx/σy-vs-z bead curves plus the phasor magnitude-ratio model, JSON
   save/load; `calibrationCore()`/`runCalibration()` split, Stop discards everything (a partial

@@ -91,21 +91,21 @@
     validation       7251  ground-truth scoring for simulated data ("Compare to GT")
     detect           8234  band-pass (wavelet/DoG/box) + local-maxima detection
     fit              8490  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           9145  super-resolution accumulation, view, colour maps, plots
-    workers         12139  frame-parallel detect/fit worker pool
-    gpu             12983  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          15685  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  16302  astigmatic width-vs-z bead calibration
-    drift           16714  AIM and cross-correlation drift correction
-    locprecision    18613  NeNA and FRC
-    sSMLM           19787  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          20393  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22501  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23638  single-particle tracking and diffusion coefficients
-    pipeline        26186  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   27275  Micro-Manager/pycromanager bridge (experimental)
-    table           30749  localizations table, filters, histograms, clustering
-    headless API    31444  window.webSMLM.analyze()/analyzeBatch()
+    render           9197  super-resolution accumulation, view, colour maps, plots
+    workers         12169  frame-parallel detect/fit worker pool
+    gpu             12928  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          15579  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  16196  astigmatic width-vs-z bead calibration
+    drift           16608  AIM and cross-correlation drift correction
+    locprecision    18507  NeNA and FRC
+    sSMLM           19681  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          20287  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22395  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23532  single-particle tracking and diffusion coefficients
+    pipeline        26080  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   27131  Micro-Manager/pycromanager bridge (experimental)
+    table           30602  localizations table, filters, histograms, clustering
+    headless API    31297  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1785,7 +1785,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.10-dev · build 2026-12-23b</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.10-dev · build 2026-12-23c</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -8493,7 +8493,7 @@ function detectSpots(img,w,h,sigma,exactBP,mode,thr,border){
 // more than FIT_MAX_DRIFT_SIGMA_MULT × the seed σ_PSF (never the fitted σ,
 // which would be circular) from its seed. Not tied to the window radius
 // (that gave different counts at winr 3 vs 4). A constant because the
-// fitters run stringified in workers (copied in WORKER_PRELUDE).
+// fitters run stringified in workers (WORKER_PRELUDE repeats its value).
 const FIT_MAX_DRIFT_SIGMA_MULT=2;
 // σ floor for mleClampSpherical()/mleClampElliptical() during iteration
 // (Picasso floors at 0.01 px but has stronger step damping). The MLE fitters
@@ -8512,8 +8512,7 @@ const MLE_MAX_SIGMA=6;
 // gradient) doesn't block convergence at low SNR, while a real remaining step
 // in width/angle does. (Checking x,y only let width/angle stop at their seed;
 // a per-parameter relative step check never settled on noisy data and broke
-// CPU/GPU parity.) 0.05 chosen against tests/gpu/bench-fit.mjs. Duplicated as
-// a literal in the WGSL fit kernels and WORKER_PRELUDE.
+// CPU/GPU parity.) 0.05 chosen against tests/gpu/bench-fit.mjs.
 const MLE_CONV_DECREMENT_TOL=0.05;
 // The one accept/reject rule of every MLE fit, CPU fitters and GPU wrappers alike: converged, amplitude (or photons)
 // above its floor, no width pinned at MLE_MIN_SIGMA/MLE_MAX_SIGMA, position within the drift gate (dx,dy: fitted −
@@ -8586,6 +8585,21 @@ const _SQ2PI=Math.sqrt(2*Math.PI);
 // Integrated 1D Gaussian pixel response: probability mass a Gaussian
 // (mean mu, sigma sig) places within one unit-width pixel centred at `pix`.
 function mleGInt(pix,mu,sig){ const sn=0.7071067811865476/sig, d=pix-mu; return 0.5*(mleErf((d+0.5)*sn)-mleErf((d-0.5)*sn)); }
+// The same two functions for the GPU kernels, which interpolate them into their source.
+const WGSL_GINT=`fn erfApprox(xIn: f32) -> f32 {
+  let s = select(1.0, -1.0, xIn < 0.0); let x = abs(xIn);
+  let t = 1.0 / (1.0 + 0.3275911*x);
+  let y = 1.0 - (((((1.061405429*t - 1.453152027)*t) + 1.421413741)*t - 0.284496736)*t + 0.254829592) * t * exp(-x*x);
+  return s*y;
+}
+fn gInt(pix: f32, mu: f32, sig: f32) -> f32 {
+  let sn = 0.7071067811865476 / sig; let d = pix - mu;
+  return 0.5 * (erfApprox((d+0.5)*sn) - erfApprox((d-0.5)*sn));
+}
+`;
+// WGSL has no isFinite(): NaN fails v == v, both infinities fail the magnitude test.
+const WGSL_IS_FIN=`fn isFin(v: f32) -> bool { return v == v && abs(v) < 3.4e38; }
+`;
 // Per-pixel model + Jacobian, shared σ: th = [x,y,N,bg,σ]. Writes into duOut
 // (reused) and returns the model value.
 function mleModelSpherical(px,py,th,duOut){
@@ -9011,6 +9025,44 @@ function gaussianFitEllipticalFixedXY(img,w,h,cx,cy,x0,y0,win,sigma0){
   const rms=Math.sqrt(e2/Math.max(1,cnt));
   return {x:x0,y:y0,sx,sy,photons:A*2*Math.PI*sx*sy,bg:b,bgstd:rms,amp:A,
           rrel: rms/Math.max(1,A)};
+}
+
+// -- one candidate, any method --
+// The fit of the candidate at pixel (cx,cy) with the selected method, or null; every path that fits real data on the CPU
+// calls it. fc = {method, win, sigma, gain, camoffset, eps, angleRad, excessF2, rnVar, zcal, wcal}: gain is already divided
+// by excessF2 (applyExcessNoise() scales the result back), angleRad null = free angle.
+function fitCandidate(img,w,h,cx,cy,fc){
+  const {method,win,sigma,gain,camoffset,eps,rnVar}=fc;
+  return applyExcessNoise(
+      method==='gaussmle' ? gaussianMLEspheric(img,w,h,cx,cy,win,sigma,gain,camoffset,eps,rnVar)
+    : method==='mle3d' ? gaussianMLEelliptic(img,w,h,cx,cy,win,sigma,gain,camoffset,eps,rnVar)
+    : method==='gaussmleEll' ? gaussianMLEellipticangled(img,w,h,cx,cy,win,sigma,gain,camoffset,eps,fc.angleRad,null,null,rnVar)
+    : method==='phasor'||method==='phasor3d' ? phasorFit(img,w,h,cx,cy,win,gain,camoffset)
+    : gaussianFit(img,w,h,cx,cy,win,sigma,gain,camoffset), fc.excessF2);
+}
+// Adds z (nm) and zClamped (outside the calibrated range), and lpz where the widths have a precision, to a fit; without a
+// calibration for the method it leaves the fit alone.
+function addFitZ(L,fc){
+  const {method,zcal,wcal}=fc;
+  if(method==='phasor3d'&&zcal){
+    const rc=Math.max(zcal.rmin,Math.min(zcal.rmax,L.pratio));
+    L.zClamped=rc!==L.pratio; L.z=polyEval(zcal.coef, zcal.basis==='ln'?Math.log(rc):rc);
+  } else if((method==='mle3d'||method==='gaussmleEll')&&wcal){
+    const zr=zFromWidths(L.sx,L.sy,wcal,L.lpsx,L.lpsy); L.z=zr.z; L.zClamped=zr.clamped; L.lpz=zr.lpz;
+  }
+  return L;
+}
+// A localization's record in the worker's reply: FIT_RECORD numbers, plus the candidate pixel with the candidate audit.
+// NaN = not reported by this method. A new per-loc field goes into both functions and FIT_RECORD.
+const FIT_RECORD=16;
+function packFit(out,L,frame){
+  const v=x=>x==null?NaN:x;
+  out.push(L.x,L.y,L.photons,L.bg,L.bgstd,L.sigma,v(L.z),L.zClamped?1:0,frame,v(L.lpx),v(L.lpy),v(L.lpz),v(L.sx),v(L.sy),v(L.angle),v(L.llr));
+}
+function unpackFit(a,i,stride){
+  return {x:a[i],y:a[i+1],photons:a[i+2],bg:a[i+3],bgstd:a[i+4],sigma:a[i+5],z:a[i+6],zClamped:a[i+7]===1,frame:a[i+8],
+          lpx:a[i+9],lpy:a[i+10],lpz:a[i+11],sx:a[i+12],sy:a[i+13],angle:a[i+14],llr:a[i+15],
+          _candidatePixel:stride>FIT_RECORD?a[i+FIT_RECORD]:undefined};
 }
 
 // Least-squares polynomial fit y=Σ cᵢxⁱ (degree deg) via normal equations,
@@ -9773,18 +9825,7 @@ struct Params { Wg:f32, Hg:f32, rx:f32, ry:f32, ow:f32, oh:f32, k:f32, mag:f32,
 @group(0) @binding(7) var<storage, read_write> zHi: array<atomic<u32>>;
 const SC: f32 = 262144.0;   // fixed point: weight * 2^18, held as a 64-bit sum (lo word + carries in hi)
 override WG: u32 = 64u;
-fn isFin(v: f32) -> bool { return v == v && abs(v) < 3.4e38; }
-fn erfApprox(xIn: f32) -> f32 {
-  let s = select(1.0, -1.0, xIn < 0.0); let x = abs(xIn);
-  let t = 1.0 / (1.0 + 0.3275911*x);
-  let y = 1.0 - (((((1.061405429*t - 1.453152027)*t) + 1.421413741)*t - 0.284496736)*t + 0.254829592) * t * exp(-x*x);
-  return s*y;
-}
-fn gInt(pix: f32, mu: f32, sig: f32) -> f32 {
-  let sn = 0.7071067811865476 / sig; let d = pix - mu;
-  return 0.5 * (erfApprox((d+0.5)*sn) - erfApprox((d-0.5)*sn));
-}
-// Integer atomics only: atomicCompareExchangeWeak does not compile in Safari 27's Metal back end. A weight is
+${WGSL_IS_FIN}${WGSL_GINT}// Integer atomics only: atomicCompareExchangeWeak does not compile in Safari 27's Metal back end. A weight is
 // added as round(w * 2^18) to the low word, and a carry out of it goes to the high word.
 fn addDen(idx: u32, w: f32) {
   let q = u32(w * SC + 0.5);
@@ -10511,18 +10552,7 @@ struct P { x0:f32, y0:f32, invPs:f32, mag:f32,
 @group(0) @binding(5) var<storage, read_write> acc: array<atomic<u32>>;
 @group(0) @binding(6) var<storage, read_write> zacc: array<atomic<u32>>;
 override WG: u32 = 64u;
-fn isFin(v: f32) -> bool { return v == v && abs(v) < 3.4e38; }
-fn erfApprox(xIn: f32) -> f32 {
-  let s = select(1.0, -1.0, xIn < 0.0); let x = abs(xIn);
-  let t = 1.0 / (1.0 + 0.3275911*x);
-  let y = 1.0 - (((((1.061405429*t - 1.453152027)*t) + 1.421413741)*t - 0.284496736)*t + 0.254829592) * t * exp(-x*x);
-  return s*y;
-}
-fn gInt(pix: f32, mu: f32, sig: f32) -> f32 {
-  let sn = 0.7071067811865476 / sig; let d = pix - mu;
-  return 0.5 * (erfApprox((d+0.5)*sn) - erfApprox((d-0.5)*sn));
-}
-fn addAcc(idx: u32, w: f32) {
+${WGSL_IS_FIN}${WGSL_GINT}fn addAcc(idx: u32, w: f32) {
   let q = u32(w * p.sc + 0.5);
   if (q == 0u) { return; }
   let old = atomicAdd(&acc[2u*idx], q);
@@ -12155,10 +12185,7 @@ const WORKER_PRELUDE=[
   "let _pcol=null,_prow=null,_pN=0;",
   "let _apWin=-1,_apSignal=null,_apBackground=null;",   // phasorFit()'s own aperture-photometry geometry cache (MODULE: fit)
   "const _SQ2PI=Math.sqrt(2*Math.PI);",   // mleModelSpherical/mleModelElliptical (MODULE: fit) read this
-  "const FIT_MAX_DRIFT_SIGMA_MULT=2;",    // all 5 fitters' own accept/reject drift gate (MODULE: fit) reads this
-  "const MLE_MIN_SIGMA=0.5;",             // the 3 MLE fitters' own σ-floor clamp + pinned-at-floor reject (MODULE: fit) reads this
-  "const MLE_MAX_SIGMA=6;",               // same, σ-ceiling half of the pair (MODULE: fit) reads this
-  "const MLE_CONV_DECREMENT_TOL=0.05;",   // mleNewtonFit()'s own convergence check (MODULE: fit) reads this — the Newton-decrement stopping tolerance
+  `const FIT_MAX_DRIFT_SIGMA_MULT=${FIT_MAX_DRIFT_SIGMA_MULT}, MLE_MIN_SIGMA=${MLE_MIN_SIGMA}, MLE_MAX_SIGMA=${MLE_MAX_SIGMA}, MLE_CONV_DECREMENT_TOL=${MLE_CONV_DECREMENT_TOL}, FIT_RECORD=${FIT_RECORD};`,   // MODULE: fit
 ].join('\n');
 
 // Worker script: WORKER_PRELUDE, stringified detect/fit functions, and the
@@ -12185,6 +12212,7 @@ function workerSource(){
     // phasorFit() itself now calls (MODULE: fit) AND what buildFitSeedRowPhasor()
     // above calls directly for the GPU-fit path.
     zFromWidths.toString(), apertureGeometry.toString(), percentile.toString(), phasorApertureIntensity.toString(), phasorFit.toString(), polyEval.toString(), applyExcessNoise.toString(),
+    fitCandidate.toString(), addFitZ.toString(), packFit.toString(),
     ftmValue.toString(), ftmSeriesGlobal.toString(),
     `onmessage=function(e){
       const d=e.data;
@@ -12280,37 +12308,21 @@ function workerSource(){
                     [seedsA.buffer,seedsB.buffer,windows.buffer,frameIdx.buffer,candidatePixels.buffer,preview.buffer]);
         return;
       }
-      const {frames,start,w,h,sigma,k,win,method,border,exact,mode,zcal,wcal,gain,camoffset,eps,sSmlmAngleRad,excessF2,rnVar,auditCandidates}=d;
+      const {frames,start,w,h,k,border,exact,mode,fc,auditCandidates}=d;
       const out=[]; let tD=0,tF=0,nC=0;
       for(let i=0;i<frames.length;i++){
         const img=frames[i], t0=performance.now();
-        const {maxima}=detectSpots(img,w,h,sigma,exact,mode,k,border);
+        const {maxima}=detectSpots(img,w,h,fc.sigma,exact,mode,k,border);
         const t1=performance.now(); tD+=t1-t0; nC+=maxima.length;
-        const isPh = method==='phasor'||method==='phasor3d';
-        for(const mm of maxima){
-          const L = applyExcessNoise(method==='gaussmle' ? gaussianMLEspheric(img,w,h,mm[0],mm[1],win,sigma,gain,camoffset,eps,rnVar)
-                         : method==='mle3d' ? gaussianMLEelliptic(img,w,h,mm[0],mm[1],win,sigma,gain,camoffset,eps,rnVar)
-                         : method==='gaussmleEll' ? gaussianMLEellipticangled(img,w,h,mm[0],mm[1],win,sigma,gain,camoffset,eps,sSmlmAngleRad,null,null,rnVar)
-                         : isPh ? phasorFit(img,w,h,mm[0],mm[1],win,gain,camoffset)
-                         : gaussianFit(img,w,h,mm[0],mm[1],win,sigma,gain,camoffset), excessF2);
-          if(L){
-            let z=NaN, cl=0, lpz=NaN;
-            if(method==='phasor3d'&&zcal){ const raw=L.pratio; cl=(raw<zcal.rmin||raw>zcal.rmax)?1:0;
-              const rc=Math.max(zcal.rmin,Math.min(zcal.rmax,raw));
-              z=polyEval(zcal.coef, zcal.basis==='ln'?Math.log(rc):rc); }
-            else if((method==='mle3d'||method==='gaussmleEll')&&wcal){ const zr=zFromWidths(L.sx,L.sy,wcal,L.lpsx,L.lpsy); z=zr.z; cl=zr.clamped?1:0; lpz=zr.lpz; }
-            out.push(L.x,L.y,L.photons,L.bg,L.bgstd,L.sigma,z,cl,start+i,      // cl: z clamped out-of-range
-                     L.lpx==null?NaN:L.lpx, L.lpy==null?NaN:L.lpy, lpz,        // CRLB precision (MLE only; NaN otherwise)
-                     L.sx==null?NaN:L.sx, L.sy==null?NaN:L.sy,                 // per-axis width (mle3d/gaussmleEll only; NaN otherwise)
-                     L.angle==null?NaN:L.angle,                                // rotation, radians (gaussmleEll only; NaN otherwise)
-                     L.llr==null?NaN:L.llr);                                   // shape-test statistic (MLE only; NaN otherwise)
-            if(auditCandidates) out.push(mm[1]*w+mm[0]);
-          }
+        for(const [cx,cy] of maxima){
+          const L=fitCandidate(img,w,h,cx,cy,fc); if(!L) continue;
+          packFit(out,addFitZ(L,fc),start+i);
+          if(auditCandidates) out.push(cy*w+cx);
         }
         tF+=performance.now()-t1;
       }
       const arr=new Float64Array(out);
-      postMessage({arr,stride:auditCandidates?17:16,tD,tF,nC,count:frames.length},[arr.buffer]);
+      postMessage({arr,stride:auditCandidates?FIT_RECORD+1:FIT_RECORD,tD,tF,nC,count:frames.length},[arr.buffer]);
     };`
   ].join('\n');
   // Fail loudly when a function gained module-level state missing from
@@ -12325,36 +12337,47 @@ let _pool=undefined;                                // undefined = not probed ye
 // Drops the pool after a failed Run: a crashed worker, or one still busy with the failed Run's job, must not serve the
 // next one. getPool() then starts a fresh pool.
 function resetPool(){ if(!_pool) return; _pool.forEach(wk=>wk.terminate()); _pool=undefined; }
-// Creates the worker pool once; null if workers aren't usable (callers then
-// run single-threaded).
+// A worker's startup self-test: posts {ping:1} and resolves to its reply, {pong:1}, or {pong:0, err} on an error or after
+// 3 s. On file:// some browsers refuse blob-URL workers, and that failure is asynchronous, so a try/catch around the
+// constructor is not enough.
+function pingWorker(wk){
+  return new Promise(res=>{
+    const t=setTimeout(()=>res({pong:0,err:'timeout'}),3000);
+    wk.onmessage=ev=>{clearTimeout(t);res(ev.data||{pong:0});};
+    wk.onerror  =ev=>{clearTimeout(t);res({pong:0,err:ev.message||'worker error'});};
+    wk.postMessage({ping:1});
+  });
+}
+// Starts a worker family: one worker first, which must pass the self-test, then the others up to count (desktop) or
+// countSmall (memory-constrained device), at most the machine's cores. Resolves to the workers, or to null when they can't
+// be used: logged as "(<what> unavailable…; <fallback>)", and with `notice` also shown as a banner. Concurrent calls
+// for one family share the start in flight.
+const _workerStarts={};
+function startWorkers({what, source, count=1, countSmall=1, wire=()=>{}, fallback, notice}){
+  return _workerStarts[what] || (_workerStarts[what]=(async()=>{
+    try{
+      const url=URL.createObjectURL(new Blob([source()],{type:'text/javascript'}));
+      const first=new Worker(url), ok=await pingWorker(first);
+      if(!ok.pong){ first.terminate(); throw new Error(ok.err||'no reply'); }
+      const small=isMemoryConstrainedDevice(), cores=navigator.hardwareConcurrency||(small?2:4);
+      const pool=[first], n=Math.max(1,Math.min(small?countSmall:count, cores));
+      while(pool.length<n) pool.push(new Worker(url));
+      pool.forEach(wire);
+      return pool;
+    }catch(err){
+      log(`(${what} unavailable — ${err.message}; ${fallback})`);
+      if(notice) showCapabilityNotice(notice, `This browser could not start its Web Workers (${err.message}): ${fallback}.`, 'Try localhost or update the browser for better speed.');
+      return null;
+    }finally{ delete _workerStarts[what]; }
+  })());
+}
+// The detect/fit pool, started once; null if workers aren't usable (callers then
+// run single-threaded). 2 workers on a memory-constrained device: each holds a
+// cloned copy of its frame batch, which checkLocsMemory() doesn't count.
 async function getPool(){
-  if(_pool!==undefined) return _pool;
-  try{
-    const url=URL.createObjectURL(new Blob([workerSource()],{type:'text/javascript'}));
-    // Probe first: on file:// some browsers refuse blob-URL workers, and the
-    // failure is asynchronous, so a try/catch around the constructor isn't enough.
-    const probe=new Worker(url);
-    const ok=await new Promise(res=>{
-      const t=setTimeout(()=>res({pong:0,err:'timeout'}),3000);
-      probe.onmessage=ev=>{clearTimeout(t);res(ev.data||{pong:0});};
-      probe.onerror  =ev=>{clearTimeout(t);res({pong:0,err:ev.message||'worker error'});};
-      probe.postMessage({ping:1});
-    });
-    probe.terminate();
-    if(!ok.pong){
-      log(`(workers unavailable${ok.err?' — '+ok.err:''}; running single-threaded)`);
-      showCapabilityNotice('Localization worker', `This browser could not start Web Workers${ok.err?' ('+ok.err+')':''}. Localization will run single-threaded.`, 'Try localhost or update the browser for better speed.');
-      return _pool=null;
-    }
-    // On memory-constrained devices cap the pool at 2: each worker holds a
-    // cloned copy of its frame batch, which checkLocsMemory() doesn't count.
-    // Desktop: up to 12.
-    const nw=isMemoryConstrainedDevice()
-      ? Math.max(1,Math.min(2, navigator.hardwareConcurrency||2))
-      : Math.max(1,Math.min(12, navigator.hardwareConcurrency||4));
-    _pool=[]; for(let i=0;i<nw;i++) _pool.push(new Worker(url));
-    return _pool;
-  }catch(err){ log('(workers unavailable: '+err.message+' — single-threaded)'); showCapabilityNotice('Localization worker', 'Web Workers are unavailable; localization will run single-threaded.', 'Try localhost or update the browser for better speed.'); return _pool=null; }
+  if(_pool===undefined) _pool=await startWorkers({what:'workers', source:workerSource, count:12, countSmall:2,
+    fallback:'running single-threaded', notice:'Localization worker'});
+  return _pool;
 }
 
 /* ---------------------------------------------------------------------------
@@ -12519,26 +12542,12 @@ function wireRenderWorker(worker){ _renderChannel.wire(worker); }
 function dispatchRenderWorker(worker,payload,transfer=[]){ return _renderChannel.dispatch(worker,payload,transfer); }
 let _renderWorker=undefined;                        // undefined = not probed yet
 async function getRenderWorker(){
-  if(_renderWorker!==undefined) return _renderWorker;
-  try{
-    const url=URL.createObjectURL(new Blob([renderWorkerSource()],{type:'text/javascript'}));
-    const probe=new Worker(url);
-    const ok=await new Promise(res=>{
-      const t=setTimeout(()=>res({pong:0,err:'timeout'}),3000);
-      probe.onmessage=ev=>{clearTimeout(t);res(ev.data||{pong:0});};
-      probe.onerror  =ev=>{clearTimeout(t);res({pong:0,err:ev.message||'worker error'});};
-      probe.postMessage({ping:1});
-    });
-    if(!ok.pong){
-      probe.terminate();
-      log(`  (render worker unavailable${ok.err?' — '+ok.err:''}; SR reconstruction will run on the main thread)`);
-      showCapabilityNotice('Reconstruction worker', `This browser could not start the render worker${ok.err?' ('+ok.err+')':''}; reconstruction will run on the main thread.`, 'Try localhost or update the browser for better speed.');
-      return _renderWorker=null;
-    }
-    // Reuse the probed worker as the live one.
-    wireRenderWorker(probe);
-    return _renderWorker=probe;
-  }catch(err){ log(`  (render worker unavailable: ${err.message} — SR reconstruction will run on the main thread)`); showCapabilityNotice('Reconstruction worker', 'Web Workers are unavailable; reconstruction will run on the main thread.', 'Try localhost or update the browser for better speed.'); return _renderWorker=null; }
+  if(_renderWorker===undefined){
+    const ws=await startWorkers({what:'render worker', source:renderWorkerSource, wire:wireRenderWorker,
+      fallback:'SR reconstruction will run on the main thread', notice:'Reconstruction worker'});
+    _renderWorker=ws && ws[0];
+  }
+  return _renderWorker;
 }
 
 // fft1d() (MODULE: locprecision) runs on the radix-4 helpers and their per-N cache below; a worker
@@ -12618,39 +12627,12 @@ const _segChannel=makeSeqChannel('segmentation worker');
 function wireSegWorker(worker){ _segChannel.wire(worker); }
 function dispatchSegWorker(worker,payload,transfer=[]){ return _segChannel.dispatch(worker,payload,transfer); }
 let _segPool=undefined;                              // undefined = not probed yet
-let _segPoolProbe=null;                              // the probe in flight, so concurrent callers share one pool
 let _segMaxWorkers=Infinity;                         // test hook: 0 = run on the main thread, n = use at most n workers
-// A blob URL of the family's worker source, built afresh on every probe (the pool's and the post-processing worker's).
-function segWorkerUrl(){ return URL.createObjectURL(new Blob([segWorkerSource()],{type:'text/javascript'})); }
-// The worker's startup self-test: → {pong:1} | {pong:0, err}.
-function pingSegWorker(wk){
-  return new Promise(res=>{
-    const t=setTimeout(()=>res({pong:0,err:'timeout'}),3000);
-    wk.onmessage=ev=>{clearTimeout(t);res(ev.data||{pong:0});};
-    wk.onerror  =ev=>{clearTimeout(t);res({pong:0,err:ev.message||'worker error'});};
-    wk.postMessage({ping:1});
-  });
-}
-async function probeSegWorkerPool(){
-  try{
-    const url=segWorkerUrl();
-    const probe=new Worker(url);
-    const ok=await pingSegWorker(probe);
-    probe.terminate();
-    if(!ok.pong){
-      log(`(segmentation workers unavailable${ok.err?' — '+ok.err:''}; models will run on the main thread)`);
-      return null;
-    }
-    // One worker on a memory-constrained device: each holds the model's weights and a tile arena.
-    const nw=isMemoryConstrainedDevice() ? 1 : Math.max(1,Math.min(4,(navigator.hardwareConcurrency||2)-1));
-    const pool=[];
-    for(let i=0;i<nw;i++){ const wk=new Worker(url); wireSegWorker(wk); wk._segKey=null; pool.push(wk); }
-    return pool;
-  }catch(err){ log(`(segmentation workers unavailable — ${err.message}; models will run on the main thread)`); return null; }
-}
 async function getSegWorkerPool(){
-  if(_segPool!==undefined) return _segPool;
-  return _segPool=await (_segPoolProbe||(_segPoolProbe=probeSegWorkerPool()));
+  // One worker on a memory-constrained device: each holds the model's weights and a tile arena.
+  if(_segPool===undefined) _segPool=await startWorkers({what:'segmentation workers', source:segWorkerSource,
+    count:Math.min(4,(navigator.hardwareConcurrency||2)-1), wire:wk=>{ wireSegWorker(wk); wk._segKey=null; }, fallback:'models will run on the main thread'});
+  return _segPool;
 }
 // One tile runner per worker: (re)initialises the worker with this model when it holds another one;
 // a 'model not loaded' reply (the worker lost it) re-initialises once. The tile is copied before transfer
@@ -12673,17 +12655,13 @@ function segWorkerRunners(workers, model){
 // seq/job check. The maps are copied to the worker (the cached ones stay), the labels come back transferred. No worker
 // (_segMaxWorkers 0, no pool) or a failed job: the same functions on this thread, which gives the same labels.
 // → {labels, areas (kind 'post': pixels per label), ms (the watershed alone)} | null (superseded)
-let _segPostWorker=undefined, _segPostProbe=null, _segPostQueue=[], _segPostBusy=false;   // undefined = not probed yet
-async function probeSegPostWorker(){
-  try{
-    const wk=new Worker(segWorkerUrl());
-    if(!(await pingSegWorker(wk)).pong){ wk.terminate(); return null; }
-    wireSegWorker(wk); return wk;
-  }catch(_){ return null; }
-}
+let _segPostWorker=undefined, _segPostQueue=[], _segPostBusy=false;   // undefined = not probed yet
 async function getSegPostWorker(){
   if(_segMaxWorkers<=0) return null;
-  if(_segPostWorker===undefined) _segPostWorker=await (_segPostProbe||(_segPostProbe=probeSegPostWorker()));
+  if(_segPostWorker===undefined){
+    const ws=await startWorkers({what:'segmentation post-processing worker', source:segWorkerSource, wire:wireSegWorker, fallback:'post-processing will run on the main thread'});
+    _segPostWorker=ws && ws[0];
+  }
   return _segPostWorker;
 }
 function segPostLocal(kind, p){
@@ -12806,26 +12784,10 @@ function dispatchPsfWorker(worker,payload){
 }
 let _psfPool=undefined;                              // undefined = not probed yet
 async function getPsfWorkerPool(){
-  if(_psfPool!==undefined) return _psfPool;
-  try{
-    const url=URL.createObjectURL(new Blob([psfWorkerSource()],{type:'text/javascript'}));
-    const probe=new Worker(url);
-    const ok=await new Promise(res=>{
-      const t=setTimeout(()=>res({pong:0,err:'timeout'}),3000);
-      probe.onmessage=ev=>{clearTimeout(t);res(ev.data||{pong:0});};
-      probe.onerror  =ev=>{clearTimeout(t);res({pong:0,err:ev.message||'worker error'});};
-      probe.postMessage({ping:1});
-    });
-    probe.terminate();
-    if(!ok.pong){
-      log(`(PSF workers unavailable${ok.err?' — '+ok.err:''}; building the PSF kernel on the main thread)`);
-      showCapabilityNotice('PSF worker', 'The PSF worker could not start; kernel building will run on the main thread.', 'Try localhost or update the browser for better speed.');
-      return _psfPool=null;
-    }
-    const nw=isMemoryConstrainedDevice() ? Math.max(1,Math.min(2, navigator.hardwareConcurrency||2)) : Math.max(1,Math.min(8, navigator.hardwareConcurrency||4));   // 2 on a memory-constrained device: each worker holds its own plane buffers
-    const pool=[]; for(let i=0;i<nw;i++){ const w=new Worker(url); wirePsfWorker(w); pool.push(w); }
-    return _psfPool=pool;
-  }catch(err){ log(`(PSF workers unavailable: ${err.message} — building the PSF kernel on the main thread)`); showCapabilityNotice('PSF worker', 'Web Workers are unavailable; kernel building will run on the main thread.', 'Try localhost or update the browser for better speed.'); return _psfPool=null; }
+  // 2 workers on a memory-constrained device: each holds its own plane buffers.
+  if(_psfPool===undefined) _psfPool=await startWorkers({what:'PSF workers', source:psfWorkerSource, count:8, countSmall:2, wire:wirePsfWorker,
+    fallback:'building the PSF kernel on the main thread', notice:'PSF worker'});
+  return _psfPool;
 }
 
 /* ---------------------------------------------------------------------------
@@ -12917,27 +12879,10 @@ function simWorkerSource(){
 }
 let _simPool=undefined;                              // undefined = not probed yet
 async function getSimWorkerPool(){
-  if(_simPool!==undefined) return _simPool;
-  try{
-    const url=URL.createObjectURL(new Blob([simWorkerSource()],{type:'text/javascript'}));
-    const probe=new Worker(url);
-    const ok=await new Promise(res=>{
-      const t=setTimeout(()=>res({pong:0,err:'timeout'}),3000);
-      probe.onmessage=ev=>{clearTimeout(t);res(ev.data||{pong:0});};
-      probe.onerror  =ev=>{clearTimeout(t);res({pong:0,err:ev.message||'worker error'});};
-      probe.postMessage({ping:1});
-    });
-    probe.terminate();
-    if(!ok.pong){
-      log(`(simulation workers unavailable${ok.err?' — '+ok.err:''}; Simulate movie will run on the main thread)`);
-      showCapabilityNotice('Simulation worker', 'The simulation worker could not start; simulation will run on the main thread.', 'Try localhost or update the browser for better speed.');
-      return _simPool=null;
-    }
-    // Capped at 2 on a memory-constrained device: every worker holds its own copy of the PSF kernel planes.
-    const nw=isMemoryConstrainedDevice() ? Math.max(1,Math.min(2, navigator.hardwareConcurrency||2)) : Math.max(1,Math.min(12, navigator.hardwareConcurrency||4));
-    const pool=[]; for(let i=0;i<nw;i++) pool.push(new Worker(url));
-    return _simPool=pool;
-  }catch(err){ log(`(simulation workers unavailable: ${err.message} — Simulate movie will run on the main thread)`); showCapabilityNotice('Simulation worker', 'Web Workers are unavailable; simulation will run on the main thread.', 'Try localhost or update the browser for better speed.'); return _simPool=null; }
+  // 2 workers on a memory-constrained device: each holds its own copy of the PSF kernel planes.
+  if(_simPool===undefined) _simPool=await startWorkers({what:'simulation workers', source:simWorkerSource, count:12, countSmall:2,
+    fallback:'Simulate movie will run on the main thread', notice:'Simulation worker'});
+  return _simPool;
 }
 // Splats+noises every frame of "Simulate movie" across `pool`, batched with the SAME
 // workerBatchMin/Max/Target knobs (MODULE: params) runCore()'s own detect/fit dispatch uses —
@@ -13549,23 +13494,7 @@ const SC: f32 = ${GPU_PREC_SC}.0;     // fixed-point scales, equal to the combin
 const SCZ: f32 = ${GPU_PREC_SCZ}.0;
 override WG: u32 = 64u;
 const MAX_WIN: u32 = 40u;
-// WGSL has no isFinite(): NaN fails v==v, and both infinities fail the magnitude
-// test. Same expression the fit kernels use.
-fn isFin(v: f32) -> bool { return v == v && abs(v) < 3.4e38; }
-// Same erf approximation as WGSL_FIT_SPHERICAL (A&S 7.1.26), copied: kernel
-// strings can't share code.
-fn erfApprox(xIn: f32) -> f32 {
-  let s = select(1.0, -1.0, xIn < 0.0); let x = abs(xIn);
-  let t = 1.0 / (1.0 + 0.3275911*x);
-  let y = 1.0 - (((((1.061405429*t - 1.453152027)*t) + 1.421413741)*t - 0.284496736)*t + 0.254829592) * t * exp(-x*x);
-  return s*y;
-}
-// Integrated Gaussian mass over [pix-0.5, pix+0.5], as mleGInt() on the CPU.
-fn gInt(pix: f32, mu: f32, sig: f32) -> f32 {
-  let sn = 0.7071067811865476 / sig; let d = pix - mu;
-  return 0.5 * (erfApprox((d+0.5)*sn) - erfApprox((d-0.5)*sn));
-}
-// Integer atomics only: atomicCompareExchangeWeak does not compile in Safari 27's Metal back end. A weight is
+${WGSL_IS_FIN}${WGSL_GINT}// Integer atomics only: atomicCompareExchangeWeak does not compile in Safari 27's Metal back end. A weight is
 // added as round(w * SC) to a low word, a carry out of it goes to the high word; z enters as w * (z - zlo) >= 0
 // at its own scale so it fits in 32 bits.
 fn addAcc(idx: u32, w: f32) {
@@ -14140,32 +14069,7 @@ struct Params { r:f32, maxIter:f32, eps:f32, nMax:f32, rn:f32 };
 @group(0) @binding(5) var<storage, read_write> resultsB: array<vec4f>;
 @group(0) @binding(6) var<storage, read_write> resultsC: array<vec2f>;   // (bgstd, shape-test llr)
 const SQ2PI: f32 = 2.5066282746;
-fn erfApprox(xIn: f32) -> f32 {
-  let s = select(1.0, -1.0, xIn < 0.0); let x = abs(xIn);
-  let t = 1.0 / (1.0 + 0.3275911*x);
-  let y = 1.0 - (((((1.061405429*t - 1.453152027)*t) + 1.421413741)*t - 0.284496736)*t + 0.254829592) * t * exp(-x*x);
-  return s*y;
-}
-fn gInt(pix: f32, mu: f32, sig: f32) -> f32 {
-  let sn = 0.7071067811865476 / sig; let d = pix - mu;
-  return 0.5 * (erfApprox((d+0.5)*sn) - erfApprox((d-0.5)*sn));
-}
-fn gaussJordan5(aug: ptr<function, array<array<f32,6>,5>>) -> bool {
-  for (var c=0; c<5; c=c+1) {
-    var piv=c; var best=abs((*aug)[c][c]);
-    for (var rr=c+1; rr<5; rr=rr+1) { if (abs((*aug)[rr][c])>best) { piv=rr; best=abs((*aug)[rr][c]); } }
-    if (best < 1e-12) { return false; }
-    if (piv != c) { for (var k=0;k<6;k=k+1) { let tmp=(*aug)[c][k]; (*aug)[c][k]=(*aug)[piv][k]; (*aug)[piv][k]=tmp; } }
-    let pv=(*aug)[c][c];
-    for (var k=c;k<6;k=k+1) { (*aug)[c][k] = (*aug)[c][k]/pv; }
-    for (var rr=0; rr<5; rr=rr+1) {
-      if (rr==c) { continue; }
-      let f=(*aug)[rr][c];
-      for (var k=c;k<6;k=k+1) { (*aug)[rr][k] = (*aug)[rr][k] - f*(*aug)[c][k]; }
-    }
-  }
-  return true;
-}
+${WGSL_GINT}${wgslGaussJordan(5)}
 override WG: u32 = 64u;
 @compute @workgroup_size(WG)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
@@ -14218,7 +14122,7 @@ ${fixBg?'    // FIX_BG: background pinned at its seed (smFRET "Background from a
     bg0 = bg0 + clamp(aug[3][5], -mstepBg, mstepBg);
     sigma = sigma + clamp(aug[4][5], -0.4, 0.4);
     if (N0 < 1.0) { N0 = 1.0; } if (bg0 < 0.0) { bg0 = 0.0; } sigma = clamp(sigma, ${MLE_MIN_SIGMA.toFixed(1)}, ${MLE_MAX_SIGMA.toFixed(1)});
-    if (abs(x0-ox) < fp.eps && abs(y0-oy) < fp.eps && lambda2 < 0.05) { converged = 1.0; finalFisher = true; }
+    if (abs(x0-ox) < fp.eps && abs(y0-oy) < fp.eps && lambda2 < ${MLE_CONV_DECREMENT_TOL}) { converged = 1.0; finalFisher = true; }
   }
   resultsA[m] = vec4f(x0, y0, N0, bg0);
   var augX: array<array<f32,6>,5>;
@@ -14500,7 +14404,7 @@ async function fitBatchGpuFlatPhasor(engine, seedsA, seedsB, windows, frameIdx, 
 
 // -- GPU fit path: mle3d (axis-aligned elliptical: x,y,N,bg,σx,σy) --------
 // wgslGaussJordan(n) generates an n×n Gauss–Jordan solver in WGSL (same
-// pivoting and 1e-12 singularity test as solveLin()) for the 6×6/7×7 systems.
+// pivoting and 1e-12 singularity test as solveLin()) for the 5×5 to 7×7 systems.
 function wgslGaussJordan(n){
   const n1=n+1;
   return `fn gaussJordan${n}(aug: ptr<function, array<array<f32,${n1}>,${n}>>) -> bool {
@@ -14571,17 +14475,7 @@ struct Params { r:f32, maxIter:f32, eps:f32, nMax:f32, rn:f32 };
 @group(0) @binding(6) var<storage, read_write> resultsC: array<vec4f>;
 @group(0) @binding(7) var<storage, read_write> resultsD: array<f32>;   // shape-test llr
 const SQ2PI: f32 = 2.5066282746;
-fn erfApprox(xIn: f32) -> f32 {
-  let s = select(1.0, -1.0, xIn < 0.0); let x = abs(xIn);
-  let t = 1.0 / (1.0 + 0.3275911*x);
-  let y = 1.0 - (((((1.061405429*t - 1.453152027)*t) + 1.421413741)*t - 0.284496736)*t + 0.254829592) * t * exp(-x*x);
-  return s*y;
-}
-fn gInt(pix: f32, mu: f32, sig: f32) -> f32 {
-  let sn = 0.7071067811865476 / sig; let d = pix - mu;
-  return 0.5 * (erfApprox((d+0.5)*sn) - erfApprox((d-0.5)*sn));
-}
-${wgslGaussJordan(6)}
+${WGSL_GINT}${wgslGaussJordan(6)}
 override WG: u32 = 64u;
 @compute @workgroup_size(WG)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
@@ -14636,7 +14530,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     sigmaY = sigmaY + clamp(aug[5][6], -0.4, 0.4);
     if (N0 < 1.0) { N0 = 1.0; } if (bg0 < 0.0) { bg0 = 0.0; }
     sigmaX = clamp(sigmaX, ${MLE_MIN_SIGMA.toFixed(1)}, ${MLE_MAX_SIGMA.toFixed(1)}); sigmaY = clamp(sigmaY, ${MLE_MIN_SIGMA.toFixed(1)}, ${MLE_MAX_SIGMA.toFixed(1)});
-    if (abs(x0-ox) < fp.eps && abs(y0-oy) < fp.eps && lambda2 < 0.05) { converged = 1.0; finalFisher = true; }
+    if (abs(x0-ox) < fp.eps && abs(y0-oy) < fp.eps && lambda2 < ${MLE_CONV_DECREMENT_TOL}) { converged = 1.0; finalFisher = true; }
   }
   resultsA[m] = vec4f(x0, y0, N0, bg0);
   var augX: array<array<f32,7>,6>;
@@ -14761,7 +14655,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     sigmaY = sigmaY + clamp(aug[5][6], -0.4, 0.4);
     if (amp0 < 1.0) { amp0 = 1.0; } if (bg0 < 0.0) { bg0 = 0.0; }
     sigmaX = clamp(sigmaX, ${MLE_MIN_SIGMA.toFixed(1)}, ${MLE_MAX_SIGMA.toFixed(1)}); sigmaY = clamp(sigmaY, ${MLE_MIN_SIGMA.toFixed(1)}, ${MLE_MAX_SIGMA.toFixed(1)});
-    if (abs(x0-ox) < fp.eps && abs(y0-oy) < fp.eps && lambda2 < 0.05) { converged = 1.0; finalFisher = true; }
+    if (abs(x0-ox) < fp.eps && abs(y0-oy) < fp.eps && lambda2 < ${MLE_CONV_DECREMENT_TOL}) { converged = 1.0; finalFisher = true; }
   }
   resultsA[m] = vec4f(x0, y0, amp0, bg0);
   var augX: array<array<f32,7>,6>;
@@ -14915,7 +14809,7 @@ ${fixBg?'    // FIX_BG: background pinned at its seed — see wgslFitSpherical()
     angle0 = angle0 + clamp(aug[6][7], -0.2, 0.2);
     if (amp0 < 1.0) { amp0 = 1.0; } if (bg0 < 0.0) { bg0 = 0.0; }
     sigmaX = clamp(sigmaX, ${MLE_MIN_SIGMA.toFixed(1)}, ${MLE_MAX_SIGMA.toFixed(1)}); sigmaY = clamp(sigmaY, ${MLE_MIN_SIGMA.toFixed(1)}, ${MLE_MAX_SIGMA.toFixed(1)});
-    if (abs(x0-ox) < fp.eps && abs(y0-oy) < fp.eps && lambda2 < 0.05) { converged = 1.0; finalFisher = true; }
+    if (abs(x0-ox) < fp.eps && abs(y0-oy) < fp.eps && lambda2 < ${MLE_CONV_DECREMENT_TOL}) { converged = 1.0; finalFisher = true; }
   }
   resultsA[m] = vec4f(x0, y0, amp0, bg0);
   var augX: array<array<f32,8>,7>;
@@ -26251,6 +26145,7 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
   // degrees). Only meaningful for gaussmleEll; unused (still computed, no
   // extra branch needed) when method is anything else.
   const sSmlmAngleRad = config.localize3D ? null : (config.sSmlmAngleCenter||0)*Math.PI/180;
+  const fitCtx={method,win,sigma,gain,camoffset,eps,angleRad:sSmlmAngleRad,excessF2,rnVar,zcal,wcal};   // fitCandidate()/addFitZ()
   const label = method==='phasor'?'Phasor 2D':method==='phasor3d'?'Phasor 3D':method==='gaussmle'?'Gauss MLE spherical':method==='mle3d'?'Gauss MLE elliptical':method==='gaussmleEll'?'Gauss MLE rotated elliptical':'Gaussian LS 2D';
   const border=(win-1)/2+1, locs=[]; let lastSpots=null, lastFrame=null, lastFrameIdx=-1, processed=0, stopped=false;
   // Memory guard: warns, then stops the Run (keeping partial locs) before the
@@ -26374,9 +26269,7 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
     try{
       const pr=await probeShapeCalibration(i=>fetchStack.getFrames(i,i+1).then(a=>a[0]), firstIdx, lastIdx,
         img=>detectSpots(img,w,h,sigma,exactBP,mode,k,border).maxima,
-        (img,cx,cy)=>method==='gaussmle' ? gaussianMLEspheric(img,w,h,cx,cy,win,sigma,gain,camoffset,eps,rnVar)
-                    : method==='mle3d' ? gaussianMLEelliptic(img,w,h,cx,cy,win,sigma,gain,camoffset,eps,rnVar)
-                    : gaussianMLEellipticangled(img,w,h,cx,cy,win,sigma,gain,camoffset,eps,sSmlmAngleRad,null,null,rnVar));
+        (img,cx,cy)=>fitCandidate(img,w,h,cx,cy,fitCtx));
       _shapeCalCache={key:shapeCalKey(gain,camoffset,excessF2,rnVar,method,win,sigma,w,h), miscal:pr.miscal};
       if(pr.miscal){
         shapeTestOn=false; shapeSkipped={reason:'probe', median:pr.median, n:pr.n};
@@ -26439,6 +26332,15 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
   // previews cancel each other). The interval is timed from the settled
   // promise, not the synchronous call.
   let srPreviewBusy=false;
+  const srPreviewTick=()=>{
+    if(!locs.length || srPreviewBusy || performance.now()-lastSrMs<=previewInterval) return;
+    const tp=lastSrMs=performance.now(); srPreviewBusy=true;
+    Promise.resolve(onSrPreview(locs,w,h,px,{sigma,k,win,border,exactBP,mode})).finally(()=>{
+      const dt=performance.now()-tp;
+      previewInterval=Math.min(srPreviewMaxMs, Math.max(SR_PREVIEW_MS, dt*10));
+      previewMs+=dt; srPreviewBusy=false;   // overlapping occupancy; the localization wall already includes it
+    });
+  };
   let tGet=0, tDetect=0, tFit=0, nCand=0;        // timing/candidate-count instrumentation
   let ftmWorkMs=0;   // FTM barrier-phased worker path only (see useWorkers below); the serial path reports fetchStack.ftmMs instead
   // Per-stage timings for the GPU A/B table; separate from `timings`, whose
@@ -26496,16 +26398,14 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
     // the worker pool.
     const slotPool=makeGpuFitSlotPool(gpuEngine, gpuFitSpec, gpuBatchSize, k2, MAX_GPU_INFLIGHT+1);
     let draining=false,gpuFailed=false,fallbackBatches=0,gpuFailureLogged=false,pendingTasks=0,firstTaskAt=0,lastTaskAt=0;
+    const packedCtx={...fitCtx, gain:1, camoffset:0, excessF2:1};   // the windows hold photons; the F² step follows in flushGpuBatch()
     const fitPackedOnCpu=(slot,nb)=>{
       const out=[];
       for(let m=0;m<nb;m++){
         const img=slot.windows.subarray(m*k2,(m+1)*k2);
         const ell=method==='mle3d'||method==='gaussmleEll';
         const cx=slot.seedsB[m*4+(ell?2:1)],cy=slot.seedsB[m*4+(ell?3:2)];
-        const L=method==='gaussmle'?gaussianMLEspheric(img,K,K,r,r,K,sigma,1,0,eps,rnVar)
-          :method==='mle3d'?gaussianMLEelliptic(img,K,K,r,r,K,sigma,1,0,eps,rnVar)
-          :(method==='phasor'||method==='phasor3d')?phasorResultFromSlot(img,K,r,slot.seedsA,m)
-          :gaussianMLEellipticangled(img,K,K,r,r,K,sigma,1,0,eps,sSmlmAngleRad,null,null,rnVar);
+        const L=(method==='phasor'||method==='phasor3d')?phasorResultFromSlot(img,K,r,slot.seedsA,m):fitCandidate(img,K,K,r,r,packedCtx);
         if(!L) continue;
         L.x+=cx-r; L.y+=cy-r; L.frame=slot.frameIdx[m];
         if(config.auditCandidates)L._candidatePixel=slot.candidatePixels[m];
@@ -26540,30 +26440,11 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
           // fitted in F²-photon units exactly like the CPU paths — scale the photon-like outputs
           // back the same way they do. A no-op at F²=1.
           applyExcessNoise(L, excessF2);
-          // Same post-fit z step the CPU path uses (~line 11437) — cheap
-          // (grid search over the calibration curve), stays on the main
-          // thread regardless of where the Newton fit itself ran. GPU never
-          // needs to know about calibration at all; it only returns sx/sy.
-          // Same condition the CPU path uses too (method check AND wcal) —
-          // wcal is only ever non-null when config.localize3D was true, so
-          // this naturally never fires for gaussmleEll's fixed-angle mode
-          // (only reachable when localize3D is false) without a separate check.
-          if((method==='mle3d'||method==='gaussmleEll')&&wcal){ const zr=zFromWidths(L.sx,L.sy,wcal,L.lpsx,L.lpsy); L.z=zr.z; L.zClamped=zr.clamped; L.lpz=zr.lpz; }
-          else if(method==='phasor3d'&&zcal){ const raw=L.pratio; L.zClamped=(raw<zcal.rmin||raw>zcal.rmax);
-            const rc=Math.max(zcal.rmin,Math.min(zcal.rmax,raw));
-            L.z=polyEval(zcal.coef, zcal.basis==='ln'?Math.log(rc):rc); }
+          addFitZ(L, fitCtx);   // z from the calibration, on the main thread: the kernels only return widths or magnitudes
           locs.push(L);
         }
         if(!draining) checkLocsMemory();   // the fits lag detection; while draining there is nothing left to stop
-        // Guarded and timed on the settled promise, like the other previews.
-        if(locs.length && !srPreviewBusy && performance.now()-lastSrMs>previewInterval){
-          const tp=performance.now(); lastSrMs=performance.now(); srPreviewBusy=true;
-          Promise.resolve(onSrPreview(locs,w,h,px,{sigma,k,win,border,exactBP,mode})).finally(()=>{
-            const dt=performance.now()-tp;
-            previewInterval=Math.min(srPreviewMaxMs, Math.max(SR_PREVIEW_MS, dt*10));
-            previewMs+=dt; srPreviewBusy=false;
-          });
-        }
+        srPreviewTick();
       }).catch(e=>{ reportError(e); }).finally(()=>{lastTaskAt=performance.now();pendingTasks--;slotPool.release(slot);});
     };
     // Appends a block of candidates already packed by a worker (gpuDetect
@@ -26769,6 +26650,18 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
     // thread copy plus a clone per worker (FTM phase uses the same BATCH).
     frameBatchReserve = 2*pool.length*BATCH*w*h*4;
     onLog(`parallel: ${pool.length} CPU workers × ${BATCH}-frame batches`);
+    // Adds a detect+fit reply to locs and the timings; returns the fits of the batch's first frame, for the raw preview.
+    const takeFits=(d,firstFrame)=>{
+      let shownLocs=null;
+      for(let i=0;i<d.arr.length;i+=d.stride){
+        const L=unpackFit(d.arr,i,d.stride);
+        if(!acceptShape(L)) continue;
+        locs.push(L);
+        if(L.frame===firstFrame) (shownLocs||(shownLocs=[])).push({x:L.x,y:L.y});
+      }
+      tDetect+=d.tD; tFit+=d.tF; nCand+=d.nC;
+      return shownLocs;
+    };
     let next=firstIdx, doneF=0, inflight=0, err=null, shown=null;
     // Raw preview on an independent timer: redrawing from onmessage inherits
     // the workers' bursty completion. Messages only record the latest batch.
@@ -26847,34 +26740,22 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
             // owned and frames[0] is still read below).
             if(useGpuFitInFtm) wk.postMessage({gpuDetect:1,frames,start:s,w,h,sigma,k,border,exact:exactBP,mode,
                                                win,gain,camoffset,seedMode:ftmAcc.seedMode,auditCandidates:!!config.auditCandidates});
-            else wk.postMessage({frames,start:s,w,h,sigma,k,win,method,border,exact:exactBP,mode,zcal,wcal,gain,camoffset,eps,sSmlmAngleRad,excessF2,rnVar,auditCandidates:!!config.auditCandidates});
+            else wk.postMessage({frames,start:s,w,h,k,border,exact:exactBP,mode,fc:fitCtx,auditCandidates:!!config.auditCandidates});
           };
           pool.forEach(wk=>{
             wk.onmessage=ev=>{
-              const d=ev.data, a=d.arr, stride=d.stride||16;
-              const frames=wk._pendFrames, batchImg=frames[0], batchStart=wk._pendStart;
+              const d=ev.data, frames=wk._pendFrames, batchImg=frames[0], batchStart=wk._pendStart;
               let batchLocs=null;
               if(useGpuFitInFtm){
                 if(d.m) ftmAcc.appendBlock(d.seedsA,d.seedsB,d.windows,d.frameIdx,d.candidatePixels,d.m);
                 tDetect+=d.tD; nCand+=d.nC;
               } else {
-                for(let i=0;i<a.length;i+=stride){ const L={x:a[i],y:a[i+1],photons:a[i+2],
-                    bg:a[i+3],bgstd:a[i+4],sigma:a[i+5],z:a[i+6],zClamped:a[i+7]===1,frame:a[i+8],lpx:a[i+9],lpy:a[i+10],lpz:a[i+11],sx:a[i+12],sy:a[i+13],angle:a[i+14],llr:a[i+15],_candidatePixel:stride===17?a[i+16]:undefined};
-                  if(!acceptShape(L)) continue;
-                  locs.push(L);
-                  if(L.frame===batchStart) (batchLocs||(batchLocs=[])).push({x:L.x,y:L.y}); }
-                tDetect+=d.tD; tFit+=d.tF; nCand+=d.nC;
+                batchLocs=takeFits(d,batchStart);
               }
               doneF+=d.count; processed=doneF; cInflight--;
               onProgress(100*doneF/n); checkLocsMemory();
               if(batchImg && batchStart>latestFi){ latestFi=batchStart; latestImg=batchImg; latestLocs=batchLocs; }
-              if(locs.length && !srPreviewBusy && performance.now()-lastSrMs>previewInterval){ const tp=performance.now();
-                lastSrMs=performance.now(); srPreviewBusy=true;
-                Promise.resolve(onSrPreview(locs,w,h,px,{sigma,k,win,border,exactBP,mode})).finally(()=>{
-                  const dt=performance.now()-tp;
-                  previewInterval=Math.min(srPreviewMaxMs, Math.max(SR_PREVIEW_MS, dt*10));
-                  previewMs+=dt; srPreviewBusy=false;
-                }); }
+              srPreviewTick();
               dispatchChunk(wk);
             };
             wk.onerror=ev=>{ err=new Error('worker failed: '+(ev.message||'unknown')); cInflight--; finishChunk(); };
@@ -26908,19 +26789,12 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
         // the right frame (a shared variable races ahead with many workers).
         wk._pendImg=frames[0]; wk._pendStart=s;
         // no transfer list: frames are cloned, so any RAM cache survives
-        wk.postMessage({frames,start:s,w,h,sigma,k,win,method,border,exact:exactBP,mode,zcal,wcal,gain,camoffset,eps,sSmlmAngleRad,excessF2,rnVar,auditCandidates:!!config.auditCandidates});
+        wk.postMessage({frames,start:s,w,h,k,border,exact:exactBP,mode,fc:fitCtx,auditCandidates:!!config.auditCandidates});
       };
       pool.forEach(wk=>{
         wk.onmessage=ev=>{
-          const d=ev.data, a=d.arr, stride=d.stride||16;
-          const batchImg=wk._pendImg, batchStart=wk._pendStart;   // this worker's own just-completed batch
-          let batchLocs=null;
-          for(let i=0;i<a.length;i+=stride){ const L={x:a[i],y:a[i+1],photons:a[i+2],
-              bg:a[i+3],bgstd:a[i+4],sigma:a[i+5],z:a[i+6],zClamped:a[i+7]===1,frame:a[i+8],lpx:a[i+9],lpy:a[i+10],lpz:a[i+11],sx:a[i+12],sy:a[i+13],angle:a[i+14],llr:a[i+15],_candidatePixel:stride===17?a[i+16]:undefined};
-            if(!acceptShape(L)) continue;
-            locs.push(L);
-            if(L.frame===batchStart) (batchLocs||(batchLocs=[])).push({x:L.x,y:L.y}); }
-          tDetect+=d.tD; tFit+=d.tF; nCand+=d.nC;
+          const d=ev.data, batchImg=wk._pendImg, batchStart=wk._pendStart;   // this worker's own just-completed batch
+          const batchLocs=takeFits(d,batchStart);
           doneF+=d.count; processed=doneF; inflight--;
           onProgress(100*doneF/n); checkLocsMemory();
           // Record the latest batch only (forward-only: workers finish out of
@@ -26929,14 +26803,7 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
           // Re-dispatch before the preview so the next fetch overlaps the
           // render instead of waiting for it.
           dispatch(wk);
-          // Also skip while a preview render is still in flight.
-          if(locs.length && !srPreviewBusy && performance.now()-lastSrMs>previewInterval){ const tp=performance.now();
-            lastSrMs=performance.now(); srPreviewBusy=true;
-            Promise.resolve(onSrPreview(locs,w,h,px,{sigma,k,win,border,exactBP,mode})).finally(()=>{   // display only, not compute time
-              const dt=performance.now()-tp;
-              previewInterval=Math.min(srPreviewMaxMs, Math.max(SR_PREVIEW_MS, dt*10));
-              previewMs+=dt; srPreviewBusy=false;
-            }); }
+          srPreviewTick();
         };
         wk.onerror=ev=>{ err=new Error('worker failed: '+(ev.message||'unknown')); inflight--; finish(); };
         dispatch(wk);
@@ -26973,28 +26840,17 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
         const tc=performance.now(); tDetect+=tc-tb; nCand+=maxima.length;
         const frameLocs=[];                         // this frame's accepted fits, for the raw-panel overlay below
         for(const [cx,cy] of maxima){
-          const L = applyExcessNoise(method==='gaussmle' ? gaussianMLEspheric(img,w,h,cx,cy,win,sigma,gain,camoffset,eps,rnVar) : method==='mle3d' ? gaussianMLEelliptic(img,w,h,cx,cy,win,sigma,gain,camoffset,eps,rnVar) : method==='gaussmleEll' ? gaussianMLEellipticangled(img,w,h,cx,cy,win,sigma,gain,camoffset,eps,sSmlmAngleRad,null,null,rnVar) : (method==='phasor'||method==='phasor3d') ? phasorFit(img,w,h,cx,cy,win,gain,camoffset) : gaussianFit(img,w,h,cx,cy,win,sigma,gain,camoffset), excessF2);
-          if(L && !acceptShape(L)) continue;
-          if(L){ if(method==='phasor3d'&&zcal){ const raw=L.pratio; L.zClamped=(raw<zcal.rmin||raw>zcal.rmax);
-                   const rc=Math.max(zcal.rmin,Math.min(zcal.rmax,raw));
-                   L.z=polyEval(zcal.coef, zcal.basis==='ln'?Math.log(rc):rc); }
-                 else if((method==='mle3d'||method==='gaussmleEll')&&wcal){ const zr=zFromWidths(L.sx,L.sy,wcal,L.lpsx,L.lpsy); L.z=zr.z; L.zClamped=zr.clamped; L.lpz=zr.lpz; }
-                 L.frame=fi; if(config.auditCandidates)L._candidatePixel=cy*w+cx; locs.push(L); frameLocs.push({x:L.x,y:L.y}); }
+          const L=fitCandidate(img,w,h,cx,cy,fitCtx);
+          if(!L || !acceptShape(L)) continue;
+          addFitZ(L,fitCtx); L.frame=fi; if(config.auditCandidates) L._candidatePixel=cy*w+cx;
+          locs.push(L); frameLocs.push({x:L.x,y:L.y});
         }
         tFit+=performance.now()-tc;
         if(performance.now()-lastRawMs>RAW_PREVIEW_MS){   // time-based, not a frame count — see PARAMS.rawPreviewMs
           lastRawMs=performance.now();
           lastSpots=maxima; lastFrame=img; lastFrameIdx=fi;
           onRawPreview(img,w,h,maxima,frameLocs,fi,nStack);   // nStack: label shows true position in the whole stack, not the selected range
-          if(locs.length && !srPreviewBusy && performance.now()-lastSrMs>previewInterval){   // live super-res preview, adaptively throttled
-            const tp=performance.now(); lastSrMs=performance.now(); srPreviewBusy=true;
-            Promise.resolve(onSrPreview(locs,w,h,px,{sigma,k,win,border,exactBP,mode})).finally(()=>{
-              const dt=performance.now()-tp;
-              previewMs+=dt;       // overlapping occupancy; localization wall already includes it
-              previewInterval=Math.min(srPreviewMaxMs, Math.max(SR_PREVIEW_MS, dt*10));
-              srPreviewBusy=false;
-            });
-          }
+          srPreviewTick();   // live super-res preview, adaptively throttled
         }
         processed=fi-firstIdx+1;   // count of frames done so far in THIS run, not an absolute stack index
         if(performance.now()-lastYield > 50){      // yield on a time budget to keep the UI responsive
@@ -28442,18 +28298,15 @@ async function showFrame(i){
       const zcal = method==='phasor3d' ? cal3d : null;
       const wcal = (method==='mle3d'||method==='gaussmleEll') && localize3D && cal3dW ? {qx:cal3dW.qx,qy:cal3dW.qy,zmin:cal3dW.zmin,zmax:cal3dW.zmax,px:paramValue('pxnm')} : null;
       const sSmlmAngleRad = localize3D ? null : paramValue('sSmlmAngleCenter')*Math.PI/180;   // see runCore()'s own copy of this same line (MODULE: fit, gaussianMLEellipticangled)
+      const fitCtx={method,win,sigma,gain,camoffset,eps,angleRad:sSmlmAngleRad,excessF2,rnVar,zcal,wcal};
       spots=detectSpots(img,stack.w,stack.h,sigma,exactBP,mode,k,border).maxima;
       locsF=[];
       // Boxes on any frame; fit crosshairs only inside the fit frame range.
       const {firstIdx,lastIdx}=fitFrameRange(paramValue('fitFirstFrame'), paramValue('fitLastFrame'), stack.n);
       const inRange = i>=firstIdx && i<lastIdx;
       if(inRange) for(const [cx,cy] of spots){
-        const L = applyExcessNoise(method==='gaussmle' ? gaussianMLEspheric(img,stack.w,stack.h,cx,cy,win,sigma,gain,camoffset,eps,rnVar) : method==='mle3d' ? gaussianMLEelliptic(img,stack.w,stack.h,cx,cy,win,sigma,gain,camoffset,eps,rnVar) : method==='gaussmleEll' ? gaussianMLEellipticangled(img,stack.w,stack.h,cx,cy,win,sigma,gain,camoffset,eps,sSmlmAngleRad,null,null,rnVar) : (method==='phasor'||method==='phasor3d') ? phasorFit(img,stack.w,stack.h,cx,cy,win,gain,camoffset) : gaussianFit(img,stack.w,stack.h,cx,cy,win,sigma,gain,camoffset), excessF2);
-        if(L){ if(method==='phasor3d'&&zcal){ const raw=L.pratio; L.zClamped=(raw<zcal.rmin||raw>zcal.rmax);
-                 const rc=Math.max(zcal.rmin,Math.min(zcal.rmax,raw));
-                 L.z=polyEval(zcal.coef, zcal.basis==='ln'?Math.log(rc):rc); }
-               else if((method==='mle3d'||method==='gaussmleEll')&&wcal){ const zr=zFromWidths(L.sx,L.sy,wcal,L.lpsx,L.lpsy); L.z=zr.z; L.zClamped=zr.clamped; L.lpz=zr.lpz; }
-               locsF.push(L); }
+        const L=fitCandidate(img,stack.w,stack.h,cx,cy,fitCtx);
+        if(L) locsF.push(addFitZ(L,fitCtx));
       }
       // Shape test, as runCore(): not when the values are evidently not photons (shapeMiscalibrated(); a
       // frame with too few fits reuses the decision made under the same settings).
@@ -30637,7 +30490,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.10-dev · build 2026-12-23b — development version after v0.13.9: a crashed worker ends the Run, the memory guard also covers GPU fits, one accept rule for CPU and GPU fits, faster temporal median.`);
+log(`webSMLM v0.13.10-dev · build 2026-12-23c — development version after v0.13.9: a crashed worker ends the Run, the memory guard also covers GPU fits, one accept rule for CPU and GPU fits, faster temporal median.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
