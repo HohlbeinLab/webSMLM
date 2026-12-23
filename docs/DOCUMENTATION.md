@@ -1021,13 +1021,16 @@ default). All convert ADU→photons via `gain`/`camoffset` before fitting.
 MLE fitters (and the LS ones — `gaussianFit`/`gaussianFitElliptical`) reject
 a candidate outright (return `null`) rather than keeping a degenerate
 result: not converged within the iteration budget, amplitude pinned at the
-enforced floor (background mistaken for a spot), a non-finite CRLB
+enforced floor (background mistaken for a spot), a width pinned at its
+0.5 or 6 px bound (MLE only), a non-finite CRLB
 (singular Fisher matrix, MLE only), or the converged position drifting more
 than `FIT_MAX_DRIFT_SIGMA_MULT` (2) times the seed σ_PSF from where it
 started — deliberately independent of **Fit radius** (`winr`), which used
 to also set this bound and so coupled "how much context to fit" to "how
 strict the quality gate is"; see [§3](#fit-params) for the full story and
-the reported issue it fixes. `gaussianMLEelliptic` also
+the reported issue it fixes. The CPU and GPU MLE fits share this rule
+(`mleFitAccepted()`), so **Use GPU acceleration** does not change which fits
+are kept. `gaussianMLEelliptic` also
 returns `lpsx`/`lpsy` (fit precision of the σx/σy widths), consumed by
 `zFromWidths()` to estimate `lpz` — an approximate z-precision via error
 propagation through the calibration curve's local slope (not a true joint
@@ -3495,6 +3498,7 @@ size. A shared internal constant, not a live setting, since all 5 fitters
 are stringified into the detect/fit worker and a genuinely tunable value
 would need threading through that worker's own dispatch protocol; could
 become a real `PARAMS` entry later if 2× ever proves wrong for real data.
+The GPU fits apply the same bound.
 
 `fitLastFrame` defaults to `Infinity`, not a finite placeholder: an
 `<input type=number>` sanitizes a non-finite value to a blank field, and a

@@ -144,7 +144,8 @@ what makes GUI and command-line use interchangeable.
     (`ftmFrame()`/`ftmFrameParallel()`); Localize via `makeFtmStack()` (serial) or `runCore()`'s
     barrier-phased worker loop (FTM phase over the whole pool, then detect/fit, never both on the pool
     at once). Context windows clamp against the whole stack's ends. Output is floored at `camoffset`
-    and stays in raw ADU space.
+    and stays in raw ADU space (`ftmValue()`); a NaN pixel sorts as +Infinity and gives `camoffset`. `ftmSeriesGlobal()`
+    updates one sorted window in place per step. Test: `tests/cpu/test-ftm-median.mjs` (= brute force, workers = main thread).
 
 - **simulation** ("(Advanced) Simulation") — "Simulate movie" and "Calib. 3D stack": synthetic movies with a known answer.
   Big enough for its own section: see **Simulation** below.
@@ -206,7 +207,9 @@ what makes GUI and command-line use interchangeable.
     used for the anchored background and the pinned angle, identically on the GPU.
   - Rejection: not converged; amplitude at its floor; σ pinned at `MLE_MIN_SIGMA`/`MLE_MAX_SIGMA`
     (0.5/6 px); position beyond `FIT_MAX_DRIFT_SIGMA_MULT` (2) × the *seed* σ_PSF (not the window
-    radius). These constants are also in `WORKER_PRELUDE`.
+    radius). `mleFitAccepted()` is the one rule for the four CPU MLE fitters and the four GPU wrappers (smFRET's
+    fixed-background and pinned-angle kernels included); the kernels clamp σ to the same bounds. These constants are
+    also in `WORKER_PRELUDE`. Test: `tests/gpu/test-run-guards.mjs`.
   - **Shape test** (`shapeTest`/`shapeTestThr`, on at −1, MLE methods only; Smith et al. 2010): the
     fitters return `llr`, the mean per-pixel log-likelihood ratio over the window, in the *Stirling form*
     `x·ln(μ/x) − μ + x` (x = 0 → −μ) — the exact Poisson likelihood of SI eq. 7 is never above −1, so
@@ -631,7 +634,9 @@ what makes GUI and command-line use interchangeable.
   - `runCore()`'s `checkLocsMemory()` warns, then **stops** the Run (keeping partial locs) at a
     calculated reserve: budget − the following render − in-flight worker frame batches − the stack
     cache. It works through a shadowed `shouldStop`, so every existing stop check applies (also
-    headlessly).
+    headlessly). Called wherever a Run reports progress and after each GPU fit batch.
+  - A worker that fails during a Run counts as finished (`inflight--` in its `onerror`), so the Run ends with the error
+    instead of waiting for it, and `resetPool()` drops the pool; the next Run starts a fresh one.
   - Never `delete` a property from hot, large loc arrays (V8 dictionary mode ~doubles memory); set
     `undefined`.
   - Raw preview during GPU-fit runs keeps a small ring of recent frames and shows the newest one

@@ -87,25 +87,25 @@
   ============================================================================
     params           2832  PARAMS registry, param controls, log/terminal helpers, memory defaults
     in/out           3876  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4104  synthetic stack generator ("Simulate movie")
-    validation       7249  ground-truth scoring for simulated data ("Compare to GT")
-    detect           8232  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8488  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    simulation       4106  synthetic stack generator ("Simulate movie")
+    validation       7251  ground-truth scoring for simulated data ("Compare to GT")
+    detect           8234  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8490  phasor, LSQ and Poisson-MLE fitters; aperture photometry
     render           9145  super-resolution accumulation, view, colour maps, plots
     workers         12139  frame-parallel detect/fit worker pool
-    gpu             12982  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          15683  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  16300  astigmatic width-vs-z bead calibration
-    drift           16712  AIM and cross-correlation drift correction
-    locprecision    18611  NeNA and FRC
-    sSMLM           19785  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          20391  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22499  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23636  single-particle tracking and diffusion coefficients
-    pipeline        26184  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   27271  Micro-Manager/pycromanager bridge (experimental)
-    table           30745  localizations table, filters, histograms, clustering
-    headless API    31440  window.webSMLM.analyze()/analyzeBatch()
+    gpu             12983  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          15685  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  16302  astigmatic width-vs-z bead calibration
+    drift           16714  AIM and cross-correlation drift correction
+    locprecision    18613  NeNA and FRC
+    sSMLM           19787  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          20393  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22501  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23638  single-particle tracking and diffusion coefficients
+    pipeline        26186  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   27275  Micro-Manager/pycromanager bridge (experimental)
+    table           30749  localizations table, filters, histograms, clustering
+    headless API    31444  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1785,7 +1785,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.10-dev · build 2026-12-23a</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.10-dev · build 2026-12-23b</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -3909,9 +3909,8 @@ async function ftmFrame(st, i, win, camoffset, onLog=log){
   const mid=win>>1;
   for(let p=0; p<N; p++){
     for(let f=0; f<win; f++) vals[f]=ctxFrames[f][p];
-    vals.sort((a,b)=>a-b);
-    const med = win%2 ? vals[mid] : (vals[mid-1]+vals[mid])*0.5;
-    out[p]=Math.max(camoffset, ctxFrames[targetLocal][p]-med+camoffset);
+    vals.sort();                                   // typed arrays sort numerically, NaN last
+    out[p]=ftmValue(ctxFrames[targetLocal][p], win%2 ? vals[mid] : (vals[mid-1]+vals[mid])*0.5, camoffset);
   }
   return out;
 }
@@ -3943,31 +3942,34 @@ async function ftmFrameParallel(ctxFrames, w, h, win, targetLocal, camoffset, po
 //   whole pool (ftmChunkParallel()), then detects/fits it, never both jobs on
 //   the pool at once (main-thread correction was the bottleneck).
 
+// Corrected value: raw − median, floored at camoffset. A NaN pixel (float
+// TIFFs) or a window without a finite median gives camoffset, i.e. no signal.
+function ftmValue(raw, med, camoffset){ const v=raw-med+camoffset; return v>camoffset ? v : camoffset; }
 // Sliding-window median over a chunk that knows the whole stack's frame
 // count (globalOffset/globalN), so windows narrow correctly only at the true
-// stack ends. Sorted-scratch update per step (a full re-sort was ~13x slower).
+// stack ends. The sorted window is updated in place per step: the outgoing
+// value is found by binary search and only the values between it and the
+// incoming one's place move. NaN sorts as +Infinity, so the order stays total.
 function ftmSeriesGlobal(series, out, len, win, globalOffset, globalN, camoffset){
   const half=win>>1, mid=win>>1;
   const sorted=new Float64Array(win);
-  for(let k=0;k<win;k++) sorted[k]=series[k];
-  sorted.sort((a,b)=>a-b);
+  for(let k=0;k<win;k++){ const v=series[k]; sorted[k]=v===v?v:Infinity; }
+  sorted.sort();                                                // typed arrays sort numerically
   let curStart=0;
   for(let i=0;i<len;i++){
-    const g=globalOffset+i;                                    // this frame's TRUE index in the whole stack
-    const wantStartGlobal=Math.max(0, Math.min(globalN-win, g-half));
-    const wantStart=wantStartGlobal-globalOffset;               // back to an index into the local `series`
+    const wantStart=Math.max(0, Math.min(globalN-win, globalOffset+i-half))-globalOffset;   // window start in the local `series`
     while(curStart<wantStart){
-      const outgoing=series[curStart], incoming=series[curStart+win];
-      let idx=0; while(sorted[idx]!==outgoing) idx++;
-      for(; idx<win-1; idx++) sorted[idx]=sorted[idx+1];
-      let lo=0, hi=win-1;
-      while(lo<hi){ const m=(lo+hi)>>1; if(sorted[m]<incoming) lo=m+1; else hi=m; }
-      for(let j=win-1;j>lo;j--) sorted[j]=sorted[j-1];
-      sorted[lo]=incoming;
-      curStart++;
+      let outgoing=series[curStart], incoming=series[curStart+win]; curStart++;
+      if(outgoing!==outgoing) outgoing=Infinity;
+      if(incoming!==incoming) incoming=Infinity;
+      if(incoming===outgoing) continue;
+      let p=0, hi=win-1;
+      while(p<hi){ const m=(p+hi)>>1; if(sorted[m]<outgoing) p=m+1; else hi=m; }
+      if(incoming>outgoing) while(p<win-1 && sorted[p+1]<incoming){ sorted[p]=sorted[p+1]; p++; }
+      else while(p>0 && sorted[p-1]>incoming){ sorted[p]=sorted[p-1]; p--; }
+      sorted[p]=incoming;
     }
-    const med = win%2 ? sorted[mid] : (sorted[mid-1]+sorted[mid])*0.5;
-    out[i]=Math.max(camoffset, series[i]-med+camoffset);
+    out[i]=ftmValue(series[i], win%2 ? sorted[mid] : (sorted[mid-1]+sorted[mid])*0.5, camoffset);
   }
 }
 
@@ -8513,6 +8515,13 @@ const MLE_MAX_SIGMA=6;
 // CPU/GPU parity.) 0.05 chosen against tests/gpu/bench-fit.mjs. Duplicated as
 // a literal in the WGSL fit kernels and WORKER_PRELUDE.
 const MLE_CONV_DECREMENT_TOL=0.05;
+// The one accept/reject rule of every MLE fit, CPU fitters and GPU wrappers alike: converged, amplitude (or photons)
+// above its floor, no width pinned at MLE_MIN_SIGMA/MLE_MAX_SIGMA, position within the drift gate (dx,dy: fitted −
+// detected pixel; NaN fails). sigma0: the seed σ_PSF. A singular Fisher matrix is rejected by the callers.
+function mleFitAccepted(converged, amp, sx, sy, dx, dy, sigma0){
+  const maxDrift=FIT_MAX_DRIFT_SIGMA_MULT*sigma0, sMin=MLE_MIN_SIGMA+1e-9, sMax=MLE_MAX_SIGMA-1e-9;
+  return converged && amp>1+1e-9 && sx>sMin && sy>sMin && sx<sMax && sy<sMax && Math.abs(dx)<=maxDrift && Math.abs(dy)<=maxDrift;
+}
 // -- least-squares 2D Gaussian (Gauss-Newton + line search) --
 // Solves A·x = b by Gauss–Jordan with partial pivoting; null if singular.
 function solveLin(A,b){
@@ -8742,10 +8751,7 @@ function gaussianMLEspheric(img,w,h,cx,cy,win,sigma0,gain=1,camoffset=0,eps=0.00
   const npix=win*win, th=[ sum>0?mx/sum:cx, sum>0?my/sum:cy, Math.max(1,sum-mn*npix), Math.max(1e-3,mn), sigma0 ];
   const mstep=[1,1,Math.max(100,0.3*th[2]),Math.max(2,th[3]),0.4];
   const {converged,fisher}=mleNewtonFit(n,th,mstep,mleClampSpherical,r,cx,cy,img,w,gain,camoffset,eps,20,mleModelSpherical);
-  // Reject: not converged; amplitude at its floor (collapsed onto background);
-  // σ at MLE_MIN_SIGMA or MLE_MAX_SIGMA; position beyond the drift gate.
-  const maxDrift=FIT_MAX_DRIFT_SIGMA_MULT*sigma0;
-  if(!converged || th[2]<=1+1e-9 || th[4]<=MLE_MIN_SIGMA+1e-9 || th[4]>=MLE_MAX_SIGMA-1e-9 || Math.abs(th[0]-cx)>maxDrift || Math.abs(th[1]-cy)>maxDrift || !isFinite(th[0])) return null;
+  if(!mleFitAccepted(converged, th[2], th[4], th[4], th[0]-cx, th[1]-cy, sigma0)) return null;
   let lpx=NaN,lpy=NaN;                                                         // CRLB = diagonal of Fisher⁻¹
   const ex=solveLin(fisher,[1,0,0,0,0]), ey=solveLin(fisher,[0,1,0,0,0]);
   if(ex) lpx=Math.sqrt(Math.max(0,ex[0])); if(ey) lpy=Math.sqrt(Math.max(0,ey[1]));
@@ -8800,8 +8806,7 @@ function gaussianMLEsphericFixedBg(img,w,h,cx,cy,win,sigma0,bgPhotons,gain=1,cam
   const th=[ sd.x, sd.y, sd.sum, bg, sigma0 ];
   const mstep=[1,1,Math.max(100,0.3*th[2]),Math.max(2,th[3]),0.4];
   const {converged,fisher}=mleNewtonFit(5,th,mstep,mleClampSpherical,r,cx,cy,img,w,gain,camoffset,eps,20,mleModelSpherical,[3]);
-  const maxDrift=FIT_MAX_DRIFT_SIGMA_MULT*sigma0;
-  if(!converged || th[2]<=1+1e-9 || th[4]<=MLE_MIN_SIGMA+1e-9 || th[4]>=MLE_MAX_SIGMA-1e-9 || Math.abs(th[0]-cx)>maxDrift || Math.abs(th[1]-cy)>maxDrift || !isFinite(th[0])) return null;
+  if(!mleFitAccepted(converged, th[2], th[4], th[4], th[0]-cx, th[1]-cy, sigma0)) return null;
   const ex=solveLin(fisher,[1,0,0,0,0]), ey=solveLin(fisher,[0,1,0,0,0]);
   const lpx=ex?Math.sqrt(Math.max(0,ex[0])):NaN, lpy=ey?Math.sqrt(Math.max(0,ey[1])):NaN;
   if(!isFinite(lpx) || !isFinite(lpy)) return null;
@@ -8817,10 +8822,7 @@ function gaussianMLEelliptic(img,w,h,cx,cy,win,sigma0,gain=1,camoffset=0,eps=0.0
   const npix=win*win, th=[ sum>0?mx/sum:cx, sum>0?my/sum:cy, Math.max(1,sum-mn*npix), Math.max(1e-3,mn), sigma0, sigma0 ];
   const mstep=[1,1,Math.max(100,0.3*th[2]),Math.max(2,th[3]),0.4,0.4];
   const {converged,fisher}=mleNewtonFit(n,th,mstep,mleClampElliptical,r,cx,cy,img,w,gain,camoffset,eps,25,mleModelElliptical);
-  // See gaussianMLEspheric's comment above — same five rejection criteria
-  // (both σx/σy checked against the floor AND the ceiling, not just one).
-  const maxDrift=FIT_MAX_DRIFT_SIGMA_MULT*sigma0;
-  if(!converged || th[2]<=1+1e-9 || th[4]<=MLE_MIN_SIGMA+1e-9 || th[5]<=MLE_MIN_SIGMA+1e-9 || th[4]>=MLE_MAX_SIGMA-1e-9 || th[5]>=MLE_MAX_SIGMA-1e-9 || Math.abs(th[0]-cx)>maxDrift || Math.abs(th[1]-cy)>maxDrift || !isFinite(th[0])) return null;
+  if(!mleFitAccepted(converged, th[2], th[4], th[5], th[0]-cx, th[1]-cy, sigma0)) return null;
   let lpx=NaN,lpy=NaN,lpsx=NaN,lpsy=NaN;
   const ex=solveLin(fisher,[1,0,0,0,0,0]), ey=solveLin(fisher,[0,1,0,0,0,0]);
   if(ex) lpx=Math.sqrt(Math.max(0,ex[0])); if(ey) lpy=Math.sqrt(Math.max(0,ey[1]));
@@ -8890,9 +8892,7 @@ function gaussianMLEellipticangled(img,w,h,cx,cy,win,sigma0,gain=1,camoffset=0,e
   const modelFn=(px,py,thh,duOut)=>mleModelRotated(px,py,thh,duOut,fixedAngle);
   const fixedIdx=[]; if(fixedBg!=null) fixedIdx.push(3); if(pinnedAngle!=null && fixedAngle==null) fixedIdx.push(6);
   const {converged,fisher}=mleNewtonFit(n,th,mstep,mleClampElliptical,r,cx,cy,img,w,gain,camoffset,eps,25,modelFn,fixedIdx.length?fixedIdx:undefined);
-  const maxDrift=FIT_MAX_DRIFT_SIGMA_MULT*sigma0;
-  // See gaussianMLEspheric's comment above — same five rejection criteria.
-  if(!converged || th[2]<=1+1e-9 || th[4]<=MLE_MIN_SIGMA+1e-9 || th[5]<=MLE_MIN_SIGMA+1e-9 || th[4]>=MLE_MAX_SIGMA-1e-9 || th[5]>=MLE_MAX_SIGMA-1e-9 || Math.abs(th[0]-cx)>maxDrift || Math.abs(th[1]-cy)>maxDrift || !isFinite(th[0])) return null;
+  if(!mleFitAccepted(converged, th[2], th[4], th[5], th[0]-cx, th[1]-cy, sigma0)) return null;
   const unit=i=>{ const v=new Array(n).fill(0); v[i]=1; return v; };
   let lpx=NaN,lpy=NaN,lpsx=NaN,lpsy=NaN,lpangle=NaN;
   const ex=solveLin(fisher,unit(0)), ey=solveLin(fisher,unit(1));
@@ -12170,7 +12170,7 @@ function workerSource(){
     boxH.toString(), boxV.toString(), boxInto.toString(),
     bandpass.toString(), atrous.toString(), waveletBP.toString(), detectFilter.toString(), findMaxima.toString(),
     roundOdd.toString(), uniformFilterInto.toString(), uniformBP.toString(), maxH.toString(), maxV.toString(), maxFilterInto.toString(), findMaximaUniform.toString(), detectSpots.toString(),
-    solveLin.toString(), sseWin.toString(), gaussianFit.toString(),
+    solveLin.toString(), sseWin.toString(), gaussianFit.toString(), mleFitAccepted.toString(),
     mleErf.toString(), mleGInt.toString(), mleModelSpherical.toString(), mleModelElliptical.toString(),
     mleClampSpherical.toString(), mleClampElliptical.toString(), mleNewtonFit.toString(),
     gaussianMLEspheric.toString(), gaussianMLEelliptic.toString(), mleModelRotated.toString(), gaussianMLEellipticangled.toString(), fixedBgSeed.toString(), momentEllipseSeed.toString(), ellPinnedSeed.toString(),
@@ -12185,7 +12185,7 @@ function workerSource(){
     // phasorFit() itself now calls (MODULE: fit) AND what buildFitSeedRowPhasor()
     // above calls directly for the GPU-fit path.
     zFromWidths.toString(), apertureGeometry.toString(), percentile.toString(), phasorApertureIntensity.toString(), phasorFit.toString(), polyEval.toString(), applyExcessNoise.toString(),
-    ftmSeriesGlobal.toString(),
+    ftmValue.toString(), ftmSeriesGlobal.toString(),
     `onmessage=function(e){
       const d=e.data;
       if(d.ping){
@@ -12215,9 +12215,8 @@ function workerSource(){
         const out=new Float32Array(N), vals=new Float64Array(win);
         for(let p=0;p<N;p++){
           for(let f=0;f<win;f++) vals[f]=buf[f*N+p];
-          vals.sort((a,b)=>a-b);
-          const med = win%2 ? vals[mid] : (vals[mid-1]+vals[mid])*0.5;
-          out[p]=Math.max(camoffset, buf[targetLocal*N+p]-med+camoffset);
+          vals.sort();
+          out[p]=ftmValue(buf[targetLocal*N+p], win%2 ? vals[mid] : (vals[mid-1]+vals[mid])*0.5, camoffset);
         }
         postMessage({out},[out.buffer]);
         return;
@@ -12227,15 +12226,14 @@ function workerSource(){
         // only sent from runCore()'s barrier-phased loop.
         const {buf,ctxLen,coreLocalStart,coreLen,win,ctxStart,globalN,camoffset,W,bandH}=d;
         const N=W*bandH;
-        const out=new Float64Array(coreLen*N);
+        const out=new Float32Array(coreLen*N);
         const series=new Float64Array(ctxLen), os=new Float64Array(ctxLen);
         for(let p=0;p<N;p++){
           for(let f=0;f<ctxLen;f++) series[f]=buf[f*N+p];
           ftmSeriesGlobal(series, os, ctxLen, win, ctxStart, globalN, camoffset);
           for(let i=0;i<coreLen;i++) out[i*N+p]=os[coreLocalStart+i];
         }
-        const outF=new Float32Array(out);
-        postMessage({out:outF},[outF.buffer]);
+        postMessage({out},[out.buffer]);
         return;
       }
       if(d.gpuDetect){
@@ -12324,6 +12322,9 @@ function workerSource(){
 }
 
 let _pool=undefined;                                // undefined = not probed yet
+// Drops the pool after a failed Run: a crashed worker, or one still busy with the failed Run's job, must not serve the
+// next one. getPool() then starts a fresh pool.
+function resetPool(){ if(!_pool) return; _pool.forEach(wk=>wk.terminate()); _pool=undefined; }
 // Creates the worker pool once; null if workers aren't usable (callers then
 // run single-threaded).
 async function getPool(){
@@ -14216,7 +14217,7 @@ ${fixBg?'    // FIX_BG: background pinned at its seed (smFRET "Background from a
     N0 = N0 + clamp(aug[2][5], -mstepN, mstepN);
     bg0 = bg0 + clamp(aug[3][5], -mstepBg, mstepBg);
     sigma = sigma + clamp(aug[4][5], -0.4, 0.4);
-    if (N0 < 1.0) { N0 = 1.0; } if (bg0 < 0.0) { bg0 = 0.0; } if (sigma < 0.5) { sigma = 0.5; }
+    if (N0 < 1.0) { N0 = 1.0; } if (bg0 < 0.0) { bg0 = 0.0; } sigma = clamp(sigma, ${MLE_MIN_SIGMA.toFixed(1)}, ${MLE_MAX_SIGMA.toFixed(1)});
     if (abs(x0-ox) < fp.eps && abs(y0-oy) < fp.eps && lambda2 < 0.05) { converged = 1.0; finalFisher = true; }
   }
   resultsA[m] = vec4f(x0, y0, N0, bg0);
@@ -14430,13 +14431,12 @@ async function fitBatchGpuFlat(engine, seedsA, seedsB, windows, frameIdx, nMax, 
   if(!nMax) return [];
   const [rA,rB,rC]=await runGpuFitBatch(engine, spec,
     seedsA, seedsB, windows, nMax, r, eps, slot);
-  // Rejection as gaussianMLEspheric(): not converged, amplitude at its floor,
-  // out of window, non-finite, or singular Fisher (lpx/lpy = -1 here).
+  // mleFitAccepted(), as on the CPU, plus the singular Fisher matrix (lpx/lpy = -1 here).
   const out=[];
   for(let m=0;m<nMax;m++){
     const x=rA[m*4],y=rA[m*4+1],photons=rA[m*4+2],bg=rA[m*4+3],sig=rB[m*4],lpx=rB[m*4+1],lpy=rB[m*4+2],conv=rB[m*4+3],bgstd=rC[m*2],llr=rC[m*2+1];
     const cx=seedsB[m*4+1], cy=seedsB[m*4+2];
-    if(conv>0.5 && photons>1+1e-9 && Math.abs(x-cx)<=r && Math.abs(y-cy)<=r && isFinite(x) && isFinite(lpx) && isFinite(lpy) && lpx>=0 && lpy>=0){
+    if(mleFitAccepted(conv>0.5, photons, sig, sig, x-cx, y-cy, seedsB[m*4]) && isFinite(lpx) && isFinite(lpy) && lpx>=0 && lpy>=0){
       out.push({x,y,photons,bg,bgstd,sigma:sig,lpx,lpy,llr,frame:frameIdx[m],_candidatePixel:candidatePixels?candidatePixels[m]:undefined});
     }
   }
@@ -14635,7 +14635,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     sigmaX = sigmaX + clamp(aug[4][6], -0.4, 0.4);
     sigmaY = sigmaY + clamp(aug[5][6], -0.4, 0.4);
     if (N0 < 1.0) { N0 = 1.0; } if (bg0 < 0.0) { bg0 = 0.0; }
-    if (sigmaX < 0.5) { sigmaX = 0.5; } if (sigmaY < 0.5) { sigmaY = 0.5; }
+    sigmaX = clamp(sigmaX, ${MLE_MIN_SIGMA.toFixed(1)}, ${MLE_MAX_SIGMA.toFixed(1)}); sigmaY = clamp(sigmaY, ${MLE_MIN_SIGMA.toFixed(1)}, ${MLE_MAX_SIGMA.toFixed(1)});
     if (abs(x0-ox) < fp.eps && abs(y0-oy) < fp.eps && lambda2 < 0.05) { converged = 1.0; finalFisher = true; }
   }
   resultsA[m] = vec4f(x0, y0, N0, bg0);
@@ -14681,7 +14681,7 @@ async function fitBatchGpuFlatEll3D(engine, seedsA, seedsB, windows, frameIdx, n
     const sx=rB[m*4],sy=rB[m*4+1],lpx=rB[m*4+2],lpy=rB[m*4+3];
     const lpsx=rC[m*4],lpsy=rC[m*4+1],bgstd=rC[m*4+2],conv=rC[m*4+3],llr=rD[m];
     const cx=seedsB[m*4+2], cy=seedsB[m*4+3];
-    if(conv>0.5 && photons>1+1e-9 && Math.abs(x-cx)<=r && Math.abs(y-cy)<=r && isFinite(x) && isFinite(lpx) && isFinite(lpy) && lpx>=0 && lpy>=0){
+    if(mleFitAccepted(conv>0.5, photons, sx, sy, x-cx, y-cy, seedsB[m*4]) && isFinite(lpx) && isFinite(lpy) && lpx>=0 && lpy>=0){
       out.push({x,y,photons,bg,bgstd,sx,sy,sigma:(sx+sy)/2,lpx,lpy,lpsx,lpsy,llr,frame:frameIdx[m],_candidatePixel:candidatePixels?candidatePixels[m]:undefined});
     }
   }
@@ -14760,7 +14760,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     sigmaX = sigmaX + clamp(aug[4][6], -0.4, 0.4);
     sigmaY = sigmaY + clamp(aug[5][6], -0.4, 0.4);
     if (amp0 < 1.0) { amp0 = 1.0; } if (bg0 < 0.0) { bg0 = 0.0; }
-    if (sigmaX < 0.5) { sigmaX = 0.5; } if (sigmaY < 0.5) { sigmaY = 0.5; }
+    sigmaX = clamp(sigmaX, ${MLE_MIN_SIGMA.toFixed(1)}, ${MLE_MAX_SIGMA.toFixed(1)}); sigmaY = clamp(sigmaY, ${MLE_MIN_SIGMA.toFixed(1)}, ${MLE_MAX_SIGMA.toFixed(1)});
     if (abs(x0-ox) < fp.eps && abs(y0-oy) < fp.eps && lambda2 < 0.05) { converged = 1.0; finalFisher = true; }
   }
   resultsA[m] = vec4f(x0, y0, amp0, bg0);
@@ -14811,7 +14811,7 @@ async function fitBatchGpuFlatRotFixed(engine, seedsA, seedsB, windows, frameIdx
     const sx=rB[m*4],sy=rB[m*4+1],lpx=rB[m*4+2],lpy=rB[m*4+3];
     const lpsx=rC[m*4],lpsy=rC[m*4+1],bgstd=rC[m*4+2],conv=rC[m*4+3],llr=rD[m];
     const cx=seedsB[m*4+2], cy=seedsB[m*4+3];
-    if(conv>0.5 && amp>1+1e-9 && Math.abs(x-cx)<=r && Math.abs(y-cy)<=r && isFinite(x) && isFinite(lpx) && isFinite(lpy) && lpx>=0 && lpy>=0){
+    if(mleFitAccepted(conv>0.5, amp, sx, sy, x-cx, y-cy, seedsB[m*4]) && isFinite(lpx) && isFinite(lpy) && lpx>=0 && lpy>=0){
       out.push({x,y,photons:amp*2*Math.PI*sx*sy,bg,bgstd,sx,sy,sigma:(sx+sy)/2,angle:angleFixed,lpx,lpy,lpsx,lpsy,lpangle:NaN,llr,frame:frameIdx[m],_candidatePixel:candidatePixels?candidatePixels[m]:undefined});
     }
   }
@@ -14914,7 +14914,7 @@ ${fixBg?'    // FIX_BG: background pinned at its seed — see wgslFitSpherical()
     sigmaY = sigmaY + clamp(aug[5][7], -0.4, 0.4);
     angle0 = angle0 + clamp(aug[6][7], -0.2, 0.2);
     if (amp0 < 1.0) { amp0 = 1.0; } if (bg0 < 0.0) { bg0 = 0.0; }
-    if (sigmaX < 0.5) { sigmaX = 0.5; } if (sigmaY < 0.5) { sigmaY = 0.5; }
+    sigmaX = clamp(sigmaX, ${MLE_MIN_SIGMA.toFixed(1)}, ${MLE_MAX_SIGMA.toFixed(1)}); sigmaY = clamp(sigmaY, ${MLE_MIN_SIGMA.toFixed(1)}, ${MLE_MAX_SIGMA.toFixed(1)});
     if (abs(x0-ox) < fp.eps && abs(y0-oy) < fp.eps && lambda2 < 0.05) { converged = 1.0; finalFisher = true; }
   }
   resultsA[m] = vec4f(x0, y0, amp0, bg0);
@@ -14958,8 +14958,8 @@ const WGSL_FIT_ROT_FREE=wgslFitRotFree(false);
 // and no angleFixed uniform (Params is the plain 4-field shape again).
 const GPU_FIT_SPEC_ROT_FREE={key:'fit-rot-free', wgsl:WGSL_FIT_ROT_FREE, maxIter:25, results:[16,16,16,16]};
 const GPU_FIT_SPEC_ROT_FREE_FIXBG={key:'fit-rot-free-fixbg', wgsl:wgslFitRotFree(true), maxIter:25, results:[16,16,16,16]};
-const GPU_FIT_SPEC_ROT_PIN={key:'fit-rot-pin', wgsl:wgslFitRotFree(false,true), maxIter:25, results:[16,16,16,16]};
-const GPU_FIT_SPEC_ROT_PIN_FIXBG={key:'fit-rot-pin-fixbg', wgsl:wgslFitRotFree(true,true), maxIter:25, results:[16,16,16,16]};
+const GPU_FIT_SPEC_ROT_PIN={key:'fit-rot-pin', wgsl:wgslFitRotFree(false,true), maxIter:25, results:[16,16,16,16], pinned:true};
+const GPU_FIT_SPEC_ROT_PIN_FIXBG={key:'fit-rot-pin-fixbg', wgsl:wgslFitRotFree(true,true), maxIter:25, results:[16,16,16,16], pinned:true};
 async function fitBatchGpuFlatRotFree(engine, seedsA, seedsB, windows, frameIdx, nMax, r, eps, slot, candidatePixels, spec=GPU_FIT_SPEC_ROT_FREE){
   if(!nMax) return [];
   // 4 result buffers => 8 bindings (7 storage), as the other elliptical kernels, which is why they
@@ -14974,7 +14974,9 @@ async function fitBatchGpuFlatRotFree(engine, seedsA, seedsB, windows, frameIdx,
     const lpsx=rC[m*4],lpsy=rC[m*4+1],bgstd=rC[m*4+2],conv=rC[m*4+3];
     const angle=rD[m*4],lpangle=rD[m*4+1],llr=rD[m*4+2];
     const cx=seedsB[m*4+2], cy=seedsB[m*4+3];
-    if(conv>0.5 && amp>1+1e-9 && Math.abs(x-cx)<=r && Math.abs(y-cy)<=r && isFinite(x) && isFinite(lpx) && isFinite(lpy) && lpx>=0 && lpy>=0){
+    // the seed σ: seedsB.x, or the mean of the split 1.05/0.95·σ0 pair (pinned rows carry the angle in seedsB.y)
+    const s0=spec.pinned ? seedsB[m*4] : (seedsB[m*4]+seedsB[m*4+1])/2;
+    if(mleFitAccepted(conv>0.5, amp, sx, sy, x-cx, y-cy, s0) && isFinite(lpx) && isFinite(lpy) && lpx>=0 && lpy>=0){
       out.push({x,y,photons:amp*2*Math.PI*sx*sy,bg,bgstd,sx,sy,sigma:(sx+sy)/2,angle,lpx,lpy,lpsx,lpsy,lpangle,llr,frame:frameIdx[m],_candidatePixel:candidatePixels?candidatePixels[m]:undefined});
     }
   }
@@ -26258,8 +26260,8 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
   // − in-flight worker frame batches (frameBatchReserve, set once pool/BATCH
   // are known) − the loaded stack's own cache (stack.residentBytes; `stack` is
   // the parameter, correct headlessly). Warning at 80% of that. Locs cost
-  // LOC_ROW_BYTES each (likely an underestimate). Checked at the three
-  // onProgress sites; the next shouldStop() turns it into a stop.
+  // LOC_ROW_BYTES each (likely an underestimate). Checked at every onProgress
+  // site and after each GPU fit batch; the next shouldStop() turns it into a stop.
   const renderBytesEstimate = estimateReconBytes(w*config.mag, h*config.mag, config.zcolor, config.rblur, config.renderMode, 0, config.renderAs);
   const stackResidentBytes = stack.residentBytes||0;
   let frameBatchReserve=0;   // set below, once pool/BATCH are known (worker paths only)
@@ -26493,7 +26495,7 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
     // temporary slot (see makeGpuFitSlotPool()). Named slotPool: `pool` is
     // the worker pool.
     const slotPool=makeGpuFitSlotPool(gpuEngine, gpuFitSpec, gpuBatchSize, k2, MAX_GPU_INFLIGHT+1);
-    let gpuFailed=false,fallbackBatches=0,gpuFailureLogged=false,pendingTasks=0,firstTaskAt=0,lastTaskAt=0;
+    let draining=false,gpuFailed=false,fallbackBatches=0,gpuFailureLogged=false,pendingTasks=0,firstTaskAt=0,lastTaskAt=0;
     const fitPackedOnCpu=(slot,nb)=>{
       const out=[];
       for(let m=0;m<nb;m++){
@@ -26552,6 +26554,7 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
             L.z=polyEval(zcal.coef, zcal.basis==='ln'?Math.log(rc):rc); }
           locs.push(L);
         }
+        if(!draining) checkLocsMemory();   // the fits lag detection; while draining there is nothing left to stop
         // Guarded and timed on the settled promise, like the other previews.
         if(locs.length && !srPreviewBusy && performance.now()-lastSrMs>previewInterval){
           const tp=performance.now(); lastSrMs=performance.now(); srPreviewBusy=true;
@@ -26617,7 +26620,7 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
              +`${MAX_GPU_INFLIGHT} in flight`,
       // Wait for queued batches too, not just active ones. A Run always
       // drains (also on Stop/error), so freeing the pool here is safe.
-      drain: async()=>{ flushGpuBatch(false);
+      drain: async()=>{ draining=true; flushGpuBatch(false);
         while(pendingTasks>0 || gpuActive>0 || gpuQueue.length) await new Promise(res=>setTimeout(res,10));
         if(cur) slotPool.release(cur);
         slotPool.destroy(); },
@@ -26676,6 +26679,7 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
     if(pool){
       poolUsed=true;                          // workers detect, GPU fits
       const BATCH=Math.max(config.workerBatchMin, Math.min(config.workerBatchMax, Math.ceil(n/(pool.length*config.workerBatchTarget))));
+      frameBatchReserve = 2*pool.length*BATCH*w*h*4;   // in-flight frames, as in the CPU pool branch below
       onLog(`GPU fit: ${pool.length} CPU workers detecting × ${BATCH}-frame batches, ${acc.summary}`);
       let next=firstIdx, doneF=0, inflight=0;
       await new Promise(resolve=>{
@@ -26708,11 +26712,11 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
             if(d.m) appendBlock(d.seedsA,d.seedsB,d.windows,d.frameIdx,d.candidatePixels,d.m);
             tDetect+=d.tD; nCand+=d.nC;
             doneF+=d.count; processed=doneF; inflight--;
-            onProgress(100*doneF/n);
+            onProgress(100*doneF/n); checkLocsMemory();
             if(d.preview && batchStart>latestFi){ latestFi=batchStart; latestImg=d.preview; }
             dispatch(wk);
           };
-          wk.onerror=ev=>{ err=new Error('worker failed: '+(ev.message||'unknown')); finish(); };
+          wk.onerror=ev=>{ err=new Error('worker failed: '+(ev.message||'unknown')); inflight--; finish(); };
           dispatch(wk);
         });
         finish();
@@ -26737,7 +26741,7 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
           if(fi>latestFi){ latestFi=fi; latestImg=img; }
           processed=fi-firstIdx+1;
           if(performance.now()-lastYield>50){
-            onProgress(100*processed/n);
+            onProgress(100*processed/n); checkLocsMemory();
             await tick(); lastYield=performance.now();
             if(shouldStop()||err){ stopped=true; break outerGpu; }
           }
@@ -26746,7 +26750,7 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
     }
     await acc.drain();   // drain any still-in-flight GPU dispatch(es)
     rawTimerDone=true;   // stop scheduleRawPreview's ticker — its own last setTimeout is a harmless no-op once it fires
-    if(err) throw err;
+    if(err){ resetPool(); throw err; }
     if(shouldStop()) stopped=true;
     // GPU batches (and, in the pool sub-branch, worker detection batches)
     // both complete out of order — sort so results don't depend on
@@ -26873,7 +26877,7 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
                 }); }
               dispatchChunk(wk);
             };
-            wk.onerror=ev=>{ err=new Error('worker failed: '+(ev.message||'unknown')); finishChunk(); };
+            wk.onerror=ev=>{ err=new Error('worker failed: '+(ev.message||'unknown')); cInflight--; finishChunk(); };
             dispatchChunk(wk);
           });
           finishChunk();
@@ -26934,13 +26938,13 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
               previewMs+=dt; srPreviewBusy=false;
             }); }
         };
-        wk.onerror=ev=>{ err=new Error('worker failed: '+(ev.message||'unknown')); finish(); };
+        wk.onerror=ev=>{ err=new Error('worker failed: '+(ev.message||'unknown')); inflight--; finish(); };
         dispatch(wk);
       });
       finish();                                    // handles n===0
     });
     rawTimerDone=true;   // stop scheduleRawPreview's ticker — its own last setTimeout is a harmless no-op once it fires
-    if(err) throw err;
+    if(err){ resetPool(); throw err; }
     if(shouldStop()) stopped=true;
     // Batches complete out of order; sort so results don't depend on
     // worker scheduling (stable sort keeps within-frame order).
@@ -30633,7 +30637,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.10-dev · build 2026-12-23a — development version after v0.13.9.`);
+log(`webSMLM v0.13.10-dev · build 2026-12-23b — development version after v0.13.9: a crashed worker ends the Run, the memory guard also covers GPU fits, one accept rule for CPU and GPU fits, faster temporal median.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
