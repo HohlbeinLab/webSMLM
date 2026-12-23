@@ -38,7 +38,6 @@
     "gpu:bench:real": "node ../tests/gpu/bench-real-data.mjs",
     "gpu:bench:3d-fit": "node ../tests/gpu/bench-3d-fit.mjs",
     "gpu:bench:live-render": "node ../tests/gpu/bench-live-render.mjs",
-    "gpu:bench:detect": "node ../tests/gpu/bench-detect.mjs",
     "gpu:bench:stages": "node ../tests/gpu/bench-gpu-stages.mjs",
     "gpu:bench:frc": "node ../tests/gpu/bench-frc.mjs",
     "gpu:bench:dme": "node ../tests/gpu/bench-dme-drift.mjs",

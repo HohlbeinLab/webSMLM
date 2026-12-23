@@ -107,7 +107,6 @@ const ROSTER = [
   T('harness', 'dashboard', 'test-dashboard.mjs'),
   T('harness', 'browser-launch', 'test-browser-launch.mjs'),
     T('validation', 'self-consistency', 'test-score-self-consistency.mjs'),
-  B('gpu', 'detect', 'bench-detect.mjs'),
   B('gpu', 'fit', 'bench-fit.mjs'),
   B('gpu', 'render', 'bench-render.mjs'),
   B('gpu', 'frc', 'bench-frc.mjs'),

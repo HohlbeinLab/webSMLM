@@ -200,6 +200,6 @@ try {
   assert.ok(!ui.bitmap.pc && !ui.bitmap.index, `Render as = Bitmap: ${JSON.stringify(ui.bitmap)}`);
   assert.ok(ui.viewport.viewport && ui.viewport.frame && ui.viewport.norm === ui.viewport.vpNorm && ui.viewport.norm > 0 && !ui.viewport.patch, `viewport bitmap: ${JSON.stringify(ui.viewport)}`);
   console.log(`  panel: ${ui.frame.w}×${ui.frame.h} px point-cloud frame (${ui.where}), redrawn after zooming (s = ${ui.zoomed.s.toFixed(3)} render px per device px); at 1 px/render px its colours = the bitmap canvas (${(ui.same.badFrac * 100).toFixed(3)} % of px differ by > 2 levels); Bitmap mode drops it; a viewport bitmap gets one with the overview's display max`);
-  console.log(assertPointCloudRun(assert, await pointCloudRunCheck(page, { useGpu: false }), 'CPU'));
+  console.log(assertPointCloudRun(assert, await pointCloudRunCheck(page, { useGpu: false, method: 'gaussmleEll' }), 'CPU'));
   console.log('Point cloud (CPU): PASS');
 } finally { await browser.close(); }

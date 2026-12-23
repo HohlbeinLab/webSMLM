@@ -12,7 +12,7 @@ paragraph here to the new current behaviour; don't append a "reported… fixed�
 
 webSMLM is a **single-file** browser tool for single-molecule localization microscopy (SMLM): the
 whole application — HTML, CSS, JavaScript and the two bundled decoders (pako, UTIF) — lives in
-`webSMLM.html` (about 29,000 lines). It loads a raw movie, detects/localizes emitters and renders a
+`webSMLM.html` (about 31,000 lines). It loads a raw movie, detects/localizes emitters and renders a
 super-resolution image, **entirely client-side** (no upload, no server, no network calls at runtime; the one exception is
 the bundled segmentation model, downloaded from the site the page came from only after the user clicks its Download
 button and accepts a warning that this is a network request, see **segmodel**). Any new request the app would make
@@ -86,6 +86,7 @@ what makes GUI and command-line use interchangeable.
   `0x0ABECEDA`) → TIFF (require `t256`/`t257`: UTIF returns one empty IFD for non-TIFF bytes) →
   whole-file (`file.arrayBuffer()`) or streamed (`loadMultiIfdStreaming()`), split at
   `effSliceMin = min(~1.5 GB, readBudget())` (so `memgb=0` streams everything).
+  - Uncompressed frames are decoded by one function on every path, `makeFrameDecoder()`.
   - **BigTIFF** (magic 43, UTIF can't read it) always takes `loadMultiIfdStreaming()`, which reads
     both formats (8-byte offsets/counts, 20-byte entries); frame strips must be contiguous (checked
     on the first and last frame). Test: `tests/io/test-bigtiff.mjs`.
@@ -121,8 +122,9 @@ what makes GUI and command-line use interchangeable.
     (`parseCsvLocs()`), `.hdf5`/`.h5` (Picasso) and `.smlm` (`parseSmlmLocs()`: ZIP + `manifest.json` + binary tables, rows stored
     one after another, little-endian; streamed through `DecompressionStream`, pako fallback; frames
     1-based). Both go through `makeLocColumnMapper()` (`LOC_COLUMNS`: header aliases incl. ShareLoc's
-    `sigma_nm_` renaming, unit conversion as `v*mul/div` so a CSV value gives exactly `v/px`). A new loc
-    field or format alias is one `LOC_COLUMNS` entry. Picasso `.hdf5` (`parsePicassoLocs()`): `readHdf5Table()`
+    `sigma_nm_` renaming, unit conversion as `v*mul/div` so a CSV value gives exactly `v/px`). `LOC_COLUMNS` is the one
+    list of localization columns, for reading, the CSV, the `.smlm`, the Picasso names and the table: a new loc field
+    or format alias is one entry there (plus its place in `TABLE_COLUMN_ORDER`/`SMLM_COLUMN_ORDER`). Picasso `.hdf5` (`parsePicassoLocs()`): `readHdf5Table()`
     is a minimal HDF5 reader (superblock v0/v1, symbol-table groups, v1 object headers, contiguous
     compound table, `/metadata` JSON string); structure is read through 64 KiB pages fetched on demand
     (the parse throws `{hdf5Page}`, the page is read and the parse retried), the table in 32 MB slices.
@@ -435,8 +437,9 @@ what makes GUI and command-line use interchangeable.
   back) and Picasso `.hdf5` (`buildPicassoBlob()`: `hdf5LocsHead()` writes a minimal h5py-style file,
   superblock v0 + v1 object headers + symbol-table group, `/locs` compound of 4-byte columns, `/metadata`
   a fixed-length JSON string; `picassoTableColumns()`: Picasso's names, px, frames from 0, no pixel-edge
-  shift, a column missing for some locs is left out because Picasso drops rows with NaN). A new loc field
-  goes in `buildCsvText()` and `smlmTableColumns()` (and `LOC_COLUMNS` to read it back). Test:
+  shift, a column missing for some locs is left out because Picasso drops rows with NaN). The columns of all three
+  come from `LOC_COLUMNS` (MODULE: pipeline) through `locOutColumns()`, with compiled per-column accessors (a generic
+  `L[key]` lookup is several times slower). Test:
   `tests/io/test-save-loc-formats.mjs` (h5py, and Picasso when `PICASSO_PYTHON`/python3 has it).
   ThunderSTORM-compatible CSV (`buildCsvText()` returns ~5000-row `parts`, never one
   string). Every save (`saveBlob()`, `savePlotEither()`, `pickLocSaveTarget()`/`writeLocSave()`) uses the File System Access
@@ -734,7 +737,7 @@ what makes GUI and command-line use interchangeable.
 - **table** — "View data/filtering": column-oriented (`tableColumnInfo()`, `tableColumnValue()`,
   `tableRowFromLoc()` only for the ≤ `TABLE_CAP` shown rows; `topKSorted()` instead of full sorts), so
   10M+ locs stay workable. Filters are `(L, i) => bool`; `parseFilter(str, cols, valueOf)` is shared
-  with the track table. The SR crop tool pushes an x/y clause into the same `_tableFilters`.
+  with the track table and takes column names in any case. The SR crop tool pushes an x/y clause into the same `_tableFilters`.
   `tempClustering(XY|Z|Memory)` clauses change the base row set (`clusterEvents()`,
   `getBaseLocs()`). Filters are logged as the full cumulative list; `tableFiltersCore()` replays them
   headlessly. `checkTableSize()` uses `TABLE_FILTER_ROW_BYTES` (32). `clearTableState()` empties
