@@ -609,10 +609,9 @@ NAXIS other than 2/3, or a BITPIX outside the FITS standard's own 5 sample
 formats, throws a clear unsupported-format error. No pixel size/frame time
 is stored in this format — only camera/acquisition metadata (model, gain,
 exposure, temperature) is logged. See **in/out** in `CLAUDE.md` for
-the file-format details. `runFTM()` (optional, `ftmEnabled`)
-runs right after either loader finishes, replacing `stack` with a fresh
-`makeStack()`-backed one holding the temporal-median-corrected frames —
-see [§3](#3-parameters-params-registry)'s FTM table for the full behaviour.
+the file-format details. The temporal median filter (optional,
+`ftmEnabled`) never replaces the loaded stack: corrected frames are computed
+when they are needed — see [§3](#3-parameters-params-registry)'s FTM table.
 `makeCroppedStack(rawStack,x0,y0,x1,y1)` is the raw-panel crop tool's
 (`rawCropBtn`) own wrapper, same idea: every fetched frame is sliced to
 the `[x0,x1)×[y0,y1)` sub-rectangle, with that corner becoming the new
@@ -2834,13 +2833,12 @@ its own raw-frame history cache.
 | `chunkmb` | Stream heap chunk (MB) | number | 50 | 2000 | 50 | 500 on desktop/laptop, **250** on a memory-constrained device |
 | `rotateMovie` | Rotate movie | enum | — | — | — | `'0'` (`'90'`, `'180'`, `'270'`) |
 
-Two genuinely separate settings (an earlier version used one shared `memgb` field for both):
+Two separate settings:
 
 - **Total memory budget (GB)** (`memBudgetGB`) is an overall safety ceiling.
   `checkLocsMemory()` (a growing Localize run), `checkRenderSize()` (the reconstruction buffers), and
   `checkTableSize()` (the locs table/crop filter) all compare their own real, combined memory
-  estimates against it. With no budget set (blank/∞, the desktop default), these no longer skip the
-  check entirely: on a browser that reports its own heap limit (Chrome/Edge, via
+  estimates against it. With no budget set (blank/∞, the desktop default), on a browser that reports its own heap limit (Chrome/Edge, via
   `performance.memory.jsHeapSizeLimit`), they fall back to 80% of that real number instead, so a
   genuinely oversized operation still refuses with a clear message rather than risking an out-of-memory
   tab crash. Safari (no such API) still gets no automatic ceiling here — set one by hand if needed.
@@ -3423,8 +3421,8 @@ here, then run the script, never edit the `.hint` div directly):
 </ul>
 <p><b>Fit method</b> — σ_noise below is the spread of the filtered image, not the PSF width.</p>
 <ul>
-  <li><b>Phasor 2D/3D</b> — ~100–250× faster per candidate (265× on the GATTA-PAINT test stack). No per-localization uncertainty; 3D needs a phasor-magnitude calibration.</li>
-  <li><b>Gaussian LS 2D</b> — ordinary least-squares; ≈ slightly better precision than phasor, much slower.</li>
+  <li><b>Phasor 2D/3D</b> — closed form, no iteration: the fastest fit (about 2–3× faster per candidate than Gauss MLE spherical on the CPU), though a whole Localize takes about as long, because detection and reading the movie then set the time. No per-localization uncertainty; 3D needs a phasor-magnitude calibration.</li>
+  <li><b>Gaussian LS 2D</b> — ordinary least-squares; slightly better precision than phasor at nearly its speed.</li>
   <li><b>Gauss MLE spherical</b> (default) — Poisson-optimal, one symmetric σ, reports a real CRLB uncertainty; cost ≈ LS.</li>
   <li><b>Gauss MLE elliptical</b> / <b>Gauss MLE rotated elliptical</b> — independent σx/σy (axis-aligned, or at a rotation angle) instead of one symmetric σ; see <b>3D localisation</b> below.</li>
 </ul>
@@ -3572,16 +3570,7 @@ more than a bounded amount of raw/corrected data at once:
     is never asked to do both jobs at once. This matters because each
     worker has exactly **one** `onmessage` slot, not a job queue: without
     the barrier, an FTM-correction reply and a detect/fit reply could
-    clobber each other's handler mid-flight. An earlier version ran chunk
-    correction unconditionally on the main thread (to sidestep that
-    conflict without a barrier) — measured as the dominant cost on a fast
-    fitter with large frames (~7.5 s FTM vs. ~5.4 s total detect/fit CPU
-    on a 256×256×1200 case, 8% worker utilisation). The barrier-phased
-    design gets full parallelism for both phases instead, at the cost of
-    losing the small pipelining overlap ("fetch/correct the next chunk"
-    while "fitting the previous one") the non-FTM continuous-dispatch
-    loop gets for free — benchmark-confirmed small next to what
-    parallelizing the FTM phase itself buys back.
+    clobber each other's handler mid-flight.
 
   Both implementations need to fetch a *little* more context than
   `±ftmWindow/2` around a chunk's core frames whenever that chunk's core
@@ -3590,12 +3579,9 @@ more than a bounded amount of raw/corrected data at once:
   window would otherwise be clamped further than the chunk's own edge
   padding accounts for — the same per-frame clamp `ftmSeriesGlobal`
   applies internally, just computed once for the chunk's own worst-case
-  frame instead of the chunk's own start/end. Getting this wrong doesn't
-  crash or obviously misbehave — it silently starves the last few frames
-  of a stack of part of their correct background window, biasing their
-  photon counts by a few percent — so a barrier-phased-worker-vs-serial
-  A/B correctness check (not eyeballing loc counts, which stayed close)
-  is what caught it.
+  frame instead of the chunk's own start/end. Without it the
+  last frames of a stack lose part of their background window, which biases
+  their photon counts by a few percent (test: `tests/cpu/test-ftm-median.mjs`).
 
   **Memory**: `chunkmb`'s `/2` split assumes only a chunk's raw context and
   corrected output need to coexist — true for the FTM-correction phase
@@ -4414,6 +4400,7 @@ not available for Phasor 3D), `sigma1st` (sSMLM paired results only — the
 
 **Filter syntax:** `field op value`, chained with `and`/`or`
 (e.g. `intensity > 1000 and uncertainty < 20`); `op` ∈ `> < >= <= == = !=`.
+Every column can be used, its name in upper or lower case.
 Enter commits a clause; clauses stack cumulatively (ANDed as a whole).
 Typing `reset` clears all of them. An autocomplete dropdown suggests
 matching field names as you type (↑/↓ to move, Enter/Tab to accept),

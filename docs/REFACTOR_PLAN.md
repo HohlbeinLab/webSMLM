@@ -209,7 +209,7 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
     `gaussianMLEspheric()`'s own reported photon count has real-world scatter matching its own
     Cramér-Rao bound, which is genuinely, unavoidably worse than naive photon-counting statistics
     because it jointly estimates 5 correlated parameters (x, y, N, bg, sigma) — confirmed directly via
-    `tests/gpu/test-mle-vs-aperture-variance.mjs` (CRLB ≈2x the naive floor, matching MLE's own
+    `tests/cpu/test-mle-vs-aperture-variance.mjs` (CRLB ≈2x the naive floor, matching MLE's own
     empirical std within a few percent). `apertureIntensity()` pays a much smaller version of the same
     tax (no joint position/width fit, only a background percentile), so its own variance is closer to
     the naive floor, at the cost of a real, known systematic undercount bias. Idea (not scoped, "think

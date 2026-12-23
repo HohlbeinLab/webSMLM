@@ -130,8 +130,8 @@ what makes GUI and command-line use interchangeable.
     (the parse throws `{hdf5Page}`, the page is read and the parse retried), the table in 32 MB slices.
     Positions stay in camera px (`lastResult.coordsInPx`: `rescaleLoadedCsv()` only records the new
     Pixel size); `Pixelsize` from `/metadata` or a `.yaml` picked with the file (`parsePicassoYaml()`)
-    sets Pixel size. Test: `tests/io/test-picasso-hdf5.mjs` (h5py fixtures, Picasso's sample files). Test: `tests/io/test-loc-formats.mjs` (CSV parity
-    with the previous parser, synthetic `.smlm`, the real ShareLoc file when present).
+    sets Pixel size. Tests: `tests/io/test-picasso-hdf5.mjs`,
+    `tests/io/test-loc-formats.mjs`.
   - `makeCroppedStack()` (raw-panel crop) replaces `stack` with a sliced wrapper (original kept in
     `originalStack`), so nothing downstream needs offsets; crop bounds ride on the stack for logged
     commands (`cropCmdFields()`). A crop or uncrop does not start the segmentation over: the segmentation stays on and
@@ -224,28 +224,20 @@ what makes GUI and command-line use interchangeable.
     radius). `mleFitAccepted()` is the one rule for the four CPU MLE fitters and the four GPU wrappers (smFRET's
     fixed-background and pinned-angle kernels included); the kernels clamp σ to the same bounds. Test: `tests/gpu/test-run-guards.mjs`.
   - **Shape test** (`shapeTest`/`shapeTestThr`, on at −1, MLE methods only; Smith et al. 2010): the
-    fitters return `llr`, the mean per-pixel log-likelihood ratio over the window, in the *Stirling form*
-    `x·ln(μ/x) − μ + x` (x = 0 → −μ) — the exact Poisson likelihood of SI eq. 7 is never above −1, so
-    it cannot carry a fixed threshold. A correct model scores ≈ −0.5 independent of photons, background
-    and window. sCMOS read noise is allowed for by adding `rnVar` (= `pcfoRnstd`², none when F² > 1) to
-    data and model. `mleLlrTerm()` is the reference formula; the CPU fitters inline it (stringified into
-    workers), the four GPU kernels repeat it (uniform `rn`, an extra result buffer: spherical's
-    `resultsC` is a vec2f, the elliptical kernels have a 4th/`resultsD` output, so they need ≥ 7
-    storage buffers, `gpuStorage7`), **change all together**. `runCore()`'s `acceptShape()` drops fits at
-    every site a loc is made (worker unpack ×2, serial loop, GPU result loop) and `showFrame()`'s live
-    preview does the same; the worker message carries `llr` as its 16th float (stride 16/17).
-    `result.shapeTest` and a log line count the dropped fits. The statistic needs photon units: a probe of
-    ~8 frames before the Run (`probeShapeCalibration()`/`shapeMiscalibrated()`; with FTM each is corrected alone by
-    `ftmFrame()`, never through the chunked FTM stack) skips the test with a
-    warning when the median `llr` is below −3 (`SHAPE_MISCAL_MEDIAN`; Gain/Camera offset at their defaults
-    on raw counts gives tens below), and `showFrame()` decides per frame, reusing the Run's decision
-    (`_shapeCalCache`) on sparse frames; the **Shape test checkbox is then unticked**
-    (`untickShapeTestUncalibrated()`, from the `run()` wrapper and the preview; `runCore()` stays DOM-free
-    and only reports `shapeTest.skipped = {reason:'probe', median, n}`). Before that, `shapeCameraSet()`:
-    while Gain is 1 and Camera offset 0 (the defaults) the rows are greyed out (`syncShapeTestRows()`,
-    `.row.dimmed`) and `runCore()`/`showFrame()` do not apply the test (`skipped = {reason:'defaults'}`). Not applied to phasor/LS or smFRET
-    extraction. Test: `tests/gpu/test-shape-test.mjs`. The `psf_fitting` branch's `psfmle` fitter would
-    need the same `llr`/`rnVar` and an `acceptShape()` call when it comes back.
+    fitters return `llr`, the mean per-pixel log-likelihood ratio over the window in the *Stirling form*
+    `x·ln(μ/x) − μ + x` (x = 0 → −μ); the exact Poisson likelihood is never above −1, so it cannot carry
+    a fixed threshold. A correct model scores ≈ −0.5 whatever the photons, background and window. Read
+    noise: `rnVar` (= `pcfoRnstd`², none when F² > 1) is added to data and model. `mleLlrTerm()` is the
+    reference formula; the CPU fitters inline it and the four GPU kernels repeat it (an extra result
+    output; the elliptical kernels need ≥ 7 storage buffers, `gpuStorage7`): **change all together**.
+    `runCore()`'s `acceptShape()` drops fits wherever a loc is made, `showFrame()`'s preview does the same.
+    It needs photon units: with Gain 1 and Camera offset 0 it is not applied (`shapeCameraSet()`, rows
+    greyed out by `syncShapeTestRows()`), and a probe of ~8 frames before the Run
+    (`probeShapeCalibration()`; with FTM each frame is corrected alone by `ftmFrame()`, never through the
+    chunked FTM stack) skips it when the median `llr` is below `SHAPE_MISCAL_MEDIAN` (−3) and unticks the
+    checkbox (`untickShapeTestUncalibrated()`; `runCore()` only reports `shapeTest.skipped`). Not applied
+    to phasor/LS or smFRET. Test: `tests/gpu/test-shape-test.mjs`. The `psf_fitting` branch's `psfmle`
+    fitter needs `llr`/`rnVar` and an `acceptShape()` call when it comes back.
   - `gaussianMLEellipticangled()`: fixed angle (from `sSmlmAngleCenter` when **3D localisation** is
     unticked) or free (7 params; seed split 1.05/0.95·σ0); optional `fixedBg` (seeded from second
     moments, `momentEllipseSeed()`) and `pinnedAngle`.
@@ -284,79 +276,42 @@ what makes GUI and command-line use interchangeable.
   - `renderMode`: `'fixed'` (default: bin + one blur `rblur`), `'precision'` (each loc splats its
     CRLB-sized Gaussian, integrated per pixel via `mleGInt()`, separable, σ capped at
     `MAX_SPLAT_SIGMA_PX`; live streaming starts in this mode), `'dither'` (stochastic, CPU only).
-    The GPU kernels (`WGSL_RENDER_*`) must produce the same image as the CPU path; precision mode's
-    float atomics use a CAS loop on purpose (fixed point biased pixels).
+    The GPU kernels (`WGSL_RENDER_*`) must produce the same image as the CPU path.
   - Memory: `estimateRenderBytes()` (whole image), `estimateReconBytes()` (the smaller of that and
     the viewport's, used by `runCore()`'s reserve and the Mem readout), `checkRenderSize()` throws
     before allocating (per-side `CANVAS_MAX_DIM` 16384; budget from `effectiveMemBudgetBytes()` —
     `memBudgetGB`, else 0.8 × the browser's reported heap limit, else Infinity). `renderSuperRes()`
     passes locs + `stackResidentBytes` as `reserveBytes` (a parameter, never the `stack` global,
     which `analyze()` shadows). `LOC_ROW_BYTES` (200) is the shared per-loc estimate.
-  - **Viewport reconstruction** (interactive panel only, `allowViewport`): when `srRenderPlan()`
-    says the image exceeds `CANVAS_MAX_DIM` or the budget, `srFull` becomes a plain object
-    `{width, height, _viewport, overview, ovK, patch, norm, …}` — every srFull-px coordinate, the
-    view, crop and measure tools work unchanged. `srRenderRegion()` evaluates the full render only
-    at every k-th pixel of a rectangle, straight from the locs (bins, the `blurInto()` kernel with
-    its mirrored edges via `srMirrorWeight()`, or splats): equal to the dense render's pixels up to
-    float rounding, cost O(locs + samples) at any magnification. `overview` = whole image at stride
-    `ovK` (≤ `SR_OVERVIEW_MAX` 4096/side); the display max comes from its samples. `patch` = the
-    view ± ¼ at ≥ 1 sample per device px, requested `SR_PATCH_DELAY_MS` (150) after the last
-    `drawView()` (`scheduleSrPatch()`/`requestSrPatch()`, one at a time), so pan/zoom only ever
-    redraw bitmaps. With **Use GPU acceleration** (and no `normLocs`, 'fixed'/'precision' mode)
-    `renderSuperResViewport()` keeps the locs resident on the GPU in chunks of ≤ `maxStorageBufferBindingSize/16`
-    (`gpuViewportInit()`, `vp.gpu`) and `gpuViewportRegion()` runs `WGSL_RENDER_SAMPLE` (one thread per loc,
-    64-bit fixed-point integer atomic adds, no compare-and-swap: that does not compile in Safari 27's Metal back end) into a
-    sample-grid accumulator (≤ ~16.7M samples), a combine pass to f32, then the whole-image colour map,
-    max-reduction and histogram kernels (the whole-image 'precision' kernel, `WGSL_RENDER_PRECISION`, likewise accumulates
-    64-bit fixed point in four buffers, `GPU_PREC_SC`/`GPU_PREC_SCZ`, then the same combine pass; **never use `atomicCompareExchangeWeak`**, Safari 27 cannot compile it): the buffers are independent of the image size, so they fit the default
-    128 MiB buffer limit. `srRenderPlan()` also picks the viewport for an image whose accumulator exceeds one storage
-    buffer (`W·H·4 > maxStorageBufferBindingSize`), where the whole-image GPU path would fall back to the CPU. A GPU
-    failure (or an empty overview) drops to the CPU sampler on `vp.local` (main thread). Otherwise the render worker keeps the packed locs
-    (`vpInit`/`vpRegion` messages, `_rwVp`); no worker → main thread. Draw through `srDrawImage()`;
-    export and line profile render their own region (`srViewportRegion()`). Tests:
-    `tests/cpu/test-viewport-render.mjs` (sampler vs dense render in every mode, display max, a
-    30000-px-wide panel with its zoomed patch) and `tests/gpu/test-viewport-gpu.mjs` (GPU sampler vs CPU sampler,
-    resident chunks, the GPU-served panel).
-  - **Point cloud display** (`renderAs` `'pointCloud'`; default `'bitmap'` = the bitmap alone): a display
-    layer over the bitmap, which is still rendered and stays `srFull` (Save image, line profile, crop,
-    tilt/rotate view, GT view, `analyze()` use it untouched); `srFull._pc` holds the state, attached by
-    `rerenderNow()` via `pcAttach()`. Index (`_pcIndex`, one
-    at a time, `pcBuildIndex()`): `pcPackLocs()` (in-domain locs, edge-frame camera px, rank =
-    `pcRank()` hash of x/y/frame) then a counting sort by cell, cell = `pcCellSize()` (power of two ≥ 1
-    camera px, ≤ `PC_GRID_MAX_CELLS`), on the GPU (`pcGpuBuild()`: `WGSL_PC_GRID_COUNT` → `WGSL_PC_SCAN`/
-    `_ADD` → `WGSL_PC_GRID_SCATTER`, chunks of ≤ `maxStorageBufferBindingSize/16`, cellStart read back) or
-    the CPU (`pcSortCpu()`, transferred to the render worker: `pcInit`/`pcRegion`/`pcFree`, `_rwPc`). It is
-    reused while the locs array, w/h and colour field are the same and extended when the array grew
-    (`pcExtendIndex()`: only the new locs are packed and sent; see the live paragraph below); anything that moves
-    or reorders positions in place calls `pcForgetIndex()` (`driftCore()`, `rescaleLoadedCsv()`,
-    `clearAnalysisOutputs()`, `run()` after `runCore()`'s in-place sort by frame).
-    A frame (`pcFramePlan()` → `pcRenderRegion()` CPU / `pcGpuFrame()`: `WGSL_PC_SPLAT` + `WGSL_PC_COMBINE`
-    + the colour-map kernel) is the panel's backing store in device px, origin/pitch in srFull px, values =
-    density per srFull px; at pitch 1 on whole pixels it equals the bitmap ('fixed' without blurInto()'s
-    mirrored edges; 'dither' draws the 'precision' splat). Colours use the bitmap's whole-image norm
-    (`srImageNorm()`: `_srNorm` from every whole-image path, else `vp.norm`). Cap `pcMaxPoints` (millions): rank <
-    cap/V·2³² drawn, weighted V/drawn (the GPU counts drawn in `acc[2N]`). With a GPU index
-    `pcRequestFrame()` draws on every `drawView()` (one frame in flight); a CPU index draws
-    `SR_PATCH_DELAY_MS` after the view settles; `srDrawImage()` shows the last frame scaled meanwhile,
-    and viewport patches are skipped while a point cloud is attached. A failed GPU frame moves the index
-    to the main-thread CPU; a failed CPU frame drops `_pc`. Memory: `estimatePointCloudBytes()` (36 B/loc)
-    inside `estimateReconBytes()`.
-  - **Live point cloud** (a Run's previews and live streaming's cadence, `rerender(…, pcLive)`, with Render as =
-    Point cloud): `rerenderPcLive()` renders **no bitmap**; `srFull` is a placeholder `{width, height,
-    _viewport, _pcOnly, norm}` (`srDrawImage()` draws only the frame; `srViewportRegion()` serves Save image and
-    the line profile from the point cloud), so pan/zoom work as after the Run. The index grows: new locs go to
-    an unsorted tail (`G.tail`/`g.tail` with each loc's cell; the GPU writes only the new locs after the tail,
-    `pcGpuExtend()`; the render worker gets `pcAppend`), drawn by brute force with a cell-rect test
-    (`pcTailCount()`, the splat kernel's `rect`), so V, the cap subset and the frame equal a single index's;
-    folded (`pcFoldCpu()`: grid run, then tail, per cell = `pcSortCpu()` order; GPU: `pcGpuSort()` over the
-    chunks + tail + new) when the tail would pass `pcTailCap()` (max(65536, ½ grid)), and by every non-live
-    render. Display max: `pcLiveNorm()`, the bitmap's percentile over every k-th px (≤ `PC_NORM_SAMPLES`,
-    exact up to ~1 Mpx) accumulated from the new locs only (`srSampleAccumulate()`); the final render
-    replaces it with the bitmap's. Refused (memory) or a failed live CPU frame → `_pcLiveOff`, bitmap previews
-    for that loc set. Bitmap mode is unchanged. Tests: `tests/cpu/test-point-cloud.mjs` (= bitmap at pitch 1,
-    zoomed block sums, cap, grid query vs brute force, grown index = single index, panel, a live Run),
-    `tests/gpu/test-point-cloud-gpu.mjs` (GPU = CPU, chunks, grown GPU index, GPU panel, a live Run); both use
-    `tests/lib/point-cloud-run.mjs`.
+  - **Viewport reconstruction** (interactive panel only, `allowViewport`): when `srRenderPlan()` says the
+    image exceeds `CANVAS_MAX_DIM`, the budget or one GPU storage buffer, `srFull` becomes a plain object
+    `{width, height, _viewport, overview, ovK, patch, norm, …}`; every srFull-px coordinate, the view, crop
+    and measure tools work unchanged. `srRenderRegion()` evaluates the full render at every k-th pixel of a
+    rectangle straight from the locs (equal to the dense render up to float rounding, cost O(locs +
+    samples)). `overview` = whole image at stride `ovK` (≤ `SR_OVERVIEW_MAX` 4096/side), which also gives the
+    display max; `patch` = the view ± ¼ at screen resolution, `SR_PATCH_DELAY_MS` (150) after the last
+    `drawView()`, so pan/zoom only redraw bitmaps. On the GPU (`gpuViewportInit()`/`gpuViewportRegion()`,
+    `WGSL_RENDER_SAMPLE`) the locs stay resident in chunks and buffers don't depend on the image size; a GPU
+    failure or empty overview drops to the CPU sampler. Otherwise the render worker keeps the packed locs
+    (`_rwVp`), else the main thread. GPU accumulation is 64-bit fixed point with integer atomics; **never use
+    `atomicCompareExchangeWeak`**, Safari 27 cannot compile it. Draw through `srDrawImage()`; export and line
+    profile render their own region (`srViewportRegion()`). Tests: `tests/cpu/test-viewport-render.mjs`,
+    `tests/gpu/test-viewport-gpu.mjs`.
+  - **Point cloud display** (`renderAs` `'pointCloud'`; default `'bitmap'`): a display layer over the bitmap,
+    which is still rendered and stays `srFull` for everything else (Save image, crop, `analyze()`, …);
+    `srFull._pc` holds the state. Design, frame values and the cap: the comment at the head of the section
+    in the code. The spatial index (`_pcIndex`, `pcBuildIndex()`: GPU, render worker or main thread) is
+    reused while the locs array, w/h and colour field are the same and extended when the array grew;
+    **anything that moves or reorders positions in place calls `pcForgetIndex()`**. At pitch 1 a frame
+    equals the bitmap; colours use the bitmap's norm (`srImageNorm()`). A GPU index redraws on every
+    `drawView()`, a CPU one `SR_PATCH_DELAY_MS` after the view settles. Memory: `estimatePointCloudBytes()`
+    (36 B/loc).
+  - **Live point cloud** (Run previews and live streaming with Render as = Point cloud,
+    `rerenderPcLive()`): renders **no bitmap**; `srFull` is a placeholder (`_viewport`, `_pcOnly`). New locs
+    go to an unsorted tail, folded into the grid when it passes `pcTailCap()` and by every non-live render;
+    V, the cap subset and the frame equal a single index's. Display max: `pcLiveNorm()` until the final
+    render replaces it. Refused memory or a failed CPU frame → `_pcLiveOff`, bitmap previews. Tests:
+    `tests/cpu/test-point-cloud.mjs`, `tests/gpu/test-point-cloud-gpu.mjs`.
   - Magnification has no size cap in the panel; `analyze()` still lowers `cfg.mag` to
     `maxMagForFrame()` since `reconstruction.png` is one canvas. `mag` min is 1.
   - **Tilt/rotate view** (`view3d`, `enterView3D()`/`setView3D()`/`exitView3D()`; results with z): a
@@ -410,23 +365,17 @@ what makes GUI and command-line use interchangeable.
 - **gpu** — WebGPU engine (experimental; probed once, disabled for the session on failure or device
   loss). `runStage()` picks CPU/GPU per stage and times both for the A/B table (`logStageTable()`).
   Fit batching: `makeGpuFitAccumulator()` (in `runCore()`) and `makeGpuFitSlotPool()` (lazy
-  persistent slots); pipelines are cached as promises with explicit layouts. `initGpuEngine()` requests the device with
-  **no `requiredLimits`**, so `engine.limits` are WebGPU's spec defaults (128 MiB per storage binding,
-  256 MiB per buffer, 256 invocations/workgroup, 8 storage buffers/stage), not the adapter's maxima:
-  every stage is sized against those and against the app's own smaller caps (`gpuBatchMb`, the `1<<22`
-  viewport chunk, PCFO's 128 MiB), so asking for more would only enlarge the render chunk and the
-  whole-image render cap — allocations the viewport path exists to avoid — while making behaviour and
-  the benchmarks device-dependent. Kernel sizes come from those granted limits;
-  `tuneGpuWorkgroup()` measures the best workgroup size once per session, except where a readback takes longer than
-  `GPU_TUNE_MAX_READBACK_MS` (Firefox, ~100 ms: every size would read the same; the device heuristic stays).
-  The free-angle rotated kernel needs `maxStorageBuffersPerShaderStage ≥ 7`. `WGSL_FRC_BIN`
-  dispatches 2D (loc count can exceed 65,535 workgroups in one dimension). PCFO's tile FFTs
-  (`pcfoTilePointsGpu()`, stage `pcfo`: mirror fill with the tile mean removed, batched row FFTs,
-  per-tile transpose, masked power sum; up to eight frames per submission (bounded by the frame buffer's storage limit too), twiddles from a CPU table) match the CPU to ~1e-7; its jackknife is the exact
-  O(n log n) `pcfoJackknife()`. `initGpuEngine()` measures the browser's readback round trip once (`engine.readbackMs`: ~5 ms Chrome, ~100 ms Firefox) and `pcfoGpuEligible()` takes the GPU only when its readbacks (one per 8 frames) cost less than the CPU's ~25 ns per FFT sample; unmeasured keeps the GPU. Test: `tests/gpu/test-pcfo.mjs`. The simulator's two GPU stages
-  (frames, PSF planes) are described under **Simulation**. Functions several kernels need are interpolated
-  into the WGSL strings (`WGSL_GINT`, `WGSL_IS_FIN`, `wgslGaussJordan(n)`), as are the fit constants; no backticks or
-  `${` in comments inside them.
+  persistent slots); pipelines are cached as promises with explicit layouts. The device is requested with
+  **no `requiredLimits`** on purpose (reason at `initGpuEngine()`): every stage is sized against WebGPU's
+  defaults (128 MiB per storage binding, 256 MiB per buffer, 256 invocations/workgroup, 8 storage
+  buffers/stage). `tuneGpuWorkgroup()` measures the best workgroup size once per session, except where a
+  readback takes longer than `GPU_TUNE_MAX_READBACK_MS` (Firefox, ~100 ms; `engine.readbackMs` is measured
+  at start-up). `WGSL_FRC_BIN` dispatches 2D (more than 65,535 workgroups). PCFO's tile FFTs
+  (`pcfoTilePointsGpu()`) match the CPU to ~1e-7; `pcfoGpuEligible()` takes the GPU only when its readbacks
+  cost less than the CPU's FFTs. Test: `tests/gpu/test-pcfo.mjs`. The simulator's two GPU stages (frames,
+  PSF planes) are described under **Simulation**. Functions several kernels need are interpolated into the
+  WGSL strings (`WGSL_GINT`, `WGSL_IS_FIN`, `wgslGaussJordan(n)`), as are the fit constants; no backticks
+  or `${` in comments inside them.
   The segmentation network has its own kernels (`wgslSegConv()`, `WGSL_SEG_POOL`, `WGSL_SEG_UP`, stage
   `segModel`), sized to the default limits too; see **segmodel**.
 
@@ -468,42 +417,26 @@ what makes GUI and command-line use interchangeable.
   - `correlationDrift2D()`: segment 0 is the fixed reference (no zero-mean re-referencing — smFRET
     relies on frame-0 anchoring); odd segment lengths are rounded up to even (`segFramesUsed`) because
     a period-2 ALEX alternation otherwise biases the correlation.
-  - **COMET** (`driftMethod 'comet'`, `cometDrift()`; Reinkensmeier et al., bioRxiv 2026, written from the paper, not
-    ported from gpufit/comet): windows of `driftCometSeg` frames merged until `driftCometMinLocs` locs, one x/y(/z when every loc has z) vector per
-    window from minimising `−Σ exp(−d²/(4σ²))/σ` over all cross-window pairs within `driftCometRadius` (the TOTAL drift,
-    not AIM's per-segment `driftRoi`: below the real range the result is poor; a `!!!` log fires above 60 % of it) (`cometGrid()` spatial hash,
-    `cometPairs()` counted then filled; above `driftCometMaxPairs` a deterministic share of the locs is kept), by
-    `cometLbfgs()` with σ stepped /1.5 from radius/3 to `driftCometSigma`, the pair radius shrinking with σ (`COMET_RADIUS_PER_SIGMA`, pairs rebuilt on the shifted coordinates when it drops ≥ 15 %, thinning keeps `COMET_MIN_KEEP` locs per window) and a moving average over `driftCometSmooth` windows after each stage (empty/0 = `modeUncertaintyNm()`; `blankAtDefault` PARAMS flag shows the field blank with an "auto" placeholder; a σ far below the
-    localization precision fits noise), `cometSplineToFrames()` interpolation, zero-mean referenced, same return shape as
-    `aimDrift2D()` plus `fdz`. Main thread with `tick()` yields; Stop discards (`cometStopped`). With **Use GPU
-    acceleration** and ≥ `COMET_GPU_MIN_PAIRS` pairs the cost and gradient run on the GPU (`cometGpuSetup()`, `WGSL_COMET_COST`:
-    one thread per loc in cell order over a static cell grid, no pair list, no atomics; `WGSL_COMET_WINDOWS` sums each window's run of
-    threads), 6–17× the CPU at 3–290 M pairs and equal to it to the sub-nm; the pair cap is ×2 there (default `driftCometMaxPairs` 20 M); the pair count is estimated from a budget of candidate checks (`cometEstimatePairs()`, `COMET_ESTIMATE_BUDGET`; a full count of millions of dense locs took minutes) and counted exactly only for the CPU's pair list; any GPU error continues
-    on the CPU. Progress: grid/pair search 0–12 %, then per length scale. Test: `tests/gpu/test-comet-drift.mjs`.
+  - **COMET** (`driftMethod 'comet'`, `cometDrift()`; Reinkensmeier et al., bioRxiv 2026, written from the
+    paper, not ported from gpufit/comet): one x/y(/z when every loc has z) vector per window of
+    `driftCometSeg` frames (merged until `driftCometMinLocs` locs), minimising `−Σ exp(−d²/(4σ²))/σ` over all
+    cross-window pairs within `driftCometRadius` with L-BFGS, σ stepped from radius/3 down to
+    `driftCometSigma`. The radius is the TOTAL drift, not AIM's per-segment `driftRoi`: below the real range
+    the result is poor (a `!!!` log fires above 60 % of it), and a σ far below the localization precision
+    fits noise. An empty/0 `driftCometSigma` = `modeUncertaintyNm()`
+    (`blankAtDefault` fields show "auto"). Above `driftCometMaxPairs` a deterministic share of the locs is kept. The GPU path (`WGSL_COMET_COST`, no pair list, from
+    `COMET_GPU_MIN_PAIRS`) equals the CPU to the sub-nm. Stop discards. Test:
+    `tests/gpu/test-comet-drift.mjs`.
   - **DME** (`driftMethod 'dme'`, `dmeDrift()`; Cnossen et al. 2021 plus a learned temporal prior, ported from
-    github.com/qnano/drift-estimation, `dme/dme_prior.py`): 2D, kernel width = `modeUncertaintyNm()`. `driftDmeMode 'bins'` (default):
-    spline knots every `driftDmeFpb` frames (0 = `dmeRuleFpb()`, ~20 k locs/bin), AIM and zero starts through the coarsest kernel
-    (`aimDrift2D()` on the localizations; the higher score wins), kernel 4→2→1×, `cometLbfgs()` per level. `'learned'`:
-    `dmeSegmentMeasurements()` (Newton step + 2×2 curvature per segment, trust region 1.5 kernel widths, non-negative-definite
-    curvature = no measurement) → `dmeSmootherForwardGpu2()`/`dmeSmootherForwardCpu()` (Conv1d network, 32 channels, 20 blocks in
-    two dilation cycles sharing weights (`manifest.blockMap`), int8 weights in the generated `DME smoother weights` block:
-    regenerate with `tools/dme/export_smoother_weights.py`, never edit) in 5 passes. `dmeLearned()`
-    mirrors the release's `dme_prior_estimate()` (github.com/qnano/drift-estimation, `dme/dme_prior.py`; 2D only, no RCC start): a spatial
-    cross-fit on `dmeCheckerboard()` halves (balanced: a split aligned with an outer split of the same grid would empty a half)
-    picks among a drift value per frame without prior (`dmeBins()` at fpb 1, only with ≥ `DME_MIN_LOCS_PER_SEG` locs/frame), bins
-    at the rule fpb and a tenth of it, and the learned prior from those bins on each `DME_LEARNED_LFRAMES` length (1–192 frames)
-    with ≥ 30 locs/segment and ≥ 24 segments. The AIM + zero multi-start runs once per half (its first fit); each later fit on a
-    half starts from the previous one (`dmeBins()`'s `d0`), and the all-data fit from the mean of the halves' fits at the chosen
-    fpb. Score kernels `WGSL_DME_PASS1/PASS2/FRAMES` (static grid, cell 4σ, rebuilt when a
-    frame moved > σ/2, so exact; 16 B/loc per buffer). GPU grid build `WGSL_DME_GRID_COUNT/SCATTER/SORT` + `WGSL_DME_SCAN(_ADD)`
-    (atomic count, multi-level exclusive scan, scatter, per-cell insertion sort by frame-order position = deterministic), bounds
-    from per-frame min/max in O(F); localization sets live on the GPU once per run (`dmeGpuData()`, `ctx.gpuData` keyed by
-    the X array, destroyed at the end of `dmeDrift()`); `dmeBuildGrid()` is only the CPU path; `dmeEvaluator()` falls back to its CPU loop on any GPU error. CPU-only runs
-    keep at most `DME_CPU_MAX_LOCS` localizations (deterministic `mix32` share). Stop → `DmeStopped`, `d.dmeStopped`, nothing applied.
-    Learned mode returns its cross-fit table as `d.dmeChoice` ({best, candidates}).
-    Test: `tests/gpu/test-dme-drift.mjs` (GPU half skipped without an adapter; ~9 min on a laptop CPU). Bench:
-    `tests/gpu/bench-dme-drift.mjs` (1 M locs: ~6 s bins, ~21–23 s learned; one score evaluation 16 ms on an RTX 4060; the CPU
-    AIM start is ~half of a bins run — see docs/DOCUMENTATION.md, DME).
+    github.com/qnano/drift-estimation, `dme/dme_prior.py`): 2D only, kernel width = `modeUncertaintyNm()`; the
+    algorithm is described at its MODULE comment. `driftDmeMode` `'bins'` (default): spline knots every
+    `driftDmeFpb` frames, AIM and zero starts, coarse-to-fine kernel. `'learned'` (`dmeLearned()`, mirrors
+    `dme_prior_estimate()`): a spatial cross-fit on `dmeCheckerboard()` halves picks among per-frame drift,
+    bins and the learned prior (table returned as `d.dmeChoice`). The network's int8 weights are the
+    generated `DME smoother weights` block: regenerate with `tools/dme/export_smoother_weights.py`, never
+    edit. `dmeEvaluator()` falls back to its CPU loop on any GPU error; CPU-only runs keep at most
+    `DME_CPU_MAX_LOCS` locs. Stop → `DmeStopped`, nothing applied. Test: `tests/gpu/test-dme-drift.mjs` (~9 min
+    on a laptop CPU); bench: `tests/gpu/bench-dme-drift.mjs`.
   - `drawDriftCurve()`'s green/magenta/blue palette is the app's reference pairing for two-curve plots.
 
 - **locprecision** — NeNA (Endesfelder fit, `nenaPrecision()`) and FRC (`prepareFrc()`,
@@ -726,7 +659,6 @@ what makes GUI and command-line use interchangeable.
   every frame against the ground truth. The bands in `sim-experiment-bands.json` are never tuned.
   Details: `docs/SEGMENTATION_DEV.md`.
 
-^
 - **Set up** (`tests/lib/mm-setup.mjs`, Diagnostics button, `npm --prefix tools run setup:mm`; installs on
   Windows only) installs the simulated microscope's prerequisites after the user accepts a plan. Rules:
   nothing is written before the answer and the plan is checked again after it; who may serve a download
@@ -976,16 +908,12 @@ settings-JSON code).
   its `ResizeObserver` watches the two canvases, not their container, and re-fits only the canvas
   that changed (the taller time-trace panel keeps the reconstruction's zoom); window resize and the
   layout toggle re-fit both.
-- **The two image panels are capped to the visible viewer** (`canvas#raw,#sr` `max-height:var(--panel-max-h)`, set by
-  `updatePanelMaxHeight()` = `innerHeight` − the canvas's top in the document − the title row below it, at least 320 px;
-  called at startup, on window resize, from `applyLayout()` and after the fonts load). The canvases keep `width:100%` and
-  `aspect-ratio:var(--frame-ar)`, so a frame that fits keeps its natural panel and a tall or cropped one gets a panel-wide,
-  capped box in which the existing fit (`fitRawZoom()`/`fitZoom()`, centred, black bars) places the whole image; the backing
-  store is `clientWidth/Height × dpr` (`setupPlot()`), so there is no multi-megapixel strip. Both canvases get the same cap, so
-  the panels stay equal; `min-height` (plots 320, the smFRET trace 480) still wins, the stacked layout for very wide frames and
-  the ≤ 860 px rules are unchanged. The cap depends on what sits above and below the canvas, never on its own height, so the
-  ResizeObserver refit it triggers cannot loop. Zoom, pan, crop corners and the overlays use the client size already, so they
-  map correctly with bars; test: `tests/cpu/test-seg-panel-fit.mjs`.
+- **The two image panels are capped to the visible viewer** (`max-height:var(--panel-max-h)`, set by
+  `updatePanelMaxHeight()` at startup, on window resize, from `applyLayout()` and after the fonts load; at least
+  320 px). A tall frame gets a panel-wide, capped box in which the fit centres the whole image with black bars;
+  `min-height` (plots 320, the smFRET trace 480) still wins. The cap depends only on what sits above and below
+  the canvas, never on its own height, so the refit it triggers cannot loop. Test:
+  `tests/cpu/test-seg-panel-fit.mjs`.
 - With the sidebar hidden on desktop, `.main` gets a matching left padding
   (`@media (min-width:861px){ body.side-hidden .main{padding-left:12px} }`).
 - Never put a `<noscript>` inside an element whose `.textContent` is written.

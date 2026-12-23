@@ -1767,7 +1767,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.10-dev · build 2026-12-23g</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.10 · proof-of-concept</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -1894,8 +1894,8 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           </ul>
           <p><b>Fit method</b> — σ_noise below is the spread of the filtered image, not the PSF width.</p>
           <ul>
-          <li><b>Phasor 2D/3D</b> — ~100–250× faster per candidate (265× on the GATTA-PAINT test stack). No per-localization uncertainty; 3D needs a phasor-magnitude calibration.</li>
-          <li><b>Gaussian LS 2D</b> — ordinary least-squares; ≈ slightly better precision than phasor, much slower.</li>
+          <li><b>Phasor 2D/3D</b> — closed form, no iteration: the fastest fit (about 2–3× faster per candidate than Gauss MLE spherical on the CPU), though a whole Localize takes about as long, because detection and reading the movie then set the time. No per-localization uncertainty; 3D needs a phasor-magnitude calibration.</li>
+          <li><b>Gaussian LS 2D</b> — ordinary least-squares; slightly better precision than phasor at nearly its speed.</li>
           <li><b>Gauss MLE spherical</b> (default) — Poisson-optimal, one symmetric σ, reports a real CRLB uncertainty; cost ≈ LS.</li>
           <li><b>Gauss MLE elliptical</b> / <b>Gauss MLE rotated elliptical</b> — independent σx/σy (axis-aligned, or at a rotation angle) instead of one symmetric σ; see <b>3D localisation</b> below.</li>
           </ul>
@@ -29735,7 +29735,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.10-dev · build 2026-12-23g — development version after v0.13.9: a crashed worker ends the Run, the memory guard also covers GPU fits, one accept rule for CPU and GPU fits, faster temporal median filtering, CPU fits 2.5–7 times and spot detection 4–20 times faster.`);
+log(`webSMLM v0.13.10 — CPU fits 2.5–7 times and spot detection 4–20 times faster, temporal median filtering no longer filters most of a movie twice, one accept rule for CPU and GPU fits, a crashed worker ends the Run, table filters accept every column.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -31156,7 +31156,7 @@ if(document.readyState==='loading') window.addEventListener('DOMContentLoaded',i
     <h3>Guided workflow</h3>
     <ol>
       <li><b>Get data.</b> Click <b>Load data</b> for a real <code>.tif</code>/<code>.tiff</code> stack (or a native Nikon <code>.nd2</code> or camera-generated <code>.fits</code> file — the same button also accepts a CSV previously written by <b>Save localisations</b>), or <b>Simulate movie</b> for a test dataset with a known answer (open <b>Simulation</b> to choose the structure, density and physics; <b>Compare to GT</b> then grades your analysis against it).</li>
-      <li><b>Set detection &amp; fit.</b> Pick a <b>Fit method</b> first — the relevant parameters follow it. <b>Phasor</b> is the speed option (no iteration); <b>Gaussian (LS)</b> and <b>Gaussian (MLE)</b> trade speed for precision, with MLE reporting a proper per-localization CRLB uncertainty and covering spherical, elliptical, 3D-astigmatic and rotated-elliptical (sSMLM) variants — see the <b>Fit method</b> popup and the full docs for when to use which. Adjust <b>Threshold (k·σ_noise)</b> if too many/few spots are boxed in the raw view, and set <b>σ_PSF</b> to match your spot size.</li>
+      <li><b>Set detection &amp; fit.</b> Pick a <b>Fit method</b> first — the relevant parameters follow it. <b>Phasor</b> is the simplest and fastest fit (no iteration); <b>Gaussian (LS)</b> and <b>Gaussian (MLE)</b> are more precise, with MLE reporting a proper per-localization CRLB uncertainty and covering spherical, elliptical, 3D-astigmatic and rotated-elliptical (sSMLM) variants — see the <b>Fit method</b> popup and the full docs for when to use which. Adjust <b>Threshold (k·σ_noise)</b> if too many/few spots are boxed in the raw view, and set <b>σ_PSF</b> to match your spot size.</li>
       <li><b>Localize.</b> The raw view refreshes live with detected ROIs (green boxes) and accepted localizations as the run progresses; the right panel builds the super-resolution image.</li>
       <li><b>Explore the result.</b> Set <b>Pixel size (nm)</b> (e.g. 100 or 160) — it defines the physical scale for the scale bar and export. Change <b>Magnification</b>/<b>σ_render</b> to re-render instantly (no refit). Scroll or pinch to zoom, drag to pan, double-click/tap to reset.</li>
        <li><b>Optional extras.</b> Each remaining sidebar section is a self-contained add-on, opened as needed: <b>Gain &amp; offset estimation</b> calibrates real camera photon units; <b>3D calibration</b> fits an astigmatic width-vs-z curve for 3D localization; <b>Drift correction &amp; precision</b> removes sample drift (AIM or cross correlation) and reports NeNA/FRC; <b>Pairing for sSMLM or FRET</b> pairs 0th/1st-order localizations from a diffraction grating (or a prism-split donor/acceptor pair); <b>Time traces and FRET</b> finds sites of interest, pairs donor/acceptor channels and reads out DD/DA/AA intensity-vs-time traces; <b>Single-particle tracking</b> links per-frame localizations into trajectories and estimates diffusion coefficients; optionally load a separate source image there for watershed cell segmentation of the same field of view. Adjust the shared segmentation opacity in both image panels, or hold <b>Show image</b> to see the source alone. For localization CSVs, set Pixel size to the image's camera pixel size. You can change it after loading: the reconstruction and mask alignment update without reloading either file. Re-run Track after a change.</li>
