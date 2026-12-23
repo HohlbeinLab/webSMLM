@@ -90,6 +90,7 @@
     "cpu:test:ftm-contrast": "node ../tests/cpu/test-ftm-contrast.mjs",
     "cpu:test:ftm-median": "node ../tests/cpu/test-ftm-median.mjs",
     "cpu:test:fitters": "node ../tests/cpu/test-fitters.mjs",
+    "cpu:test:detect-wasm": "node ../tests/cpu/test-detect-wasm.mjs",
     "io:bench:multifile": "node ../tests/io/bench-multi-file-load.mjs",
     "livestream:all": "node ../tests/run-suite.mjs --livestream",
     "livestream:test:segmodel": "node ../tests/livestream/test-segmodel-livestream.mjs",

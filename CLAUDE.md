@@ -192,8 +192,16 @@ what makes GUI and command-line use interchangeable.
 
 - **detect** — `detectSpots()` dispatches one of three band-pass filters (`#detFilter`): à trous
   wavelet (default), DoG (both threshold `mean + k·σ`), or uniform box filter (plain intensity
-  threshold + σ_PSF-sized dilation, Huang et al. 2011). Each filter has its own threshold field
+  threshold, maxima over a σ_PSF-sized window, Huang et al. 2011). Each filter has its own threshold field
   (`detection_<method>_thr`); they mean different things, don't unify them.
+  - It runs in WebAssembly with SIMD (`wasmDetect()`, one instance per page/worker, `detectKernels()`), else the
+    JavaScript functions (`waveletBP()`/`bandpass()`/`uniformBP()` + `localMaxima()`): no SIMD, no memory, or a frame
+    smaller than the filter. **Both give the same bits** (f32 samples, f64 arithmetic in the same order; no relaxed
+    SIMD, no f32 sums), so a change to a filter goes into both. Source `tools/detect-wasm/detect.ts` (AssemblyScript);
+    `node tools/detect-wasm/build.mjs` compiles it (compiler through `npx`, pinned) and writes the generated
+    `detection WebAssembly block`: **never hand-edit the block**, `--check` verifies it. Keep the module under 4 KB
+    (older Chrome refuses to compile more synchronously on the main thread). A flat frame has no spots. Test:
+    `tests/cpu/test-detect-wasm.mjs`.
 
 - **fit** — phasor (closed form), least-squares Gaussian, and Poisson-MLE spherical (default)/
   elliptical/rotated elliptical. All convert pixels to photons first (`(raw − camoffset)·gain`).
@@ -738,7 +746,7 @@ what makes GUI and command-line use interchangeable.
 Demo/validation/teaching data, not a core analysis path, but everything **Compare to GT** relies
 on. User walk-through: `docs/DOCUMENTATION.md` §2, "Simulation guide".
 
-**Sidebar**: top level = Structure type, Frames to simulate (no maximum; `checkSimMovieSize()` refuses over the
+**Sidebar**: top level = Structure type, Frames to simulate (no maximum; `checkSimMovieSize()` counts frames and blinks and refuses over the
 memory budget — half of it on a memory-constrained device, `SIM_MOVIE_CONSTRAINED_SHARE` — and warns from 1 GB, naming the TIFF size), Emitter density preset, Physics detail preset,
 then a 2×3 `.btnrow` (`simToolsRow`: Preview PSF, Calib. 3D stack, Load/Save ground truth, View ground truth,
 Compare to GT — disabled, never hidden, when unavailable: `updatePsfModelUI()`, `setViewGtBtn()` →
@@ -1071,7 +1079,7 @@ gitignored; distribute jars via a GitHub Release asset (`npm --prefix tools run 
   "why did we build/change X".
 - `experimental_data/` — sample stacks (large files gitignored) with sources and camera parameters.
 - `tools/` — `webSMLM-cli.mjs` (headless, recommended), `browser_sweep.py`/`browser-sweep.sh`
-  (parameter sweeps in a visible browser), `sync_hints.mjs`, `sync_cellfield.mjs`, the livestream
+  (parameter sweeps in a visible browser), `sync_hints.mjs`, `sync_cellfield.mjs`, `detect-wasm/`, the livestream
   bridge, and `segmodel/` (the learned-segmentation training kit: every spec §13.1 command, from `setup` to
   `report`, and `all` for the whole chain; its `README.md` is the guide; `timelapse` makes the growing-cell movie of the
   simulated live experiment and is not a pipeline step).

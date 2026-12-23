@@ -1005,13 +1005,16 @@ the time; the Gaussian model is fastest.
 Per-frame band-pass, one of three filters selectable via
 `detFilter`: wavelet (default), DoG, or uniform box — each thresholded
 differently (see [§3](#3-parameters-params-registry)/Detect). `detectSpots()`
-is the single dispatch point used by both the main thread and workers.
-DoG blurs each frame at a small scale (0.8×σ_PSF) and a large scale
+is the single dispatch point used by both the main thread and workers. The
+filters and the search for maxima run in a small bundled WebAssembly module
+(source: `tools/detect-wasm/detect.ts`), with the JavaScript versions as the
+fallback; both give identical results. DoG blurs each frame at a small scale (0.8×σ_PSF) and a large scale
 (3×σ_PSF), subtracting the large-scale blur from the small-scale one —
 `DoG = G(0.8σ) − G(3σ)` — removing flat background/slow gradients while
 keeping PSF-sized spots; candidates are then strict 8-neighbour local
 maxima above `mean + k·σ_noise` of the filtered image (σ_noise is the
-filtered image's own spread, not σ_PSF).
+filtered image's own spread, not σ_PSF). A completely flat frame has no
+candidates.
 
 ### Localisation (`fit`) {#fit}
 
@@ -3245,7 +3248,7 @@ and teaching the rest of the pipeline against known-correct answers.</p>
 preset</b> (Zernike PSF model; <b>None (2D, unaberrated)</b> for 2D data, an astigmatism or extended-depth
 preset for 3D localization — details under Point spread function), <b>Emitter density</b> (a preset; the exact value is under
 Sample) and <b>Physics detail</b>. <b>Frames to simulate</b> has no upper limit: the movie takes 4 bytes per
-pixel per frame in memory (a 5000-frame, 128×128 movie ~330 MB), so Simulate movie refuses a movie over the memory
+pixel per frame in memory (a 5000-frame, 128×128 movie ~330 MB) plus roughly 0.4 kB per blink, so Simulate movie refuses a movie over the memory
 budget (Memory, rotation, GPU &amp; streaming) and warns from 1 GB, with the TIFF size Save sim. movie
 would write. Physics detail is a preset for how much physics — and compute — the simulation
 spends: <b>Basic</b> blinks every molecule once at constant brightness on a flat, dark background;

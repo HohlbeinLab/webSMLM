@@ -88,24 +88,24 @@
     params           2832  PARAMS registry, param controls, log/terminal helpers, memory defaults
     in/out           3876  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
     simulation       4106  synthetic stack generator ("Simulate movie")
-    validation       7251  ground-truth scoring for simulated data ("Compare to GT")
-    detect           8234  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8490  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           9168  super-resolution accumulation, view, colour maps, plots
-    workers         12140  frame-parallel detect/fit worker pool
-    gpu             12898  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          15549  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  16166  astigmatic width-vs-z bead calibration
-    drift           16578  AIM and cross-correlation drift correction
-    locprecision    18477  NeNA and FRC
-    sSMLM           19651  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          20257  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22365  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23502  single-particle tracking and diffusion coefficients
-    pipeline        26050  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   27102  Micro-Manager/pycromanager bridge (experimental)
-    table           30573  localizations table, filters, histograms, clustering
-    headless API    31268  window.webSMLM.analyze()/analyzeBatch()
+    validation       7248  ground-truth scoring for simulated data ("Compare to GT")
+    detect           8231  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8468  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           9146  super-resolution accumulation, view, colour maps, plots
+    workers         12118  frame-parallel detect/fit worker pool
+    gpu             12875  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          15526  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  16143  astigmatic width-vs-z bead calibration
+    drift           16555  AIM and cross-correlation drift correction
+    locprecision    18454  NeNA and FRC
+    sSMLM           19628  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          20234  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22342  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23479  single-particle tracking and diffusion coefficients
+    pipeline        26027  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   27079  Micro-Manager/pycromanager bridge (experimental)
+    table           30562  localizations table, filters, histograms, clustering
+    headless API    31257  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1785,7 +1785,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.10-dev · build 2026-12-23d</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.10-dev · build 2026-12-23e</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2218,7 +2218,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           preset</b> (Zernike PSF model; <b>None (2D, unaberrated)</b> for 2D data, an astigmatism or extended-depth
           preset for 3D localization — details under Point spread function), <b>Emitter density</b> (a preset; the exact value is under
           Sample) and <b>Physics detail</b>. <b>Frames to simulate</b> has no upper limit: the movie takes 4 bytes per
-          pixel per frame in memory (a 5000-frame, 128×128 movie ~330 MB), so Simulate movie refuses a movie over the memory
+          pixel per frame in memory (a 5000-frame, 128×128 movie ~330 MB) plus roughly 0.4 kB per blink, so Simulate movie refuses a movie over the memory
           budget (Memory, rotation, GPU &amp; streaming) and warns from 1 GB, with the TIFF size Save sim. movie
           would write. Physics detail is a preset for how much physics — and compute — the simulation
           spends: <b>Basic</b> blinks every molecule once at constant brightness on a flat, dark background;
@@ -5183,7 +5183,7 @@ async function generateSynthetic(){
   const areaUm2=(structFov*px/1000)*(structFov*px/1000);
   const arrivalRate=lifetime>0 ? (dens*areaUm2)/lifetime : 0;
   const lead=5*lifetime, rangeLen=n+lead;
-  const events=[];                                 // ground-truth {x,y,z,tStart,tEnd} per BLINK
+  const events=[];                                 // one record per BLINK, which becomes groundTruthEvents
   const frameEvents=Array.from({length:n}, ()=>[]); // per-frame [x,y,z,overlapFraction x brightness]
   // Multi-blink / variable-brightness photophysics (PARAMS.simulation_blinkBleachProb,
   // _offLifetime, _photCV). Two separate code paths ON PURPOSE: with the defaults (bleach prob 1,
@@ -5196,7 +5196,7 @@ async function generateSynthetic(){
   let nMolecules=0;
   const addBlink=(ex,ey,ez,tStart,tEnd,bright,mol,haze)=>{
     if(tEnd<=0 || tStart>=n) return;                // never overlaps the movie — nothing to record
-    events.push({x:ex, y:ey, z:ez, tStart, tEnd, rate:photPerFrame*bright, moleculeId:mol, haze:!!haze});
+    events.push({x:ex, y:ey, z:ez, tStart, tEnd, rate:photPerFrame*bright, moleculeId:mol, haze, photonsTotal:0});
     const f0=Math.max(0,Math.floor(tStart)), f1=Math.min(n-1,Math.floor(tEnd));
     for(let fi=f0; fi<=f1; fi++){
       const ov=Math.min(fi+1,tEnd)-Math.max(fi,tStart);
@@ -5244,7 +5244,7 @@ async function generateSynthetic(){
     const tStart=-lead+rng()*rangeLen;
     const tEnd=tStart-lifetime*Math.log(1-rng());   // exponential duration, mean=lifetime
     const ill=illumOf(ex,ey);   // exactly 1 on the default flat profile
-    events.push({x:ex, y:ey, z:ez, tStart, tEnd, rate:photPerFrame*ill, moleculeId:e});
+    events.push({x:ex, y:ey, z:ez, tStart, tEnd, rate:photPerFrame*ill, moleculeId:e, haze:false, photonsTotal:0});
     const f0=Math.max(0,Math.floor(tStart)), f1=Math.min(n-1,Math.floor(tEnd));
     for(let fi=f0; fi<=f1; fi++){
       const ov=Math.min(fi+1,tEnd)-Math.max(fi,tStart);
@@ -5283,14 +5283,11 @@ async function generateSynthetic(){
     const nUsed=prepareSimKernelPlanes(zKernelStack, kernelStack.slices, frameEvents);
     log(`Simulate movie: ${nUsed} of ${zKernelStack.nz} PSF z-planes are used by an emitter — only those are prepared and sent to the workers/GPU.`);
   }
-  groundTruthEvents = events.map(e=>{
-    const s=Math.max(e.tStart,0), t=Math.min(e.tEnd,n);
-    // rate = this blink's photons per FULL frame of ON time; a frame it only partly overlaps gets
-    // rate x overlap. scoreTruthCore() (MODULE: validation) needs it to decide whether an
-    // emitter-frame was bright enough to be fairly expected to be detected at all.
-    const rate = e.rate===undefined ? photPerFrame : e.rate;   // per-blink once brightness varies
-    return {x:e.x, y:e.y, z:e.z, tStart:e.tStart, tEnd:e.tEnd, rate, moleculeId:e.moleculeId, haze:!!e.haze, photonsTotal:rate*Math.max(0,t-s)};
-  });
+  // rate = a blink's photons per FULL frame of ON time; a frame it only partly overlaps gets rate x overlap.
+  // scoreTruthCore() (MODULE: validation) needs it to decide whether an emitter-frame was bright enough to be fairly
+  // expected to be detected at all.
+  for(const e of events) e.photonsTotal=e.rate*Math.max(0,Math.min(e.tEnd,n)-Math.max(e.tStart,0));
+  groundTruthEvents=events;
   groundTruthEvents._movie={w, h, frames:n, pxNm:px};   // the movie it describes, for saveGroundTruth()
 
   // fixed per-pixel camera offset map — real sensor fixed-pattern offset noise is a static
@@ -8238,10 +8235,15 @@ async function computeTruthScore(){
    (a clamp closure per tap dominated runtime). */
 const _clMirror=(v,hi)=>v<0?-v:(v>=hi?2*hi-2-v:v);
 let _mapKey='', _mapX=null, _mapY=null;
-function blurInto(src,dst,tmp,w,h,sigma){
+// Normalised Gaussian weights, 2·rad+1 of them, rad = 3σ rounded up.
+function gaussKernel(sigma){
   const rad=Math.max(1,Math.ceil(sigma*3)), n=2*rad+1, k=new Float32Array(n); let s=0;
   for(let i=-rad;i<=rad;i++){k[i+rad]=Math.exp(-i*i/(2*sigma*sigma));s+=k[i+rad];}
   for(let i=0;i<n;i++)k[i]/=s;
+  return k;
+}
+function blurInto(src,dst,tmp,w,h,sigma){
+  const k=gaussKernel(sigma), rad=(k.length-1)/2;
   const key=w+'x'+h+'r'+rad;                       // index maps depend only on size+radius
   if(key!==_mapKey){
     _mapX=new Int32Array(w+2*rad); for(let j=0;j<_mapX.length;j++) _mapX[j]=_clMirror(j-rad,w);
@@ -8358,33 +8360,42 @@ function waveletBP(img,w,h){
   const out=_wOut; for(let i=0;i<w*h;i++) out[i]=_wV1[i]-_wV2[i];
   return out;                                       // valid until the next waveletBP() call
 }
-// Detection filter selector: 'wave' → à trous B-spline wavelet, else DoG band-pass.
-// (mode 'box' is handled one level up, in detectSpots — it never reaches here.)
-function detectFilter(img,w,h,sigma,exact,mode){ return mode==='wave' ? waveletBP(img,w,h) : bandpass(img,w,h,sigma,exact); }
-
-// Threshold mean + k·σ of the band-passed frame; returns [x,y] of strict
-// 8-neighbour local maxima above it, at least `border` from the edge (wavelet
-// and DoG filters).
-function findMaxima(filt,w,h,k,border){
-  // mean and variance in a single pass (Σ and Σ²), not two.
-  let sum=0,sumSq=0; const n=filt.length;
-  for(let i=0;i<n;i++){ const v=filt[i]; sum+=v; sumSq+=v*v; }
+// No pixel within r px greater than pixel x,y. Nearest rows first: a pixel that is no maximum nearly always has a greater
+// neighbour.
+function isLocalMax(filt,w,h,x,y,r){
+  const c=filt[y*w+x], x0=Math.max(x-r,0), x1=Math.min(x+r,w-1);
+  for(let d=0;d<=r;d++) for(let s=d?-1:1;s<=1;s+=2){ const v=y+s*d; if(v<0||v>=h) continue;
+    for(let i=v*w+x0,e=v*w+x1;i<=e;i++) if(filt[i]>c) return false; }
+  return true;
+}
+// mean + k·σ of a band-passed frame, Infinity for a flat one. The sums run in four lanes, as in the WebAssembly kernel, so
+// both give the same threshold to the last bit.
+function noiseThreshold(filt,k){
+  const n=filt.length, m=n&~3; let s0=0,s1=0,s2=0,s3=0,q0=0,q1=0,q2=0,q3=0;
+  for(let i=0;i<m;i+=4){ const a=filt[i],b=filt[i+1],c=filt[i+2],d=filt[i+3]; s0+=a;s1+=b;s2+=c;s3+=d; q0+=a*a;q1+=b*b;q2+=c*c;q3+=d*d; }
+  let sum=(s0+s2)+(s1+s3), sumSq=(q0+q2)+(q1+q3);
+  for(let i=m;i<n;i++){ const v=filt[i]; sum+=v; sumSq+=v*v; }
   const mean=sum/n, varr=Math.max(0, sumSq/n-mean*mean);
-  const thr=mean+k*Math.sqrt(varr), max=[];
+  return varr===0 ? Infinity : mean+k*Math.sqrt(varr);
+}
+// Local maxima [x,y] of a band-passed frame, at least `border` from the edge: no pixel within r px (a square window) is
+// greater. noise=true (wavelet, DoG): those at or above noiseThreshold(); false (box filter): those above the plain
+// intensity k.
+function localMaxima(filt,w,h,k,noise,border,r){
+  const thr=noise ? noiseThreshold(filt,k) : k;
+  const max=[];
   for(let y=border;y<h-border;y++)for(let x=border;x<w-border;x++){
-    const c=filt[y*w+x]; if(c<thr) continue; let isMax=true;
-    for(let dy=-1;dy<=1&&isMax;dy++)for(let dx=-1;dx<=1;dx++){ if(!dx&&!dy)continue;
-      if(filt[(y+dy)*w+(x+dx)]>c){isMax=false;break;} }
-    if(isMax) max.push([x,y]);
+    const c=filt[y*w+x]; if(c<thr) continue; if(!noise && !(c>thr)) continue;
+    if(isLocalMax(filt,w,h,x,y,r)) max.push([x,y]);
   }
   return max;
 }
 
 /* Uniform box-filter detection (Huang et al., Biomed. Opt. Express 2(5),
    1377–1393, 2011, doi:10.1364/BOE.2.001377): band-pass = difference of two box
-   averages sized from σ_PSF; maxima where the band-pass equals its dilation
-   over a σ_PSF-sized window, above a plain intensity threshold (as the
-   reference's imboxfilt/imdilate). */
+   averages sized from σ_PSF; maxima over a σ_PSF-sized window (round(5·σ_PSF),
+   made odd), above a plain intensity threshold (the reference's
+   imboxfilt/imdilate). */
 // Round to the nearest odd integer (box windows are odd).
 function roundOdd(x){ let r=Math.round(x); if(r%2===0) r+=1; return r; }
 // Uniform (box) average over a winSize×winSize window — separable via
@@ -8402,88 +8413,55 @@ function uniformBP(img,w,h,sigma){
   for(let i=0;i<w*h;i++) _ubA[i]-=_ubB[i];
   return _ubA;                                     // valid until the next uniformBP() call
 }
-// Sliding-window maximum (dilation), separable like boxH/boxV, with a
-// monotonic deque per row/column (O(1) amortized per pixel). One circular
-// buffer pair, reallocated only when the window changes; capacity window+1
-// so head===tail means empty.
-let _mdCap=0,_mdPos=null,_mdVal=null;
-// Horizontal pass of the sliding-window maximum filter (see the comment
-// block above) — grayscale dilation by a 2r+1-wide line.
-function maxH(src,dst,w,h,r){
-  const m=boxMap(w,r), win=2*r+1, cap=win+1;
-  if(cap!==_mdCap){ _mdCap=cap; _mdPos=new Int32Array(cap); _mdVal=new Float32Array(cap); }
-  const pos=_mdPos, val=_mdVal;
-  for(let y=0;y<h;y++){
-    const row=y*w; let head=0,tail=0;
-    for(let p=1;p<=win;p++){
-      const v=src[row+m[p]];
-      while(tail!==head){ const pi=tail===0?cap-1:tail-1; if(val[pi]>v) break; tail=pi; }
-      pos[tail]=p; val[tail]=v; tail=tail+1===cap?0:tail+1;
-    }
-    dst[row]=val[head];
-    for(let x=1;x<w;x++){
-      if(pos[head]===x) head=head+1===cap?0:head+1;
-      const p=x+win, v=src[row+m[p]];
-      while(tail!==head){ const pi=tail===0?cap-1:tail-1; if(val[pi]>v) break; tail=pi; }
-      pos[tail]=p; val[tail]=v; tail=tail+1===cap?0:tail+1;
-      dst[row+x]=val[head];
-    }
-  }
+// ==== BEGIN detection WebAssembly block ====
+// Generated from tools/detect-wasm/detect.ts by build.mjs (assemblyscript@0.28.21).
+// sha256(detect.ts): e6acdfcd8707fc62a33d978c2cf1ca2644f7d51ed609a2f608b3a4b5d839fb07
+// sha256(module): fcef567d6f95bb280c28603f0d006a20686d3e27d3bd5cea0ca0484ae32b4217
+const DETECT_WASM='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';
+// ==== END detection WebAssembly block ====
+/* The same detection in WebAssembly with SIMD (tools/detect-wasm/detect.ts, embedded above): bit for bit the maxima of the
+   JavaScript functions, several times faster. Any change to a filter here goes there too; test:
+   tests/cpu/test-detect-wasm.mjs. One instance per thread (page or worker), whose memory holds the frame, the filtered
+   frame and a few rows. */
+let _dw=undefined;                                 // undefined: not tried yet; null: unavailable, JavaScript detects
+function detectKernels(){
+  if(_dw===undefined) try{
+    const m=new WebAssembly.Module(Uint8Array.from(atob(DETECT_WASM),c=>c.charCodeAt(0)));
+    _dw=new WebAssembly.Instance(m,{env:{abort(){ throw new Error('detection kernel'); }}}).exports;
+  }catch(e){ _dw=null; }
+  return _dw;
 }
-// Vertical counterpart of maxH() — together, a separable 2D sliding-window
-// maximum (grayscale dilation) over a (2r+1)×(2r+1) square.
-function maxV(src,dst,w,h,r){
-  const m=boxMap(h,r), win=2*r+1, cap=win+1;
-  if(cap!==_mdCap){ _mdCap=cap; _mdPos=new Int32Array(cap); _mdVal=new Float32Array(cap); }
-  const pos=_mdPos, val=_mdVal;
-  for(let x=0;x<w;x++){
-    let head=0,tail=0;
-    for(let p=1;p<=win;p++){
-      const v=src[m[p]*w+x];
-      while(tail!==head){ const pi=tail===0?cap-1:tail-1; if(val[pi]>v) break; tail=pi; }
-      pos[tail]=p; val[tail]=v; tail=tail+1===cap?0:tail+1;
-    }
-    dst[x]=val[head];
-    for(let y=1;y<h;y++){
-      if(pos[head]===y) head=head+1===cap?0:head+1;
-      const p=y+win, v=src[m[p]*w+x];
-      while(tail!==head){ const pi=tail===0?cap-1:tail-1; if(val[pi]>v) break; tail=pi; }
-      pos[tail]=p; val[tail]=v; tail=tail+1===cap?0:tail+1;
-      dst[y*w+x]=val[head];
-    }
+// detectSpots() on the kernels, or null when they can't do it: no WebAssembly SIMD, no memory, or a frame smaller than
+// the filters reach.
+function wasmDetect(img,w,h,sigma,exactBP,mode,thr,border){
+  const X=detectKernels(); if(!X) return null;
+  const box=mode==='box', wave=mode==='wave', kern=box||wave ? [] : [gaussKernel(sigma*0.8), ...(exactBP?[gaussKernel(sigma*3)]:[])];
+  const u=roundOdd(2*sigma+1), radii=box ? [(u-1)/2,(roundOdd(2*u)-1)/2] : wave||exactBP ? [] : boxSizes(sigma*3,3).map(s=>(s-1)/2);
+  const reach=Math.max(4,...radii,...kern.map(k=>(k.length-1)/2));
+  if(Math.min(w,h)<2*reach+4 || Math.min(1,...radii)<1) return null;
+  const n=w*h, IN=1024, OUT=(IN+4*n+79)&~15, K=(OUT+4*n+79)&~15, SCR=K+8*(reach+2), need=SCR+(4*w+16)*(2*reach+30)+16*reach+256;
+  try{ const more=need-X.memory.buffer.byteLength; if(more>0) X.memory.grow(Math.ceil(more/65536)); }catch(e){ return null; }
+  const buf=X.memory.buffer, f32=new Float32Array(buf,IN,n), kf=new Float64Array(buf,K,reach+1);
+  f32.set(img);
+  const conv=(dst,k)=>{ const rad=(k.length-1)/2; for(let i=0;i<=rad;i++) kf[i]=k[rad+i]; X.conv(IN,dst,w,h,K,rad,SCR); };
+  if(wave){ kf[0]=0.375; kf[1]=0.25; kf[2]=0.0625; X.wavelet(IN,OUT,w,h,K,SCR); }
+  else{   // the wide term overwrites the frame, which the narrow one has already used
+    if(box){ X.box(IN,OUT,w,h,radii[0],SCR); X.box(IN,IN,w,h,radii[1],SCR); }
+    else{ conv(OUT,kern[0]); if(exactBP) conv(IN,kern[1]); else for(const r of radii) X.box(IN,IN,w,h,r,SCR); }
+    X.sub(OUT,IN,n);
   }
+  const c=X.maxima(OUT,w,h,thr,box?0:1,border,box?maximaRadius(sigma):1,IN), at=new Int32Array(buf,IN,c), out=new Array(c);
+  for(let i=0;i<c;i++) out[i]=[at[i]%w, at[i]/w|0];
+  return out;
 }
-// 2D sliding-window maximum into dst — maxH() then maxV(), used as the
-// dilation step in findMaximaUniform()'s box-filter detection.
-function maxFilterInto(src,dst,tmp,w,h,r){ maxH(src,tmp,w,h,r); maxV(tmp,dst,w,h,r); return dst; }
-let _ufW=0,_ufH=0,_ufDil=null,_ufTmp=null;
-// Local maxima of the box-diff band-pass above `thr` within a maxf3×maxf3
-// window (maxf3 = round(5·σ_PSF) in the reference, made odd so the window is
-// centred).
-function findMaximaUniform(filt,w,h,thr,border,maxf3){
-  const r=Math.max(0,Math.floor(maxf3/2));
-  if(w!==_ufW||h!==_ufH){ _ufW=w;_ufH=h; _ufDil=new Float32Array(w*h); _ufTmp=new Float32Array(w*h); }
-  maxFilterInto(filt,_ufDil,_ufTmp,w,h,r);
-  const max=[];
-  for(let y=border;y<h-border;y++)for(let x=border;x<w-border;x++){
-    const i=y*w+x;
-    if(filt[i]>thr && filt[i]===_ufDil[i]) max.push([x,y]);
-  }
-  return max;
-}
-// Single dispatch point used by both the main thread and the worker: picks the
-// right band-pass + maxima-finding pair for the selected detection method.
+// Half-width of the box filter's maximum window (see uniformBP()'s block comment).
+function maximaRadius(sigma){ return Math.floor(Math.max(1,Math.round(5*sigma))/2); }
+// Single dispatch point used by both the main thread and the worker: the maxima [x,y] of the selected detection method.
 // `thr` means k·σ_noise for wave/dog, and a plain intensity cutoff for box.
 function detectSpots(img,w,h,sigma,exactBP,mode,thr,border){
-  let filt, maxima;
-  if(mode==='box'){
-    filt=uniformBP(img,w,h,sigma);
-    maxima=findMaximaUniform(filt,w,h,thr,border,Math.max(1,Math.round(5*sigma)));
-  } else {
-    filt=detectFilter(img,w,h,sigma,exactBP,mode);
-    maxima=findMaxima(filt,w,h,thr,border);
-  }
-  return { filt, maxima };
+  const box=mode==='box';
+  return { maxima: wasmDetect(img,w,h,sigma,exactBP,mode,thr,border) ||
+    localMaxima(box ? uniformBP(img,w,h,sigma) : mode==='wave' ? waveletBP(img,w,h) : bandpass(img,w,h,sigma,exactBP), w,h,thr,!box,border,box?maximaRadius(sigma):1) };
 }
 
 /* ===========================================================================
@@ -12151,8 +12129,7 @@ const WORKER_PRELUDE=[
   "let _bpW=0,_bpH=0,_bpSm=null,_bpLg=null,_bpTmp=null;",
   "let _wW=0,_wH=0,_wV1=null,_wV2=null,_wTmp=null,_wOut=null;",
   "let _ubW=0,_ubH=0,_ubA=null,_ubB=null,_ubTmp=null;",
-  "let _ufW=0,_ufH=0,_ufDil=null,_ufTmp=null;",
-  "let _mdCap=0,_mdPos=null,_mdVal=null;",
+  `let _dw=undefined; const DETECT_WASM='${DETECT_WASM}';`,   // the detection kernels, instantiated per worker
   "let _pcol=null,_prow=null,_pcos=null,_psin=null,_pN=0;",
   "let _apWin=-1,_apSignal=null,_apBackground=null,_apReach=0,_apKey='',_apSigOff=null,_apBgOff=null,_apVals=null;",   // aperture photometry
   "const _SQ2PI=Math.sqrt(2*Math.PI), _fit={K:0};",
@@ -12164,10 +12141,10 @@ const WORKER_PRELUDE=[
 function workerSource(){
   const body=[
     "const _clMirror="+_clMirror.toString()+";",
-    blurInto.toString(), boxSizes.toString(), boxMap.toString(),
+    gaussKernel.toString(), blurInto.toString(), boxSizes.toString(), boxMap.toString(),
     boxH.toString(), boxV.toString(), boxInto.toString(),
-    bandpass.toString(), atrous.toString(), waveletBP.toString(), detectFilter.toString(), findMaxima.toString(),
-    roundOdd.toString(), uniformFilterInto.toString(), uniformBP.toString(), maxH.toString(), maxV.toString(), maxFilterInto.toString(), findMaximaUniform.toString(), detectSpots.toString(),
+    bandpass.toString(), atrous.toString(), waveletBP.toString(), isLocalMax.toString(), noiseThreshold.toString(), localMaxima.toString(),
+    roundOdd.toString(), uniformFilterInto.toString(), uniformBP.toString(), maximaRadius.toString(), detectKernels.toString(), wasmDetect.toString(), detectSpots.toString(),
     solveInPlace.toString(), fitWindow.toString(), lsqSse.toString(), gaussianFit.toString(), mleFitAccepted.toString(),
     mleAxis.toString(), mleFisherSeparable.toString(), mleFisherRotated.toString(), mleFit.toString(), mleSeed.toString(),
     gaussianMLEspheric.toString(), gaussianMLEelliptic.toString(), gaussianMLEellipticangled.toString(), fixedBgSeed.toString(), momentEllipseSeed.toString(), ellPinnedSeed.toString(),
@@ -12373,7 +12350,7 @@ function renderWorkerSource(){
     mleErf.toString(), mleGInt.toString(),
     // percentileFromHistogram() must travel with displayMax() (its callee), or
     // every render throws and the ping falls back silently.
-    blurInto.toString(), blur.toString(), getLUT.toString(), percentileFromHistogram.toString(), displayMax.toString(), splatGaussianLoc.toString(), mulberry32.toString(),
+    gaussKernel.toString(), blurInto.toString(), blur.toString(), getLUT.toString(), percentileFromHistogram.toString(), displayMax.toString(), splatGaussianLoc.toString(), mulberry32.toString(),
     srAccumulate.toString(), srColorize.toString(), renderSuperResPixels.toString(),
     srRenderRegion.toString(), srMirrorWeight.toString(), srSampleAccumulate.toString(),
     pcQueryRanges.toString(), pcTailCount.toString(), pcFramePlan.toString(), pcRenderRegion.toString(),
@@ -27703,27 +27680,39 @@ function applySimulatedCameraSettings(cam){
   log(`Localisation camera set to the simulated one: Gain ${cam.gain} photons/ADU, Camera offset ${cam.camoffset} ADU, `+
       `Excess noise F² ${cam.cameraExcessNoise}, Readout noise σ ${cam.pcfoRnstd} e⁻.`);
 }
-// Memory the simulated movie needs: its Float32 frames (4 bytes/px) plus, until it is replaced,
-// the previous simulated movie (Show movie keeps it). Refused over the memory budget
-// (effectiveMemBudgetBytes()); above SIM_MOVIE_WARN_BYTES it runs with a warning that also
-// names the TIFF size Save sim. movie would write (2 bytes/px).
+// Memory a simulated movie needs: its Float32 frames (4 bytes/px) and its emitters, one record per blink (ground truth,
+// SIM_BLINK_BYTES) and one per blink and frame it shines in (SIM_EMITTER_FRAME_BYTES), both measured in Chrome. Until it
+// is replaced, the previous simulated movie (Show movie keeps it) counts too. Refused over the memory budget
+// (effectiveMemBudgetBytes()), or when the emitters alone exceed what the browser allows a page's objects; above
+// SIM_MOVIE_WARN_BYTES it runs with a warning that also names the TIFF size Save sim. movie would write (2 bytes/px).
 const SIM_MOVIE_WARN_BYTES=1073741824;
 const SIM_MOVIE_CONSTRAINED_SHARE=0.5;
+const SIM_BLINK_BYTES=250, SIM_EMITTER_FRAME_BYTES=90;
+// Expected number of blinks: `dens` emitters ON per µm² of the structure at any time, each for `simlifetime` frames.
+function estimateSimBlinks(){
+  const side=(paramOverrides.simulation_structureFov ?? Math.round(1.1*paramValue('simulation_fov')))*paramValue('simulation_pxnm')/1000;
+  const haze=paramValue('simulation_psfModel')==='zernike' ? paramValue('simulation_hazeRatio') : 0;
+  return paramValue('dens')*side*side*(1+haze)*(paramValue('frames')/paramValue('simlifetime')+1);
+}
 function checkSimMovieSize(){
-  const n=paramValue('frames'), w=paramValue('simulation_fov'), h=w;
-  const bytes=n*w*h*4, prev=simMovie ? simMovie.stack.n*simMovie.stack.w*simMovie.stack.h*4 : 0;
-  const ceiling=effectiveMemBudgetBytes(paramValue('memBudgetGB'));
+  const n=paramValue('frames'), w=paramValue('simulation_fov'), h=w, constrained=isMemoryConstrainedDevice();
+  const blinks=estimateSimBlinks(), emitters=blinks*(SIM_BLINK_BYTES+SIM_EMITTER_FRAME_BYTES*(paramValue('simlifetime')+1));
+  const bytes=n*w*h*4+emitters, prev=simMovie ? simMovie.stack.n*simMovie.stack.w*simMovie.stack.h*4+(simMovie.groundTruthEvents||[]).length*SIM_BLINK_BYTES : 0;
+  const what=`${n.toLocaleString()} frames of ${w}×${h} px with about ${Math.round(blinks).toLocaleString()} blinks`;
+  const ceiling=effectiveMemBudgetBytes(paramValue('memBudgetGB')), heap=effectiveMemBudgetBytes(Infinity);
   // The movie is cached whole, next to the PSF kernel, the localizations and the render: on a memory-constrained device
   // it may take SIM_MOVIE_CONSTRAINED_SHARE of the budget, not all of it.
-  if(isMemoryConstrainedDevice() && isFinite(ceiling.bytes)) ceiling.bytes*=SIM_MOVIE_CONSTRAINED_SHARE;
-  if(bytes+prev>ceiling.bytes){
-    log(`!!! Simulate movie: ${n.toLocaleString()} frames of ${w}×${h} px need ~${fmtBytes(bytes)}`+
+  if(constrained && isFinite(ceiling.bytes)) ceiling.bytes*=SIM_MOVIE_CONSTRAINED_SHARE;
+  if(bytes+prev>ceiling.bytes || emitters>heap.bytes){
+    const overHeap=bytes+prev<=ceiling.bytes;
+    log(`!!! Simulate movie: ${what} need ~${fmtBytes(bytes)}`+
         (prev ? ` (plus ~${fmtBytes(prev)} for the previous simulated movie until it is replaced)` : '')+
-        `, over ${isMemoryConstrainedDevice()&&isFinite(ceiling.bytes) ? `the ${fmtBytes(ceiling.bytes)} this device can spare for a movie (${Math.round(SIM_MOVIE_CONSTRAINED_SHARE*100)}% of its memory budget)` : memCeilingSuffix(ceiling)} — lower Frames to simulate or FOV (pixels), or raise the budget if you have the RAM.`);
+        (overHeap ? `, of which ~${fmtBytes(emitters)} for the emitters, more than this browser allows a page — lower Frames to simulate, Emitter density or FOV (pixels).`
+         : `, over ${constrained&&isFinite(ceiling.bytes) ? `the ${fmtBytes(ceiling.bytes)} this device can spare for a movie (${Math.round(SIM_MOVIE_CONSTRAINED_SHARE*100)}% of its memory budget)` : memCeilingSuffix(ceiling)} — lower Frames to simulate, ${emitters>bytes/3?'Emitter density ':''}or FOV (pixels), or raise the budget if you have the RAM.`));
     return false;
   }
   if(bytes>=SIM_MOVIE_WARN_BYTES)
-    log(`!!! Simulate movie: ${n.toLocaleString()} frames of ${w}×${h} px take ~${fmtBytes(bytes)} of memory; `+
+    log(`!!! Simulate movie: ${what} take ~${fmtBytes(bytes)} of memory; `+
         `Save sim. movie would write a ~${fmtBytes(n*w*h*2)} TIFF${n*w*h*2>4294967295?' (BigTIFF)':''}, and simulating and Localize take correspondingly long.`);
   return true;
 }
@@ -30461,7 +30450,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.10-dev · build 2026-12-23d — development version after v0.13.9: a crashed worker ends the Run, the memory guard also covers GPU fits, one accept rule for CPU and GPU fits, faster temporal median, CPU fits 2.5–7 times faster.`);
+log(`webSMLM v0.13.10-dev · build 2026-12-23e — development version after v0.13.9: a crashed worker ends the Run, the memory guard also covers GPU fits, one accept rule for CPU and GPU fits, faster temporal median, CPU fits 2.5–7 times and spot detection 4–20 times faster.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
