@@ -233,7 +233,8 @@ what makes GUI and command-line use interchangeable.
     every site a loc is made (worker unpack ×2, serial loop, GPU result loop) and `showFrame()`'s live
     preview does the same; the worker message carries `llr` as its 16th float (stride 16/17).
     `result.shapeTest` and a log line count the dropped fits. The statistic needs photon units: a probe of
-    ~8 frames before the Run (`probeShapeCalibration()`/`shapeMiscalibrated()`) skips the test with a
+    ~8 frames before the Run (`probeShapeCalibration()`/`shapeMiscalibrated()`; with FTM each is corrected alone by
+    `ftmFrame()`, never through the chunked FTM stack) skips the test with a
     warning when the median `llr` is below −3 (`SHAPE_MISCAL_MEDIAN`; Gain/Camera offset at their defaults
     on raw counts gives tens below), and `showFrame()` decides per frame, reusing the Run's decision
     (`_shapeCalCache`) on sparse frames; the **Shape test checkbox is then unticked**
@@ -414,7 +415,8 @@ what makes GUI and command-line use interchangeable.
   viewport chunk, PCFO's 128 MiB), so asking for more would only enlarge the render chunk and the
   whole-image render cap — allocations the viewport path exists to avoid — while making behaviour and
   the benchmarks device-dependent. Kernel sizes come from those granted limits;
-  `tuneGpuWorkgroup()` measures the best workgroup size once per session.
+  `tuneGpuWorkgroup()` measures the best workgroup size once per session, except where a readback takes longer than
+  `GPU_TUNE_MAX_READBACK_MS` (Firefox, ~100 ms: every size would read the same; the device heuristic stays).
   The free-angle rotated kernel needs `maxStorageBuffersPerShaderStage ≥ 7`. `WGSL_FRC_BIN`
   dispatches 2D (loc count can exceed 65,535 workgroups in one dimension). PCFO's tile FFTs
   (`pcfoTilePointsGpu()`, stage `pcfo`: mirror fill with the tile mean removed, batched row FFTs,

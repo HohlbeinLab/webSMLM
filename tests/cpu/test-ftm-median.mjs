@@ -2,6 +2,7 @@
 // Temporal median filter (FTM): the sliding-window median equals a brute-force one (a fresh sort per frame) for odd and
 // even windows, ties, both stack ends and a chunk inside a longer stack; a NaN pixel terminates and reads as no signal;
 // the worker pool returns the main thread's values bit for bit, for Localize's chunks and for the scrub preview.
+// Localize filters each frame once.
 import { launchPage } from '../lib/launch.mjs';
 import { writeResults } from '../lib/report.mjs';
 
@@ -57,6 +58,21 @@ try {
     record('worker chunks = main thread, bit for bit', pool.chunk, JSON.stringify(pool));
     record('scrub preview (pool and main thread) = the frames Localize gets', pool.preview && pool.serial, JSON.stringify(pool));
     record('NaN pixels give finite output', pool.finite, JSON.stringify(pool));
+  }
+  // Localize corrects every frame once: the shape test's calibration check before a Run must not run chunks of its own.
+  for (const serial of [false, true]) {
+    const r = await page.evaluate(async serial => {
+      const set = o => { for (const [k, v] of Object.entries(o)) { const el = $(k); if (el.type === 'checkbox') el.checked = !!v; else el.value = v; el.dispatchEvent(new Event('change')); } };
+      set({ frames: 900, simulation_fov: 128, dens: 0.1, simulation_seed: 5, simulation_psfModel: 'gaussian', simulation_structureType: 'uniform3D', useGpu: false });
+      await runSimulation(); set({ ftmEnabled: true, shapeTest: true, chunkmb: PARAMS.chunkmb.min });
+      for (const k of ['workerMinTotalPx', 'workerMinPxFrame', 'workerMinFrames']) paramOverrides[k] = serial ? 1e15 : 1;
+      const n0 = logHistory.length; lastResult = null; await run();
+      const text = logHistory.slice(n0).map(e => e.text || '').join('\n'), chunks = [...text.matchAll(/FTM correcting frames (\d+)–(\d+)/g)].map(m => [+m[1], +m[2]]);
+      return { locs: lastResult.locs.length, workers: /parallel: \d+ CPU workers/.test(text), shape: lastResult && $('shapeTest').checked, chunks, n: stack.n };
+    }, serial);
+    // The serial path asks for 32 frames at a time and starts a new chunk at such a request, so chunks may overlap by one.
+    let next = 1; const once = r.chunks.every(([a, b]) => { const ok = a <= next && next - a <= (serial ? 32 : 0); next = b + 1; return ok; }) && next === r.n + 1;
+    record(`Localize filters each frame once (${serial ? 'serial' : 'workers'}, ${r.chunks.length} chunks, shape test on)`, once && r.chunks.length > 1 && r.locs > 100 && r.shape && r.workers === !serial, JSON.stringify(r));
   }
 } catch (e) { record('run completed', false, e.message); }
 finally { await browser.close(); }

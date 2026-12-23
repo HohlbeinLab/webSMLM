@@ -94,18 +94,18 @@
     render           9146  super-resolution accumulation, view, colour maps, plots
     workers         12118  frame-parallel detect/fit worker pool
     gpu             12875  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          15526  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  16143  astigmatic width-vs-z bead calibration
-    drift           16555  AIM and cross-correlation drift correction
-    locprecision    18454  NeNA and FRC
-    sSMLM           19628  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          20234  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22342  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23479  single-particle tracking and diffusion coefficients
-    pipeline        26027  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   27079  Micro-Manager/pycromanager bridge (experimental)
-    table           30562  localizations table, filters, histograms, clustering
-    headless API    31257  window.webSMLM.analyze()/analyzeBatch()
+    export          15533  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  16150  astigmatic width-vs-z bead calibration
+    drift           16562  AIM and cross-correlation drift correction
+    locprecision    18461  NeNA and FRC
+    sSMLM           19635  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          20241  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22349  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23486  single-particle tracking and diffusion coefficients
+    pipeline        26034  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   27087  Micro-Manager/pycromanager bridge (experimental)
+    table           30570  localizations table, filters, histograms, clustering
+    headless API    31265  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1785,7 +1785,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.10-dev · build 2026-12-23e</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.10-dev · build 2026-12-23f</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -13274,8 +13274,8 @@ async function initGpuEngine(){
     const probeOut=new Float32Array(probeStaging.getMappedRange(0,4).slice(0))[0];
     probeStaging.unmap(); probeStaging.destroy(); probeBuf.destroy();
     if(probeOut!==42) throw new Error('probe result mismatch');
-    await tuneGpuWorkgroup(engine);
     engine.readbackMs=await measureGpuReadbackMs(device);
+    await tuneGpuWorkgroup(engine);
     // Device loss disables the engine for the session (no retry).
     device.lost.then(info=>{ log(`(GPU device lost${info&&info.message?' — '+info.message:''}; falling back to CPU for the rest of this session)`); showCapabilityNotice('WebGPU', 'The GPU device was lost; analysis will use the CPU for this session.', 'Reload the page after checking your graphics driver.'); engine.available=false; engine.reason='the GPU device was lost (reload the page)'; });
     return engine;
@@ -13329,6 +13329,7 @@ async function measureGpuReadbackMs(device){
       const t0=performance.now(), enc=device.createCommandEncoder();
       enc.copyBufferToBuffer(src,0,dst,0,4); device.queue.submit([enc.finish()]);
       await dst.mapAsync(GPUMapMode.READ); dst.unmap(); t.push(performance.now()-t0);
+      if(i>=2 && t[i]>50) break;   // Firefox: ~100 ms each, steady; no need for more
     }
     t.shift(); t.sort((a,b)=>a-b); return t[t.length>>1];
   }catch(_){ return NaN; }
@@ -13337,11 +13338,17 @@ async function measureGpuReadbackMs(device){
 // Measures the fastest workgroup size for the spherical fit kernel on this GPU
 // (largest isn't reliably fastest): best of 3 per size on a synthetic batch,
 // once per session, within GPU_TUNE_BUDGET_MS (each size compiles a pipeline,
-// ~100–150 ms). On failure or overrun wg1D keeps its heuristic value.
+// ~100–150 ms). On failure or overrun wg1D keeps its heuristic value, and so it does where a readback takes longer than
+// GPU_TUNE_MAX_READBACK_MS (Firefox): a batch takes ~10 ms, so the sizes could not be told apart.
+const GPU_TUNE_MAX_READBACK_MS=20;
 const GPU_TUNE_BUDGET_MS=1500;     // total, across every size tried
 const GPU_TUNE_CANDIDATES=4096;    // synthetic batch: GPU-bound, still quick
 async function tuneGpuWorkgroup(engine){
   const heuristic=engine.wg1D;
+  if(engine.readbackMs>GPU_TUNE_MAX_READBACK_MS){
+    engine.tune={chosen:heuristic, heuristic, timings:[], error:`this browser's GPU readback takes ${engine.readbackMs.toFixed(0)} ms, too long to compare workgroup sizes`};
+    return;
+  }
   try{
     const maxWg=Math.min(engine.limits.maxComputeWorkgroupSizeX, engine.limits.maxComputeInvocationsPerWorkgroup);
     const sizes=[32,64,128,256,512,1024].filter(s=>s<=maxWg);
@@ -26214,7 +26221,8 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
   // values are evidently not in photons (Gain/Camera offset at their defaults) instead of dropping every fit.
   if(shapeTestOn){
     try{
-      const pr=await probeShapeCalibration(i=>fetchStack.getFrames(i,i+1).then(a=>a[0]), firstIdx, lastIdx,
+      // One corrected frame at a time (ftmFrame()): the FTM stack would correct a whole chunk for each of them.
+      const pr=await probeShapeCalibration(i=>fetchStack===stack ? stack.getFrames(i,i+1).then(a=>a[0]) : ftmFrame(stack,i,config.ftmWindow,camoffset,()=>{}), firstIdx, lastIdx,
         img=>detectSpots(img,w,h,sigma,exactBP,mode,k,border).maxima,
         (img,cx,cy)=>fitCandidate(img,w,h,cx,cy,fitCtx));
       _shapeCalCache={key:shapeCalKey(gain,camoffset,excessF2,rnVar,method,win,sigma,w,h), miscal:pr.miscal};
@@ -30450,7 +30458,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.10-dev · build 2026-12-23e — development version after v0.13.9: a crashed worker ends the Run, the memory guard also covers GPU fits, one accept rule for CPU and GPU fits, faster temporal median, CPU fits 2.5–7 times and spot detection 4–20 times faster.`);
+log(`webSMLM v0.13.10-dev · build 2026-12-23f — development version after v0.13.9: a crashed worker ends the Run, the memory guard also covers GPU fits, one accept rule for CPU and GPU fits, faster temporal median filtering, CPU fits 2.5–7 times and spot detection 4–20 times faster.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
