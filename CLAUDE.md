@@ -197,9 +197,13 @@ what makes GUI and command-line use interchangeable.
 
 - **fit** — phasor (closed form), least-squares Gaussian, and Poisson-MLE spherical (default)/
   elliptical/rotated elliptical. All convert pixels to photons first (`(raw − camoffset)·gain`).
-  - The three MLE fitters share `mleNewtonFit(n, th, mstep, clampFn, …, modelFn, fixed)` (as Picasso
-    0.11's `_estimator_terms`); LSQ `gaussianFit()` is separate. Separable fast path for the
-    spherical/axis-aligned models; the rotated model is point-sampled (as Picasso).
+  - All CPU fitters read the window once through `fitWindow()` into `_fit` (one scratch object, no allocation per
+    fit; re-declared in `WORKER_PRELUDE`, its contents valid until the next fit). The four MLE fitters share the
+    Newton loop `mleFit(n, th, cx, cy, sigma0, eps, rnVar, fisher, fixed)` and differ in `fisher`:
+    `mleFisherSeparable()` (pixel-integrated; the Fisher matrix from products of 1D sums, n = 5 spherical is folded
+    from n = 6 elliptical) or `mleFisherRotated()` (point-sampled, as Picasso; moment sums, n = 6 fixed angle, 7
+    free). LSQ `gaussianFit()` is separate, with a separable normal matrix. Test: `tests/cpu/test-fitters.mjs`
+    (optimum of the own model, CRLB = numerical Fisher, phasor = direct sums).
   - Convergence: x,y within `eps` (`PARAMS.mleEps`) **and** Newton decrement `λ² = g·d <
     MLE_CONV_DECREMENT_TOL` (0.05), from the raw pre-clamp step. The fit constants are defined once
     and interpolated into the GPU kernels and `WORKER_PRELUDE`.
@@ -639,8 +643,8 @@ what makes GUI and command-line use interchangeable.
     instead of waiting for it, and `resetPool()` drops the pool; the next Run starts a fresh one.
   - Never `delete` a property from hot, large loc arrays (V8 dictionary mode ~doubles memory); set
     `undefined`.
-  - Raw preview during GPU-fit runs keeps a small ring of recent frames and shows the newest one
-    whose fits are back.
+  - Raw preview during GPU-fit runs keeps a small ring of recent frames, each collecting its fits as they arrive,
+    and shows the newest one whose fits are back.
   - `_sessionEpoch`: every long action captures `myEpoch = newEpoch()` and checks
     `staleEpoch(myEpoch)` before later writes (especially after an await); button re-enabling is not
     epoch-guarded.

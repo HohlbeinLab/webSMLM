@@ -348,7 +348,7 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
   there's no good single-emitter optimum to find in the first place (see the rejected phasor-seeding
   idea in the v0.3.0 changelog entry). The shape test only *drops* those fits; this would recover
   them. Investigated 2026-10-01 with a throwaway prototype of a joint two-emitter Poisson MLE
-  (shared σ and background, 8 parameters) on the existing `mleNewtonFit()` generic path; not built.
+  (shared σ and background, 8 parameters) on the Newton driver of that time; not built.
   - **Design.** The shape test is the trigger (a window whose `llr` is below the threshold), a
     sequential likelihood-ratio test the selector, the shape test on the pair model the validator.
     Seed the second emitter at the residual peak of the single fit, or split the window along its
@@ -482,7 +482,7 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
   **A cheaper first step than implementing any of the above: just LOAD maps computed elsewhere.**
   ImageJ/Fiji (via ACCéNT's own plugin) or Picasso itself can already produce offset/gain/variance
   maps — webSMLM doesn't have to own the acquisition-and-regression pipeline to benefit from
-  per-pixel calibration, only the "load a map, feed it into `mleNewtonFit()`'s existing `var` hook"
+  per-pixel calibration, only the "load a map, feed it into `mleFit()`'s existing `rnVar` hook"
   half. This is a MUCH smaller, self-contained v1 (a file loader + the small MLE accumulator change
   from Huang's note above, no new acquisition UI, no multi-condition file plumbing at all) —
   probably worth doing before, or instead of, building any in-app calibration workflow. Likely a
@@ -521,9 +521,9 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
     original model, and the reason applying a map is a smaller lift than it looks regardless of how
     it's obtained: read-noise variance enters the Poisson likelihood as an ADDITIVE
     equivalent-photon term on both data and model (`data+var/gain²` vs `model+var/gain²`), not a
-    separate noise term. The MLE fitters' shared `mleNewtonFit()` accumulator is already
-    per-pixel-`var`-aware (Picasso's own `_estimator_terms(mle, value, data, var)`, see **fit** in
-    `CLAUDE.md`) — swapping today's scalar `var` for a per-pixel lookup needs no new solver.
+    separate noise term. The MLE fitters' shared `mleFit()` already adds a read-noise variance
+    to data and model (Picasso's own `_estimator_terms(mle, value, data, var)`, see **fit** in
+    `CLAUDE.md`) — swapping today's scalar `rnVar` for a per-pixel lookup needs no new solver.
     Phasor/LS have no equivalent hook, so a first pass should scope this to MLE methods only.
 
   Genuinely unscoped beyond the above: storage format for a computed/loaded map (a JSON sidecar of

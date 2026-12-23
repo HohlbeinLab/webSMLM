@@ -1087,7 +1087,7 @@ crowding or a PSF mismatch reach — it skips the test, logs why, keeps the fits
 live preview does the same); correct the settings and tick it again. When it is on and drops more than half
 of the fits, the log says to check those settings.
 `gaussianMLEspheric`/`gaussianMLEelliptic`/`gaussianMLEellipticangled` all share one
-Fisher-scoring Newton driver (`mleNewtonFit()`) rather than three
+Fisher-scoring Newton driver (`mleFit()`) rather than three
 independently-coded copies. On the built-in synthetic model at 900
 photons/emitter, Phasor reaches ~19 nm precision and Gaussian LS ~16 nm
 (figures for that synthetic model specifically — real data depends on
