@@ -1767,7 +1767,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-24j</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-24k</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2138,7 +2138,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <input type="number" id="calLast" value="1" min="1" step="1" class="num"></label>
         <label class="row" title="Stage step between consecutive calibration frames (nm)">z-step (nm)
           <input type="number" id="calStep" value="10" min="0.1" step="1" class="num"></label>
-        <label class="row" title="Frame taken as z = 0; 0 = automatic (where σx = σy)">z=0 ref frame (0=auto)
+        <label class="row" title="Frame taken as z = 0; 0 = automatic (where σx = σy)">z = 0 ref frame (0 = auto)
           <input type="number" id="calRef" value="0" min="0" step="1" class="num"></label>
         <label class="row" style="margin-top:6px" title="Take each bead&#x27;s x,y once from a composite instead of re-detecting it in every frame (robust when defocused)">Fix bead x,y (robust at high defocus)
           <input type="checkbox" id="calFixedXY"></label>
@@ -2957,7 +2957,7 @@ const PARAMS = {
   // calStep = the z-stage step size (nm) between consecutive calibration-stack frames
   calStep: { type:'number', id:'calStep', label:'Calibration z-step (nm)', min:0.1, max:null, step:1, default:10, int:false },
   // calRef = 1-based frame number to treat as z=0; 0 means auto-detect the σx=σy focal crossing
-  calRef: { type:'number', id:'calRef', label:'Calibration z=0 reference frame (0=auto)', min:0, max:null, step:1, default:0, int:true },
+  calRef: { type:'number', id:'calRef', label:'Calibration z = 0 reference frame (0 = auto)', min:0, max:null, step:1, default:0, int:true },
   // calFixedXY = freeze each bead's x,y from a composite before fitting widths, instead of re-detecting per frame
   calFixedXY: { type:'bool', id:'calFixedXY', label:'Fix bead x,y', default:false },
 
@@ -29807,7 +29807,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.11-dev · build 2026-12-24j — development version after v0.13.10.`);
+log(`webSMLM v0.13.11-dev · build 2026-12-24k — development version after v0.13.10.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));

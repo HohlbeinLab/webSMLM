@@ -3977,7 +3977,7 @@ CRLB) are already true photon units. See the **fit** module.
 | id | Label | Type | Min | Max | Step | Default |
 |---|---|---|---|---|---|---|
 | `calStep` | Calibration z-step (nm) | number | 0.1 | — | 1 | 10 |
-| `calRef` | Calibration z=0 reference frame (0=auto) | number (int) | 0 | — | 1 | 0 |
+| `calRef` | Calibration z = 0 reference frame (0 = auto) | number (int) | 0 | — | 1 | 0 |
 | `calFixedXY` | Fix bead x,y | bool | — | — | — | false |
 
 **In-app "more info…" popup** (`hint-calibration` in `webSMLM.html`; synced
