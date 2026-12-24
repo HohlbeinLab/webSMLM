@@ -144,11 +144,11 @@ try {
           const largePcfo={cpuMs,gpuMs:performance.now()-tGpu,path:stage.pcfo?.path,cpuGain:c?.gain,gpuGain:g?.gain,gpuTiming:g?.pts?.timing};
         await run();
         const fitPath=_lastStageRun.gpu?.fit?.path,renderPath=_renderStageTimings.render?.path;
-        const frcStages=newStageTimings(),frc=await runFrcStage({useGpu:true,stageTimings:frcStages,onLog:()=>{}},lastResult.locs,lastResult.px,lastResult.mag,()=>{},()=>{});
-        return {frames:stack.n,width:stack.w,locs:lastResult.locs.length,pcfoCpuMs,pcfoGpuMs,pcfoPath:pcfoStages.pcfo?.path,pcfoGpuTiming:gpu?.pts?.timing,pcfoGainCpu:cpu?.gain,pcfoGainGpu:gpu?.gain,fullPcfo,largePcfo,fitPath,renderPath,frcPath:frcStages.frc?.path,frcError:frc.err||null,logErrors:document.getElementById('logText').textContent.split('\\n').filter(x=>x.includes('!!!')&&/GPU|failed/i.test(x)).slice(-5)};
+        const frc=await frcResolution(lastResult.locs,lastResult.px,lastResult.mag,()=>{},()=>{});
+        return {frames:stack.n,width:stack.w,locs:lastResult.locs.length,pcfoCpuMs,pcfoGpuMs,pcfoPath:pcfoStages.pcfo?.path,pcfoGpuTiming:gpu?.pts?.timing,pcfoGainCpu:cpu?.gain,pcfoGainGpu:gpu?.gain,fullPcfo,largePcfo,fitPath,renderPath,frcError:frc.err||null,logErrors:document.getElementById('logText').textContent.split('\\n').filter(x=>x.includes('!!!')&&/GPU|failed/i.test(x)).slice(-5)};
       })()))()`);
       assert.ok(result.gpuCheck.locs > 0, JSON.stringify(result.gpuCheck));
-      for (const stage of ['fitPath', 'renderPath', 'frcPath'])
+      for (const stage of ['fitPath', 'renderPath'])
         assert.equal(result.gpuCheck[stage], 'gpu', `${stage}: ${JSON.stringify(result.gpuCheck)}`);
       // The PCFO path follows the measured readback latency (pcfoGpuEligible()), not a fixed browser rule.
       const expectGpu = await evaluate(context, `(async()=>{const ms=(await getGpuEngine()).readbackMs; return JSON.stringify([pcfoGpuEligible(20,9,128,ms), pcfoGpuEligible(100,16,256,ms)]);})()`);

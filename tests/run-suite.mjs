@@ -35,7 +35,6 @@ const B = (group, name, script, scriptArgs = []) => ({ kind: 'bench', group, nam
 const ROSTER = [
   T('gpu', 'foundation', 'test-foundation.mjs'),
   T('gpu', 'correctness', 'test-gpu-correctness.mjs'),
-  T('gpu', 'frc', 'test-frc-gpu.mjs'),
   T('gpu', 'candidate-audit', 'test-candidate-audit.mjs'),
   T('gpu', 'pcfo', 'test-pcfo.mjs'),
   T('gpu', 'simulation', 'test-sim-gpu.mjs'),
@@ -99,6 +98,7 @@ const ROSTER = [
   T('cpu', 'fitters', 'test-fitters.mjs'),
   T('cpu', 'aim-z-drift', 'test-aim-z-drift.mjs'),
   T('cpu', 'psf-preview', 'test-psf-preview.mjs'),
+  T('cpu', 'frc', 'test-frc.mjs'),
   T('cpu', 'detect-wasm', 'test-detect-wasm.mjs'),
   T('harness', 'report', 'test-report-generation.mjs'),
   T('harness', 'dashboard-inputs', 'test-dashboard-inputs.mjs'),
@@ -111,7 +111,6 @@ const ROSTER = [
     T('validation', 'self-consistency', 'test-score-self-consistency.mjs'),
   B('gpu', 'fit', 'bench-fit.mjs'),
   B('gpu', 'render', 'bench-render.mjs'),
-  B('gpu', 'frc', 'bench-frc.mjs'),
   B('gpu', 'dme-drift', 'bench-dme-drift.mjs'),
   B('gpu', 'simulation', 'bench-simulation.mjs', full ? ['--full'] : []),
   B('gpu', 'segmodel', 'bench-segmodel.mjs', full ? ['--full'] : []),

@@ -1532,13 +1532,23 @@ rather than read it: the sphere reconstructs as a flattened ellipsoid.
 ### Localization precision (NeNA & FRC) (`locprecision`) {#locprecision}
 
 NeNA (nearest-neighbour precision, Endesfelder fit)
-and FRC (Fourier ring correlation image resolution, inline radix-2 FFT).
+and FRC (Fourier ring correlation image resolution, 1/7 threshold).
 Marked **experimental**, not yet cross-validated against established
 tools. FRC's sampling grid size is derived from a 3-tier fallback (NeNA
 precision σ/2 → per-localization-precision histogram mode → reconstruction
 pixel size), with NeNA rejected if implausibly larger than the mode tier
 (a sign clustering has removed the genuine repeat-detection pairs NeNA
 needs, letting its fit latch onto inter-molecule spacing instead).
+
+The field of view does not have to be cropped for FRC. It is cut into
+half-overlapping tiles of a few µm, each binned at the fine sampling pixel and
+windowed on its own, and the tiles' ring sums are added into one curve: tiles
+with many localizations count more, empty ones not at all. A very large field
+uses a random-like sample of its tiles, chosen in proportion to their
+localizations (the Log says how many). The sampling pixel is refined when the
+resolution comes within 4 pixels, and the tiles are enlarged when it exceeds a
+tenth of a tile. The result is an average over the field; crop to a region to
+get the resolution of that region.
 
 ### Pairing for sSMLM or FRET (`sSMLM`) {#ssmlm}
 
@@ -2909,7 +2919,7 @@ elapsed time instead.
   <li><b>Budget raw movies</b> — a separate setting: if the decoded stack fits within it, keep it all in RAM; re-runs then skip decoding entirely. Beyond it, frames are decoded as the analysis reaches them and discarded (“streaming”), so memory stays bounded but re-runs re-decode. Unrelated to the Total memory budget above. Defaults to 3 GB on desktop/laptop, but <b>0 GB</b> on a phone/tablet-class device — meaning every movie load there streams frame-by-frame, never caching a whole file in memory.</li>
   <li><b>Heap</b> — chunk size for streaming, used only when every frame must go through the TIFF decoder (contiguous ImageJ stacks decode one frame at a time and ignore this). Defaults to 500 MB, or 250 MB on a phone/tablet-class device, since streaming is the only load path there.</li>
   <li><b>Rotate movie</b> — rotates every raw frame by 0° (default), 90°, 180° or 270° clockwise, e.g. to lay a tall dual-view (FRET) camera split side by side. Applies to the movie loaded now (in memory or streamed) and to every movie or simulation loaded later; changing it clears all results (localizations, reconstruction, drift, smFRET, tracking) and any raw crop, which is then set on the rotated frames. Headless: <code>rotateMovie</code> in the <code>analyze()</code> config, applied before <code>cropX0…</code>. Live-streamed chunks are not rotated.</li>
-  <li><b>Use GPU acceleration</b> — adaptive WebGPU acceleration, on by default. Speeds up all four MLE fits, fixed/precision rendering, FRC and the PCFO gain/offset estimate — each stage only actually uses the GPU when supported and above its own measured crossover, otherwise it falls back to CPU and says so in the Log. GPU (f32) results are scientifically equivalent to, not bit-identical with, CPU (f64) ones. Placed here rather than under any one of Localisation/Rendering/Localization precision, since it's genuinely shared by all three.</li>
+  <li><b>Use GPU acceleration</b> — adaptive WebGPU acceleration, on by default. Speeds up all four MLE fits, fixed/precision rendering and the PCFO gain/offset estimate — each stage only actually uses the GPU when supported and above its own measured crossover, otherwise it falls back to CPU and says so in the Log. GPU (f32) results are scientifically equivalent to, not bit-identical with, CPU (f64) ones. Placed here rather than under any one section, since several share it.</li>
   <li>Loading a movie on a phone/tablet-class device also shows a one-time pop-up (once per page load) restating these three settings and suggesting what to try next if analysis keeps crashing.</li>
 </ul>
 <p><i>Live streaming (below) is new and still <b>experimental</b> — real and used, but younger and less battle-tested than the rest of the app.</i></p>
@@ -3836,7 +3846,8 @@ offsets are seeded
 — panning/zooming or reopening the same dataset doesn't flicker.
 
 `useGpu` is an opt-in WebGPU accelerator for supported heavy stages: fitting
-(MLE and Phasor), reconstruction rendering, AIM drift correction and FRC.
+(MLE and Phasor), reconstruction rendering, COMET and DME drift correction, the
+gain/offset estimate and the simulation.
 Each stage decides independently whether the GPU is available and large
 enough to be worth using; otherwise it logs a CPU fallback and keeps the same
 result shape. GPU arithmetic is f32, so outputs are expected to be
@@ -3857,9 +3868,8 @@ GPU 4-17x faster than the CPU worker pool on an integrated Intel Iris Xe.
 
 **Its own checkbox physically sits in [Memory, rotation, GPU & streaming's](#in-out-params) sidebar
 section, not here** — same "controls live somewhere other than their own declaring module"
-precedent as `ftmEnabled`/`ftmWindow` above — since `useGpu` is genuinely shared by fit, render,
-and locprecision (FRC) alike, not specific to any one of them; no single one of those three
-sidebar sections would be the "right" place for it.
+precedent as `ftmEnabled`/`ftmWindow` above — since `useGpu` is shared by fit, render,
+drift and the simulation, not specific to any one of them.
 
 `hsvBlue` is a closed-loop full HSV hue cycle (240°, blue → cyan → green →
 yellow → red → magenta → violet → 240° again, saturation/value pinned to 1)
@@ -3976,7 +3986,7 @@ the corrected result's own precision/resolution).
 | `driftCometSmooth` | Smoothing (windows) | number (int) | 1 | 99 | 2 | 5 |
 | `driftCometSigma` | Final length scale (nm) | number | 0 | 50 | 0.5 | empty = auto (from the localization precision; 0 means the same) |
 | `driftCometMaxPairs` | Max pairs (millions) | number (int) | 1 | 400 | 1 | 20 |
-| `driftDmeMode` | Temporal model | enum (`learned`, `bins`) | — | — | — | `learned` |
+| `driftDmeMode` | Temporal model | enum (`learned`, `bins`) | — | — | — | `bins` |
 | `driftDmeFpb` | Frames per bin | number (int) | 0 | 20000 | 1 | empty = auto (about 20 000 localizations per bin; 0 means the same) |
 | `driftRoi` | Drift search radius (nm) | number | 10 | 1000 | 10 | 120 |
 | `driftZ` | Correct z too (3D) | bool | — | — | — | true |
@@ -4000,7 +4010,7 @@ the corrected result's own precision/resolution).
 </ul>
 <ul>
   <li><b>NeNA</b> estimates the mean per-localization precision from the nearest-neighbour distance distribution — data-driven, and the honest single number for the phasor fit (which has no per-localization uncertainty). It assumes the labelled structure is <b>static</b>: consecutive-frame displacements must be localization error, not motion. A <b>diffusing probe</b> — e.g. Nile Red and similar solvatochromic dyes that partition into and move within membranes — adds diffusion to the distance and <b>inflates σ</b>. Fixed-target methods like <b>DNA-PAINT</b> (imager binding a static docking strand, as in the GATTAquant nanorulers) satisfy the assumption.</li>
-  <li><b>FRC</b> reports image resolution at the <b>1/7</b> threshold by splitting the localisations into two independent halves (odd/even frames), rendering each and correlating over Fourier rings; <b>FSC</b> is the 3D shell version, once z exists.</li>
+  <li><b>FRC</b> reports image resolution at the <b>1/7</b> threshold by splitting the localisations at random into two halves and correlating their images over Fourier rings. It works on the whole field of view, however large: the field is analysed in tiles of a few µm whose correlations are added up, so the result is an average over the field (crop to get the value of one region); <b>FSC</b> is the 3D shell version, once z exists.</li>
 </ul>
 <p>FRC folds in labelling density and drift while NeNA does not, so reporting both is diagnostic (they disagree when drift remains). Results go to the Log — run localisations first.</p>
 <p><i>NeNA and FRC are new in 0.8.0 and still <b>experimental</b> — cross-check against established tools before relying on the numbers; FSC 3D is not yet implemented.</i></p>

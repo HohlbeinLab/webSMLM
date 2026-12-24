@@ -249,7 +249,7 @@ what makes GUI and command-line use interchangeable.
   - `winr2d`/`winr3d` are the visible fields; hidden `winr` mirrors the active one
     (`applyWinrDefault()`, non-clobbering; dispatches `change` only on a real change).
   - The **Use GPU acceleration** checkbox sits in "Memory, rotation, GPU & streaming" (shared by fit, render,
-    FRC).
+    PCFO, COMET/DME, simulation).
 
   - **Excess noise F²** (`cameraExcessNoise`): `runCore()` hands every fitter `gain/F²` (fitting in
     F²-photon units, where EMCCD data is Poisson again) and `applyExcessNoise()` scales
@@ -370,7 +370,7 @@ what makes GUI and command-line use interchangeable.
   defaults (128 MiB per storage binding, 256 MiB per buffer, 256 invocations/workgroup, 8 storage
   buffers/stage). `tuneGpuWorkgroup()` measures the best workgroup size once per session, except where a
   readback takes longer than `GPU_TUNE_MAX_READBACK_MS` (Firefox, ~100 ms; `engine.readbackMs` is measured
-  at start-up). `WGSL_FRC_BIN` dispatches 2D (more than 65,535 workgroups). PCFO's tile FFTs
+  at start-up). PCFO's tile FFTs
   (`pcfoTilePointsGpu()`) match the CPU to ~1e-7; `pcfoGpuEligible()` takes the GPU only when its readbacks
   cost less than the CPU's FFTs. Test: `tests/gpu/test-pcfo.mjs`. The simulator's two GPU stages (frames,
   PSF planes) are described under **Simulation**. Functions several kernels need are interpolated into the
@@ -442,10 +442,15 @@ what makes GUI and command-line use interchangeable.
     on a laptop CPU); bench: `tests/gpu/bench-dme-drift.mjs`.
   - `drawDriftCurve()`'s green/magenta/blue palette is the app's reference pairing for two-curve plots.
 
-- **locprecision** — NeNA (Endesfelder fit, `nenaPrecision()`) and FRC (`prepareFrc()`,
-  `fft1d()` radix-4 port of indutny/fft.js, cached per N, power-of-two only, N 256–2048).
-  Experimental. FRC pixel size: NeNA σ/2, else the mode of per-loc precision, else px/mag. `lastNena`
-  feeds spt's "from NeNA" and resets on every load/crop.
+- **locprecision** — NeNA (Endesfelder fit, `nenaPrecision()`) and FRC (`frcResolution()`; `fft1d()` is a radix-4
+  port of indutny/fft.js, cached per N, power-of-two only). Experimental. `lastNena` feeds spt's "from NeNA" and
+  resets on every load/crop.
+  - FRC is **tiled**, so the field size limits neither the sampling pixel nor the memory: `frcTilePass()` cuts the
+    field into half-overlapping Hann-windowed tiles (256–1024 px, ≥ 2.5 µm where possible) and adds the ring sums
+    (`frcTileSums()`, on the PSF pool: no GPU path). Above `FRC_TILE_BUDGET` a density-weighted sample of the tiles
+    is used, all localizations of a tile always. First pixel: NeNA σ/2, else the mode of per-loc precision, else
+    px/mag; `frcResolution()` then refines it (resolution < 4 px) or coarsens it (resolution > tile/10). Test:
+    `tests/cpu/test-frc.mjs` (known answer).
 
 - **sSMLM** ("(Advanced) Pairing for sSMLM or FRET") — pairs 0th/1st-order grating images (Martens et
   al., Nano Lett. 2022; port of HohlbeinLab/sSMLMAnalyzer). Roles by **direction**, not brightness:

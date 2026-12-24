@@ -545,7 +545,7 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
   per-submit cost rather than the FFT arithmetic. Batching 5 frames per submission and replacing the
   per-butterfly `sin`/`cos` with a twiddle table changed nothing in Firefox (neutral in Chrome).
   Not investigated further (no Firefox automation here; Playwright's Firefox lacks WebGPU). Other GPU
-  stages (fit, render, FRC, simulation) have not been timed in Firefox and may behave the same way.
+  stages (fit, render, simulation) have not been timed in Firefox and may behave the same way.
   To retest on a newer Firefox: run **Get estimate** (200 frames) and read the `PCFO time split` log
   line, which lists the first batch by pass. Ideas if it matters: far fewer, larger batches (needs
   the adapter's real buffer limits via `requiredLimits`, see the GPU render limit note), or a

@@ -93,19 +93,19 @@
     fit              7970  phasor, LSQ and Poisson-MLE fitters; aperture photometry
     render           8648  super-resolution accumulation, view, colour maps, plots
     workers         11602  frame-parallel detect/fit worker pool
-    gpu             12329  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          14960  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15472  astigmatic width-vs-z bead calibration
-    drift           15884  AIM and cross-correlation drift correction
-    locprecision    17833  NeNA and FRC
-    sSMLM           19007  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19612  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        21717  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             22854  single-particle tracking and diffusion coefficients
-    pipeline        25402  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26414  Micro-Manager/pycromanager bridge (experimental)
-    table           29932  localizations table, filters, histograms, clustering
-    headless API    30555  window.webSMLM.analyze()/analyzeBatch()
+    gpu             12335  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          14966  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15478  astigmatic width-vs-z bead calibration
+    drift           15890  AIM and cross-correlation drift correction
+    locprecision    17839  NeNA and FRC
+    sSMLM           18837  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          19442  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        21547  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             22684  single-particle tracking and diffusion coefficients
+    pipeline        25232  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26244  Micro-Manager/pycromanager bridge (experimental)
+    table           29762  localizations table, filters, histograms, clustering
+    headless API    30385  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1767,7 +1767,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-24c</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-24d</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2031,7 +2031,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           </ul>
           <ul>
           <li><b>NeNA</b> estimates the mean per-localization precision from the nearest-neighbour distance distribution — data-driven, and the honest single number for the phasor fit (which has no per-localization uncertainty). It assumes the labelled structure is <b>static</b>: consecutive-frame displacements must be localization error, not motion. A <b>diffusing probe</b> — e.g. Nile Red and similar solvatochromic dyes that partition into and move within membranes — adds diffusion to the distance and <b>inflates σ</b>. Fixed-target methods like <b>DNA-PAINT</b> (imager binding a static docking strand, as in the GATTAquant nanorulers) satisfy the assumption.</li>
-          <li><b>FRC</b> reports image resolution at the <b>1/7</b> threshold by splitting the localisations into two independent halves (odd/even frames), rendering each and correlating over Fourier rings; <b>FSC</b> is the 3D shell version, once z exists.</li>
+          <li><b>FRC</b> reports image resolution at the <b>1/7</b> threshold by splitting the localisations at random into two halves and correlating their images over Fourier rings. It works on the whole field of view, however large: the field is analysed in tiles of a few µm whose correlations are added up, so the result is an average over the field (crop to get the value of one region); <b>FSC</b> is the 3D shell version, once z exists.</li>
           </ul>
           <p>FRC folds in labelling density and drift while NeNA does not, so reporting both is diagnostic (they disagree when drift remains). Results go to the Log — run localisations first.</p>
           <p><i>NeNA and FRC are new in 0.8.0 and still <b>experimental</b> — cross-check against established tools before relying on the numbers; FSC 3D is not yet implemented.</i></p>
@@ -2049,7 +2049,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
             <option value="180">180° clockwise</option>
             <option value="270">270° clockwise</option>
           </select></label>
-        <label class="row" id="useGpuRow" style="margin-top:8px" title="Adaptive WebGPU acceleration for all four MLE fits, fixed/precision rendering, FRC and PCFO. Each stage uses the GPU only when supported and above its measured crossover; otherwise it reports a CPU fallback. GPU f32 results are scientifically equivalent, not bit-identical, to CPU f64 results.">Use GPU acceleration (experimental) <input type="checkbox" id="useGpu"></label>
+        <label class="row" id="useGpuRow" style="margin-top:8px" title="Adaptive WebGPU acceleration for all four MLE fits, fixed/precision rendering and PCFO. Each stage uses the GPU only when supported and above its measured crossover; otherwise it reports a CPU fallback. GPU f32 results are scientifically equivalent, not bit-identical, to CPU f64 results.">Use GPU acceleration (experimental) <input type="checkbox" id="useGpu"></label>
         <label class="row" style="margin-top:8px" title="Show the controls to receive frames live from a Micro-Manager bridge (experimental)">Enable live streaming <input type="checkbox" id="liveStreamEnabled"></label>
         <label class="row" id="liveStreamUrlRow" style="display:none" title="A local process (e.g. tools/test_livestream_demo.py) opens a WebSocket SERVER on this address for webSMLM to connect out to — this page never listens for/accepts incoming connections itself.">WebSocket URL <input type="text" id="liveStreamWsUrl" value="ws://localhost:8765" class="num" style="width:150px"></label>
         <div class="btnrow" id="liveStreamBtnRow" style="display:none;margin-top:6px">
@@ -2064,7 +2064,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <li><b>Budget raw movies</b> — a separate setting: if the decoded stack fits within it, keep it all in RAM; re-runs then skip decoding entirely. Beyond it, frames are decoded as the analysis reaches them and discarded (“streaming”), so memory stays bounded but re-runs re-decode. Unrelated to the Total memory budget above. Defaults to 3 GB on desktop/laptop, but <b>0 GB</b> on a phone/tablet-class device — meaning every movie load there streams frame-by-frame, never caching a whole file in memory.</li>
           <li><b>Heap</b> — chunk size for streaming, used only when every frame must go through the TIFF decoder (contiguous ImageJ stacks decode one frame at a time and ignore this). Defaults to 500 MB, or 250 MB on a phone/tablet-class device, since streaming is the only load path there.</li>
           <li><b>Rotate movie</b> — rotates every raw frame by 0° (default), 90°, 180° or 270° clockwise, e.g. to lay a tall dual-view (FRET) camera split side by side. Applies to the movie loaded now (in memory or streamed) and to every movie or simulation loaded later; changing it clears all results (localizations, reconstruction, drift, smFRET, tracking) and any raw crop, which is then set on the rotated frames. Headless: <code>rotateMovie</code> in the <code>analyze()</code> config, applied before <code>cropX0…</code>. Live-streamed chunks are not rotated.</li>
-          <li><b>Use GPU acceleration</b> — adaptive WebGPU acceleration, on by default. Speeds up all four MLE fits, fixed/precision rendering, FRC and the PCFO gain/offset estimate — each stage only actually uses the GPU when supported and above its own measured crossover, otherwise it falls back to CPU and says so in the Log. GPU (f32) results are scientifically equivalent to, not bit-identical with, CPU (f64) ones. Placed here rather than under any one of Localisation/Rendering/Localization precision, since it's genuinely shared by all three.</li>
+          <li><b>Use GPU acceleration</b> — adaptive WebGPU acceleration, on by default. Speeds up all four MLE fits, fixed/precision rendering and the PCFO gain/offset estimate — each stage only actually uses the GPU when supported and above its own measured crossover, otherwise it falls back to CPU and says so in the Log. GPU (f32) results are scientifically equivalent to, not bit-identical with, CPU (f64) ones. Placed here rather than under any one section, since several share it.</li>
           <li>Loading a movie on a phone/tablet-class device also shows a one-time pop-up (once per page load) restating these three settings and suggesting what to try next if analysis keeps crashing.</li>
           </ul>
           <p><i>Live streaming (below) is new and still <b>experimental</b> — real and used, but younger and less battle-tested than the rest of the app.</i></p>
@@ -2956,7 +2956,7 @@ const PARAMS = {
   // ---- drift ----
   // samplePct: one shared speed/precision trade for AIM and NeNA (each with
   // its own seeded stream; floor AIM_SAMPLE_FLOOR). Default 100. Not FRC,
-  // whose resolution depends on density itself (see prepareFrc()).
+  // whose resolution depends on density itself (see frcTargetPixel()).
   samplePct: { type:'number', id:'samplePct', label:'Sampling (AIM & NeNA) %', min:5, max:100, step:5, default:100, int:true },
   // driftSeg: frames per segment (AIM: localizations binned by frame; cross
   // correlation: raw frames averaged per segment).
@@ -12127,6 +12127,7 @@ function psfWorkerSource(){
     psfIntensityPlans.toString(), computePsfIntensityPlaneFFT.toString(),
     `const FIT_MAX_DRIFT_SIGMA_MULT=${FIT_MAX_DRIFT_SIGMA_MULT};`,
     solveLin.toString(), ellipseSSE.toString(), gaussianFitElliptical.toString(),
+    `let _frcTile=null;`, frcTileSums.toString(),
     `onmessage=function(e){
       const d=e.data;
       if(d.ping){
@@ -12143,6 +12144,11 @@ function psfWorkerSource(){
           if(!(mx2>0)) throw new Error('self-test produced all-zero output');
           postMessage({pong:1});
         }catch(err){ postMessage({pong:0,err:String(err&&err.message||err)}); }
+        return;
+      }
+      if(d.frcTile){
+        try{ const sums=frcTileSums(d.frcTile); postMessage({seq:d.seq,sums},[sums.buffer]); }
+        catch(err){ postMessage({seq:d.seq,err:String(err&&err.message||err)}); }
         return;
       }
       if(d.widthFit){
@@ -17908,7 +17914,7 @@ function fitNeNA(d,y){
 const NENA_ZERO_DIST_NM=1e-3;
 // NeNA's use of samplePct: subsampleArray() once over the flat loc array, with
 // its own seed (independent of AIM's stream) and AIM's floor. Not used by FRC
-// (see prepareFrc()).
+// (see frcTargetPixel()).
 const LOCPREC_SAMPLE_SEED = 0x4e454e41, LOCPREC_SAMPLE_FLOOR = AIM_SAMPLE_FLOOR;
 function subsampleLocs(locs, samplePct){
   if(samplePct==null || samplePct>=100) return locs;
@@ -18018,10 +18024,12 @@ async function computeNeNA(){
   finally{ $('nenaBtn').disabled=false; $('sptLocErrorFromNenaBtn').disabled=false; setProg(null); }
 }
 
-/* ---- FRC (Fourier Ring Correlation) — image resolution at the 1/7 threshold.
-   Split localizations into two deterministic index-hashed halves, bin, window, 2D-FFT and
-   correlate over frequency rings; resolution = 1/(1/7-crossing), using the
-   in-file radix-4 FFT (Nieuwenhuizen et al., Nat. Methods 10, 557, 2013).
+/* ---- FRC (Fourier Ring Correlation) — image resolution at the 1/7 threshold
+   (Nieuwenhuizen et al., Nat. Methods 10, 557, 2013). The localizations are split into two halves, both are binned,
+   windowed and Fourier transformed, and correlated over frequency rings; resolution = 1/(frequency where the
+   correlation falls below 1/7). The field of view is covered by overlapping tiles of a few µm whose ring sums are
+   added before the ratio is taken, which gives one curve for the whole field. One image of the whole field would need
+   coarser pixels the larger the field is, down to a curve that ends before it reaches 1/7.
    Error = spread over three fixed-seed splits. ---- */
 const FRC_SPLIT_SEEDS=[0x243f6a88,0x85a308d3,0x13198a2e];
 function mix32(x){
@@ -18116,10 +18124,6 @@ function fft2d(re,im,N,sign){ const rr=new Float64Array(N), ri=new Float64Array(
     for(let x=0;x<N;x++){re[o+x]=rr[x];im[o+x]=ri[x];} }
   for(let x=0;x<N;x++){ for(let y=0;y<N;y++){rr[y]=re[y*N+x];ri[y]=im[y*N+x];} fft1d(rr,ri,N,sign);
     for(let y=0;y<N;y++){re[y*N+x]=rr[y];im[y*N+x]=ri[y];} } }
-// Applies a 2D Hann (raised-cosine) apodization window in place, reducing
-// FFT edge/spectral-leakage artifacts before fft2d().
-function _hann2d(img,N){ const w=new Float64Array(N); for(let i=0;i<N;i++) w[i]=0.5*(1-Math.cos(2*Math.PI*i/(N-1)));
-  for(let y=0;y<N;y++)for(let x=0;x<N;x++) img[y*N+x]*=w[y]*w[x]; }
 // Resolution (nm) from a computed FRC curve: [3,1]-smoothed, then the first
 // radius where it crosses the 1/7 threshold, linearly interpolated.
 function _resFromFRC(frc,freq){
@@ -18149,15 +18153,15 @@ function modeUncertaintyNm(locs, px){
   let best=0,bestI=0; for(let i=0;i<nb;i++) if(counts[i]>best){best=counts[i];bestI=i;}
   return lo+(bestI+0.5)*binW;
 }
-// FRC setup on the CPU (sampling, rings, metadata); shared by both paths.
+const FRC_NSPLIT=3;
+const FRC_TILE_NM=2500, FRC_TILE_MIN=256, FRC_TILE_MAX=1024;   // tile side: the power of two that covers FRC_TILE_NM, within these limits (px)
+const FRC_TILE_BUDGET=400*512*512;                             // pixels transformed per split; above it a sample of the tiles is used
+const FRC_MIN_PIX_NM=0.5;
+// Sampling pixel (nm) for the FRC of `locs`, with where it comes from.
 // No samplePct: FRC resolution depends on localization density itself
 // (subsampling reports a genuinely worse resolution, e.g. 36 -> 375 nm at 50%
 // on synthetic data, while NeNA stays ~8–11 nm), so FRC always uses all locs.
-async function prepareFrc(locs, px, mag, onProgress=p=>setProg(100*p), onLog=log){
-  if(locs.length<200) return {err:`only ${locs.length.toLocaleString()} localizations — too few for FRC`};
-  let xmin=Infinity,ymin=Infinity,xmax=-Infinity,ymax=-Infinity;
-  for(const L of locs){ if(L.x<xmin)xmin=L.x; if(L.x>xmax)xmax=L.x; if(L.y<ymin)ymin=L.y; if(L.y>ymax)ymax=L.y; }
-  const extPx=Math.max(xmax-xmin,ymax-ymin)*1.02;      // square extent (camera px)
+async function frcTargetPixel(locs, px, mag, onProgress, onLog){
   // FRC pixel size, in order of preference:
   //  1. NeNA σ/2 (as Picasso's frc()). Mobile probes inflate σ; clustering can
   //     leave too few same-molecule pairs.
@@ -18185,278 +18189,110 @@ async function prepareFrc(locs, px, mag, onProgress=p=>setProg(100*p), onLog=log
   else onLog(`NeNA precision unavailable${nenaR.err?` (${nenaR.err})`:''} and too few localizations for a precision`
          + ` histogram — falling back to reconstruction pixel size for FRC sampling.`);
   const targetPixNm = (lpNm!=null && isFinite(lpNm) && lpNm>0) ? lpNm/2 : px/mag;
-  // N a power of 2, capped for compute. targetPixNm<=0/non-finite (shouldn't happen
-  // given the guard above, but this is a power-of-2 loop — never let it spin forever
-  // on a bad divisor) falls back to the render pixel size instead.
-  const wantRaw = extPx*px/targetPixNm;
-  let N=1; const want=Math.max(64, isFinite(wantRaw)&&wantRaw>0 ? wantRaw : extPx*mag); while(N<want) N<<=1; N=Math.max(256,Math.min(2048,N));
-  const pixNm=extPx*px/N, nR=N>>1, nSplit=3;
-  // Precompute exact current ring membership once. The grouped offsets/indices
-  // are what lets the GPU reduce only valid frequency pixels deterministically.
-  const ring=new Int32Array(N*N), freq=new Float64Array(nR);
-  const ringCounts=new Uint32Array(nR);
-  for(let y=0;y<N;y++){ const ky=y<N/2?y:y-N; for(let x=0;x<N;x++){ const kx=x<N/2?x:x-N;
-    const r=Math.round(Math.sqrt(kx*kx+ky*ky)); ring[y*N+x]= r<nR? r : -1; if(r<nR) ringCounts[r]++; } }
-  for(let r=0;r<nR;r++) freq[r]=r/(N*pixNm);
-  const ringOffsets=new Uint32Array(nR+1);
-  for(let r=0;r<nR;r++) ringOffsets[r+1]=ringOffsets[r]+ringCounts[r];
-  const ringIndices=new Uint32Array(ringOffsets[nR]), cursor=ringOffsets.slice(0,nR);
-  for(let i=0;i<ring.length;i++){ const r=ring[i]; if(r>=0) ringIndices[cursor[r]++]=i; }
-  const positions=new Float32Array(locs.length*2);
-  for(let i=0;i<locs.length;i++){ positions[i*2]=locs[i].x; positions[i*2+1]=locs[i].y; }
-  // Log the inputs, not just the result: pixNm = extPx·px/N, so whether it matches
-  // the NeNA-derived target or has been coarsened by the 2048 cap is visible
-  // directly, instead of only the (possibly surprising) end number.
-  onLog(`field of view ${extPx.toFixed(0)} px (${(extPx*px/1000).toFixed(2)} µm) · target pixel ${targetPixNm.toFixed(1)} nm/px`
-    + (N<want ? ` (capped from ${want.toFixed(0)} px)` : ''));
-  onLog(`sampling ${N}² px @ ${pixNm.toFixed(1)} nm/px (Nyquist ${(2*pixNm).toFixed(0)} nm)…`);
-  if(N<want){
-    // 2048 px can cover at most 2048*targetPixNm nm of field of view at the
-    // target resolution — independent of the current extPx, since want/N both
-    // scale with it. Below that, cropping stops helping (want<2048 already).
-    const maxFovNm=2048*targetPixNm;
-    onLog(`target not reached — the 2048² cap only covers ${(maxFovNm/1000).toFixed(2)} µm of field of view at`
-      + ` this resolution; crop to that size (or smaller) with the crop tool to sample at the full ${targetPixNm.toFixed(1)} nm/px.`);
+  return {pixNm:Math.max(FRC_MIN_PIX_NM,targetPixNm), lpNm, lpSrc};
+}
+// Ring sums of one tile for every split: Float64Array [split][Re(A·B*), |A|², |B|²][ring]. Runs on the PSF pool too
+// (psfWorkerSource()). x/y are in tile pixels, wx/wy the window's width (narrower than the tile when the field is),
+// bit s of h = half in split s. The halves are the real and imaginary part of one transform: with Z = FFT(A+iB),
+// A and B follow from Z(k) and Z(−k). Rings use half of the plane, the other half being its mirror image.
+let _frcTile=null;
+function frcTileSums({T,nSplit,x,y,h,wx,wy}){
+  if(!_frcTile || _frcTile.T!==T){
+    const ring=new Int16Array(T*(T>>1));
+    for(let kx=0;kx<T/2;kx++) for(let r=0;r<T;r++){ const ky=r<T/2?r:r-T; ring[kx*T+r]=Math.round(Math.sqrt(kx*kx+ky*ky)); }
+    _frcTile={T,ring,re:new Float64Array(T*T),im:new Float64Array(T*T),used:new Uint8Array(T),
+              ar:new Float64Array(T),ai:new Float64Array(T),br:new Float64Array(T),bi:new Float64Array(T)};
   }
-  return {locs,positions,xmin,ymin,extPx,N,pixNm,nR,nSplit,freq,ring,ringOffsets,ringIndices,
-          lpNm,lpSrc,targetPixNm,want};
-}
-function finishFrc(prepared,res,curve){
-  const good=res.filter(isFinite), mean=good.length?good.reduce((a,b)=>a+b,0)/good.length:NaN;
-  const sd=good.length>1?Math.sqrt(good.reduce((a,b)=>a+(b-mean)**2,0)/good.length):NaN;
-  return {res:mean,resErr:sd,nResolved:good.length,nSplit:prepared.nSplit,curve,
-          pixNm:prepared.pixNm,N:prepared.N,nyquist:2*prepared.pixNm,
-          nenaSigma:prepared.lpNm,lpSrc:prepared.lpSrc};
-}
-async function frcResolutionCpuPrepared(prepared,onProgress=p=>setProg(100*p)){
-  if(prepared.err) return prepared;
-  const {locs,xmin,ymin,extPx,N,nR,nSplit,freq,ring}=prepared;
-  // Reuse four Float32 buffers across splits — bounded, memory-light peak.
-  const A=new Float32Array(N*N), B=new Float32Array(N*N), ai=new Float32Array(N*N), bi=new Float32Array(N*N);
-  const res=[]; let curve=null, step=0; const nStep=nSplit*2;
-  const tick2=async()=>{ if(onProgress){ onProgress(++step/nStep); await tick(); } };
+  const {ring,re,im,used,ar,ai,br,bi}=_frcTile, nR=T>>1, n=x.length, out=new Float64Array(3*nSplit*nR), w=new Float64Array(n), at=new Int32Array(n);
+  for(let i=0;i<n;i++){
+    const ix=Math.min(T-1,x[i]|0), iy=Math.min(T-1,y[i]|0);
+    at[i]=iy*T+ix; w[i]=0.25*(1-Math.cos(2*Math.PI*x[i]/wx))*(1-Math.cos(2*Math.PI*y[i]/wy));   // Hann window
+  }
   for(let s=0;s<nSplit;s++){
-    A.fill(0); B.fill(0); ai.fill(0); bi.fill(0);
-    for(let li=0;li<locs.length;li++){ const L=locs[li], ix=Math.min(N-1,Math.max(0,((L.x-xmin)/extPx*N)|0)), iy=Math.min(N-1,Math.max(0,((L.y-ymin)/extPx*N)|0));
-      (frcSplitA(li,s)?A:B)[iy*N+ix]++; }
-    _hann2d(A,N); _hann2d(B,N);
-    fft2d(A,ai,N,-1); await tick2();
-    fft2d(B,bi,N,-1); await tick2();
-    const num=new Float64Array(nR), d1=new Float64Array(nR), d2=new Float64Array(nR);
-    for(let i=0;i<N*N;i++){ const r=ring[i]; if(r<0) continue;
-      num[r]+=A[i]*B[i]+ai[i]*bi[i]; d1[r]+=A[i]*A[i]+ai[i]*ai[i]; d2[r]+=B[i]*B[i]+bi[i]*bi[i]; }
-    const frc=new Float64Array(nR); for(let r=0;r<nR;r++){ const den=Math.sqrt(d1[r]*d2[r]); frc[r]=den>0?num[r]/den:0; }
+    re.fill(0); im.fill(0); used.fill(0);
+    for(let i=0;i<n;i++){ ((h[i]>>s)&1?im:re)[at[i]]+=w[i]; used[(at[i]/T)|0]=1; }
+    for(let r=0;r<T;r++) if(used[r]) fft1d(re.subarray(r*T,r*T+T), im.subarray(r*T,r*T+T), T, -1);
+    const o=3*s*nR;
+    for(let kx=0;kx<nR;kx++){
+      const mx=(T-kx)%T, f=kx?2:1;                 // column kx > 0 stands for its mirror column too
+      for(let r=0;r<T;r++){ const j=r*T; ar[r]=re[j+kx]; ai[r]=im[j+kx]; br[r]=re[j+mx]; bi[r]=im[j+mx]; }
+      fft1d(ar,ai,T,-1); if(kx) fft1d(br,bi,T,-1);
+      const c=kx?br:ar, d=kx?bi:ai;
+      for(let r=0;r<T;r++){
+        const q=ring[kx*T+r]; if(q>=nR) continue;
+        const m=(T-r)%T, a=ar[r], b=ai[r], cc=c[m], dd=d[m];
+        out[o+q]+=f*(a*dd+b*cc)*0.5;
+        out[o+nR+q]+=f*((a+cc)*(a+cc)+(b-dd)*(b-dd))*0.25;
+        out[o+2*nR+q]+=f*((b+dd)*(b+dd)+(cc-a)*(cc-a))*0.25;
+      }
+    }
+  }
+  return out;
+}
+// One pass of the tiled FRC with sampling pixel pixNm. Tiles overlap by at least half and stay inside the field, so
+// that its border is never cut sharply (both halves would share the edge and correlate). Above the budget, tiles are
+// drawn with a probability proportional to their localizations (systematic sampling) and weighted by its inverse,
+// which keeps the sums unbiased.
+async function frcTilePass(locs, halves, box, px, pixNm, onProgress){
+  let T=FRC_TILE_MIN; while(T*pixNm<FRC_TILE_NM && T<FRC_TILE_MAX) T*=2;
+  const axis=ext=>{ const W=Math.min(ext,T*pixNm/px), n=ext>W?Math.ceil((ext-W)/(W/2))+1:1; return {W,n,step:n>1?(ext-W)/(n-1):0}; };
+  const ax=axis(box.w), ay=axis(box.h), nT=ax.n*ay.n, k=px/pixNm;
+  // the tiles that hold position v along one axis
+  const lo=(v,a)=>a.n>1?Math.max(0,Math.ceil((v-a.W)/a.step)):0, hi=(v,a)=>a.n>1?Math.min(a.n-1,Math.floor(v/a.step)):0;
+  const each=fn=>{ for(let i=0;i<locs.length;i++){ const x=locs[i].x-box.x, y=locs[i].y-box.y, x1=hi(x,ax), y1=hi(y,ay);
+    for(let ty=lo(y,ay);ty<=y1;ty++) for(let tx=lo(x,ax);tx<=x1;tx++) fn(ty*ax.n+tx,i,x-tx*ax.step,y-ty*ay.step); } };
+  const count=new Uint32Array(nT); each(t=>{ count[t]++; });
+  let total=0, occupied=0; for(let t=0;t<nT;t++) if(count[t]){ total+=count[t]; occupied++; }
+  const maxTiles=Math.max(1,Math.floor(FRC_TILE_BUDGET/(T*T))), jobOf=new Int32Array(nT).fill(-1), jobs=[];
+  const every=occupied>maxTiles?total/maxTiles:0; let acc=0, next=every/2;
+  for(let t=0;t<nT;t++){
+    const n=count[t]; if(!n) continue;
+    if(every){ acc+=n; if(acc<=next) continue; while(next<acc) next+=every; }
+    jobOf[t]=jobs.length; jobs.push({T,nSplit:FRC_NSPLIT,x:new Float32Array(n),y:new Float32Array(n),h:new Uint8Array(n),
+      wx:ax.W*k,wy:ay.W*k,n:0,weight:every?Math.max(1,every/n):1});
+  }
+  each((t,i,x,y)=>{ const j=jobs[jobOf[t]]; if(!j) return; j.x[j.n]=x*k; j.y[j.n]=y*k; j.h[j.n++]=halves[i]; });
+  const sums=new Array(jobs.length), pool=jobs.length>1?await getPsfWorkerPool():null; let at=0, done=0;
+  const run=async w=>{ while(at<jobs.length){ const i=at++;
+    if(w){ const r=await dispatchPsfWorker(w,{frcTile:jobs[i]}); if(r.err) throw new Error(r.err); sums[i]=r.sums; }
+    else { sums[i]=frcTileSums(jobs[i]); if((i&7)===7) await tick(); }
+    if(onProgress) onProgress(++done/jobs.length); } };
+  await Promise.all(pool?pool.map(run):[run(null)]);
+  const nR=T>>1, tot=new Float64Array(3*FRC_NSPLIT*nR);
+  sums.forEach((v,i)=>{ const g=jobs[i].weight; for(let q=0;q<tot.length;q++) tot[q]+=g*v[q]; });   // in tile order: repeatable
+  const freq=Float64Array.from({length:nR},(_,r)=>r/(T*pixNm)), res=[]; let curve=null;
+  for(let s=0;s<FRC_NSPLIT;s++){
+    const o=3*s*nR, frc=new Float64Array(nR);
+    for(let r=0;r<nR;r++){ const den=Math.sqrt(tot[o+nR+r]*tot[o+2*nR+r]); frc[r]=den>0?tot[o+r]/den:0; }
     curve={frc,freq}; res.push(_resFromFRC(frc,freq));
   }
-  return finishFrc(prepared,res,curve);
+  const good=res.filter(isFinite), mean=good.length?good.reduce((a,b)=>a+b,0)/good.length:NaN;
+  const sd=good.length>1?Math.sqrt(good.reduce((a,b)=>a+(b-mean)**2,0)/good.length):NaN;
+  return {res:mean,resErr:sd,nResolved:good.length,nSplit:FRC_NSPLIT,curve,pixNm,N:T,nyquist:2*pixNm,
+          tileNm:Math.min(Math.max(box.w,box.h)*px,T*pixNm),tiles:jobs.length,tilesOccupied:occupied,whole:nT===1};
 }
-
-const WGSL_FRC_BIN=`
-struct P { nLoc:u32, n:u32, split:u32, rowStride:u32, xmin:f32, ymin:f32, scale:f32, pad:f32 }
-@group(0) @binding(0) var<storage,read> pos:array<vec2f>;
-@group(0) @binding(1) var<uniform> p:P;
-@group(0) @binding(2) var<storage,read_write> a:array<atomic<u32>>;
-@group(0) @binding(3) var<storage,read_write> b:array<atomic<u32>>;
-override WG:u32=256u;
-fn mix32(v0:u32)->u32 { var v=v0^(v0>>16u); v=v*0x7feb352du; v=v^(v>>15u); v=v*0x846ca68bu; return v^(v>>16u); }
-fn splitSeed(s:u32)->u32 { if(s==0u){return 0x243f6a88u;} if(s==1u){return 0x85a308d3u;} return 0x13198a2eu; }
-@compute @workgroup_size(WG)
-fn main(@builtin(global_invocation_id) id:vec3u){
-  // 2D dispatch (rowStride = binWgX*WG, see frcResolutionGpuPrepared()'s own
-  // comment) so a real-scale point count never needs more 1D workgroups than
-  // this GPU's maxComputeWorkgroupsPerDimension allows in ONE dimension.
-  let i=id.y*p.rowStride+id.x; if(i>=p.nLoc){return;}
-  let q=pos[i]; let hi=f32(p.n-1u);
-  let x=u32(clamp((q.x-p.xmin)*p.scale,0.0,hi));
-  let y=u32(clamp((q.y-p.ymin)*p.scale,0.0,hi));
-  let j=y*p.n+x;
-  if((mix32(i^splitSeed(p.split))&1u)==0u){atomicAdd(&a[j],1u);}else{atomicAdd(&b[j],1u);}
-}`;
-const WGSL_FRC_HANN=`
-@group(0) @binding(0) var<storage,read> a:array<u32>;
-@group(0) @binding(1) var<storage,read> b:array<u32>;
-@group(0) @binding(2) var<storage,read_write> ao:array<vec2f>;
-@group(0) @binding(3) var<storage,read_write> bo:array<vec2f>;
-override N:u32=256u; override WGX:u32=16u; override WGY:u32=16u;
-@compute @workgroup_size(WGX,WGY)
-fn main(@builtin(global_invocation_id) id:vec3u){
-  if(id.x>=N||id.y>=N){return;} let j=id.y*N+id.x;
-  let wx=0.5*(1.0-cos(6.283185307179586*f32(id.x)/f32(N-1u)));
-  let wy=0.5*(1.0-cos(6.283185307179586*f32(id.y)/f32(N-1u)));
-  let w=wx*wy; ao[j]=vec2f(f32(a[j])*w,0.0); bo[j]=vec2f(f32(b[j])*w,0.0);
-}`;
-const WGSL_FRC_FFT=`
-@group(0) @binding(0) var<storage,read> src:array<vec2f>;
-@group(0) @binding(1) var<storage,read_write> dst:array<vec2f>;
-override N:u32=256u; override LOG_N:u32=8u; override WG:u32=256u;
-var<workgroup> scratch:array<vec2f,N>;
-fn cmul(a:vec2f,b:vec2f)->vec2f{return vec2f(a.x*b.x-a.y*b.y,a.x*b.y+a.y*b.x);}
-@compute @workgroup_size(WG)
-fn main(@builtin(workgroup_id) wid:vec3u,@builtin(local_invocation_id) lid:vec3u){
-  let row=wid.x; if(row>=N){return;}
-  for(var i=lid.x;i<N;i=i+WG){ let r=reverseBits(i)>>(32u-LOG_N); scratch[r]=src[row*N+i]; }
-  workgroupBarrier();
-  var len=2u;
-  loop{
-    if(len>N){break;} let half=len>>1u;
-    for(var k=lid.x;k<(N>>1u);k=k+WG){
-      let block=(k/half)*len; let j=k%half; let ia=block+j; let ib=ia+half;
-      let angle=-6.283185307179586*f32(j)/f32(len);
-      let u=scratch[ia]; let v=cmul(scratch[ib],vec2f(cos(angle),sin(angle)));
-      scratch[ia]=u+v; scratch[ib]=u-v;
-    }
-    workgroupBarrier(); len=len<<1u;
+// FRC resolution of `locs`. Starts from the pixel frcTargetPixel() gives and adapts it: a resolution above a tenth of
+// the tile falls on the first few rings, so the pixel (and with it the tile) is doubled; a curve that
+// reaches 1/7 beyond half the Nyquist frequency, where binning distorts it, or not at all, gets a finer one.
+async function frcResolution(locs, px, mag, onProgress=p=>setProg(100*p), onLog=log){
+  if(locs.length<200) return {err:`only ${locs.length.toLocaleString()} localizations — too few for FRC`};
+  let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+  for(const L of locs){ if(L.x<x0)x0=L.x; if(L.x>x1)x1=L.x; if(L.y<y0)y0=L.y; if(L.y>y1)y1=L.y; }
+  const box={x:x0,y:y0,w:Math.max(x1-x0,1e-3),h:Math.max(y1-y0,1e-3)};
+  const target=await frcTargetPixel(locs,px,mag,onProgress,onLog);
+  const halves=new Uint8Array(locs.length);
+  for(let i=0;i<halves.length;i++) for(let s=0;s<FRC_NSPLIT;s++) if(!frcSplitA(i,s)) halves[i]|=1<<s;
+  onLog(`field of view ${(box.w*px/1000).toFixed(1)} × ${(box.h*px/1000).toFixed(1)} µm`);
+  let pixNm=target.pixNm, dir=0, r;
+  for(;;){
+    r=await frcTilePass(locs,halves,box,px,pixNm,onProgress);
+    onLog(`sampling ${pixNm.toFixed(1)} nm/px (Nyquist ${r.nyquist.toFixed(1)} nm) in ${r.tiles.toLocaleString()} tile${r.tiles>1?'s':''} of ${(r.tileNm/1000).toFixed(1)} µm`
+      +(r.tiles<r.tilesOccupied?` (a sample of the ${r.tilesOccupied.toLocaleString()} that hold localizations)`:'')+'.');
+    if(dir<=0 && !(r.res>=4*pixNm) && pixNm>FRC_MIN_PIX_NM){ dir=-1; pixNm=Math.max(FRC_MIN_PIX_NM,pixNm/2); }
+    else if(dir>=0 && r.res>r.tileNm/10 && !r.whole){ dir=1; pixNm*=2; }
+    else break;
   }
-  for(var i=lid.x;i<N;i=i+WG){dst[row*N+i]=scratch[i];}
-}`;
-const WGSL_FRC_TRANSPOSE=`
-@group(0) @binding(0) var<storage,read> src:array<vec2f>;
-@group(0) @binding(1) var<storage,read_write> dst:array<vec2f>;
-override N:u32=256u; override WGX:u32=16u; override WGY:u32=16u;
-@compute @workgroup_size(WGX,WGY)
-fn main(@builtin(global_invocation_id) id:vec3u){if(id.x<N&&id.y<N){dst[id.x*N+id.y]=src[id.y*N+id.x];}}`;
-const WGSL_FRC_RING=`
-struct P { outOffset:u32, nR:u32, pad0:u32, pad1:u32 }
-@group(0) @binding(0) var<storage,read> a:array<vec2f>;
-@group(0) @binding(1) var<storage,read> b:array<vec2f>;
-@group(0) @binding(2) var<storage,read> offsets:array<u32>;
-@group(0) @binding(3) var<storage,read> indices:array<u32>;
-@group(0) @binding(4) var<uniform> p:P;
-@group(0) @binding(5) var<storage,read_write> totals:array<vec4f>;
-override WG:u32=256u;
-var<workgroup> sums:array<vec4f,WG>;
-@compute @workgroup_size(WG)
-fn main(@builtin(workgroup_id) wid:vec3u,@builtin(local_invocation_id) lid:vec3u){
-  let r=wid.x; if(r>=p.nR){return;} let start=offsets[r]; let stop=offsets[r+1u];
-  var sum=vec3f(0.0); var corr=vec3f(0.0);
-  for(var q=start+lid.x;q<stop;q=q+WG){
-    let j=indices[q]; let av=a[j]; let bv=b[j];
-    let value=vec3f(av.x*bv.x+av.y*bv.y,dot(av,av),dot(bv,bv));
-    let y=value-corr; let t=sum+y; corr=(t-sum)-y; sum=t;
-  }
-  sums[lid.x]=vec4f(sum,0.0); workgroupBarrier();
-  var stride=WG>>1u;
-  loop{ if(stride==0u){break;} if(lid.x<stride){sums[lid.x]=sums[lid.x]+sums[lid.x+stride];}
-    workgroupBarrier(); stride=stride>>1u; }
-  if(lid.x==0u){totals[p.outOffset+r]=sums[0];}
-}`;
-
-async function frcResolutionGpuPrepared(engine,prepared,onProgress=p=>setProg(100*p)){
-  if(prepared.err) return prepared;
-  if(!engine||!engine.available) throw new Error('WebGPU unavailable');
-  return runGpuExclusive(()=>withGpuErrorScopes(engine.device,'GPU FRC',async()=>{
-    const {positions,xmin,ymin,extPx,N,nR,nSplit,freq,ringOffsets,ringIndices}=prepared;
-    const lim=engine.limits, grid=N*N, complexBytes=grid*8, countBytes=grid*4;
-    if(complexBytes>lim.maxStorageBufferBindingSize||complexBytes>lim.maxBufferSize)
-      throw new Error(`FFT ${N}² needs ${fmtBytes(complexBytes)} complex buffers, over this GPU's limit`);
-    if(N*8>lim.maxComputeWorkgroupStorageSize)
-      throw new Error(`FFT ${N} needs ${fmtBytes(N*8)} workgroup storage, over this GPU's limit`);
-    // Binning is the one dispatch that scales with loc count, so it runs as a
-    // 2D dispatch (binWgX × binWgY): one dimension can't exceed
-    // maxComputeWorkgroupsPerDimension (≥ 65535), which ~11M locs did. FFT
-    // passes stay 1D, bounded by N (≤ 2048), which is what this check guards.
-    const maxWG=lim.maxComputeWorkgroupsPerDimension;
-    const totalBinWG=Math.ceil(positions.length/2/engine.wg1D);
-    const binWgX=Math.min(totalBinWG,maxWG), binWgY=Math.ceil(totalBinWG/binWgX);
-    if(N>maxWG||binWgY>maxWG)
-      throw new Error(`FFT ${N}² exceeds this GPU's dispatch limits`);
-    // Render buffers are retained for interactive reuse; release them before a
-    // large FFT so the peak is the FRC working set, not both caches together.
-    destroyGpuAccumCache();
-    const device=engine.device,U=GPUBufferUsage,created=[];
-    let stagingMapped=false;
-    const mk=(size,usage,label)=>{const b=engine.mkBuf(size,usage,label);created.push(b);return b;};
-    try{
-      const pos=mk(positions.byteLength,U.STORAGE|U.COPY_DST,'frc:positions');
-      const countsA=mk(countBytes,U.STORAGE|U.COPY_DST,'frc:counts-a');
-      const countsB=mk(countBytes,U.STORAGE|U.COPY_DST,'frc:counts-b');
-      const a0=mk(complexBytes,U.STORAGE,'frc:a-ping'), a1=mk(complexBytes,U.STORAGE,'frc:a-pong');
-      const b0=mk(complexBytes,U.STORAGE,'frc:b-ping'), b1=mk(complexBytes,U.STORAGE,'frc:b-pong');
-      const offsets=mk(ringOffsets.byteLength,U.STORAGE|U.COPY_DST,'frc:ring-offsets');
-      const indices=mk(ringIndices.byteLength,U.STORAGE|U.COPY_DST,'frc:ring-indices');
-      const totalsBytes=nSplit*nR*16;
-      const totals=mk(totalsBytes,U.STORAGE|U.COPY_SRC,'frc:ring-totals');
-      const staging=mk(totalsBytes,U.MAP_READ|U.COPY_DST,'frc:ring-readback');
-      const params=[],ringParams=[];
-      for(let s=0;s<nSplit;s++){
-        params.push(mk(32,U.UNIFORM|U.COPY_DST,`frc:bin-params-${s}`));
-        ringParams.push(mk(16,U.UNIFORM|U.COPY_DST,`frc:ring-params-${s}`));
-      }
-      engine.write(pos,0,positions); engine.write(offsets,0,ringOffsets); engine.write(indices,0,ringIndices);
-      const binRowStride=binWgX*engine.wg1D;   // matches the 2D bin dispatch below; WGSL_FRC_BIN's own flat index is id.y*rowStride+id.x
-      for(let s=0;s<nSplit;s++){
-        const raw=new ArrayBuffer(32), u=new Uint32Array(raw), f=new Float32Array(raw);
-        u[0]=positions.length/2; u[1]=N; u[2]=s; u[3]=binRowStride;
-        f[4]=xmin; f[5]=ymin; f[6]=N/extPx;
-        engine.write(params[s],0,new Uint8Array(raw));
-        engine.write(ringParams[s],0,new Uint32Array([s*nR,nR,0,0]));
-      }
-      let ringWG=1; while(ringWG*2<=Math.min(256,engine.wg1D)) ringWG*=2;
-      const c2={N,WGX:engine.wg2D[0],WGY:engine.wg2D[1]};
-      const binPipe=await engine.compilePipeline(`frc-bin-${N}`,WGSL_FRC_BIN,'main',{WG:engine.wg1D});
-      const hannPipe=await engine.compilePipeline(`frc-hann-${N}`,WGSL_FRC_HANN,'main',c2);
-      const fftPipe=await engine.compilePipeline(`frc-fft-${N}`,WGSL_FRC_FFT,'main',{N,LOG_N:Math.log2(N),WG:Math.min(engine.wg1D,N)});
-      const transposePipe=await engine.compilePipeline(`frc-transpose-${N}`,WGSL_FRC_TRANSPOSE,'main',c2);
-      const ringPipe=await engine.compilePipeline(`frc-ring-${N}`,WGSL_FRC_RING,'main',{WG:ringWG});
-      const bg=(pipe,entries,label)=>engine.bindGroup({label,layout:pipe.getBindGroupLayout(0),entries:entries.map((buffer,binding)=>({binding,resource:{buffer}}))});
-      const binBgs=params.map((p,s)=>bg(binPipe,[pos,p,countsA,countsB],`frc:bin-bg-${s}`));
-      const hannBg=bg(hannPipe,[countsA,countsB,a0,b0],'frc:hann-bg');
-      const fftA0=bg(fftPipe,[a0,a1],'frc:fft-a0'), fftB0=bg(fftPipe,[b0,b1],'frc:fft-b0');
-      const fftA1=bg(fftPipe,[a0,a1],'frc:fft-a1'), fftB1=bg(fftPipe,[b0,b1],'frc:fft-b1');
-      const trA=bg(transposePipe,[a1,a0],'frc:transpose-a'),trB=bg(transposePipe,[b1,b0],'frc:transpose-b');
-      const ringBgs=ringParams.map((p,s)=>bg(ringPipe,[a1,b1,offsets,indices,p,totals],`frc:ring-bg-${s}`));
-      const enc=device.createCommandEncoder({label:'frc:three-splits'});
-      const wgX=Math.ceil(N/engine.wg2D[0]),wgY=Math.ceil(N/engine.wg2D[1]);
-      for(let s=0;s<nSplit;s++){
-        enc.clearBuffer(countsA); enc.clearBuffer(countsB);
-        {const pass=enc.beginComputePass({label:`frc:bin-${s}`});pass.setPipeline(binPipe);pass.setBindGroup(0,binBgs[s]);pass.dispatchWorkgroups(binWgX,binWgY);pass.end();}
-        {const pass=enc.beginComputePass({label:`frc:hann-${s}`});pass.setPipeline(hannPipe);pass.setBindGroup(0,hannBg);pass.dispatchWorkgroups(wgX,wgY);pass.end();}
-        {const pass=enc.beginComputePass({label:`frc:rows-${s}`});pass.setPipeline(fftPipe);pass.setBindGroup(0,fftA0);pass.dispatchWorkgroups(N);pass.setBindGroup(0,fftB0);pass.dispatchWorkgroups(N);pass.end();}
-        {const pass=enc.beginComputePass({label:`frc:transpose-${s}`});pass.setPipeline(transposePipe);pass.setBindGroup(0,trA);pass.dispatchWorkgroups(wgX,wgY);pass.setBindGroup(0,trB);pass.dispatchWorkgroups(wgX,wgY);pass.end();}
-        {const pass=enc.beginComputePass({label:`frc:columns-${s}`});pass.setPipeline(fftPipe);pass.setBindGroup(0,fftA1);pass.dispatchWorkgroups(N);pass.setBindGroup(0,fftB1);pass.dispatchWorkgroups(N);pass.end();}
-        {const pass=enc.beginComputePass({label:`frc:rings-${s}`});pass.setPipeline(ringPipe);pass.setBindGroup(0,ringBgs[s]);pass.dispatchWorkgroups(nR);pass.end();}
-      }
-      enc.copyBufferToBuffer(totals,0,staging,0,totalsBytes);
-      if(onProgress) onProgress(.1);
-      engine.submit([enc.finish()]);
-      await staging.mapAsync(GPUMapMode.READ); stagingMapped=true;
-      const raw=new Float32Array(staging.getMappedRange().slice(0));
-      staging.unmap(); stagingMapped=false;
-      const res=[]; let curve=null;
-      for(let s=0;s<nSplit;s++){
-        const frc=new Float64Array(nR);
-        for(let r=0;r<nR;r++){const o=(s*nR+r)*4,den=Math.sqrt(raw[o+1]*raw[o+2]);frc[r]=den>0?raw[o]/den:0;}
-        curve={frc,freq}; res.push(_resFromFRC(frc,freq));
-        if(onProgress){onProgress((s+1)/nSplit);await tick();}
-      }
-      return finishFrc(prepared,res,curve);
-    } finally {
-      if(stagingMapped) try{created.find(b=>b.label==='frc:ring-readback')?.unmap();}catch(_){}
-      created.forEach(b=>{try{b.destroy();}catch(_){}});
-    }
-  }));
-}
-
-// Public CPU reference retained for compatibility and certification tests.
-async function frcResolution(locs,px,mag,onProgress=p=>setProg(100*p),onLog=log){
-  const prepared=await prepareFrc(locs,px,mag,onProgress,onLog);
-  return frcResolutionCpuPrepared(prepared,onProgress);
-}
-const FRC_GPU_WARM_MIN_N=512, FRC_GPU_COLD_MIN_N=1024;
-async function runFrcStage(ctx,locs,px,mag,onProgress=p=>setProg(100*p),onLog=log){
-  let preparedPromise=null,prepared=null,engine=null;
-  const getPrepared=async()=>prepared||(prepared=await (preparedPromise||(preparedPromise=prepareFrc(locs,px,mag,onProgress,onLog))));
-  const warm=!!(_gpuEngine&&_gpuEngine.available);
-  return runStage('frc',ctx,
-    async()=>frcResolutionCpuPrepared(await getPrepared(),onProgress),
-    async()=>frcResolutionGpuPrepared(engine,await getPrepared(),onProgress),
-    async()=>{
-      const p=await getPrepared();
-      if(p.err) return {eligible:false,reason:'unsupported'};
-      if(p.N<(warm?FRC_GPU_WARM_MIN_N:FRC_GPU_COLD_MIN_N)) return {eligible:false,reason:'below-crossover'};
-      engine=await getGpuEngine();
-      return engine&&engine.available?{eligible:true,reason:'selected'}:{eligible:false,reason:'unavailable'};
-    });
+  return Object.assign(r,{nenaSigma:target.lpNm,lpSrc:target.lpSrc});
 }
 // Plot the FRC curve + 1/7 threshold + resolution marker on the LEFT panel.
 function drawFrcPlot(r){
@@ -18500,7 +18336,7 @@ async function computeFRC(){
   if(paramValue('frc3d')) log('(FSC 3D not yet implemented — computing 2D FRC.)');
   $('frcBtn').disabled=true;
   try{
-    // Logged before running, as computeFRC() (no samplePct, see prepareFrc()).
+    // Logged before running, as computeFRC() (no samplePct, see frcTargetPixel()).
     logCmd({computeFRC:true}, overrideWithFields({computeFRC:true}, 'computeFRC()'));
     // Leading "\n" — same reasoning as computeNeNA()'s own comment.
     log('\nFRC resolution (Fourier ring correlation, 1/7 threshold)…');
@@ -18508,19 +18344,13 @@ async function computeFRC(){
     if(paramValue('samplePct')<100) log(`(Sampling (AIM & NeNA) % is <100%, but FRC always uses the FULL loc set — its resolution number is`
       + ` fundamentally density-dependent, not just noisier when subsampled, so this control only speeds up AIM/NeNA here.)`);
     const t0=performance.now();
-    const stageTimings=newStageTimings();
-    const r=await runFrcStage({useGpu:paramValue('useGpu'),stageTimings,onLog:log},renderLocs||lastResult.locs,
-      lastResult.px,lastResult.mag||10,p=>setProg(100*p),log);
+    const r=await frcResolution(renderLocs||lastResult.locs,lastResult.px,lastResult.mag||10,p=>setProg(100*p),log);
     setProg(null);
-    const frcStage=stageTimings.frc;
-    if(frcStage) log(`FRC execution: ${frcStage.path} (${frcStage.reasons.join(', ')}) · ${Math.round(frcStage.ms)} ms stage wall.`);
     if(r.err){ log(r.err+'.'); return; }
     if(!isFinite(r.res)){
-      log(`resolution is finer than the sampling — the FRC curve stays above 1/7 up to Nyquist (${r.nyquist.toFixed(0)} nm, at ${r.pixNm.toFixed(1)} nm/px, ${r.N}²).`);
-      log(r.N>=2048 ? 'The field of view is large, so FRC sampling is capped here — crop to a sub-region for a finer measurement.'
-                    : `Already sampling at the ${r.lpSrc==='NeNA'?'NeNA-derived':'per-localization-precision-derived'} limit (σ/2${r.nenaSigma!=null?' = '+(r.nenaSigma/2).toFixed(1)+' nm':''}) — more localizations (denser labelling, longer acquisition) would help more than finer sampling here.`);
+      log(`!!! FRC: the curve stays above 1/7 up to the finest sampling tried (${r.pixNm.toFixed(1)} nm/px) — look for repeated positions, such as fixed hot pixels or a file loaded with rounded coordinates, and filter them out.`);
       drawFrcPlot(r); return; }
-    log(`resolution = ${r.res.toFixed(1)}${isFinite(r.resErr)?' ± '+r.resErr.toFixed(1):''} nm  (1/7 threshold · ${r.nResolved}/${r.nSplit} splits · ${r.N}² px @ ${r.pixNm.toFixed(1)} nm/px, Nyquist ${r.nyquist.toFixed(0)} nm · ${Math.round(performance.now()-t0)} ms).`);
+    log(`resolution = ${r.res.toFixed(1)}${isFinite(r.resErr)?' ± '+r.resErr.toFixed(1):''} nm  (1/7 threshold · ${r.nResolved}/${r.nSplit} splits · ${Math.round(performance.now()-t0)} ms).`);
     log('FRC folds in labelling density and residual drift — expect it coarser than the NeNA precision; run after drift correction.');
     drawFrcPlot(r);
   }catch(err){ log(`!!! FRC failed: ${err.name}: ${err.message}`); }
@@ -29820,7 +29650,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.11-dev · build 2026-12-24c — development version after v0.13.10.`);
+log(`webSMLM v0.13.11-dev · build 2026-12-24d — development version after v0.13.10.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -30798,9 +30628,9 @@ async function analyze(config){
   // NeNA/FRC report 0..1 progress; scale to 0..100.
   if(cfg.computeNeNA && locs.length) nena = await runStage('nena', stageCtx,
     () => nenaPrecision(locs, cfg.pxnm, p=>onProgress(100*p), onLog, cfg.samplePct), null);
-  // FRC deliberately never reads cfg.samplePct — see prepareFrc()'s own comment.
-  if(cfg.computeFRC && locs.length) frc = await runFrcStage(stageCtx,locs,cfg.pxnm,cfg.mag,
-    p=>onProgress(100*p),onLog);
+  // FRC never reads cfg.samplePct (see frcTargetPixel()).
+  if(cfg.computeFRC && locs.length) frc = await runStage('frc', stageCtx,
+    () => frcResolution(locs, cfg.pxnm, cfg.mag, p=>onProgress(100*p), onLog), null);
   // config.scoreVsTruth — the headless equivalent of clicking Compare to GT (MODULE:
   // validation). Only meaningful when THIS session generated the data (groundTruthEvents is set
   // by generateSynthetic() and cleared whenever another stack replaces it), so it silently does
