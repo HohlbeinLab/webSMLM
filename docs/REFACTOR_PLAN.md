@@ -331,8 +331,8 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
   approach.
 - Cross-validate **NeNA and FRC** against established tools (ThunderSTORM, Picasso, FRCbar) — both
   still ship marked experimental.
-- **3D FSC** (Fourier Shell Correlation) — the spherical-shell counterpart to 2D FRC, once the 3D
-  voxel-grid memory cost is bounded.
+- **Local resolution map** — FRC per region instead of one value for the field; the tiles of `frcTilePass()` are
+  the starting point.
 - **Multi-emitter fitting** for dense/overlapping PSFs, as the follow-up to the MLE **shape test**
   (`shapeTest`, v0.13.0; Smith et al. 2010). Single-emitter fitting biases positions where PSFs
   overlap, and a faster single-emitter fit can't fix that — a better initial guess doesn't help when

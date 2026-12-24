@@ -109,6 +109,14 @@ try {
     assert.equal(result.noticeShown, false, `a healthy native Firefox shows no capability banner: ${JSON.stringify(result)}`);
     await waitFor(() => readdirSync(downloads).filter(x => /\.(png|csv)$/.test(x)).length >= (label === 'file' ? 3 : 6), 10000)
       .catch(() => { throw new Error(`Firefox downloads missing (${label}): ${JSON.stringify({ files: readdirSync(downloads), result })}`); });
+    if (label === 'localhost') {   // FRC in 2D and 3D, on the workers
+      result.frc3d = await evaluate(context, `(async()=>{
+        const r3=mulberry32(2), sites=Array.from({length:3000},()=>[5+30*r3(),5+30*r3(),800*r3()]), e=()=>r3()+r3()+r3()-1.5;
+        const locs3=Array.from({length:24000},(_,i)=>{const [x,y,z]=sites[i%3000]; return {x:x+0.2*e(),y:y+0.2*e(),z:z+60*e(),frame:(r3()*10000)|0,lpx:0.1,lpy:0.1,photons:1000,sigma:1.3,bgstd:1};});
+        const t3=performance.now(), f3=await frcResolution(locs3,100,10,()=>{},()=>{},"blocks",true), frc3d=[f3.res,f3.z3?.axial?.res,f3.z3?.shell?.res,performance.now()-t3]; return JSON.stringify(frc3d);
+      })()`);
+      assert.ok(result.frc3d.every(Number.isFinite), `lateral, axial, shell, ms: ${result.frc3d}`);
+    }
     if (label === 'localhost' && process.env.WEBSMLM_NATIVE_GPU === '1' && result.gpu) {
       result.gpuCheck = await evaluate(context, `(async()=>JSON.stringify(await (async()=>{
         const set=(id,value)=>{const el=document.getElementById(id);el.value=String(value);el.dispatchEvent(new Event('change'));};

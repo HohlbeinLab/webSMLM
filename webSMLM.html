@@ -85,27 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2817  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3761  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       3991  synthetic stack generator ("Simulate movie")
-    validation       6799  ground-truth scoring for simulated data ("Compare to GT")
-    detect           7737  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              7974  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           8652  super-resolution accumulation, view, colour maps, plots
-    workers         11606  frame-parallel detect/fit worker pool
-    gpu             12339  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          14970  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15482  astigmatic width-vs-z bead calibration
-    drift           15894  AIM and cross-correlation drift correction
-    locprecision    17843  NeNA and FRC
-    sSMLM           18859  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19464  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        21569  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             22706  single-particle tracking and diffusion coefficients
-    pipeline        25254  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26266  Micro-Manager/pycromanager bridge (experimental)
-    table           29785  localizations table, filters, histograms, clustering
-    headless API    30408  window.webSMLM.analyze()/analyzeBatch()
+    params           2818  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3762  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       3992  synthetic stack generator ("Simulate movie")
+    validation       6800  ground-truth scoring for simulated data ("Compare to GT")
+    detect           7738  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              7975  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           8653  super-resolution accumulation, view, colour maps, plots
+    workers         11609  frame-parallel detect/fit worker pool
+    gpu             12342  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          14973  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15484  astigmatic width-vs-z bead calibration
+    drift           15896  AIM and cross-correlation drift correction
+    locprecision    17846  NeNA and FRC
+    sSMLM           18948  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          19553  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        21658  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             22795  single-particle tracking and diffusion coefficients
+    pipeline        25343  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26355  Micro-Manager/pycromanager bridge (experimental)
+    table           29874  localizations table, filters, histograms, clustering
+    headless API    30497  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1767,7 +1767,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-24e</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-24f</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2010,10 +2010,10 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <button id="driftBtn" title="Estimate drift with the method above and correct the localizations (re-running re-estimates from the original positions)" disabled>Correct drift</button>
           <button id="driftShowBtn" disabled title="Plot the estimated drift vs frame">Show drift</button>
         </div>
-        <label class="row" id="frc3dRow" style="display:none;margin-top:6px">3D shells (FSC)
-          <input type="checkbox" id="frc3d"></label>
         <label class="row" style="margin-top:6px" title="How FRC divides the localizations into two halves. Blocks of frames: a molecule that stays on for several frames counts once, as the resolution should; Random localizations: its repeats land in both halves, which makes the resolution look better">FRC halves
           <select id="frcSplit" class="sel"><option value="blocks" selected>Blocks of frames</option><option value="random">Random localizations</option></select></label>
+        <label class="row" id="frc3dRow" style="display:none" title="3D results: FRC also reports the axial (z) resolution and the Fourier shell correlation (FSC, all directions together); takes a few seconds longer">FRC in z too (3D)
+          <input type="checkbox" id="frc3d" checked></label>
         <div class="btnrow" style="margin-top:6px">
           <button id="nenaBtn" disabled title="Empirical per-localization precision (nearest-neighbour)">NeNA</button>
           <button id="frcBtn" disabled title="Image resolution via Fourier Ring Correlation (1/7 threshold)">FRC</button>
@@ -2033,10 +2033,11 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           </ul>
           <ul>
           <li><b>NeNA</b> estimates the mean per-localization precision from the nearest-neighbour distance distribution — data-driven, and the honest single number for the phasor fit (which has no per-localization uncertainty). It assumes the labelled structure is <b>static</b>: consecutive-frame displacements must be localization error, not motion. A <b>diffusing probe</b> — e.g. Nile Red and similar solvatochromic dyes that partition into and move within membranes — adds diffusion to the distance and <b>inflates σ</b>. Fixed-target methods like <b>DNA-PAINT</b> (imager binding a static docking strand, as in the GATTAquant nanorulers) satisfy the assumption.</li>
-          <li><b>FRC</b> reports image resolution at the <b>1/7</b> threshold by splitting the localisations into two halves and correlating their images over Fourier rings. <b>FRC halves</b> sets how: <b>Blocks of frames</b> (default) puts whole blocks of 500 frames (shorter in movies under 10 000 frames) into one half or the other, so a molecule that stays on for several frames is not compared with itself; <b>Random localizations</b> splits every localization by itself, which reports a better resolution the longer the molecules stay on. Compare only values made with the same setting. It works on the whole field of view, however large: the field is analysed in tiles of a few µm whose correlations are added up, so the result is an average over the field (crop to get the value of one region); <b>FSC</b> is the 3D shell version, once z exists.</li>
+          <li><b>FRC</b> reports image resolution at the <b>1/7</b> threshold by splitting the localisations into two halves and correlating their images over Fourier rings. <b>FRC halves</b> sets how: <b>Blocks of frames</b> (default) puts whole blocks of 500 frames (shorter in movies under 10 000 frames) into one half or the other, so a molecule that stays on for several frames is not compared with itself; <b>Random localizations</b> splits every localization by itself, which reports a better resolution the longer the molecules stay on. Compare only values made with the same setting. It works on the whole field of view, however large: the field is analysed in tiles of a few µm whose correlations are added up, so the result is an average over the field (crop to get the value of one region)</li>
+          <li><b>FRC in z too (3D)</b> (results with z; a few seconds longer) adds the <b>axial</b> resolution, from the frequencies within 20° of the z axis, and the <b>FSC</b> (Fourier shell correlation), one number for all directions together. For astigmatic data the axial value is several times the lateral one; quote lateral and axial, as the FSC hides that difference. Localizations at the edge of the z calibration are left out.</li>
           </ul>
           <p>FRC folds in labelling density and drift while NeNA does not, so reporting both is diagnostic (they disagree when drift remains). Results go to the Log — run localisations first.</p>
-          <p><i>NeNA and FRC are new in 0.8.0 and still <b>experimental</b> — cross-check against established tools before relying on the numbers; FSC 3D is not yet implemented.</i></p>
+          <p><i>NeNA and FRC are new in 0.8.0 and still <b>experimental</b> — cross-check against established tools before relying on the numbers.</i></p>
         </div>
       </details>
       <details class="sim" id="memBox">
@@ -2983,8 +2984,8 @@ const PARAMS = {
   // ---- precision ----
   // frcSplit: the two halves of FRC are blocks of consecutive frames, or random localizations (see frcHalves()).
   frcSplit: { type:'enum', id:'frcSplit', label:'FRC halves', options:['blocks','random'], default:'blocks' },
-  // frc3d = compute FRC over spherical shells instead of 2D rings (not yet implemented — UI placeholder)
-  frc3d: { type:'bool', id:'frc3d', label:'3D shells (FSC)', default:false },
+  // frc3d: results with z also get the axial and shell (FSC) resolution (see frcResolution3D()).
+  frc3d: { type:'bool', id:'frc3d', label:'FRC in z too (3D)', default:true },
 
   // ---- sSMLM ----
   // sSmlmDistMin/Max: 0th/1st-order pair window (nm). Defaults fit the
@@ -10515,11 +10516,12 @@ class SvgRecordingContext{
     this.defs=document.createElementNS(NS,'defs'); this.svg.appendChild(this.defs);
     const rootG=document.createElementNS(NS,'g'); this.svg.appendChild(rootG);
     this._stack=[rootG]; this._saveMarks=[]; this._clipId=0;
-    this.fillStyle='#000'; this.strokeStyle='#000'; this.lineWidth=1;
+    this.fillStyle='#000'; this.strokeStyle='#000'; this.lineWidth=1; this.globalAlpha=1;
     this.font='10px sans-serif'; this.textAlign='start'; this.textBaseline='alphabetic';
     this._dash=null; this._d=''; this._arc=null; this._rectPending=null;
   }
   _cur(){ return this._stack[this._stack.length-1]; }
+  _add(el){ if(this.globalAlpha<1) el.setAttribute('opacity',this.globalAlpha); this._cur().appendChild(el); }
   _pushGroup(transformStr){
     const NS='http://www.w3.org/2000/svg', g=document.createElementNS(NS,'g');
     if(transformStr) g.setAttribute('transform',transformStr);
@@ -10527,7 +10529,7 @@ class SvgRecordingContext{
   }
   save(){
     this._saveMarks.push({stackLen:this._stack.length, fillStyle:this.fillStyle, strokeStyle:this.strokeStyle,
-      lineWidth:this.lineWidth, font:this.font, textAlign:this.textAlign, textBaseline:this.textBaseline, dash:this._dash});
+      lineWidth:this.lineWidth, font:this.font, textAlign:this.textAlign, textBaseline:this.textBaseline, dash:this._dash, alpha:this.globalAlpha});
     this._pushGroup(null);   // fresh, childless group so a following clip()/transform can't retroactively affect prior siblings
   }
   restore(){
@@ -10535,7 +10537,7 @@ class SvgRecordingContext{
     const m=this._saveMarks.pop();
     this._stack.length=Math.max(1,m.stackLen);
     this.fillStyle=m.fillStyle; this.strokeStyle=m.strokeStyle; this.lineWidth=m.lineWidth;
-    this.font=m.font; this.textAlign=m.textAlign; this.textBaseline=m.textBaseline; this._dash=m.dash;
+    this.font=m.font; this.textAlign=m.textAlign; this.textBaseline=m.textBaseline; this._dash=m.dash; this.globalAlpha=m.alpha;
   }
   translate(x,y){ this._pushGroup(`translate(${x},${y})`); }
   rotate(rad){ this._pushGroup(`rotate(${rad*180/Math.PI})`); }
@@ -10544,6 +10546,7 @@ class SvgRecordingContext{
   beginPath(){ this._d=''; this._arc=null; }
   moveTo(x,y){ this._d+=`M${x} ${y} `; this._arc=null; }
   lineTo(x,y){ this._d+=`L${x} ${y} `; }
+  closePath(){ if(this._d) this._d+='Z '; }
   arc(cx,cy,r){ this._arc={cx,cy,r}; }   // only ever used as a full-circle marker (arc(cx,cy,r,0,2π)) in these plots
   rect(x,y,w,h){ this._rectPending={x,y,w,h}; }   // only ever paired with clip() in these plots, never fill()/stroke()
   clip(){
@@ -10565,7 +10568,7 @@ class SvgRecordingContext{
   fillRect(x,y,w,h){
     const NS='http://www.w3.org/2000/svg', r=document.createElementNS(NS,'rect');
     r.setAttribute('x',x); r.setAttribute('y',y); r.setAttribute('width',w); r.setAttribute('height',h);
-    r.setAttribute('fill',this.fillStyle); this._cur().appendChild(r);
+    r.setAttribute('fill',this.fillStyle); this._add(r);
   }
   stroke(){
     if(!this._d) return;
@@ -10573,27 +10576,28 @@ class SvgRecordingContext{
     p.setAttribute('d',this._d.trim()); p.setAttribute('fill','none');
     p.setAttribute('stroke',this.strokeStyle); p.setAttribute('stroke-width',this.lineWidth);
     if(this._dash) p.setAttribute('stroke-dasharray',this._dash);
-    this._cur().appendChild(p);
+    this._add(p);
   }
   fill(){
     const NS='http://www.w3.org/2000/svg';
     if(this._arc){
       const c=document.createElementNS(NS,'circle');
       c.setAttribute('cx',this._arc.cx); c.setAttribute('cy',this._arc.cy); c.setAttribute('r',this._arc.r);
-      c.setAttribute('fill',this.fillStyle); this._cur().appendChild(c); return;
+      c.setAttribute('fill',this.fillStyle); this._add(c); return;
     }
     if(!this._d) return;
     const p=document.createElementNS(NS,'path');
     p.setAttribute('d',this._d.trim()); p.setAttribute('fill',this.fillStyle); p.setAttribute('stroke','none');
-    this._cur().appendChild(p);
+    this._add(p);
   }
+  measureText(str){ const c=SvgRecordingContext._measure||(SvgRecordingContext._measure=document.createElement('canvas').getContext('2d')); c.font=this.font; return c.measureText(str); }
   fillText(str,x,y){
     const NS='http://www.w3.org/2000/svg', t=document.createElementNS(NS,'text'), f=this._font();
     t.setAttribute('x',x); t.setAttribute('y',y);
     t.setAttribute('font-family',f.family); t.setAttribute('font-size',f.size);
     t.setAttribute('text-anchor',this._anchor()); t.setAttribute('dominant-baseline',this._baseline());
     t.setAttribute('fill',this.fillStyle); t.textContent=str;
-    this._cur().appendChild(t);
+    this._add(t);
   }
   serialize(){ return new XMLSerializer().serializeToString(this.svg); }
 }
@@ -10617,13 +10621,13 @@ function renderPlotBothFormats(drawFn){
     get width(){ return cv.width; }, set width(v){ cv.width=v; },
     get height(){ return cv.height; }, set height(v){ cv.height=v; },
     getContext:()=>cv.getContext('2d') };
-  _plotExportMode=true; _plotTarget=pngTarget; drawFn();
-  const pngDataUrl=cv.toDataURL('image/png');
-  const rec=makeSvgPlotCanvas(HEADLESS_PLOT_W,HEADLESS_PLOT_H);
-  _plotTarget=rec; drawFn();
-  const svgText=rec._svgCtx.serialize();
-  _plotTarget=null; _plotExportMode=false;
-  return {pngDataUrl, svgText};
+  try{
+    _plotExportMode=true; _plotTarget=pngTarget; drawFn();
+    const pngDataUrl=cv.toDataURL('image/png');
+    const rec=makeSvgPlotCanvas(HEADLESS_PLOT_W,HEADLESS_PLOT_H);
+    _plotTarget=rec; drawFn();
+    return {pngDataUrl, svgText:rec._svgCtx.serialize()};
+  } finally{ _plotTarget=null; _plotExportMode=false; }
 }
 // Re-run the plot currently shown in each panel (used on window resize so the
 // backing store — and thus text crispness — tracks the new size). Set by each
@@ -11120,7 +11124,6 @@ async function rerenderNow(keepView,isPreview,mySeq,pcLive){
   }
   $('zcolorRow').style.display = colorField ? 'flex' : 'none';
   refreshDriftMethodUI(hasZ);
-  // 3D shells (FSC) not implemented yet — keep the row hidden.
   const zColor = !!colorField && paramValue('zcolor');
   $('zrangeRow').style.display = zColor ? 'block' : 'none';
   // z range only matters (and is only computed) in depth mode. Doing it
@@ -12131,7 +12134,7 @@ function psfWorkerSource(){
     psfIntensityPlans.toString(), computePsfIntensityPlaneFFT.toString(),
     `const FIT_MAX_DRIFT_SIGMA_MULT=${FIT_MAX_DRIFT_SIGMA_MULT};`,
     solveLin.toString(), ellipseSSE.toString(), gaussianFitElliptical.toString(),
-    `let _frcTile=null;`, frcTileSums.toString(),
+    `let _frcTile=null, _frcCube=null;`, frcTileSums.toString(), `const FRC_AXIAL_COS2=${FRC_AXIAL_COS2};`, frcCubeSums.toString(),
     `onmessage=function(e){
       const d=e.data;
       if(d.ping){
@@ -12151,7 +12154,7 @@ function psfWorkerSource(){
         return;
       }
       if(d.frcTile){
-        try{ const sums=frcTileSums(d.frcTile); postMessage({seq:d.seq,sums},[sums.buffer]); }
+        try{ const sums=(d.frcTile.z?frcCubeSums:frcTileSums)(d.frcTile); postMessage({seq:d.seq,sums},[sums.buffer]); }
         catch(err){ postMessage({seq:d.seq,err:String(err&&err.message||err)}); }
         return;
       }
@@ -15458,9 +15461,8 @@ async function exportPlotEither(which){
   if(!pngBlob){ log('!!! Save plot/image failed: the browser returned no image data.'); return; }
   const DW=d.clientWidth||d.width, DH=d.clientHeight||d.height;
   const rec=makeSvgPlotCanvas(DW,DH);
-  _plotExportMode=true; _plotTarget=rec;
-  replot();
-  _plotTarget=null; _plotExportMode=false;
+  try{ _plotExportMode=true; _plotTarget=rec; replot(); }
+  finally{ _plotTarget=null; _plotExportMode=false; }
   const svgText=rec._svgCtx.serialize();
   const baseName=stackName.replace(/\.(ome\.)?tiff?$/i,'').replace(/\.[^.]*$/,'')+c.suffix;
   const saved=await savePlotEither(pngBlob, svgText, baseName+'.png');
@@ -17665,6 +17667,7 @@ function refreshDriftMethodUI(hasZ){
   for(const id of ['driftCometSegRow','driftCometRadiusRow','driftCometMinLocsRow','driftCometSmoothRow','driftCometSigmaRow','driftCometPairsRow']) $(id).style.display = isComet ? '' : 'none';
   if(hasZ===undefined) hasZ = !!(lastResult && lastResult.locs && lastResult.locs.some(L=>isFinite(L.z)));
   $('driftZRow').style.display = ((isAim||isComet) && hasZ) ? 'flex' : 'none';
+  $('frc3dRow').style.display = hasZ ? 'flex' : 'none';
 }
 $('driftMethod').addEventListener('change', ()=>refreshDriftMethodUI());
 refreshDriftMethodUI();   // sync once at load (default or loaded settings)
@@ -18177,6 +18180,8 @@ const FRC_NSPLIT=3;
 const FRC_TILE_NM=2500, FRC_TILE_MIN=256, FRC_TILE_MAX=1024;   // tile side: the power of two that covers FRC_TILE_NM, within these limits (px)
 const FRC_TILE_BUDGET=400*512*512;                             // pixels transformed per split; above it a sample of the tiles is used
 const FRC_MIN_PIX_NM=0.5;
+const FRC_CUBE=128, FRC_CUBE_MAX=64;                            // 3D: side of a cube (voxels; 17 MB per worker) and the most cubes used
+const FRC_AXIAL_COS2=Math.cos(20*Math.PI/180)**2;              // 3D: the axial curve takes the frequencies within 20° of the z axis
 // Sampling pixel (nm) for the FRC of `locs`, with where it comes from.
 // No samplePct: FRC resolution depends on localization density itself
 // (subsampling reports a genuinely worse resolution, e.g. 36 -> 375 nm at 50%
@@ -18249,52 +18254,128 @@ function frcTileSums({T,nSplit,x,y,h,wx,wy}){
   }
   return out;
 }
+// The 3D counterpart for one cube of T³ voxels: [axial, shell][split][Re(A·B*), |A|², |B|²][radius]. 'shell' averages
+// every direction (Fourier shell correlation), 'axial' those near the z axis; axialOnly skips what only 'shell' needs.
+let _frcCube=null;
+function frcCubeSums({T,nSplit,x,y,z,h,wx,wy,wz,axialOnly}){
+  const TT=T*T, nR=T>>1, n=x.length, tau=2*Math.PI, out=new Float64Array(6*nSplit*nR), w=new Float32Array(n), at=new Int32Array(n);
+  if(!_frcCube || _frcCube.T!==T) _frcCube={T,re:new Float32Array(T*TT),im:new Float32Array(T*TT)};
+  const {re,im}=_frcCube, ar=new Float64Array(T), ai=new Float64Array(T), br=new Float64Array(T), bi=new Float64Array(T);
+  const rows=new Uint8Array(TT), planes=[], K=axialOnly?Math.ceil(nR*Math.sqrt(1-FRC_AXIAL_COS2)):nR;
+  for(let i=0;i<n;i++){
+    const iz=Math.min(T-1,z[i]|0), row=iz*T+Math.min(T-1,y[i]|0);
+    at[i]=row*T+Math.min(T-1,x[i]|0); rows[row]=1; if(!planes.includes(iz)) planes.push(iz);
+    w[i]=(1-Math.cos(tau*x[i]/wx))*(1-Math.cos(tau*y[i]/wy))*(1-Math.cos(tau*z[i]/wz));
+  }
+  for(let s=0;s<nSplit;s++){
+    re.fill(0); im.fill(0);
+    for(let i=0;i<n;i++) ((h[i]>>s)&1?im:re)[at[i]]+=w[i];
+    for(let r=0;r<TT;r++) if(rows[r]) fft1d(re.subarray(r*T,r*T+T), im.subarray(r*T,r*T+T), T, -1);
+    for(const p of planes) for(let kx=0;kx<T;kx++){
+      if(axialOnly && kx>K && kx<T-K) continue;
+      let j=p*TT+kx; for(let r=0;r<T;r++,j+=T){ ar[r]=re[j]; ai[r]=im[j]; }
+      fft1d(ar,ai,T,-1);
+      j=p*TT+kx; for(let r=0;r<T;r++,j+=T){ re[j]=ar[r]; im[j]=ai[r]; }
+    }
+    const oA=3*s*nR, oS=oA+3*nSplit*nR;
+    for(let kx=0;kx<K;kx++) for(let ky=0;ky<T;ky++){
+      const fy=ky<nR?ky:ky-T, q2=kx*kx+fy*fy; if(q2>=K*K) continue;
+      const c0=ky*T+kx, c1=((T-ky)%T)*T+(T-kx)%T, f=kx?2:1;
+      ar.fill(0); ai.fill(0); br.fill(0); bi.fill(0);
+      for(const p of planes){ const o=p*TT; ar[p]=re[o+c0]; ai[p]=im[o+c0]; br[p]=re[o+c1]; bi[p]=im[o+c1]; }
+      fft1d(ar,ai,T,-1); fft1d(br,bi,T,-1);
+      for(let kz=0;kz<T;kz++){
+        const fz=kz<nR?kz:kz-T, r2=q2+fz*fz, q=Math.round(Math.sqrt(r2)); if(q>=nR) continue;
+        const m=(T-kz)%T, a=ar[kz], b=ai[kz], c=br[m], d=bi[m];
+        const ab=f*(a*d+b*c)*0.5, aa=f*((a+c)*(a+c)+(b-d)*(b-d))*0.25, bb=f*((b+d)*(b+d)+(c-a)*(c-a))*0.25;
+        out[oS+q]+=ab; out[oS+nR+q]+=aa; out[oS+2*nR+q]+=bb;
+        if(fz*fz>=FRC_AXIAL_COS2*r2){ out[oA+q]+=ab; out[oA+nR+q]+=aa; out[oA+2*nR+q]+=bb; }
+      }
+    }
+  }
+  return out;
+}
 // One pass of the tiled FRC with sampling pixel pixNm. Tiles overlap by at least half and stay inside the field, so
 // that its border is never cut sharply (both halves would share the edge and correlate). Above the budget, tiles are
 // drawn with a probability proportional to their localizations (systematic sampling) and weighted by its inverse,
-// which keeps the sums unbiased.
-async function frcTilePass(locs, halves, box, px, pixNm, onProgress){
-  let T=FRC_TILE_MIN; while(T*pixNm<FRC_TILE_NM && T<FRC_TILE_MAX) T*=2;
+// which keeps the sums unbiased. With zv (z of every localization from the bottom of the box, in camera pixels; NaN =
+// leave out) the tiles are cubes and the result is {axial, shell} instead of the ring correlation.
+async function frcTilePass(locs, halves, box, px, pixNm, onProgress, zv=null, axialOnly=false){
+  let T=zv?FRC_CUBE:FRC_TILE_MIN; while(!zv && T*pixNm<FRC_TILE_NM && T<FRC_TILE_MAX) T*=2;
   const axis=ext=>{ const W=Math.min(ext,T*pixNm/px), n=ext>W?Math.ceil((ext-W)/(W/2))+1:1; return {W,n,step:n>1?(ext-W)/(n-1):0}; };
-  const ax=axis(box.w), ay=axis(box.h), nT=ax.n*ay.n, k=px/pixNm;
+  const ax=axis(box.w), ay=axis(box.h), az=axis(zv?box.d:0), nT=ax.n*ay.n*az.n, k=px/pixNm;
   // the tiles that hold position v along one axis
   const lo=(v,a)=>a.n>1?Math.max(0,Math.ceil((v-a.W)/a.step)):0, hi=(v,a)=>a.n>1?Math.min(a.n-1,Math.floor(v/a.step)):0;
-  const each=fn=>{ for(let i=0;i<locs.length;i++){ const x=locs[i].x-box.x, y=locs[i].y-box.y, x1=hi(x,ax), y1=hi(y,ay);
-    for(let ty=lo(y,ay);ty<=y1;ty++) for(let tx=lo(x,ax);tx<=x1;tx++) fn(ty*ax.n+tx,i,x-tx*ax.step,y-ty*ay.step); } };
+  const each=fn=>{ for(let i=0;i<locs.length;i++){
+    const x=locs[i].x-box.x, y=locs[i].y-box.y, z=zv?zv[i]:0, x1=hi(x,ax), y1=hi(y,ay), z1=hi(z,az); if(z!==z) continue;
+    for(let tz=lo(z,az);tz<=z1;tz++) for(let ty=lo(y,ay);ty<=y1;ty++) for(let tx=lo(x,ax);tx<=x1;tx++)
+      fn((tz*ay.n+ty)*ax.n+tx,i,x-tx*ax.step,y-ty*ay.step,z-tz*az.step); } };
   const count=new Uint32Array(nT); each(t=>{ count[t]++; });
   let total=0, occupied=0; for(let t=0;t<nT;t++) if(count[t]){ total+=count[t]; occupied++; }
-  const maxTiles=Math.max(1,Math.floor(FRC_TILE_BUDGET/(T*T))), jobOf=new Int32Array(nT).fill(-1), jobs=[];
+  const maxTiles=zv?FRC_CUBE_MAX:Math.max(1,Math.floor(FRC_TILE_BUDGET/(T*T))), jobOf=new Int32Array(nT).fill(-1), jobs=[];
   const every=occupied>maxTiles?total/maxTiles:0; let acc=0, next=every/2;
   for(let t=0;t<nT;t++){
     const n=count[t]; if(!n) continue;
     if(every){ acc+=n; if(acc<=next) continue; while(next<acc) next+=every; }
     jobOf[t]=jobs.length; jobs.push({T,nSplit:FRC_NSPLIT,x:new Float32Array(n),y:new Float32Array(n),h:new Uint8Array(n),
-      wx:ax.W*k,wy:ay.W*k,n:0,weight:every?Math.max(1,every/n):1});
+      wx:ax.W*k,wy:ay.W*k,n:0,weight:every?Math.max(1,every/n):1,...(zv?{z:new Float32Array(n),wz:az.W*k,axialOnly}:{})});
   }
-  each((t,i,x,y)=>{ const j=jobs[jobOf[t]]; if(!j) return; j.x[j.n]=x*k; j.y[j.n]=y*k; j.h[j.n++]=halves[i]; });
+  each((t,i,x,y,z)=>{ const j=jobs[jobOf[t]]; if(!j) return; j.x[j.n]=x*k; j.y[j.n]=y*k; if(zv) j.z[j.n]=z*k; j.h[j.n++]=halves[i]; });
   const sums=new Array(jobs.length), pool=jobs.length>1?await getPsfWorkerPool():null; let at=0, done=0;
   const run=async w=>{ while(at<jobs.length){ const i=at++;
     if(w){ const r=await dispatchPsfWorker(w,{frcTile:jobs[i]}); if(r.err) throw new Error(r.err); sums[i]=r.sums; }
-    else { sums[i]=frcTileSums(jobs[i]); if((i&7)===7) await tick(); }
+    else { sums[i]=(zv?frcCubeSums:frcTileSums)(jobs[i]); if(zv||(i&7)===7) await tick(); }
     if(onProgress) onProgress(++done/jobs.length); } };
   await Promise.all(pool?pool.map(run):[run(null)]);
-  const nR=T>>1, tot=new Float64Array(3*FRC_NSPLIT*nR);
+  const nR=T>>1, tot=new Float64Array((zv?6:3)*FRC_NSPLIT*nR);
   sums.forEach((v,i)=>{ const g=jobs[i].weight; for(let q=0;q<tot.length;q++) tot[q]+=g*v[q]; });   // in tile order: repeatable
-  const freq=Float64Array.from({length:nR},(_,r)=>r/(T*pixNm)), res=[]; let curve=null;
-  for(let s=0;s<FRC_NSPLIT;s++){
-    const o=3*s*nR, frc=new Float64Array(nR);
-    for(let r=0;r<nR;r++){ const den=Math.sqrt(tot[o+nR+r]*tot[o+2*nR+r]); frc[r]=den>0?tot[o+r]/den:0; }
-    curve={frc,freq}; res.push(_resFromFRC(frc,freq));
-  }
-  const good=res.filter(isFinite), mean=good.length?good.reduce((a,b)=>a+b,0)/good.length:NaN;
-  const sd=good.length>1?Math.sqrt(good.reduce((a,b)=>a+(b-mean)**2,0)/good.length):NaN;
-  return {res:mean,resErr:sd,nResolved:good.length,nSplit:FRC_NSPLIT,curve,pixNm,N:T,nyquist:2*pixNm,
-          tileNm:Math.min(Math.max(box.w,box.h)*px,T*pixNm),tiles:jobs.length,tilesOccupied:occupied,whole:nT===1};
+  const freq=Float64Array.from({length:nR},(_,r)=>r/(T*pixNm));
+  const result=first=>{ const res=[]; let curve=null;
+    for(let s=0;s<FRC_NSPLIT;s++){
+      const o=first+3*s*nR, frc=new Float64Array(nR);
+      for(let r=0;r<nR;r++){ const den=Math.sqrt(tot[o+nR+r]*tot[o+2*nR+r]); frc[r]=den>0?tot[o+r]/den:0; }
+      curve={frc,freq}; res.push(_resFromFRC(frc,freq));
+    }
+    const good=res.filter(isFinite), mean=good.length?good.reduce((a,b)=>a+b,0)/good.length:NaN;
+    const sd=good.length>1?Math.sqrt(good.reduce((a,b)=>a+(b-mean)**2,0)/good.length):NaN;
+    return {res:mean,resErr:sd,nResolved:good.length,nSplit:FRC_NSPLIT,curve,pixNm,N:T,nyquist:2*pixNm,
+            tileNm:Math.min(Math.max(box.w,box.h)*px,T*pixNm),tiles:jobs.length,tilesOccupied:occupied,whole:nT===1};
+  };
+  return zv ? {axial:{...result(0),whole:az.n===1}, shell:result(3*FRC_NSPLIT*nR)} : result(0);
 }
-// FRC resolution of `locs`. Starts from the pixel frcTargetPixel() gives and adapts it: a resolution above a tenth of
-// the tile falls on the first few rings, so the pixel (and with it the tile) is doubled; a curve that
-// reaches 1/7 beyond half the Nyquist frequency, where binning distorts it, or not at all, gets a finer one.
-async function frcResolution(locs, px, mag, onProgress=p=>setProg(100*p), onLog=log, split='blocks'){
+// Runs pass(pixNm) with a sampling pixel that suits its result: a resolution above a tenth of the tile falls on the
+// first few rings, so the pixel (and with it the tile) is doubled; a curve that reaches 1/7 beyond half the Nyquist
+// frequency, where binning distorts it, or not at all, gets a finer one.
+async function frcAdapt(pixNm, pass){
+  for(let dir=0;;){
+    const r=await pass(pixNm);
+    if(dir<=0 && !(r.res>=4*pixNm) && pixNm>FRC_MIN_PIX_NM){ dir=-1; pixNm=Math.max(FRC_MIN_PIX_NM,pixNm/2); }
+    else if(dir>=0 && r.res>r.N*pixNm/10 && !r.whole){ dir=1; pixNm*=2; }
+    else return r;
+  }
+}
+// Axial and shell (all directions, FSC) resolution from cubes, for localizations with z: {axial, shell, zRangeNm} or
+// {err}. z at the edge of the calibration (zClamped) is a pile-up, not a position, and is left out, as are the outer
+// 0.5 % at both ends of z. An axial resolution above a third of the z range cannot be told from the range itself: NaN. The lateral resolution stays the 2D one: every frequency off the plane mixes in the axial
+// precision. The axial curve gets a pass of its own unless its resolution suits the cubes of the shell curve.
+async function frcResolution3D(locs, halves, box, px, pixNm, onProgress, onLog){
+  const zs=Float64Array.from(locs.filter(L=>isFinite(L.z)&&!L.zClamped),L=>L.z).sort(), n=zs.length;
+  if(n<200) return {err:`only ${n.toLocaleString()} localizations with z inside the calibrated range`};
+  const z0=zs[Math.floor(0.005*n)], z1=zs[Math.ceil(0.995*n)-1], zv=new Float32Array(locs.length);
+  if(!(z1-z0>1)) return {err:'all localizations have the same z'};
+  for(let i=0;i<zv.length;i++){ const L=locs[i]; zv[i]=!L.zClamped&&L.z>=z0&&L.z<=z1?(L.z-z0)/px:NaN; }
+  const box3={...box,d:(z1-z0)/px}, zRangeNm=z1-z0; let both;
+  const pass=async (p,axialOnly)=>{ both=await frcTilePass(locs,halves,box3,px,p,onProgress,zv,axialOnly); const c=both.axial;
+    onLog(`3D${axialOnly?', axial':''}: ${p.toFixed(1)} nm voxels in ${c.tiles.toLocaleString()} cube${c.tiles>1?'s':''} of ${(c.N*p/1000).toFixed(1)} µm`
+      +(c.tiles<c.tilesOccupied?` (a sample of the ${c.tilesOccupied.toLocaleString()} that hold localizations)`:'')+'.'); return both; };
+  const shell=await frcAdapt(pixNm, async p=>(await pass(p,false)).shell); let axial=both.axial;
+  if(!(axial.res>=4*axial.pixNm && (axial.whole || axial.res<=axial.N*axial.pixNm/10)))
+    axial=await frcAdapt(isFinite(axial.res)?Math.max(FRC_MIN_PIX_NM,axial.res/6):2*axial.pixNm, async p=>(await pass(p,true)).axial);
+  if(axial.res>zRangeNm/3) axial.res=axial.resErr=NaN;
+  return {axial,shell,zRangeNm};
+}
+// FRC resolution of `locs`; with threeD also r.z3, see frcResolution3D().
+async function frcResolution(locs, px, mag, onProgress=p=>setProg(100*p), onLog=log, split='blocks', threeD=false){
   if(locs.length<200) return {err:`only ${locs.length.toLocaleString()} localizations — too few for FRC`};
   let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
   for(const L of locs){ if(L.x<x0)x0=L.x; if(L.x>x1)x1=L.x; if(L.y<y0)y0=L.y; if(L.y>y1)y1=L.y; }
@@ -18304,18 +18385,17 @@ async function frcResolution(locs, px, mag, onProgress=p=>setProg(100*p), onLog=
   onLog(block?`halves: blocks of ${block} frame${block>1?'s':''}, assigned at random.`
     :`halves: random localizations${split==='random'?'':' (too few frames for blocks)'} — a molecule seen in several frames then makes the resolution look better than it is.`);
   onLog(`field of view ${(box.w*px/1000).toFixed(1)} × ${(box.h*px/1000).toFixed(1)} µm`);
-  let pixNm=target.pixNm, dir=0, r;
-  for(;;){
-    r=await frcTilePass(locs,halves,box,px,pixNm,onProgress);
+  const r=await frcAdapt(target.pixNm, async pixNm=>{
+    const r=await frcTilePass(locs,halves,box,px,pixNm,onProgress);
     onLog(`sampling ${pixNm.toFixed(1)} nm/px (Nyquist ${r.nyquist.toFixed(1)} nm) in ${r.tiles.toLocaleString()} tile${r.tiles>1?'s':''} of ${(r.tileNm/1000).toFixed(1)} µm`
       +(r.tiles<r.tilesOccupied?` (a sample of the ${r.tilesOccupied.toLocaleString()} that hold localizations)`:'')+'.');
-    if(dir<=0 && !(r.res>=4*pixNm) && pixNm>FRC_MIN_PIX_NM){ dir=-1; pixNm=Math.max(FRC_MIN_PIX_NM,pixNm/2); }
-    else if(dir>=0 && r.res>r.tileNm/10 && !r.whole){ dir=1; pixNm*=2; }
-    else break;
-  }
+    return r; });
+  if(threeD && isFinite(r.res) && locs.some(L=>isFinite(L.z))) r.z3=await frcResolution3D(locs,halves,box,px,r.res/3,onProgress,onLog);
   return Object.assign(r,{split:block?'blocks':'random',blockFrames:block,nenaSigma:target.lpNm,lpSrc:target.lpSrc});
 }
-// Plot the FRC curve + 1/7 threshold + resolution marker on the LEFT panel.
+function frcResText(q){ return isFinite(q.res) ? `${q.res.toFixed(1)}${isFinite(q.resErr)?' ± '+q.resErr.toFixed(1):''} nm` : `< ${q.nyquist.toFixed(0)} nm (Nyquist)`; }
+// Plot the FRC curve + 1/7 threshold + resolution marker on the LEFT panel. With r.z3 the axial and shell curves are
+// added and the frequency axis is logarithmic, as the axial resolution is often several times the lateral one.
 function drawFrcPlot(r){
   const cv=_plotTarget||$('raw'); const {ctx,W,H}=setupPlot(cv,true);
   rawFull=null; setRawPlot(true); rawPlotName='frc'; $('rawTitle').textContent='FRC';
@@ -18323,42 +18403,49 @@ function drawFrcPlot(r){
   const C=plotColors();
   ctx.fillStyle=C.bg; ctx.fillRect(0,0,W,H);
   const mL=52,mR=14,mT=30,mB=48, pw=W-mL-mR, ph=H-mT-mB;
-  const {frc,freq}=r.curve, nR=frc.length, fmax=freq[nR-1]||1, lo=-0.2, hi=1.05;
-  const X=v=>mL+pw*v/Math.max(1e-9,fmax), Y=v=>mT+ph*(1-(v-lo)/(hi-lo));
+  const curves=[['lateral',r,'#0a7d32']], fmax=r.curve.freq[r.curve.freq.length-1]||1, lo=-0.2, hi=1.05, logX=!!r.z3&&!r.z3.err;
+  if(logX) curves.push(['axial',r.z3.axial,'#3572b0'],['FSC',r.z3.shell,'#c81cc8']);
+  const l0=logX?Math.log10(Math.min(...curves.map(([,q])=>q.curve.freq[1]))):0, l1=Math.log10(fmax);
+  const X=v=>logX?mL+pw*(Math.log10(Math.max(v,10**l0))-l0)/(l1-l0):mL+pw*v/Math.max(1e-9,fmax), Y=v=>mT+ph*(1-(v-lo)/(hi-lo));
   ctx.strokeStyle=C.grid; ctx.fillStyle=C.text; ctx.font='12px '+PLOT_FONT; ctx.textAlign='right'; ctx.textBaseline='middle';
   for(const v of [0,0.2,0.4,0.6,0.8,1.0]){ const yy=Y(v); ctx.beginPath(); ctx.moveTo(mL,yy); ctx.lineTo(mL+pw,yy); ctx.stroke();
     ctx.strokeStyle=C.text; ctx.beginPath(); ctx.moveTo(mL-5,yy); ctx.lineTo(mL,yy); ctx.stroke(); ctx.strokeStyle=C.grid;   // major tick, outward
     ctx.fillText(v.toFixed(1),mL-9,yy); }
   ctx.textAlign='center'; ctx.textBaseline='top';
-  for(const v of niceTicks(0,fmax,6)){ const xx=X(v);
+  const lt=logX?logAxisTicks(l0,l1):null;
+  if(lt){ ctx.strokeStyle=C.text; for(const v of lt.minor){ const xx=X(10**v); ctx.beginPath(); ctx.moveTo(xx,mT+ph); ctx.lineTo(xx,mT+ph+3); ctx.stroke(); } }
+  for(const v of lt?lt.major.map(q=>10**q):niceTicks(0,fmax,6)){ const xx=X(v);
     ctx.strokeStyle=C.text; ctx.beginPath(); ctx.moveTo(xx,mT+ph); ctx.lineTo(xx,mT+ph+5); ctx.stroke(); ctx.strokeStyle=C.grid;   // major tick, outward
     ctx.fillText(v.toFixed(3),xx,mT+ph+9); }
   ctx.strokeStyle='#8250df'; ctx.lineWidth=1; ctx.setLineDash([5,3]); ctx.beginPath(); ctx.moveTo(mL,Y(1/7)); ctx.lineTo(mL+pw,Y(1/7)); ctx.stroke(); ctx.setLineDash([]);  // 1/7
-  ctx.strokeStyle='#0a7d32'; ctx.lineWidth=1.8; ctx.beginPath();                       // FRC curve
-  for(let i=0;i<nR;i++){ const xx=X(freq[i]), yy=Y(Math.max(lo,Math.min(hi,frc[i]))); i?ctx.lineTo(xx,yy):ctx.moveTo(xx,yy); } ctx.stroke();
-  if(isFinite(r.res)){ const fc=1/r.res; ctx.strokeStyle='#d1242f'; ctx.lineWidth=1.4; ctx.setLineDash([3,3]);  // resolution
-    ctx.beginPath(); ctx.moveTo(X(fc),mT); ctx.lineTo(X(fc),mT+ph); ctx.stroke(); ctx.setLineDash([]); }
+  for(const [,q,col] of curves){ const {frc,freq}=q.curve, first=logX?1:0;
+    ctx.strokeStyle=col; ctx.lineWidth=1.8; ctx.beginPath();
+    for(let i=first;i<frc.length && freq[i]<=fmax;i++){ const xx=X(freq[i]), yy=Y(Math.max(lo,Math.min(hi,frc[i]))); i>first?ctx.lineTo(xx,yy):ctx.moveTo(xx,yy); } ctx.stroke();
+    if(isFinite(q.res)){ const fc=1/q.res; ctx.strokeStyle=logX?col:'#d1242f'; ctx.lineWidth=1.4; ctx.setLineDash([3,3]);  // resolution
+      ctx.beginPath(); ctx.moveTo(X(fc),mT); ctx.lineTo(X(fc),mT+ph); ctx.stroke(); ctx.setLineDash([]); } }
   ctx.strokeStyle=C.text; ctx.beginPath(); ctx.moveTo(mL,mT); ctx.lineTo(mL,mT+ph); ctx.lineTo(mL+pw,mT+ph); ctx.stroke();   // axis, drawn last so it's never covered by the curve
   ctx.fillStyle=C.axis; ctx.font='12px '+PLOT_FONT; ctx.textAlign='center'; ctx.textBaseline='top';
   ctx.fillText('spatial frequency (1/nm)', mL+pw/2, mT+ph+28);
   ctx.save(); ctx.translate(12,mT+ph/2); ctx.rotate(-Math.PI/2); ctx.textBaseline='middle'; ctx.fillText('FRC',0,0); ctx.restore();
   ctx.textAlign='left'; ctx.textBaseline='bottom'; ctx.fillStyle='#8250df'; ctx.fillText('1/7', mL+6, Y(1/7)-3);  // above the dashed line
   const lbl=isFinite(r.res)?`res = ${r.res.toFixed(1)}${isFinite(r.resErr)?' ± '+r.resErr.toFixed(1):''} nm`:`< Nyquist (${r.nyquist.toFixed(0)} nm)`;
-  ctx.fillStyle=C.axis; ctx.textAlign='right'; ctx.textBaseline='alphabetic'; ctx.fillText(lbl, mL+pw, mT-4);
+  ctx.textAlign='right'; ctx.textBaseline='alphabetic';
+  if(logX){ let x=mL+pw; for(const [nm,q,col] of curves.slice().reverse()){ const t=`${nm} ${isFinite(q.res)?q.res.toFixed(1)+' nm':'–'}`; ctx.fillStyle=col; ctx.fillText(t,x,mT-4); x-=ctx.measureText(t).width+14; } }
+  else { ctx.fillStyle=C.axis; ctx.fillText(lbl, mL+pw, mT-4); }
   $('rawInfo').textContent=`— FRC · ${lbl} · scrub a frame to return`;
-  registerPlotHover('raw',{mL,mT,pw,ph,xA:0,xB:fmax,yTop:hi,yBot:lo,
-    fmt:(vx,vy)=>`${vx.toFixed(4)} 1/nm${vx>0?' ('+(1/vx).toFixed(0)+' nm)':''} · FRC ${vy.toFixed(2)}`});
+  registerPlotHover('raw',{mL,mT,pw,ph,xA:logX?l0:0,xB:logX?l1:fmax,yTop:hi,yBot:lo,
+    fmt:(v,vy)=>{ const vx=logX?10**v:v; return `${vx.toFixed(4)} 1/nm${vx>0?' ('+(1/vx).toFixed(0)+' nm)':''} · FRC ${vy.toFixed(2)}`; }});
   _replotRaw=()=>drawFrcPlot(r);
   syncSaveImg();
 }
 // "Compute FRC" button handler: runs frcResolution() and plots the curve.
 async function computeFRC(){
   if(!lastResult||!lastResult.locs.length){ log('!!! FRC: no localisations — run Localize or load them with Load data.'); return; }
-  if(paramValue('frc3d')) log('(FSC 3D not yet implemented — computing 2D FRC.)');
   $('frcBtn').disabled=true;
   try{
     // Logged before running, as computeFRC() (no samplePct, see frcTargetPixel()).
     const cmdCfg={computeFRC:true, frcSplit:paramValue('frcSplit')};
+    if(lastResult.locs.some(L=>isFinite(L.z))) cmdCfg.frc3d=paramValue('frc3d');
     logCmd(cmdCfg, overrideWithFields(cmdCfg, 'computeFRC()'));
     // Leading "\n" — same reasoning as computeNeNA()'s own comment.
     log('\nFRC resolution (Fourier ring correlation, 1/7 threshold)…');
@@ -18366,13 +18453,15 @@ async function computeFRC(){
     if(paramValue('samplePct')<100) log(`(Sampling (AIM & NeNA) % is <100%, but FRC always uses the FULL loc set — its resolution number is`
       + ` fundamentally density-dependent, not just noisier when subsampled, so this control only speeds up AIM/NeNA here.)`);
     const t0=performance.now();
-    const r=await frcResolution(renderLocs||lastResult.locs,lastResult.px,lastResult.mag||10,p=>setProg(100*p),log,cmdCfg.frcSplit);
+    const r=await frcResolution(renderLocs||lastResult.locs,lastResult.px,lastResult.mag||10,p=>setProg(100*p),log,cmdCfg.frcSplit,cmdCfg.frc3d);
     setProg(null);
     if(r.err){ log(r.err+'.'); return; }
     if(!isFinite(r.res)){
       log(`!!! FRC: the curve stays above 1/7 up to the finest sampling tried (${r.pixNm.toFixed(1)} nm/px) — look for repeated positions, such as fixed hot pixels or a file loaded with rounded coordinates, and filter them out.`);
       drawFrcPlot(r); return; }
-    log(`resolution = ${r.res.toFixed(1)}${isFinite(r.resErr)?' ± '+r.resErr.toFixed(1):''} nm  (1/7 threshold · ${r.nResolved}/${r.nSplit} splits · ${Math.round(performance.now()-t0)} ms).`);
+    log(`${r.z3?'lateral ':''}resolution = ${r.res.toFixed(1)}${isFinite(r.resErr)?' ± '+r.resErr.toFixed(1):''} nm  (1/7 threshold · ${r.nResolved}/${r.nSplit} splits · ${Math.round(performance.now()-t0)} ms).`);
+    if(r.z3) log(r.z3.err ? `!!! FRC in z: ${r.z3.err}.`
+      : `axial resolution ${isFinite(r.z3.axial.res)?`= ${frcResText(r.z3.axial)}`:`not measurable: coarser than a third of the z range (${r.z3.zRangeNm.toFixed(0)} nm)`} (within 20° of z) · FSC, all directions = ${frcResText(r.z3.shell)} · z range ${r.z3.zRangeNm.toFixed(0)} nm.`);
     log('FRC folds in labelling density and residual drift — expect it coarser than the NeNA precision; run after drift correction.');
     drawFrcPlot(r);
   }catch(err){ log(`!!! FRC failed: ${err.name}: ${err.message}`); }
@@ -19102,7 +19191,7 @@ function drawSSmlmAnglePolar(vals, angleCenter, tol){
     if(i===0){ ctx.moveTo(x0,y0); startX=x0; startY=y0; } else ctx.lineTo(x0,y0);
     ctx.lineTo(x1,y1);
   }
-  ctx.lineTo(startX,startY);   // close the ring explicitly — SvgRecordingContext has no closePath()
+  ctx.lineTo(startX,startY);   // close the ring
   ctx.fillStyle=C.bar; ctx.fill();
   ctx.strokeStyle=C.axis; ctx.lineWidth=1.5; ctx.stroke();
   // Angle fit overlay: a flat-background + Gaussian mixture fitted on the
@@ -27566,7 +27655,7 @@ $('driftPlotModeBtn').addEventListener('click',()=>{ driftPlotMode = driftPlotMo
 // 0.8.0 (in development): localization-precision estimators. Scaffolded UI only.
 $('nenaBtn').addEventListener('click',computeNeNA);
 $('frcBtn').addEventListener('click',computeFRC);
-$('frcSplit').addEventListener('change',()=>{ if(rawIsPlot && rawPlotName==='frc' && !$('frcBtn').disabled) computeFRC(); });
+for(const id of ['frcSplit','frc3d']) $(id).addEventListener('change',()=>{ if(rawIsPlot && rawPlotName==='frc' && !$('frcBtn').disabled) computeFRC(); });
 $('truthBtn').addEventListener('click',computeTruthScore);
 function cycleTruthPlotMode(){
   if(!lastTruthScore) return;
@@ -29673,7 +29762,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.11-dev · build 2026-12-24e — development version after v0.13.10.`);
+log(`webSMLM v0.13.11-dev · build 2026-12-24f — development version after v0.13.10.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -30653,7 +30742,7 @@ async function analyze(config){
     () => nenaPrecision(locs, cfg.pxnm, p=>onProgress(100*p), onLog, cfg.samplePct), null);
   // FRC never reads cfg.samplePct (see frcTargetPixel()).
   if(cfg.computeFRC && locs.length) frc = await runStage('frc', stageCtx,
-    () => frcResolution(locs, cfg.pxnm, cfg.mag, p=>onProgress(100*p), onLog, cfg.frcSplit), null);
+    () => frcResolution(locs, cfg.pxnm, cfg.mag, p=>onProgress(100*p), onLog, cfg.frcSplit, cfg.frc3d), null);
   // config.scoreVsTruth — the headless equivalent of clicking Compare to GT (MODULE:
   // validation). Only meaningful when THIS session generated the data (groundTruthEvents is set
   // by generateSynthetic() and cleared whenever another stack replaces it), so it silently does

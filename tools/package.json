@@ -90,6 +90,7 @@
     "cpu:test:aim-z-drift": "node ../tests/cpu/test-aim-z-drift.mjs",
     "cpu:test:psf-preview": "node ../tests/cpu/test-psf-preview.mjs",
     "cpu:test:frc": "node ../tests/cpu/test-frc.mjs",
+    "cpu:test:plot-svg": "node ../tests/cpu/test-plot-svg.mjs",
     "cpu:test:detect-wasm": "node ../tests/cpu/test-detect-wasm.mjs",
     "io:bench:multifile": "node ../tests/io/bench-multi-file-load.mjs",
     "livestream:all": "node ../tests/run-suite.mjs --livestream",

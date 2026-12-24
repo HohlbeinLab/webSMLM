@@ -1558,6 +1558,16 @@ that is on for several frames into both halves, where they correlate whatever
 the structure, so its values are better and not comparable. Residual drift
 between blocks worsens the blocks' value, as it blurs the image.
 
+For results with z, `frc3d` adds two numbers from the same halves, now as 3D
+images: cubes of 128³ voxels, windowed and transformed, at most 64 of them
+(a density-weighted sample in a larger volume, so expect a few per cent of
+variation between similar regions). The **axial** curve averages the
+frequencies within 20° of the z axis, the **FSC** (Fourier shell correlation)
+every direction. The lateral value is the ordinary 2D FRC: a frequency even
+slightly out of the plane already mixes in the poorer axial precision. An axial
+resolution coarser than a third of the z range is reported as not measurable.
+The plot shows the three curves on a logarithmic frequency axis.
+
 ### Pairing for sSMLM or FRET (`sSMLM`) {#ssmlm}
 
 Spectrally resolved SMLM: a diffraction grating in the
@@ -3999,7 +4009,7 @@ the corrected result's own precision/resolution).
 | `driftRoi` | Drift search radius (nm) | number | 10 | 1000 | 10 | 120 |
 | `driftZ` | Correct z too (3D) | bool | — | — | — | true |
 | `frcSplit` | FRC halves | enum (`blocks`, `random`) | — | — | — | `blocks` |
-| `frc3d` | 3D shells (FSC) | bool | — | — | — | false (not yet implemented — UI placeholder) |
+| `frc3d` | FRC in z too (3D) | bool | — | — | — | true (results with z only) |
 
 **In-app "more info…" popup** (`hint-drift` in `webSMLM.html`; synced by
 `tools/sync_hints.mjs` — edit here, then run the script, never edit the
@@ -4019,10 +4029,11 @@ the corrected result's own precision/resolution).
 </ul>
 <ul>
   <li><b>NeNA</b> estimates the mean per-localization precision from the nearest-neighbour distance distribution — data-driven, and the honest single number for the phasor fit (which has no per-localization uncertainty). It assumes the labelled structure is <b>static</b>: consecutive-frame displacements must be localization error, not motion. A <b>diffusing probe</b> — e.g. Nile Red and similar solvatochromic dyes that partition into and move within membranes — adds diffusion to the distance and <b>inflates σ</b>. Fixed-target methods like <b>DNA-PAINT</b> (imager binding a static docking strand, as in the GATTAquant nanorulers) satisfy the assumption.</li>
-  <li><b>FRC</b> reports image resolution at the <b>1/7</b> threshold by splitting the localisations into two halves and correlating their images over Fourier rings. <b>FRC halves</b> sets how: <b>Blocks of frames</b> (default) puts whole blocks of 500 frames (shorter in movies under 10 000 frames) into one half or the other, so a molecule that stays on for several frames is not compared with itself; <b>Random localizations</b> splits every localization by itself, which reports a better resolution the longer the molecules stay on. Compare only values made with the same setting. It works on the whole field of view, however large: the field is analysed in tiles of a few µm whose correlations are added up, so the result is an average over the field (crop to get the value of one region); <b>FSC</b> is the 3D shell version, once z exists.</li>
+  <li><b>FRC</b> reports image resolution at the <b>1/7</b> threshold by splitting the localisations into two halves and correlating their images over Fourier rings. <b>FRC halves</b> sets how: <b>Blocks of frames</b> (default) puts whole blocks of 500 frames (shorter in movies under 10 000 frames) into one half or the other, so a molecule that stays on for several frames is not compared with itself; <b>Random localizations</b> splits every localization by itself, which reports a better resolution the longer the molecules stay on. Compare only values made with the same setting. It works on the whole field of view, however large: the field is analysed in tiles of a few µm whose correlations are added up, so the result is an average over the field (crop to get the value of one region)</li>
+  <li><b>FRC in z too (3D)</b> (results with z; a few seconds longer) adds the <b>axial</b> resolution, from the frequencies within 20° of the z axis, and the <b>FSC</b> (Fourier shell correlation), one number for all directions together. For astigmatic data the axial value is several times the lateral one; quote lateral and axial, as the FSC hides that difference. Localizations at the edge of the z calibration are left out.</li>
 </ul>
 <p>FRC folds in labelling density and drift while NeNA does not, so reporting both is diagnostic (they disagree when drift remains). Results go to the Log — run localisations first.</p>
-<p><i>NeNA and FRC are new in 0.8.0 and still <b>experimental</b> — cross-check against established tools before relying on the numbers; FSC 3D is not yet implemented.</i></p>
+<p><i>NeNA and FRC are new in 0.8.0 and still <b>experimental</b> — cross-check against established tools before relying on the numbers.</i></p>
 <!-- /HINT:drift -->
 
 ### Pairing for sSMLM or FRET settings (`sSMLM`) {#ssmlm-params}
@@ -5138,6 +5149,7 @@ const result = await window.webSMLM.analyze({
 - `reconstructionPng` is a `data:image/png;base64,...` URL, rendered via
   `renderSuperRes()` — which already creates its own detached `<canvas>`
   internally, so this needs no page canvas element at all, headless or not.
+- `frc.z3` = `{axial, shell, zRangeNm}` for results with z (`frc3d`), or `{err}`.
 - `nena`/`frc` are the **numeric** result objects only (`nenaPrecision()`/
   `frcResolution()`'s return shape) when requested — **no plot image yet**;
   `drawFrcPlot`/`drawNenaPlot` are still tied to the interactive `#raw`

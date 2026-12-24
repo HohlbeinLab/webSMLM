@@ -340,7 +340,8 @@ what makes GUI and command-line use interchangeable.
   - `setupPlot(cv, isPlot, ratio)` letterboxes plots (default 4:3; square for the polar plot;
     `null` = whole canvas, the smFRET trace); `canvas#sr,#raw{min-height:320px}` keeps plots usable at extreme frame aspects.
   - SVG export: `SvgRecordingContext` duck-types the Canvas2D subset the vector plots use. `arc()`
-    only fills (stroke circles as polygons); no `closePath()` (close with `lineTo`); `save()`/
+    only fills (stroke circles as polygons); a method it lacks throws only on export, so a plot that uses a new one
+    needs it there too (`tests/cpu/test-plot-svg.mjs`); `save()`/
     `translate()`/`rotate()` push a fresh `<g>`.
   - UI theme (`applyTheme()`, dark/light/contrast, localStorage in try/catch) drives CSS variables;
     image overlays and the LUT list are theme-independent. `plotColors()` reads live theme colours;
@@ -454,6 +455,10 @@ what makes GUI and command-line use interchangeable.
   - `frcSplit` (**FRC halves**): `'blocks'` (default; `frcHalves()`, 500-frame blocks as Nieuwenhuizen et al. 2013,
     shorter below 10,000 frames, one of each neighbouring pair per half) or `'random'` localizations, which counts a
     molecule's repeats in consecutive frames as resolution. The two are not comparable.
+  - Results with z (`frc3d`, default on, row shown with z): `frcResolution3D()` → `r.z3 = {axial, shell, zRangeNm}` or
+    `{err}` from cubes of 128³ voxels (`frcCubeSums()`, ≤ `FRC_CUBE_MAX` cubes, 17 MB per worker): axial = frequencies
+    within 20° of z, shell = all directions (FSC). The lateral value stays the 2D one. `zClamped` locs are left out;
+    axial is NaN above a third of the z range. The plot then has a log frequency axis.
 
 - **sSMLM** ("(Advanced) Pairing for sSMLM or FRET") — pairs 0th/1st-order grating images (Martens et
   al., Nano Lett. 2022; port of HohlbeinLab/sSMLMAnalyzer). Roles by **direction**, not brightness:

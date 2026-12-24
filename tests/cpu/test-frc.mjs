@@ -4,7 +4,9 @@
 //   2. for random sites localized n times on average with precision σ the curve is a/(1+a), a = n/2·exp(−4π²σ²q²), so the
 //      resolution is 2πσ/√ln(3n): found for a small, a large (tiles sampled), a long and a narrow field of view;
 //   3. halves of whole frame blocks give the resolution of the molecules, not of their repeats in consecutive frames;
-//   4. a resolution that is coarse for the tile, or finer than the first pixel, is found by adapting the pixel.
+//   4. a resolution that is coarse for the tile, or finer than the first pixel, is found by adapting the pixel;
+//   5. in 3D the axial and shell resolutions equal the crossing of the direction-averaged <a>/(1+<a>), with
+//      a = n/2·exp(−4π²(σxy²qxy² + σz²qz²)), z at the calibration edge is ignored, and a cube's sums equal a direct 3D transform.
 import { launchPage } from '../lib/launch.mjs';
 import { writeResults } from '../lib/report.mjs';
 
@@ -55,6 +57,27 @@ try {
     out.finer = await run(make(10, 10, 200, 8, 10), 8, 10);
     frcTargetPixel = async () => ({ pixNm: 5, lpNm: null, lpSrc: null });
     out.coarse = await run(make(60, 60, 20, 3, 80), 3, 80); frcTargetPixel = keep;
+    { // 5
+      const T = 32, n = 500, job = { T, nSplit: 1, wx: 32, wy: 30, wz: 20, x: new Float32Array(n), y: new Float32Array(n), z: new Float32Array(n), h: new Uint8Array(n) };
+      for (let i = 0; i < n; i++) { job.x[i] = 32 * rnd(); job.y[i] = 30 * rnd(); job.z[i] = 20 * rnd(); job.h[i] = (rnd() * 2) | 0; }
+      const got = frcCubeSums(job), cone = frcCubeSums({ ...job, axialOnly: true }), nR = T / 2, ref = new Float64Array(6 * nR), hann = (v, w) => 1 - Math.cos(2 * Math.PI * v / w);
+      const co = Float64Array.from({ length: T }, (_, i) => Math.cos(2 * Math.PI * i / T)), si = Float64Array.from({ length: T }, (_, i) => Math.sin(2 * Math.PI * i / T));
+      const w = Array.from(job.x, (x, i) => hann(x, 32) * hann(job.y[i], 30) * hann(job.z[i], 20)), g = v => v < nR ? v : v - T;
+      for (let kz = 0; kz < T; kz++) for (let ky = 0; ky < T; ky++) for (let kx = 0; kx < T; kx++) {
+        const r2 = g(kx) ** 2 + g(ky) ** 2 + g(kz) ** 2, q = Math.round(Math.sqrt(r2)); if (q >= nR || kx === nR || g(kx) ** 2 + g(ky) ** 2 >= nR * nR) continue;
+        const f = [0, 0, 0, 0]; for (let i = 0; i < n; i++) { const p = (kx * (job.x[i] | 0) + ky * (job.y[i] | 0) + kz * (job.z[i] | 0)) % T, o = 2 * job.h[i]; f[o] += w[i] * co[p]; f[o + 1] -= w[i] * si[p]; }
+        const v = [f[0] * f[2] + f[1] * f[3], f[0] ** 2 + f[1] ** 2, f[2] ** 2 + f[3] ** 2];
+        for (let k = 0; k < 3; k++) { if (g(kz) ** 2 >= FRC_AXIAL_COS2 * r2) ref[k * nR + q] += v[k]; ref[(3 + k) * nR + q] += v[k]; }
+      }
+      let worst = 0, coneWorst = 0; for (let k = 0; k < 6; k++) for (let q = 0; q < nR; q++) { const norm = ref[(k < 3 ? 1 : 4) * nR + q] || 1; worst = Math.max(worst, Math.abs(got[k * nR + q] - ref[k * nR + q]) / norm); if (k < 3 && q < 0.9 * nR) coneWorst = Math.max(coneWorst, Math.abs(cone[k * nR + q] - got[k * nR + q]) / norm); }
+      out.cube = { worst, coneWorst };
+      const expected = (n, sxy, sz, minCos) => { let lo = 1e-4, hi = 0.2; for (let it = 0; it < 60; it++) { const q = (lo + hi) / 2; let s = 0; for (let i = 0; i < 400; i++) { const c = minCos + (1 - minCos) * (i + 0.5) / 400; s += n / 2 * Math.exp(-4 * Math.PI ** 2 * q * q * (sxy * sxy * (1 - c * c) + sz * sz * c * c)); } s /= 400; if (s / (1 + s) > 1 / 7) lo = q; else hi = q; } return 2 / (lo + hi); };
+      const run3 = async (sz, n = 8) => { const L = []; for (let i = 0; i < 6000; i++) { const x = 5000 * rnd(), y = 5000 * rnd(), z = 1500 * rnd(); for (let k = poisson(n); k > 0; k--) L.push({ x: 5 + (x + 10 * gauss()) / PX, y: 5 + (y + 10 * gauss()) / PX, z: z + sz * gauss() - 700, frame: (rnd() * 20000) | 0, lpx: 0.1, lpy: 0.1, photons: 1000, sigma: 1.3, bgstd: 1 }); }
+        for (let i = 0; i < 3000; i++) L.push({ ...L[i], x: 5 + 50 * rnd(), y: 5 + 50 * rnd(), z: 900, zClamped: true });
+        const t = performance.now(), q = await frcResolution(L, PX, 10, () => {}, () => {}, 'blocks', true), one = (r, c) => ({ res: r.res, err: r.resErr, expected: expected(n, 10, sz, c), tiles: r.tiles, occupied: r.tilesOccupied, pix: r.pixNm, tileNm: r.N * r.pixNm, locs: L.length, passes: 1, ms: performance.now() - t });
+        return { axial: one(q.z3.axial, Math.cos(20 * Math.PI / 180)), shell: one(q.z3.shell, 0) }; };
+      out.iso = await run3(10); out.aniso = await run3(40);
+    }
     return out;
   });
   record('ring sums of a tile', r.sums.worst < 1e-9, `largest relative difference ${r.sums.worst.toExponential(1)}`);
@@ -70,6 +93,8 @@ try {
   record('5 frames per visit, random halves look better', r.repeats.random.res < 0.8 * r.repeats.blocks.res, show(r.repeats.random));
   record('resolution coarse for the tile', near(r.coarse, 0.05) && r.coarse.passes > 1, show(r.coarse));
   record('first pixel too coarse', near(r.finer, 0.05) && r.finer.passes > 1, show(r.finer));
+  record('sums of a cube', r.cube.worst < 1e-5 && r.cube.coneWorst < 1e-5, JSON.stringify(r.cube));
+  for (const k of ['iso', 'aniso']) for (const p of ['axial', 'shell']) record(`3D, σz = ${k === 'iso' ? 10 : 40} nm, ${p}`, near(r[k][p], 0.07), show(r[k][p]));
   console.log(`\nResults: ${writeResults('test-frc', { results })}`);
 } finally { await browser.close(); }
 if (failures.length) { console.error(`\n${failures.length} check(s) failed: ${failures.join(', ')}`); process.exitCode = 1; }
