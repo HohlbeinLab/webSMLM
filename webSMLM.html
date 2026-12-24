@@ -98,14 +98,14 @@
     3D calibration  15488  astigmatic width-vs-z bead calibration
     drift           15900  AIM and cross-correlation drift correction
     locprecision    17850  NeNA and FRC
-    sSMLM           18970  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19575  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        21680  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             22817  single-particle tracking and diffusion coefficients
-    pipeline        25365  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26377  Micro-Manager/pycromanager bridge (experimental)
-    table           29896  localizations table, filters, histograms, clustering
-    headless API    30524  window.webSMLM.analyze()/analyzeBatch()
+    sSMLM           18990  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          19595  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        21700  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             22837  single-particle tracking and diffusion coefficients
+    pipeline        25385  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26397  Micro-Manager/pycromanager bridge (experimental)
+    table           29916  localizations table, filters, histograms, clustering
+    headless API    30547  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1767,7 +1767,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-24g</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-24h</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -18362,14 +18362,14 @@ async function frcAdapt(pixNm, pass){
 // {err}. z at the edge of the calibration (zClamped) is a pile-up, not a position, and is left out, as are the outer
 // 0.5 % at both ends of z. An axial resolution above a third of the z range cannot be told from the range itself: NaN. The lateral resolution stays the 2D one: every frequency off the plane mixes in the axial
 // precision. The axial curve gets a pass of its own unless its resolution suits the cubes of the shell curve.
-async function frcResolution3D(locs, halves, box, px, pixNm, onProgress, onLog){
+async function frcResolution3D(locs, halves, box, px, pixNm, [progShell,progAxial], onLog){
   const zs=Float64Array.from(locs.filter(L=>isFinite(L.z)&&!L.zClamped),L=>L.z).sort(), n=zs.length;
   if(n<200) return {err:`only ${n.toLocaleString()} localizations with z inside the calibrated range`};
   const z0=zs[Math.floor(0.005*n)], z1=zs[Math.ceil(0.995*n)-1], zv=new Float32Array(locs.length);
   if(!(z1-z0>1)) return {err:'all localizations have the same z'};
   for(let i=0;i<zv.length;i++){ const L=locs[i]; zv[i]=!L.zClamped&&L.z>=z0&&L.z<=z1?(L.z-z0)/px:NaN; }
   const box3={...box,d:(z1-z0)/px}, zRangeNm=z1-z0; let both;
-  const pass=async (p,axialOnly)=>{ both=await frcTilePass(locs,halves,box3,px,p,onProgress,zv,axialOnly); const c=both.axial;
+  const pass=async (p,axialOnly)=>{ both=await frcTilePass(locs,halves,box3,px,p,axialOnly?progAxial:progShell,zv,axialOnly); const c=both.axial;
     onLog(`3D${axialOnly?', axial':''}: ${p.toFixed(1)} nm voxels in ${c.tiles.toLocaleString()} cube${c.tiles>1?'s':''} of ${(c.N*p/1000).toFixed(1)} µm`
       +(c.tiles<c.tilesOccupied?` (a sample of the ${c.tilesOccupied.toLocaleString()} that hold localizations)`:'')+'.'); return both; };
   const shell=await frcAdapt(pixNm, async p=>(await pass(p,false)).shell); let axial=both.axial;
@@ -18383,14 +18383,26 @@ async function frcResolution3D(locs, halves, box, px, pixNm, onProgress, onLog){
 // molecule that is on for thousands of frames can hold the curve above 1/7 for the whole field; blocks of frames do not
 // help there. Distance: FRC_LINK_LP × the median per-localization precision, else (phasor) × fallbackNm. No limit in z.
 const FRC_LINK_LP=3, FRC_LINK_GAP=3;
-function frcLinkEvents(locs, px, fallbackNm, onLog){
+async function frcLinkEvents(locs, px, fallbackNm, onLog, onProgress){
   if(locs[0].nMerged!==undefined){ onLog('repeats: already merged by temporal clustering.'); return null; }
   const lp=Float64Array.from(locs.filter(L=>L.lpx>0&&L.lpy>0&&isFinite(L.lpx+L.lpy)),L=>px*(L.lpx+L.lpy)/2).sort();
   const lpNm=lp.length>locs.length/2?lp[lp.length>>1]:fallbackNm;
   if(!(lpNm>0)){ onLog('!!! FRC: repeats are not linked, as the localization precision is unknown — the resolution may look better than it is.'); return null; }
-  const rNm=FRC_LINK_LP*lpNm, events=clusterEvents(locs,rNm,0,px,FRC_LINK_GAP);
+  const rNm=FRC_LINK_LP*lpNm, it=clusterEventSteps(locs,rNm,0,px,FRC_LINK_GAP);
+  let s=it.next(), t=performance.now();
+  for(; !s.done; s=it.next()) if(performance.now()-t>50){ onProgress(s.value); await tick(); t=performance.now(); }
+  const events=s.value;
   onLog(`repeats: ${locs.length.toLocaleString()} localizations linked into ${events.length.toLocaleString()} events (within ${rNm.toFixed(0)} nm, up to ${FRC_LINK_GAP} dark frames).`);
   return {events,rNm,gap:FRC_LINK_GAP};
+}
+// One 0..1 progress over the stages of a calculation, given their relative durations: returns stage(i), the onProgress of
+// stage i. How many passes an adaptive stage needs is not known beforehand, so every pass (its progress starts again)
+// takes 80 % of what is left of the stage. Never goes back.
+function stagedProgress(weights, onProgress){
+  const total=weights.reduce((a,b)=>a+b,0); let top=0;
+  return i=>{ const lo=weights.slice(0,i).reduce((a,b)=>a+b,0)/total, hi=lo+weights[i]/total; let from=lo, last=0;
+    return p=>{ if(!(p>=0)) return; if(p<last) from=Math.max(lo,top); last=p;
+      top=Math.max(top,from+0.8*(hi-from)*Math.min(1,p)); onProgress(top); }; };
 }
 // FRC resolution of `locs`; with threeD also r.z3, see frcResolution3D(). link: see frcLinkEvents().
 async function frcResolution(locs, px, mag, onProgress=p=>setProg(100*p), onLog=log, split='blocks', threeD=false, link=false){
@@ -18398,21 +18410,23 @@ async function frcResolution(locs, px, mag, onProgress=p=>setProg(100*p), onLog=
   let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
   for(const L of locs){ if(L.x<x0)x0=L.x; if(L.x>x1)x1=L.x; if(L.y<y0)y0=L.y; if(L.y>y1)y1=L.y; }
   const box={x:x0,y:y0,w:Math.max(x1-x0,1e-3),h:Math.max(y1-y0,1e-3)};
-  const target=await frcTargetPixel(locs,px,mag,onProgress,onLog);
-  if(link) await tick();
-  const linked=link?frcLinkEvents(locs,px,target.lpNm,onLog):null, merged=!!linked||locs[0].nMerged!==undefined;
+  const doZ=threeD && locs.some(L=>isFinite(L.z));
+  const stage=stagedProgress([1.2, link?1.7:0, 2.4, doZ?3.4:0, doZ?1.3:0], onProgress);   // NeNA, linking, 2D, shell, axial
+  const target=await frcTargetPixel(locs,px,mag,stage(0),onLog);
+  const linked=link?await frcLinkEvents(locs,px,target.lpNm,onLog,stage(1)):null, merged=!!linked||locs[0].nMerged!==undefined;
   if(linked) locs=linked.events;
   if(locs.length<200) return {err:`only ${locs.length.toLocaleString()} events after linking — too few for FRC`};
   const {halves,block}=frcHalves(locs,split);
   onLog(block?`halves: blocks of ${block} frame${block>1?'s':''}, assigned at random.`
     :`halves: random localizations${split==='random'?'':' (too few frames for blocks)'}${merged?'.':' — a molecule seen in several frames then makes the resolution look better than it is.'}`);
   onLog(`field of view ${(box.w*px/1000).toFixed(1)} × ${(box.h*px/1000).toFixed(1)} µm`);
-  const r=await frcAdapt(target.pixNm, async pixNm=>{
-    const r=await frcTilePass(locs,halves,box,px,pixNm,onProgress);
+  const prog2D=stage(2), r=await frcAdapt(target.pixNm, async pixNm=>{
+    const r=await frcTilePass(locs,halves,box,px,pixNm,prog2D);
     onLog(`sampling ${pixNm.toFixed(1)} nm/px (Nyquist ${r.nyquist.toFixed(1)} nm) in ${r.tiles.toLocaleString()} tile${r.tiles>1?'s':''} of ${(r.tileNm/1000).toFixed(1)} µm`
       +(r.tiles<r.tilesOccupied?` (a sample of the ${r.tilesOccupied.toLocaleString()} that hold localizations)`:'')+'.');
     return r; });
-  if(threeD && isFinite(r.res) && locs.some(L=>isFinite(L.z))) r.z3=await frcResolution3D(locs,halves,box,px,r.res/3,onProgress,onLog);
+  if(doZ && isFinite(r.res)) r.z3=await frcResolution3D(locs,halves,box,px,r.res/3,[stage(3),stage(4)],onLog);
+  onProgress(1);
   return Object.assign(r,{split:block?'blocks':'random',blockFrames:block,linked:linked&&{events:locs.length,rNm:linked.rNm,gap:linked.gap},nenaSigma:target.lpNm,lpSrc:target.lpSrc});
 }
 function frcResText(q){ return isFinite(q.res) ? `${q.res.toFixed(1)}${isFinite(q.resErr)?' ± '+q.resErr.toFixed(1):''} nm` : `< ${q.nyquist.toFixed(0)} nm (Nyquist)`; }
@@ -18452,7 +18466,13 @@ function drawFrcPlot(r){
   ctx.textAlign='left'; ctx.textBaseline='bottom'; ctx.fillStyle='#8250df'; ctx.fillText('1/7', mL+6, Y(1/7)-3);  // above the dashed line
   const lbl=isFinite(r.res)?`res = ${r.res.toFixed(1)}${isFinite(r.resErr)?' ± '+r.resErr.toFixed(1):''} nm`:`< Nyquist (${r.nyquist.toFixed(0)} nm)`;
   ctx.textAlign='right'; ctx.textBaseline='alphabetic';
-  if(logX){ let x=mL+pw; for(const [nm,q,col] of curves.slice().reverse()){ const t=`${nm} ${isFinite(q.res)?q.res.toFixed(1)+' nm':'–'}`; ctx.fillStyle=col; ctx.fillText(t,x,mT-4); x-=ctx.measureText(t).width+14; } }
+  if(logX){   // each value above its own line, pushed apart where they would overlap; without a value: axial is coarser, FSC finer
+    ctx.textAlign='left';
+    const lab=curves.map(([nm,q,col])=>{ const t=`${nm} ${isFinite(q.res)?q.res.toFixed(1)+' nm':'–'}`, w=ctx.measureText(t).width;
+      return {t,col,w,x:(isFinite(q.res)?X(1/q.res):nm==='axial'?mL:mL+pw)-w/2}; }).sort((a,b)=>(a.x+a.w/2)-(b.x+b.w/2));
+    let edge=mL; for(const l of lab){ l.x=Math.max(l.x,edge); edge=l.x+l.w+12; }
+    edge=mL+pw; for(const l of lab.slice().reverse()){ l.x=Math.min(l.x,edge-l.w); edge=l.x-12; }
+    for(const l of lab){ ctx.fillStyle=l.col; ctx.fillText(l.t,l.x,mT-4); } }
   else { ctx.fillStyle=C.axis; ctx.fillText(lbl, mL+pw, mT-4); }
   $('rawInfo').textContent=`— FRC · ${lbl} · scrub a frame to return`;
   registerPlotHover('raw',{mL,mT,pw,ph,xA:logX?l0:0,xB:logX?l1:fmax,yTop:hi,yBot:lo,
@@ -29784,7 +29804,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.11-dev · build 2026-12-24g — development version after v0.13.10.`);
+log(`webSMLM v0.13.11-dev · build 2026-12-24h — development version after v0.13.10.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -29929,7 +29949,9 @@ const HIST_ML=58, HIST_MR=16;             // plot margins (shared by drawHistogr
 //   lpx/lpy/lpz   = inverse-variance combination (1/lp² = Σ 1/lpᵢ²)
 //   zClamped      = true if any detection's z was at the calibration edge
 // With an xy distance each chain looks only at the frame's detections in the 3×3 grid cells around it.
-function clusterEvents(locs, xyNm, zNm, px, memoryFrames=0){
+// clusterEventSteps() yields the fraction done after every frame, for a caller that reports progress.
+function clusterEvents(...args){ const it=clusterEventSteps(...args); let s; do s=it.next(); while(!s.done); return s.value; }
+function* clusterEventSteps(locs, xyNm, zNm, px, memoryFrames=0){
   const xyPx = xyNm>0 ? xyNm/px : 0, useZ = zNm>0;
   const byFrame=new Map();
   for(const L of locs){ const f=L.frame|0; let a=byFrame.get(f); if(!a){a=[];byFrame.set(f,a);} a.push(L); }
@@ -29957,8 +29979,9 @@ function clusterEvents(locs, xyNm, zNm, px, memoryFrames=0){
     const lpz=c.haveLpz?1/Math.sqrt(c.invVarZ):NaN;
     events.push({ x,y,z, photons:c.photons, bg:c.sumBg/c.n, bgstd:c.sumBgstd/c.n, sigma:c.sumSigma/c.n,
       lpx, lpy, lpz, frame:c.firstFrame, nMerged:c.n, zClamped:c.zClamped }); };
-  let open=[];
+  let open=[], nDone=0;
   for(const f of frames){
+    yield nDone++/frames.length;
     const cur=byFrame.get(f), cands=[];
   // Close chains whose gap already exceeds memoryFrames (memory 0 keeps only
   // lastFrame===f-1).

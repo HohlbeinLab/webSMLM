@@ -78,6 +78,9 @@ try {
       const expected = (n, sxy, sz, minCos) => { let lo = 1e-4, hi = 0.2; for (let it = 0; it < 60; it++) { const q = (lo + hi) / 2; let s = 0; for (let i = 0; i < 400; i++) { const c = minCos + (1 - minCos) * (i + 0.5) / 400; s += n / 2 * Math.exp(-4 * Math.PI ** 2 * q * q * (sxy * sxy * (1 - c * c) + sz * sz * c * c)); } s /= 400; if (s / (1 + s) > 1 / 7) lo = q; else hi = q; } return 2 / (lo + hi); };
       const run3 = async (sz, n = 8) => { const L = []; for (let i = 0; i < 6000; i++) { const x = 5000 * rnd(), y = 5000 * rnd(), z = 1500 * rnd(); for (let k = poisson(n); k > 0; k--) L.push({ x: 5 + (x + 10 * gauss()) / PX, y: 5 + (y + 10 * gauss()) / PX, z: z + sz * gauss() - 700, frame: (rnd() * 20000) | 0, lpx: 0.1, lpy: 0.1, photons: 1000, sigma: 1.3, bgstd: 1 }); }
         for (let i = 0; i < 3000; i++) L.push({ ...L[i], x: 5 + 50 * rnd(), y: 5 + 50 * rnd(), z: 900, zClamped: true });
+        const prog = [], logs = []; await frcResolution(L, PX, 10, p => prog.push(p), m => logs.push(m), 'blocks', true, true); frcTargetPixel = async () => ({ pixNm: 40, lpNm: 10, lpSrc: null });
+        const prog2 = []; await frcResolution(L, PX, 10, p => prog2.push(p), m => logs.push(m), 'blocks', true, true); frcTargetPixel = keep;
+        out.progress = [prog, prog2].map(v => ({ n: v.length, up: v.every((p, i) => p <= 1 && p >= (v[i - 1] || 0)), step: Math.max(...v.map((p, i) => p - (v[i - 1] || 0))), at: v.reduce((m, p, i) => p - (v[i - 1] || 0) > m[1] ? [i, p - (v[i - 1] || 0), p] : m, [0, 0]), end: v.at(-1) }));
         const t = performance.now(), q = await frcResolution(L, PX, 10, () => {}, () => {}, 'blocks', true), one = (r, c) => ({ res: r.res, err: r.resErr, expected: expected(n, 10, sz, c), tiles: r.tiles, occupied: r.tilesOccupied, pix: r.pixNm, tileNm: r.N * r.pixNm, locs: L.length, passes: 1, ms: performance.now() - t });
         return { axial: one(q.z3.axial, Math.cos(20 * Math.PI / 180)), shell: one(q.z3.shell, 0) }; };
       out.iso = await run3(10); out.aniso = await run3(40);
@@ -102,6 +105,7 @@ try {
   record('first pixel too coarse', near(r.finer, 0.05) && r.finer.passes > 1, show(r.finer));
   record('sums of a cube', r.cube.worst < 1e-5 && r.cube.coneWorst < 1e-5, JSON.stringify(r.cube));
   for (const k of ['iso', 'aniso']) for (const p of ['axial', 'shell']) record(`3D, σz = ${k === 'iso' ? 10 : 40} nm, ${p}`, near(r[k][p], 0.07), show(r[k][p]));
+  record('one progress bar over all stages', r.progress.every(p => p.n > 20 && p.up && p.end === 1 && p.step < 0.35), JSON.stringify(r.progress));
   console.log(`\nResults: ${writeResults('test-frc', { results })}`);
 } finally { await browser.close(); }
 if (failures.length) { console.error(`\n${failures.length} check(s) failed: ${failures.join(', ')}`); process.exitCode = 1; }

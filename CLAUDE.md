@@ -458,6 +458,7 @@ what makes GUI and command-line use interchangeable.
   - `frcLink` (**Link repeats for FRC**, default on): `frcLinkEvents()` merges repeats with `clusterEvents()` before the
     split (3 × median lpx/lpy, else NeNA; 3 dark frames), as Nieuwenhuizen et al. and Picasso do. Blocks alone don't
     help against molecules that stay on: a few of them hold the curve above 1/7. As a function argument it is off.
+  - `stagedProgress()` maps all stages and passes onto one progress that never goes back; a new stage needs a weight there.
   - Results with z (`frc3d`, default on, row shown with z): `frcResolution3D()` → `r.z3 = {axial, shell, zRangeNm}` or
     `{err}` from cubes of 128³ voxels (`frcCubeSums()`, ≤ `FRC_CUBE_MAX` cubes, 17 MB per worker): axial = frequencies
     within 20° of z, shell = all directions (FSC). The lateral value stays the 2D one. `zClamped` locs are left out;
