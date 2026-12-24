@@ -363,7 +363,7 @@ what makes GUI and command-line use interchangeable.
   detect/fit pool, 1 worker on a memory-constrained device), plus one post-processing worker
   (`segPostRun()`, labels equal to the main thread's bit for bit); details in `docs/SEGMENTATION_DEV.md`.
 
-- **gpu** — WebGPU engine (experimental; probed once, disabled for the session on failure or device
+- **gpu** — WebGPU engine (probed once, disabled for the session on failure or device
   loss). `runStage()` picks CPU/GPU per stage and times both for the A/B table (`logStageTable()`).
   Fit batching: `makeGpuFitAccumulator()` (in `runCore()`) and `makeGpuFitSlotPool()` (lazy
   persistent slots); pipelines are cached as promises with explicit layouts. The device is requested with

@@ -3763,7 +3763,7 @@ headless equivalent.
 | `renderAs` | Render as | enum | — | — | — | `bitmap` (options: `pointCloud`, `bitmap`) |
 | `pcMaxPoints` | Max points drawn (millions) | number | 0.01 | 100 | 0.5 | 2 |
 | `renderMode` | Render mode | enum | — | — | — | `fixed` (options: `precision`, `fixed`, `dither`) |
-| `useGpu` | Use GPU acceleration (experimental) | bool | — | — | — | true |
+| `useGpu` | Use GPU acceleration | bool | — | — | — | true |
 | `rblur` | Render blur σ_render (px) | number | 0 | 1 | 0.05 | 0.25 |
 | `lut` | Colour map | enum | — | — | — | `fire` (options: `fire`, `inferno`, `viridis`, `turbo`, `hsvBlue`, `grey`) |
 | `lutpct` | Display max percentile | enum | — | — | — | `99.9` (options: `99.9`, `99.5`, `99`, `100`) |

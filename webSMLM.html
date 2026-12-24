@@ -93,7 +93,7 @@
     fit              7982  phasor, LSQ and Poisson-MLE fitters; aperture photometry
     render           8660  super-resolution accumulation, view, colour maps, plots
     workers         11616  frame-parallel detect/fit worker pool
-    gpu             12349  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    gpu             12349  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
     export          14980  ThunderSTORM-compatible CSV, plot/image export
     3D calibration  15491  astigmatic width-vs-z bead calibration
     drift           15903  AIM and cross-correlation drift correction
@@ -1767,7 +1767,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-24i</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-24j</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2054,7 +2054,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
             <option value="180">180° clockwise</option>
             <option value="270">270° clockwise</option>
           </select></label>
-        <label class="row" id="useGpuRow" style="margin-top:8px" title="Run the heaviest calculations on the graphics card (WebGPU): phasor and MLE fits, rendering, COMET/DME drift, gain/offset estimate, simulation, smFRET traces and model segmentation. Falls back to the processor when WebGPU is missing. Results agree to within rounding; untick it if the graphics driver causes errors">Use GPU acceleration (experimental) <input type="checkbox" id="useGpu"></label>
+        <label class="row" id="useGpuRow" style="margin-top:8px" title="Run the heaviest calculations on the graphics card (WebGPU): phasor and MLE fits, rendering, COMET/DME drift, gain/offset estimate, simulation, smFRET traces and model segmentation. Falls back to the processor when WebGPU is missing. Results agree to within rounding; untick it if the graphics driver causes errors">Use GPU acceleration <input type="checkbox" id="useGpu"></label>
         <label class="row" style="margin-top:8px" title="Show the controls to receive frames live from a Micro-Manager bridge (experimental)">Enable live streaming <input type="checkbox" id="liveStreamEnabled"></label>
         <label class="row" id="liveStreamUrlRow" style="display:none" title="A local process (e.g. tools/test_livestream_demo.py) opens a WebSocket SERVER on this address for webSMLM to connect out to — this page never listens for/accepts incoming connections itself.">WebSocket URL <input type="text" id="liveStreamWsUrl" value="ws://localhost:8765" class="num" style="width:150px"></label>
         <div class="btnrow" id="liveStreamBtnRow" style="display:none;margin-top:6px">
@@ -2860,7 +2860,7 @@ const PARAMS = {
   // useGpu: WebGPU for every stage that has a GPU path (listed in the hint, hint-memory);
   // each stage falls back to CPU (with a log line) when slower, unsupported or
   // failing. Default on.
-  useGpu: { type:'bool', id:'useGpu', label:'Use GPU acceleration (experimental)', default:true },
+  useGpu: { type:'bool', id:'useGpu', label:'Use GPU acceleration', default:true },
   // fitFirstFrame/fitLastFrame = 1-based inclusive frame range Localize processes; the other frames are skipped
   // entirely. Per dataset (initScrub() resets both to 1/stack.n on every load), but PARAMS entries because a
   // headless config needs them. fitLastFrame defaults to Infinity: a number input shows that as blank, and a
@@ -12346,9 +12346,9 @@ async function simulateFramesParallel(pool, ctx){
 }
 
 /* ===========================================================================
-   MODULE: gpu — shared WebGPU compute engine (experimental; PARAMS.useGpu,
+   MODULE: gpu — shared WebGPU compute engine (PARAMS.useGpu,
    default on, with a CPU fallback wherever a stage isn't eligible). One
-   singleton plus shared primitives used by fit, render, FRC and more. Probed
+   singleton plus shared primitives used by fit, render, drift and more. Probed
    once and cached; any failure disables it for the session and callers fall
    back to CPU.
 
@@ -29807,7 +29807,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.11-dev · build 2026-12-24i — development version after v0.13.10.`);
+log(`webSMLM v0.13.11-dev · build 2026-12-24j — development version after v0.13.10.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
