@@ -85,27 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2818  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3762  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       3992  synthetic stack generator ("Simulate movie")
-    validation       6800  ground-truth scoring for simulated data ("Compare to GT")
-    detect           7738  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              7975  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           8653  super-resolution accumulation, view, colour maps, plots
-    workers         11609  frame-parallel detect/fit worker pool
-    gpu             12342  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          14973  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15484  astigmatic width-vs-z bead calibration
-    drift           15896  AIM and cross-correlation drift correction
-    locprecision    17846  NeNA and FRC
-    sSMLM           18948  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19553  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        21658  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             22795  single-particle tracking and diffusion coefficients
-    pipeline        25343  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26355  Micro-Manager/pycromanager bridge (experimental)
-    table           29874  localizations table, filters, histograms, clustering
-    headless API    30497  window.webSMLM.analyze()/analyzeBatch()
+    params           2820  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3766  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       3996  synthetic stack generator ("Simulate movie")
+    validation       6804  ground-truth scoring for simulated data ("Compare to GT")
+    detect           7742  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              7979  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           8657  super-resolution accumulation, view, colour maps, plots
+    workers         11613  frame-parallel detect/fit worker pool
+    gpu             12346  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          14977  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15488  astigmatic width-vs-z bead calibration
+    drift           15900  AIM and cross-correlation drift correction
+    locprecision    17850  NeNA and FRC
+    sSMLM           18970  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          19575  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        21680  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             22817  single-particle tracking and diffusion coefficients
+    pipeline        25365  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26377  Micro-Manager/pycromanager bridge (experimental)
+    table           29896  localizations table, filters, histograms, clustering
+    headless API    30524  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1767,7 +1767,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-24f</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-24g</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2006,14 +2006,16 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <input type="number" id="driftRoi" value="120" min="10" max="1000" step="10" class="num"></label>
         <label class="row" id="driftZRow" style="display:none;padding-left:40px" title="Also correct drift in z (3D data)">Correct z too (3D)
           <input type="checkbox" id="driftZ" checked></label>
+        <label class="row" title="How FRC divides the localizations into two halves. Blocks of frames: a molecule that stays on for several frames counts once, as the resolution should; Random localizations: its repeats land in both halves, which makes the resolution look better">FRC halves
+          <select id="frcSplit" class="sel"><option value="blocks" selected>Blocks of frames</option><option value="random">Random localizations</option></select></label>
+        <label class="row" title="Before the split, detections of the same molecule in successive frames (up to 3 dark frames, within 3 × the localization precision) are merged into one event. Without it, molecules that stay on or stick make the resolution look better than it is">Link repeats for FRC
+          <input type="checkbox" id="frcLink" checked></label>
+        <label class="row" id="frc3dRow" style="display:none" title="3D results: FRC also reports the axial (z) resolution and the Fourier shell correlation (FSC, all directions together); takes a few seconds longer">FRC in z too (3D)
+          <input type="checkbox" id="frc3d" checked></label>
         <div class="btnrow">
           <button id="driftBtn" title="Estimate drift with the method above and correct the localizations (re-running re-estimates from the original positions)" disabled>Correct drift</button>
           <button id="driftShowBtn" disabled title="Plot the estimated drift vs frame">Show drift</button>
         </div>
-        <label class="row" style="margin-top:6px" title="How FRC divides the localizations into two halves. Blocks of frames: a molecule that stays on for several frames counts once, as the resolution should; Random localizations: its repeats land in both halves, which makes the resolution look better">FRC halves
-          <select id="frcSplit" class="sel"><option value="blocks" selected>Blocks of frames</option><option value="random">Random localizations</option></select></label>
-        <label class="row" id="frc3dRow" style="display:none" title="3D results: FRC also reports the axial (z) resolution and the Fourier shell correlation (FSC, all directions together); takes a few seconds longer">FRC in z too (3D)
-          <input type="checkbox" id="frc3d" checked></label>
         <div class="btnrow" style="margin-top:6px">
           <button id="nenaBtn" disabled title="Empirical per-localization precision (nearest-neighbour)">NeNA</button>
           <button id="frcBtn" disabled title="Image resolution via Fourier Ring Correlation (1/7 threshold)">FRC</button>
@@ -2033,7 +2035,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           </ul>
           <ul>
           <li><b>NeNA</b> estimates the mean per-localization precision from the nearest-neighbour distance distribution — data-driven, and the honest single number for the phasor fit (which has no per-localization uncertainty). It assumes the labelled structure is <b>static</b>: consecutive-frame displacements must be localization error, not motion. A <b>diffusing probe</b> — e.g. Nile Red and similar solvatochromic dyes that partition into and move within membranes — adds diffusion to the distance and <b>inflates σ</b>. Fixed-target methods like <b>DNA-PAINT</b> (imager binding a static docking strand, as in the GATTAquant nanorulers) satisfy the assumption.</li>
-          <li><b>FRC</b> reports image resolution at the <b>1/7</b> threshold by splitting the localisations into two halves and correlating their images over Fourier rings. <b>FRC halves</b> sets how: <b>Blocks of frames</b> (default) puts whole blocks of 500 frames (shorter in movies under 10 000 frames) into one half or the other, so a molecule that stays on for several frames is not compared with itself; <b>Random localizations</b> splits every localization by itself, which reports a better resolution the longer the molecules stay on. Compare only values made with the same setting. It works on the whole field of view, however large: the field is analysed in tiles of a few µm whose correlations are added up, so the result is an average over the field (crop to get the value of one region)</li>
+          <li><b>FRC</b> reports image resolution at the <b>1/7</b> threshold by splitting the localisations into two halves and correlating their images over Fourier rings. <b>FRC halves</b> sets how: <b>Blocks of frames</b> (default) puts whole blocks of 500 frames (shorter in movies under 10 000 frames) into one half or the other, so a molecule that stays on for several frames is not compared with itself; <b>Random localizations</b> splits every localization by itself, which, without linking, reports a better resolution the longer the molecules stay on. <b>Link repeats for FRC</b> (on by default) first merges the detections of a molecule in successive frames (up to 3 dark frames, within 3 × the localization precision) into one event; without it, a few molecules that stay on or stick to the surface can make the whole field look better resolved than it is. Compare only values made with the same settings. It works on the whole field of view, however large: the field is analysed in tiles of a few µm whose correlations are added up, so the result is an average over the field (crop to get the value of one region)</li>
           <li><b>FRC in z too (3D)</b> (results with z; a few seconds longer) adds the <b>axial</b> resolution, from the frequencies within 20° of the z axis, and the <b>FSC</b> (Fourier shell correlation), one number for all directions together. For astigmatic data the axial value is several times the lateral one; quote lateral and axial, as the FSC hides that difference. Localizations at the edge of the z calibration are left out.</li>
           </ul>
           <p>FRC folds in labelling density and drift while NeNA does not, so reporting both is diagnostic (they disagree when drift remains). Results go to the Log — run localisations first.</p>
@@ -2984,6 +2986,8 @@ const PARAMS = {
   // ---- precision ----
   // frcSplit: the two halves of FRC are blocks of consecutive frames, or random localizations (see frcHalves()).
   frcSplit: { type:'enum', id:'frcSplit', label:'FRC halves', options:['blocks','random'], default:'blocks' },
+  // frcLink: the detections of one molecule in successive frames count as one event (see frcLinkEvents()).
+  frcLink: { type:'bool', id:'frcLink', label:'Link repeats for FRC', default:true },
   // frc3d: results with z also get the axial and shell (FSC) resolution (see frcResolution3D()).
   frc3d: { type:'bool', id:'frc3d', label:'FRC in z too (3D)', default:true },
 
@@ -18374,16 +18378,34 @@ async function frcResolution3D(locs, halves, box, px, pixNm, onProgress, onLog){
   if(axial.res>zRangeNm/3) axial.res=axial.resErr=NaN;
   return {axial,shell,zRangeNm};
 }
-// FRC resolution of `locs`; with threeD also r.z3, see frcResolution3D().
-async function frcResolution(locs, px, mag, onProgress=p=>setProg(100*p), onLog=log, split='blocks', threeD=false){
+// Merges the detections of one molecule in successive frames into events for FRC (as Nieuwenhuizen et al. 2013 and
+// Picasso do), or null with the reason logged. Repeats correlate at every frequency whatever the structure, and one
+// molecule that is on for thousands of frames can hold the curve above 1/7 for the whole field; blocks of frames do not
+// help there. Distance: FRC_LINK_LP × the median per-localization precision, else (phasor) × fallbackNm. No limit in z.
+const FRC_LINK_LP=3, FRC_LINK_GAP=3;
+function frcLinkEvents(locs, px, fallbackNm, onLog){
+  if(locs[0].nMerged!==undefined){ onLog('repeats: already merged by temporal clustering.'); return null; }
+  const lp=Float64Array.from(locs.filter(L=>L.lpx>0&&L.lpy>0&&isFinite(L.lpx+L.lpy)),L=>px*(L.lpx+L.lpy)/2).sort();
+  const lpNm=lp.length>locs.length/2?lp[lp.length>>1]:fallbackNm;
+  if(!(lpNm>0)){ onLog('!!! FRC: repeats are not linked, as the localization precision is unknown — the resolution may look better than it is.'); return null; }
+  const rNm=FRC_LINK_LP*lpNm, events=clusterEvents(locs,rNm,0,px,FRC_LINK_GAP);
+  onLog(`repeats: ${locs.length.toLocaleString()} localizations linked into ${events.length.toLocaleString()} events (within ${rNm.toFixed(0)} nm, up to ${FRC_LINK_GAP} dark frames).`);
+  return {events,rNm,gap:FRC_LINK_GAP};
+}
+// FRC resolution of `locs`; with threeD also r.z3, see frcResolution3D(). link: see frcLinkEvents().
+async function frcResolution(locs, px, mag, onProgress=p=>setProg(100*p), onLog=log, split='blocks', threeD=false, link=false){
   if(locs.length<200) return {err:`only ${locs.length.toLocaleString()} localizations — too few for FRC`};
   let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
   for(const L of locs){ if(L.x<x0)x0=L.x; if(L.x>x1)x1=L.x; if(L.y<y0)y0=L.y; if(L.y>y1)y1=L.y; }
   const box={x:x0,y:y0,w:Math.max(x1-x0,1e-3),h:Math.max(y1-y0,1e-3)};
   const target=await frcTargetPixel(locs,px,mag,onProgress,onLog);
+  if(link) await tick();
+  const linked=link?frcLinkEvents(locs,px,target.lpNm,onLog):null, merged=!!linked||locs[0].nMerged!==undefined;
+  if(linked) locs=linked.events;
+  if(locs.length<200) return {err:`only ${locs.length.toLocaleString()} events after linking — too few for FRC`};
   const {halves,block}=frcHalves(locs,split);
   onLog(block?`halves: blocks of ${block} frame${block>1?'s':''}, assigned at random.`
-    :`halves: random localizations${split==='random'?'':' (too few frames for blocks)'} — a molecule seen in several frames then makes the resolution look better than it is.`);
+    :`halves: random localizations${split==='random'?'':' (too few frames for blocks)'}${merged?'.':' — a molecule seen in several frames then makes the resolution look better than it is.'}`);
   onLog(`field of view ${(box.w*px/1000).toFixed(1)} × ${(box.h*px/1000).toFixed(1)} µm`);
   const r=await frcAdapt(target.pixNm, async pixNm=>{
     const r=await frcTilePass(locs,halves,box,px,pixNm,onProgress);
@@ -18391,7 +18413,7 @@ async function frcResolution(locs, px, mag, onProgress=p=>setProg(100*p), onLog=
       +(r.tiles<r.tilesOccupied?` (a sample of the ${r.tilesOccupied.toLocaleString()} that hold localizations)`:'')+'.');
     return r; });
   if(threeD && isFinite(r.res) && locs.some(L=>isFinite(L.z))) r.z3=await frcResolution3D(locs,halves,box,px,r.res/3,onProgress,onLog);
-  return Object.assign(r,{split:block?'blocks':'random',blockFrames:block,nenaSigma:target.lpNm,lpSrc:target.lpSrc});
+  return Object.assign(r,{split:block?'blocks':'random',blockFrames:block,linked:linked&&{events:locs.length,rNm:linked.rNm,gap:linked.gap},nenaSigma:target.lpNm,lpSrc:target.lpSrc});
 }
 function frcResText(q){ return isFinite(q.res) ? `${q.res.toFixed(1)}${isFinite(q.resErr)?' ± '+q.resErr.toFixed(1):''} nm` : `< ${q.nyquist.toFixed(0)} nm (Nyquist)`; }
 // Plot the FRC curve + 1/7 threshold + resolution marker on the LEFT panel. With r.z3 the axial and shell curves are
@@ -18444,7 +18466,7 @@ async function computeFRC(){
   $('frcBtn').disabled=true;
   try{
     // Logged before running, as computeFRC() (no samplePct, see frcTargetPixel()).
-    const cmdCfg={computeFRC:true, frcSplit:paramValue('frcSplit')};
+    const cmdCfg={computeFRC:true, frcSplit:paramValue('frcSplit'), frcLink:paramValue('frcLink')};
     if(lastResult.locs.some(L=>isFinite(L.z))) cmdCfg.frc3d=paramValue('frc3d');
     logCmd(cmdCfg, overrideWithFields(cmdCfg, 'computeFRC()'));
     // Leading "\n" — same reasoning as computeNeNA()'s own comment.
@@ -18453,7 +18475,7 @@ async function computeFRC(){
     if(paramValue('samplePct')<100) log(`(Sampling (AIM & NeNA) % is <100%, but FRC always uses the FULL loc set — its resolution number is`
       + ` fundamentally density-dependent, not just noisier when subsampled, so this control only speeds up AIM/NeNA here.)`);
     const t0=performance.now();
-    const r=await frcResolution(renderLocs||lastResult.locs,lastResult.px,lastResult.mag||10,p=>setProg(100*p),log,cmdCfg.frcSplit,cmdCfg.frc3d);
+    const r=await frcResolution(renderLocs||lastResult.locs,lastResult.px,lastResult.mag||10,p=>setProg(100*p),log,cmdCfg.frcSplit,cmdCfg.frc3d,cmdCfg.frcLink);
     setProg(null);
     if(r.err){ log(r.err+'.'); return; }
     if(!isFinite(r.res)){
@@ -27655,7 +27677,7 @@ $('driftPlotModeBtn').addEventListener('click',()=>{ driftPlotMode = driftPlotMo
 // 0.8.0 (in development): localization-precision estimators. Scaffolded UI only.
 $('nenaBtn').addEventListener('click',computeNeNA);
 $('frcBtn').addEventListener('click',computeFRC);
-for(const id of ['frcSplit','frc3d']) $(id).addEventListener('change',()=>{ if(rawIsPlot && rawPlotName==='frc' && !$('frcBtn').disabled) computeFRC(); });
+for(const id of ['frcSplit','frcLink','frc3d']) $(id).addEventListener('change',()=>{ if(rawIsPlot && rawPlotName==='frc' && !$('frcBtn').disabled) computeFRC(); });
 $('truthBtn').addEventListener('click',computeTruthScore);
 function cycleTruthPlotMode(){
   if(!lastTruthScore) return;
@@ -29762,7 +29784,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.11-dev · build 2026-12-24f — development version after v0.13.10.`);
+log(`webSMLM v0.13.11-dev · build 2026-12-24g — development version after v0.13.10.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -29905,8 +29927,8 @@ const HIST_ML=58, HIST_MR=16;             // plot margins (shared by drawHistogr
 //   photons       = sum
 //   bg/bgstd/sigma = mean
 //   lpx/lpy/lpz   = inverse-variance combination (1/lp² = Σ 1/lpᵢ²)
-// O(open chains × locs per frame); with a large memory `open` only shrinks by
-// merges. No spatial grid yet (not needed at typical densities).
+//   zClamped      = true if any detection's z was at the calibration edge
+// With an xy distance each chain looks only at the frame's detections in the 3×3 grid cells around it.
 function clusterEvents(locs, xyNm, zNm, px, memoryFrames=0){
   const xyPx = xyNm>0 ? xyNm/px : 0, useZ = zNm>0;
   const byFrame=new Map();
@@ -29918,7 +29940,7 @@ function clusterEvents(locs, xyNm, zNm, px, memoryFrames=0){
     return { x:L.x*w, y:L.y*w, z:isFinite(L.z)?L.z*w:0, wZ:isFinite(L.z)?w:0, sumW:w,
       photons:Math.max(0,L.photons||0), sumBg:Math.max(0,L.bg||0), sumBgstd:Math.max(0,L.bgstd||0),
       sumSigma:L.sigma||0, n:1, invVarX:hasLp?1/(L.lpx*L.lpx):0, invVarY:hasLp?1/(L.lpy*L.lpy):0,
-      invVarZ:hasLpz?1/(L.lpz*L.lpz):0, haveLp:hasLp, haveLpz:hasLpz, lastFrame:L.frame|0, firstFrame:L.frame|0 }; };
+      invVarZ:hasLpz?1/(L.lpz*L.lpz):0, haveLp:hasLp, haveLpz:hasLpz, lastFrame:L.frame|0, firstFrame:L.frame|0, zClamped:!!L.zClamped }; };
   const extend=(c,L)=>{ const w=Math.max(1e-6,L.photons||1);
     c.x+=L.x*w; c.y+=L.y*w; c.sumW+=w;
     if(isFinite(L.z)){ c.z+=L.z*w; c.wZ+=w; }
@@ -29928,12 +29950,13 @@ function clusterEvents(locs, xyNm, zNm, px, memoryFrames=0){
     if(hasLp && c.haveLp){ c.invVarX+=1/(L.lpx*L.lpx); c.invVarY+=1/(L.lpy*L.lpy); } else c.haveLp=false;
     const hasLpz=isFinite(L.lpz);
     if(hasLpz && c.haveLpz){ c.invVarZ+=1/(L.lpz*L.lpz); } else c.haveLpz=false;
+    if(L.zClamped) c.zClamped=true;
     c.lastFrame=L.frame|0; };
   const finalize=c=>{ const x=c.x/c.sumW, y=c.y/c.sumW, z=c.wZ>0?c.z/c.wZ:NaN;
     const lpx=c.haveLp?1/Math.sqrt(c.invVarX):NaN, lpy=c.haveLp?1/Math.sqrt(c.invVarY):NaN;
     const lpz=c.haveLpz?1/Math.sqrt(c.invVarZ):NaN;
     events.push({ x,y,z, photons:c.photons, bg:c.sumBg/c.n, bgstd:c.sumBgstd/c.n, sigma:c.sumSigma/c.n,
-      lpx, lpy, lpz, frame:c.firstFrame, nMerged:c.n }); };
+      lpx, lpy, lpz, frame:c.firstFrame, nMerged:c.n, zClamped:c.zClamped }); };
   let open=[];
   for(const f of frames){
     const cur=byFrame.get(f), cands=[];
@@ -29942,14 +29965,18 @@ function clusterEvents(locs, xyNm, zNm, px, memoryFrames=0){
     const stillViable=[];
     for(const c of open){ if(f-c.lastFrame-1>memoryFrames) finalize(c); else stillViable.push(c); }
     open=stillViable;
+    const cells=xyPx>0?new Map():null, cell=v=>Math.floor(v/xyPx), key=(gx,gy)=>gy*1e7+gx, every=cells?null:cur.map((_,li)=>li);
+    if(cells) for(let li=0; li<cur.length; li++){ const k=key(cell(cur[li].x),cell(cur[li].y)), a=cells.get(k); if(a) a.push(li); else cells.set(k,[li]); }
     for(let ci=0; ci<open.length; ci++){ const c=open[ci];
       const cx=c.x/c.sumW, cy=c.y/c.sumW, cz=c.wZ>0?c.z/c.wZ:NaN;
-      for(let li=0; li<cur.length; li++){ const L=cur[li];
+      const test=list=>{ for(const li of list){ const L=cur[li];
         const d=Math.hypot(L.x-cx, L.y-cy);
         if(xyPx>0 && d>xyPx) continue;
         if(useZ){ if(!isFinite(cz)||!isFinite(L.z)||Math.abs(L.z-cz)>zNm) continue; }
-        cands.push({ci,li,d}); } }
-    cands.sort((a,b)=>a.d-b.d);
+        cands.push({ci,li,d}); } };
+      if(!cells) test(every);
+      else for(let gy=cell(cy)-1, y1=gy+2; gy<=y1; gy++) for(let gx=cell(cx)-1, x1=gx+2; gx<=x1; gx++){ const a=cells.get(key(gx,gy)); if(a) test(a); } }
+    cands.sort((a,b)=>a.d-b.d||a.ci-b.ci||a.li-b.li);
     const usedC=new Set(), usedL=new Set();
     for(const {ci,li} of cands){ if(usedC.has(ci)||usedL.has(li)) continue; usedC.add(ci); usedL.add(li); extend(open[ci],cur[li]); }
     // Unmatched chains stay open; the gap check decides when they close.
@@ -30742,7 +30769,7 @@ async function analyze(config){
     () => nenaPrecision(locs, cfg.pxnm, p=>onProgress(100*p), onLog, cfg.samplePct), null);
   // FRC never reads cfg.samplePct (see frcTargetPixel()).
   if(cfg.computeFRC && locs.length) frc = await runStage('frc', stageCtx,
-    () => frcResolution(locs, cfg.pxnm, cfg.mag, p=>onProgress(100*p), onLog, cfg.frcSplit, cfg.frc3d), null);
+    () => frcResolution(locs, cfg.pxnm, cfg.mag, p=>onProgress(100*p), onLog, cfg.frcSplit, cfg.frc3d, cfg.frcLink), null);
   // config.scoreVsTruth — the headless equivalent of clicking Compare to GT (MODULE:
   // validation). Only meaningful when THIS session generated the data (groundTruthEvents is set
   // by generateSynthetic() and cleared whenever another stack replaces it), so it silently does
