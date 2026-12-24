@@ -3,7 +3,8 @@
 //   1. the ring sums of a tile equal those of two separate transforms over the whole frequency plane, in a worker too;
 //   2. for random sites localized n times on average with precision σ the curve is a/(1+a), a = n/2·exp(−4π²σ²q²), so the
 //      resolution is 2πσ/√ln(3n): found for a small, a large (tiles sampled), a long and a narrow field of view;
-//   3. a resolution that is coarse for the tile, or finer than the first pixel, is found by adapting the pixel.
+//   3. halves of whole frame blocks give the resolution of the molecules, not of their repeats in consecutive frames;
+//   4. a resolution that is coarse for the tile, or finer than the first pixel, is found by adapting the pixel.
 import { launchPage } from '../lib/launch.mjs';
 import { writeResults } from '../lib/report.mjs';
 
@@ -36,12 +37,20 @@ try {
       for (let i = Math.round(wUm * hUm * perUm2); i > 0; i--) { const x = wUm * rnd(), y = hUm * rnd();
         for (let k = poisson(n); k > 0; k--) L.push({ x: 5 + (1000 * x + sigma * gauss()) / PX, y: 5 + (1000 * y + sigma * gauss()) / PX, frame: (rnd() * 20000) | 0, lpx: sigma / PX, lpy: sigma / PX, photons: 1000, sigma: 1.3, bgstd: 1 }); }
       return L; };
-    const run = async (L, n, sigma, mag = 10) => { const t = performance.now(), logs = [], q = await frcResolution(L, PX, mag, () => {}, m => logs.push(m));
+    const run = async (L, n, sigma, mag = 10, split) => { const t = performance.now(), logs = [], q = await frcResolution(L, PX, mag, () => {}, m => logs.push(m), split);
       return { locs: L.length, res: q.res, err: q.resErr, expected: 2 * Math.PI * sigma / Math.sqrt(Math.log(3 * n)), tiles: q.tiles, occupied: q.tilesOccupied, pix: q.pixNm, tileNm: q.tileNm, ms: performance.now() - t, passes: logs.filter(m => m.startsWith('sampling')).length }; };
     out.small = await run(make(6, 6, 300, 8, 10), 8, 10);
     out.large = await run(make(120, 120, 12, 8, 10), 8, 10);
     out.long = await run(make(60, 4, 80, 8, 10), 8, 10);
     out.narrow = await run(make(20, 0.8, 300, 8, 10), 8, 10);
+    { // 3: every visit to a site lasts 5 consecutive frames
+      const L = []; for (const l of make(8, 8, 200, 8, 10)) for (let k = 0; k < 5; k++) L.push({ ...l, x: l.x + 0.03 * gauss(), y: l.y + 0.03 * gauss(), frame: l.frame + k });
+      const b = frcHalves(L, 'blocks'), at = new Map(), counts = [0, 0]; let mixed = 0;
+      L.forEach((l, i) => { const j = Math.floor(l.frame / b.block), h = b.halves[i] & 1; if (at.has(j) && at.get(j) !== h) mixed++; at.set(j, h); });
+      for (const h of at.values()) counts[h]++;
+      out.halves = { block: b.block, mixed, counts, few: frcHalves(L.map(l => ({ ...l, frame: l.frame % 10 })), 'blocks').block };
+      out.repeats = {}; for (const s of ['blocks', 'random']) out.repeats[s] = await run(L, 8, Math.hypot(10, 3 / Math.sqrt(5)), 10, s);
+    }
     const keep = frcTargetPixel; frcTargetPixel = async () => ({ pixNm: 60, lpNm: null, lpSrc: null });
     out.finer = await run(make(10, 10, 200, 8, 10), 8, 10);
     frcTargetPixel = async () => ({ pixNm: 5, lpNm: null, lpSrc: null });
@@ -56,6 +65,9 @@ try {
   record('120 × 120 µm, a sample of the tiles', near(r.large, 0.05) && r.large.tiles < r.large.occupied, show(r.large));
   record('60 × 4 µm', near(r.long, 0.05), show(r.long));
   record('20 × 0.8 µm, narrower than a tile', near(r.narrow, 0.07), show(r.narrow));
+  record('halves are whole blocks, as many in each', r.halves.block === 500 && !r.halves.mixed && Math.abs(r.halves.counts[0] - r.halves.counts[1]) <= 1 && r.halves.few === 0, JSON.stringify(r.halves));
+  record('5 frames per visit, blocks', near(r.repeats.blocks, 0.06), show(r.repeats.blocks));
+  record('5 frames per visit, random halves look better', r.repeats.random.res < 0.8 * r.repeats.blocks.res, show(r.repeats.random));
   record('resolution coarse for the tile', near(r.coarse, 0.05) && r.coarse.passes > 1, show(r.coarse));
   record('first pixel too coarse', near(r.finer, 0.05) && r.finer.passes > 1, show(r.finer));
   console.log(`\nResults: ${writeResults('test-frc', { results })}`);

@@ -85,27 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2815  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3757  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       3987  synthetic stack generator ("Simulate movie")
-    validation       6795  ground-truth scoring for simulated data ("Compare to GT")
-    detect           7733  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              7970  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           8648  super-resolution accumulation, view, colour maps, plots
-    workers         11602  frame-parallel detect/fit worker pool
-    gpu             12335  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          14966  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15478  astigmatic width-vs-z bead calibration
-    drift           15890  AIM and cross-correlation drift correction
-    locprecision    17839  NeNA and FRC
-    sSMLM           18837  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19442  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        21547  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             22684  single-particle tracking and diffusion coefficients
-    pipeline        25232  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26244  Micro-Manager/pycromanager bridge (experimental)
-    table           29762  localizations table, filters, histograms, clustering
-    headless API    30385  window.webSMLM.analyze()/analyzeBatch()
+    params           2817  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3761  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       3991  synthetic stack generator ("Simulate movie")
+    validation       6799  ground-truth scoring for simulated data ("Compare to GT")
+    detect           7737  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              7974  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           8652  super-resolution accumulation, view, colour maps, plots
+    workers         11606  frame-parallel detect/fit worker pool
+    gpu             12339  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          14970  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15482  astigmatic width-vs-z bead calibration
+    drift           15894  AIM and cross-correlation drift correction
+    locprecision    17843  NeNA and FRC
+    sSMLM           18859  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          19464  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        21569  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             22706  single-particle tracking and diffusion coefficients
+    pipeline        25254  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26266  Micro-Manager/pycromanager bridge (experimental)
+    table           29785  localizations table, filters, histograms, clustering
+    headless API    30408  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1767,7 +1767,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-24d</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-24e</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2012,6 +2012,8 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         </div>
         <label class="row" id="frc3dRow" style="display:none;margin-top:6px">3D shells (FSC)
           <input type="checkbox" id="frc3d"></label>
+        <label class="row" style="margin-top:6px" title="How FRC divides the localizations into two halves. Blocks of frames: a molecule that stays on for several frames counts once, as the resolution should; Random localizations: its repeats land in both halves, which makes the resolution look better">FRC halves
+          <select id="frcSplit" class="sel"><option value="blocks" selected>Blocks of frames</option><option value="random">Random localizations</option></select></label>
         <div class="btnrow" style="margin-top:6px">
           <button id="nenaBtn" disabled title="Empirical per-localization precision (nearest-neighbour)">NeNA</button>
           <button id="frcBtn" disabled title="Image resolution via Fourier Ring Correlation (1/7 threshold)">FRC</button>
@@ -2031,7 +2033,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           </ul>
           <ul>
           <li><b>NeNA</b> estimates the mean per-localization precision from the nearest-neighbour distance distribution — data-driven, and the honest single number for the phasor fit (which has no per-localization uncertainty). It assumes the labelled structure is <b>static</b>: consecutive-frame displacements must be localization error, not motion. A <b>diffusing probe</b> — e.g. Nile Red and similar solvatochromic dyes that partition into and move within membranes — adds diffusion to the distance and <b>inflates σ</b>. Fixed-target methods like <b>DNA-PAINT</b> (imager binding a static docking strand, as in the GATTAquant nanorulers) satisfy the assumption.</li>
-          <li><b>FRC</b> reports image resolution at the <b>1/7</b> threshold by splitting the localisations at random into two halves and correlating their images over Fourier rings. It works on the whole field of view, however large: the field is analysed in tiles of a few µm whose correlations are added up, so the result is an average over the field (crop to get the value of one region); <b>FSC</b> is the 3D shell version, once z exists.</li>
+          <li><b>FRC</b> reports image resolution at the <b>1/7</b> threshold by splitting the localisations into two halves and correlating their images over Fourier rings. <b>FRC halves</b> sets how: <b>Blocks of frames</b> (default) puts whole blocks of 500 frames (shorter in movies under 10 000 frames) into one half or the other, so a molecule that stays on for several frames is not compared with itself; <b>Random localizations</b> splits every localization by itself, which reports a better resolution the longer the molecules stay on. Compare only values made with the same setting. It works on the whole field of view, however large: the field is analysed in tiles of a few µm whose correlations are added up, so the result is an average over the field (crop to get the value of one region); <b>FSC</b> is the 3D shell version, once z exists.</li>
           </ul>
           <p>FRC folds in labelling density and drift while NeNA does not, so reporting both is diagnostic (they disagree when drift remains). Results go to the Log — run localisations first.</p>
           <p><i>NeNA and FRC are new in 0.8.0 and still <b>experimental</b> — cross-check against established tools before relying on the numbers; FSC 3D is not yet implemented.</i></p>
@@ -2979,6 +2981,8 @@ const PARAMS = {
   driftZ: { type:'bool', id:'driftZ', label:'Correct z too (3D)', default:true },
 
   // ---- precision ----
+  // frcSplit: the two halves of FRC are blocks of consecutive frames, or random localizations (see frcHalves()).
+  frcSplit: { type:'enum', id:'frcSplit', label:'FRC halves', options:['blocks','random'], default:'blocks' },
   // frc3d = compute FRC over spherical shells instead of 2D rings (not yet implemented — UI placeholder)
   frc3d: { type:'bool', id:'frc3d', label:'3D shells (FSC)', default:false },
 
@@ -18038,6 +18042,22 @@ function mix32(x){
   return (x^(x>>>16))>>>0;
 }
 function frcSplitA(index,split){ return !(mix32((index>>>0)^FRC_SPLIT_SEEDS[split])&1); }
+const FRC_BLOCK_FRAMES=500, FRC_MIN_BLOCKS=20;
+// The half of every localization, one bit per split (set = second half). 'blocks' (Nieuwenhuizen et al. 2013) assigns
+// whole blocks of frames, so the repeats of a molecule that is on for several frames stay in one half instead of
+// correlating with each other. A coin per pair of neighbouring blocks decides which one goes where: both halves then
+// get the same number of blocks and an equal share of the bleaching. 'random' assigns each localization by itself;
+// also used (block 0) when there are fewer frames than FRC_MIN_BLOCKS.
+function frcHalves(locs, split){
+  const halves=new Uint8Array(locs.length); let lo=Infinity, hi=-Infinity;
+  if(split!=='random') for(const L of locs){ const f=+L.frame; if(f<lo) lo=f; if(f>hi) hi=f; }
+  const n=hi-lo+1, block=n>=FRC_MIN_BLOCKS?Math.min(FRC_BLOCK_FRAMES,Math.floor(n/FRC_MIN_BLOCKS)):0;
+  for(let i=0;i<halves.length;i++){
+    const b=block?Math.floor((locs[i].frame-lo)/block):0;
+    for(let s=0;s<FRC_NSPLIT;s++) if(block ? frcSplitA(b>>1,s)===!!(b&1) : !frcSplitA(i,s)) halves[i]|=1<<s;
+  }
+  return {halves,block};
+}
 // Radix-4 FFT (radix-2 stage when N isn't a power of 4), ported from
 // indutny/fft.js (MIT, see head banner) behind this file's re[]/im[] signature.
 // Checked against a naive DFT and by forward+inverse round trips. Tables and
@@ -18274,14 +18294,15 @@ async function frcTilePass(locs, halves, box, px, pixNm, onProgress){
 // FRC resolution of `locs`. Starts from the pixel frcTargetPixel() gives and adapts it: a resolution above a tenth of
 // the tile falls on the first few rings, so the pixel (and with it the tile) is doubled; a curve that
 // reaches 1/7 beyond half the Nyquist frequency, where binning distorts it, or not at all, gets a finer one.
-async function frcResolution(locs, px, mag, onProgress=p=>setProg(100*p), onLog=log){
+async function frcResolution(locs, px, mag, onProgress=p=>setProg(100*p), onLog=log, split='blocks'){
   if(locs.length<200) return {err:`only ${locs.length.toLocaleString()} localizations — too few for FRC`};
   let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
   for(const L of locs){ if(L.x<x0)x0=L.x; if(L.x>x1)x1=L.x; if(L.y<y0)y0=L.y; if(L.y>y1)y1=L.y; }
   const box={x:x0,y:y0,w:Math.max(x1-x0,1e-3),h:Math.max(y1-y0,1e-3)};
   const target=await frcTargetPixel(locs,px,mag,onProgress,onLog);
-  const halves=new Uint8Array(locs.length);
-  for(let i=0;i<halves.length;i++) for(let s=0;s<FRC_NSPLIT;s++) if(!frcSplitA(i,s)) halves[i]|=1<<s;
+  const {halves,block}=frcHalves(locs,split);
+  onLog(block?`halves: blocks of ${block} frame${block>1?'s':''}, assigned at random.`
+    :`halves: random localizations${split==='random'?'':' (too few frames for blocks)'} — a molecule seen in several frames then makes the resolution look better than it is.`);
   onLog(`field of view ${(box.w*px/1000).toFixed(1)} × ${(box.h*px/1000).toFixed(1)} µm`);
   let pixNm=target.pixNm, dir=0, r;
   for(;;){
@@ -18292,7 +18313,7 @@ async function frcResolution(locs, px, mag, onProgress=p=>setProg(100*p), onLog=
     else if(dir>=0 && r.res>r.tileNm/10 && !r.whole){ dir=1; pixNm*=2; }
     else break;
   }
-  return Object.assign(r,{nenaSigma:target.lpNm,lpSrc:target.lpSrc});
+  return Object.assign(r,{split:block?'blocks':'random',blockFrames:block,nenaSigma:target.lpNm,lpSrc:target.lpSrc});
 }
 // Plot the FRC curve + 1/7 threshold + resolution marker on the LEFT panel.
 function drawFrcPlot(r){
@@ -18337,14 +18358,15 @@ async function computeFRC(){
   $('frcBtn').disabled=true;
   try{
     // Logged before running, as computeFRC() (no samplePct, see frcTargetPixel()).
-    logCmd({computeFRC:true}, overrideWithFields({computeFRC:true}, 'computeFRC()'));
+    const cmdCfg={computeFRC:true, frcSplit:paramValue('frcSplit')};
+    logCmd(cmdCfg, overrideWithFields(cmdCfg, 'computeFRC()'));
     // Leading "\n" — same reasoning as computeNeNA()'s own comment.
     log('\nFRC resolution (Fourier ring correlation, 1/7 threshold)…');
     if(renderLocs) log(`(using the filtered subset: ${renderLocs.length.toLocaleString()} ${renderLocs[0]&&renderLocs[0].nMerged!==undefined?'events':'localizations'} of ${lastResult.locs.length.toLocaleString()} localizations)`);
     if(paramValue('samplePct')<100) log(`(Sampling (AIM & NeNA) % is <100%, but FRC always uses the FULL loc set — its resolution number is`
       + ` fundamentally density-dependent, not just noisier when subsampled, so this control only speeds up AIM/NeNA here.)`);
     const t0=performance.now();
-    const r=await frcResolution(renderLocs||lastResult.locs,lastResult.px,lastResult.mag||10,p=>setProg(100*p),log);
+    const r=await frcResolution(renderLocs||lastResult.locs,lastResult.px,lastResult.mag||10,p=>setProg(100*p),log,cmdCfg.frcSplit);
     setProg(null);
     if(r.err){ log(r.err+'.'); return; }
     if(!isFinite(r.res)){
@@ -27544,6 +27566,7 @@ $('driftPlotModeBtn').addEventListener('click',()=>{ driftPlotMode = driftPlotMo
 // 0.8.0 (in development): localization-precision estimators. Scaffolded UI only.
 $('nenaBtn').addEventListener('click',computeNeNA);
 $('frcBtn').addEventListener('click',computeFRC);
+$('frcSplit').addEventListener('change',()=>{ if(rawIsPlot && rawPlotName==='frc' && !$('frcBtn').disabled) computeFRC(); });
 $('truthBtn').addEventListener('click',computeTruthScore);
 function cycleTruthPlotMode(){
   if(!lastTruthScore) return;
@@ -29650,7 +29673,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.11-dev · build 2026-12-24d — development version after v0.13.10.`);
+log(`webSMLM v0.13.11-dev · build 2026-12-24e — development version after v0.13.10.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -30630,7 +30653,7 @@ async function analyze(config){
     () => nenaPrecision(locs, cfg.pxnm, p=>onProgress(100*p), onLog, cfg.samplePct), null);
   // FRC never reads cfg.samplePct (see frcTargetPixel()).
   if(cfg.computeFRC && locs.length) frc = await runStage('frc', stageCtx,
-    () => frcResolution(locs, cfg.pxnm, cfg.mag, p=>onProgress(100*p), onLog), null);
+    () => frcResolution(locs, cfg.pxnm, cfg.mag, p=>onProgress(100*p), onLog, cfg.frcSplit), null);
   // config.scoreVsTruth — the headless equivalent of clicking Compare to GT (MODULE:
   // validation). Only meaningful when THIS session generated the data (groundTruthEvents is set
   // by generateSynthetic() and cleared whenever another stack replaces it), so it silently does

@@ -451,6 +451,9 @@ what makes GUI and command-line use interchangeable.
     is used, all localizations of a tile always. First pixel: NeNA σ/2, else the mode of per-loc precision, else
     px/mag; `frcResolution()` then refines it (resolution < 4 px) or coarsens it (resolution > tile/10). Test:
     `tests/cpu/test-frc.mjs` (known answer).
+  - `frcSplit` (**FRC halves**): `'blocks'` (default; `frcHalves()`, 500-frame blocks as Nieuwenhuizen et al. 2013,
+    shorter below 10,000 frames, one of each neighbouring pair per half) or `'random'` localizations, which counts a
+    molecule's repeats in consecutive frames as resolution. The two are not comparable.
 
 - **sSMLM** ("(Advanced) Pairing for sSMLM or FRET") — pairs 0th/1st-order grating images (Martens et
   al., Nano Lett. 2022; port of HohlbeinLab/sSMLMAnalyzer). Roles by **direction**, not brightness:
@@ -953,7 +956,7 @@ settings-JSON code).
   `tests/gpu/bench-segmodel.mjs`, and the kit's `python tools/segmodel/segmodel.py test`). Log texts
   in these tests are read unwrapped from `logHistory`, never from the 80-column `#logText`.
 - `tests/{gpu,cpu,io,livestream,harness,validation}/*.mjs` (Node + Playwright, installed via `tools/`; see `tests/README.md`): correctness
-  tests (`test-*.mjs`, e.g. foundation, gpu-correctness, frame-cache-integrity, frc-gpu, smFRET) and
+  tests (`test-*.mjs`, e.g. foundation, gpu-correctness, frame-cache-integrity, frc, smFRET) and
   benchmarks (`bench-*.mjs`); `node tests/run-suite.mjs [--only=…]` or
   `npm --prefix tools run all`. Run the relevant ones after touching fit/render/GPU/smFRET code.
 - Test dashboard: `npm --prefix tools run dashboard`. It runs the same allowlisted

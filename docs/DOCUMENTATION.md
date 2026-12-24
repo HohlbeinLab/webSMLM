@@ -1550,6 +1550,14 @@ resolution comes within 4 pixels, and the tiles are enlarged when it exceeds a
 tenth of a tile. The result is an average over the field; crop to a region to
 get the resolution of that region.
 
+The two halves are blocks of 500 consecutive frames by default, as in
+Nieuwenhuizen et al. (2013): of every two neighbouring blocks one goes to each
+half, chosen at random (three such splits give the ± value). Splitting single
+localizations at random (`frcSplit: 'random'`) puts the repeats of a molecule
+that is on for several frames into both halves, where they correlate whatever
+the structure, so its values are better and not comparable. Residual drift
+between blocks worsens the blocks' value, as it blurs the image.
+
 ### Pairing for sSMLM or FRET (`sSMLM`) {#ssmlm}
 
 Spectrally resolved SMLM: a diffraction grating in the
@@ -3990,6 +3998,7 @@ the corrected result's own precision/resolution).
 | `driftDmeFpb` | Frames per bin | number (int) | 0 | 20000 | 1 | empty = auto (about 20 000 localizations per bin; 0 means the same) |
 | `driftRoi` | Drift search radius (nm) | number | 10 | 1000 | 10 | 120 |
 | `driftZ` | Correct z too (3D) | bool | — | — | — | true |
+| `frcSplit` | FRC halves | enum (`blocks`, `random`) | — | — | — | `blocks` |
 | `frc3d` | 3D shells (FSC) | bool | — | — | — | false (not yet implemented — UI placeholder) |
 
 **In-app "more info…" popup** (`hint-drift` in `webSMLM.html`; synced by
@@ -4010,7 +4019,7 @@ the corrected result's own precision/resolution).
 </ul>
 <ul>
   <li><b>NeNA</b> estimates the mean per-localization precision from the nearest-neighbour distance distribution — data-driven, and the honest single number for the phasor fit (which has no per-localization uncertainty). It assumes the labelled structure is <b>static</b>: consecutive-frame displacements must be localization error, not motion. A <b>diffusing probe</b> — e.g. Nile Red and similar solvatochromic dyes that partition into and move within membranes — adds diffusion to the distance and <b>inflates σ</b>. Fixed-target methods like <b>DNA-PAINT</b> (imager binding a static docking strand, as in the GATTAquant nanorulers) satisfy the assumption.</li>
-  <li><b>FRC</b> reports image resolution at the <b>1/7</b> threshold by splitting the localisations at random into two halves and correlating their images over Fourier rings. It works on the whole field of view, however large: the field is analysed in tiles of a few µm whose correlations are added up, so the result is an average over the field (crop to get the value of one region); <b>FSC</b> is the 3D shell version, once z exists.</li>
+  <li><b>FRC</b> reports image resolution at the <b>1/7</b> threshold by splitting the localisations into two halves and correlating their images over Fourier rings. <b>FRC halves</b> sets how: <b>Blocks of frames</b> (default) puts whole blocks of 500 frames (shorter in movies under 10 000 frames) into one half or the other, so a molecule that stays on for several frames is not compared with itself; <b>Random localizations</b> splits every localization by itself, which reports a better resolution the longer the molecules stay on. Compare only values made with the same setting. It works on the whole field of view, however large: the field is analysed in tiles of a few µm whose correlations are added up, so the result is an average over the field (crop to get the value of one region); <b>FSC</b> is the 3D shell version, once z exists.</li>
 </ul>
 <p>FRC folds in labelling density and drift while NeNA does not, so reporting both is diagnostic (they disagree when drift remains). Results go to the Log — run localisations first.</p>
 <p><i>NeNA and FRC are new in 0.8.0 and still <b>experimental</b> — cross-check against established tools before relying on the numbers; FSC 3D is not yet implemented.</i></p>
