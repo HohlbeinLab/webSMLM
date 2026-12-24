@@ -2947,7 +2947,10 @@ elapsed time instead.
   <li><b>Budget raw movies</b> — a separate setting: if the decoded stack fits within it, keep it all in RAM; re-runs then skip decoding entirely. Beyond it, frames are decoded as the analysis reaches them and discarded (“streaming”), so memory stays bounded but re-runs re-decode. Unrelated to the Total memory budget above. Defaults to 3 GB on desktop/laptop, but <b>0 GB</b> on a phone/tablet-class device — meaning every movie load there streams frame-by-frame, never caching a whole file in memory.</li>
   <li><b>Heap</b> — chunk size for streaming, used only when every frame must go through the TIFF decoder (contiguous ImageJ stacks decode one frame at a time and ignore this). Defaults to 500 MB, or 250 MB on a phone/tablet-class device, since streaming is the only load path there.</li>
   <li><b>Rotate movie</b> — rotates every raw frame by 0° (default), 90°, 180° or 270° clockwise, e.g. to lay a tall dual-view (FRET) camera split side by side. Applies to the movie loaded now (in memory or streamed) and to every movie or simulation loaded later; changing it clears all results (localizations, reconstruction, drift, smFRET, tracking) and any raw crop, which is then set on the rotated frames. Headless: <code>rotateMovie</code> in the <code>analyze()</code> config, applied before <code>cropX0…</code>. Live-streamed chunks are not rotated.</li>
-  <li><b>Use GPU acceleration</b> — adaptive WebGPU acceleration, on by default. Speeds up all four MLE fits, fixed/precision rendering and the PCFO gain/offset estimate — each stage only actually uses the GPU when supported and above its own measured crossover, otherwise it falls back to CPU and says so in the Log. GPU (f32) results are scientifically equivalent to, not bit-identical with, CPU (f64) ones. Placed here rather than under any one section, since several share it.</li>
+  <li><b>Use GPU acceleration</b> — runs the heaviest calculations on the graphics card (WebGPU) instead of the processor; on by default. It is a speed option, not an analysis setting, and has nothing to do with streaming: it sits here because several modules share it.
+    <br><b>On the GPU</b>: phasor and all MLE fits, rendering (fixed and precision modes, large zoomed reconstructions, the point cloud), COMET and DME drift correction, the gain/offset estimate, the simulation (movies and PSF), the MLE fits of smFRET time traces, and segmentation with a model. <b>Always on the processor</b>: spot detection, temporal median filtering, least-squares fits, AIM, cross correlation, NeNA and FRC.
+    <br>Without WebGPU in the browser the processor does everything; Localize and the bitmap rendering also use it when the job is too small to gain, and the Log says so. Results agree to within rounding (32-bit on the GPU, 64-bit on the processor); a few fits right at the acceptance limits can differ.
+    <br><b>Untick it</b> when the graphics driver causes errors or the Log reports a lost GPU device, to compare timings, or to get the processor's reference results.</li>
   <li>Loading a movie on a phone/tablet-class device also shows a one-time pop-up (once per page load) restating these three settings and suggesting what to try next if analysis keeps crashing.</li>
 </ul>
 <p><i>Live streaming (below) is new and still <b>experimental</b> — real and used, but younger and less battle-tested than the rest of the app.</i></p>
@@ -3873,7 +3876,7 @@ offsets are seeded
 (not `Math.random()`), so the same localizations always dither identically
 — panning/zooming or reopening the same dataset doesn't flicker.
 
-`useGpu` is an opt-in WebGPU accelerator for supported heavy stages: fitting
+`useGpu` (on by default) is a WebGPU accelerator for supported heavy stages: fitting
 (MLE and Phasor), reconstruction rendering, COMET and DME drift correction, the
 gain/offset estimate and the simulation.
 Each stage decides independently whether the GPU is available and large

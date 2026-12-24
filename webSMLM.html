@@ -85,27 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2820  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3766  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       3996  synthetic stack generator ("Simulate movie")
-    validation       6804  ground-truth scoring for simulated data ("Compare to GT")
-    detect           7742  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              7979  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           8657  super-resolution accumulation, view, colour maps, plots
-    workers         11613  frame-parallel detect/fit worker pool
-    gpu             12346  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          14977  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15488  astigmatic width-vs-z bead calibration
-    drift           15900  AIM and cross-correlation drift correction
-    locprecision    17850  NeNA and FRC
-    sSMLM           18990  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19595  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        21700  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             22837  single-particle tracking and diffusion coefficients
-    pipeline        25385  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26397  Micro-Manager/pycromanager bridge (experimental)
-    table           29916  localizations table, filters, histograms, clustering
-    headless API    30547  window.webSMLM.analyze()/analyzeBatch()
+    params           2823  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3769  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       3999  synthetic stack generator ("Simulate movie")
+    validation       6807  ground-truth scoring for simulated data ("Compare to GT")
+    detect           7745  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              7982  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           8660  super-resolution accumulation, view, colour maps, plots
+    workers         11616  frame-parallel detect/fit worker pool
+    gpu             12349  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          14980  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15491  astigmatic width-vs-z bead calibration
+    drift           15903  AIM and cross-correlation drift correction
+    locprecision    17853  NeNA and FRC
+    sSMLM           18993  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          19598  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        21703  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             22840  single-particle tracking and diffusion coefficients
+    pipeline        25388  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26400  Micro-Manager/pycromanager bridge (experimental)
+    table           29919  localizations table, filters, histograms, clustering
+    headless API    30550  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1767,7 +1767,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-24h</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-24i</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2054,7 +2054,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
             <option value="180">180° clockwise</option>
             <option value="270">270° clockwise</option>
           </select></label>
-        <label class="row" id="useGpuRow" style="margin-top:8px" title="Adaptive WebGPU acceleration for all four MLE fits, fixed/precision rendering and PCFO. Each stage uses the GPU only when supported and above its measured crossover; otherwise it reports a CPU fallback. GPU f32 results are scientifically equivalent, not bit-identical, to CPU f64 results.">Use GPU acceleration (experimental) <input type="checkbox" id="useGpu"></label>
+        <label class="row" id="useGpuRow" style="margin-top:8px" title="Run the heaviest calculations on the graphics card (WebGPU): phasor and MLE fits, rendering, COMET/DME drift, gain/offset estimate, simulation, smFRET traces and model segmentation. Falls back to the processor when WebGPU is missing. Results agree to within rounding; untick it if the graphics driver causes errors">Use GPU acceleration (experimental) <input type="checkbox" id="useGpu"></label>
         <label class="row" style="margin-top:8px" title="Show the controls to receive frames live from a Micro-Manager bridge (experimental)">Enable live streaming <input type="checkbox" id="liveStreamEnabled"></label>
         <label class="row" id="liveStreamUrlRow" style="display:none" title="A local process (e.g. tools/test_livestream_demo.py) opens a WebSocket SERVER on this address for webSMLM to connect out to — this page never listens for/accepts incoming connections itself.">WebSocket URL <input type="text" id="liveStreamWsUrl" value="ws://localhost:8765" class="num" style="width:150px"></label>
         <div class="btnrow" id="liveStreamBtnRow" style="display:none;margin-top:6px">
@@ -2069,7 +2069,10 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <li><b>Budget raw movies</b> — a separate setting: if the decoded stack fits within it, keep it all in RAM; re-runs then skip decoding entirely. Beyond it, frames are decoded as the analysis reaches them and discarded (“streaming”), so memory stays bounded but re-runs re-decode. Unrelated to the Total memory budget above. Defaults to 3 GB on desktop/laptop, but <b>0 GB</b> on a phone/tablet-class device — meaning every movie load there streams frame-by-frame, never caching a whole file in memory.</li>
           <li><b>Heap</b> — chunk size for streaming, used only when every frame must go through the TIFF decoder (contiguous ImageJ stacks decode one frame at a time and ignore this). Defaults to 500 MB, or 250 MB on a phone/tablet-class device, since streaming is the only load path there.</li>
           <li><b>Rotate movie</b> — rotates every raw frame by 0° (default), 90°, 180° or 270° clockwise, e.g. to lay a tall dual-view (FRET) camera split side by side. Applies to the movie loaded now (in memory or streamed) and to every movie or simulation loaded later; changing it clears all results (localizations, reconstruction, drift, smFRET, tracking) and any raw crop, which is then set on the rotated frames. Headless: <code>rotateMovie</code> in the <code>analyze()</code> config, applied before <code>cropX0…</code>. Live-streamed chunks are not rotated.</li>
-          <li><b>Use GPU acceleration</b> — adaptive WebGPU acceleration, on by default. Speeds up all four MLE fits, fixed/precision rendering and the PCFO gain/offset estimate — each stage only actually uses the GPU when supported and above its own measured crossover, otherwise it falls back to CPU and says so in the Log. GPU (f32) results are scientifically equivalent to, not bit-identical with, CPU (f64) ones. Placed here rather than under any one section, since several share it.</li>
+          <li><b>Use GPU acceleration</b> — runs the heaviest calculations on the graphics card (WebGPU) instead of the processor; on by default. It is a speed option, not an analysis setting, and has nothing to do with streaming: it sits here because several modules share it.
+          <br><b>On the GPU</b>: phasor and all MLE fits, rendering (fixed and precision modes, large zoomed reconstructions, the point cloud), COMET and DME drift correction, the gain/offset estimate, the simulation (movies and PSF), the MLE fits of smFRET time traces, and segmentation with a model. <b>Always on the processor</b>: spot detection, temporal median filtering, least-squares fits, AIM, cross correlation, NeNA and FRC.
+          <br>Without WebGPU in the browser the processor does everything; Localize and the bitmap rendering also use it when the job is too small to gain, and the Log says so. Results agree to within rounding (32-bit on the GPU, 64-bit on the processor); a few fits right at the acceptance limits can differ.
+          <br><b>Untick it</b> when the graphics driver causes errors or the Log reports a lost GPU device, to compare timings, or to get the processor's reference results.</li>
           <li>Loading a movie on a phone/tablet-class device also shows a one-time pop-up (once per page load) restating these three settings and suggesting what to try next if analysis keeps crashing.</li>
           </ul>
           <p><i>Live streaming (below) is new and still <b>experimental</b> — real and used, but younger and less battle-tested than the rest of the app.</i></p>
@@ -2854,7 +2857,7 @@ const PARAMS = {
   // ---- fit ----
   // method = which localization fitter runs: phasor 2D/3D, Gaussian least-squares, or Gaussian MLE 2D/3D
   method: { type:'enum', id:'method', label:'Fit method', options:['phasor','phasor3d','gaussls','gaussmle','mle3d','gaussmleEll'], default:'gaussmle' },
-  // useGpu: WebGPU for the MLE/phasor fits, fixed/precision rendering and FRC;
+  // useGpu: WebGPU for every stage that has a GPU path (listed in the hint, hint-memory);
   // each stage falls back to CPU (with a log line) when slower, unsupported or
   // failing. Default on.
   useGpu: { type:'bool', id:'useGpu', label:'Use GPU acceleration (experimental)', default:true },
@@ -29804,7 +29807,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.11-dev · build 2026-12-24h — development version after v0.13.10.`);
+log(`webSMLM v0.13.11-dev · build 2026-12-24i — development version after v0.13.10.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
