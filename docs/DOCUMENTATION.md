@@ -826,8 +826,8 @@ simulation (all z = 0, one PSF plane) is `paramOverrides.simulation_3d = false`.
    and slightly rougher; FFT phase-shift is a slow reference.
 6. Click **Preview PSF**. The raw panel shows the kernel with a z-plane slider in place of the frame
    slider; the log reports the single-valued z range and the **Cramér-Rao bound** on x, y and z at
-   the current photon and background settings — the precision no fitter can beat. Click again
-   (**Hide PSF**) to return to the movie.
+   the current photon and background settings — the precision no fitter can beat. While it is
+   shown, a changed PSF setting rebuilds it at the same z. Click again (**Hide PSF**) to return to the movie.
 
 #### Physics detail and the Fluorophore fields
 
@@ -1292,6 +1292,13 @@ Babcock). AIM's own final per-frame drift is zero-MEAN referenced (an
 arbitrary but self-consistent constant offset across the whole result,
 irrelevant to a reconstruction's own image quality).
 
+With **Correct z too (3D)**, a second pass (`aimDriftZ()`) searches the z shift
+the same way after x and y are corrected. It counts coincidences in voxels
+(60 nm in x/y, 40 nm in z), so z is only compared between localizations of the
+same structure; z values outside the calibrated range are left out. A segment
+with fewer than a quarter of the median number of localizations (frames before
+the laser came on, a gap) is pooled with its neighbours, in x/y and in z.
+
 **Cross correlation** (`correlationDrift2D()`), image-based — works
 directly off the raw movie, no Localize needed to ESTIMATE the drift
 (applying a correction still needs existing localizations, same as AIM).
@@ -1334,8 +1341,8 @@ over **Smoothing (windows)** (`driftCometSmooth`, default 5; 1 = off) neighbouri
 short windows, which cuts the error several-fold on smooth drift but blurs real fast drift. The per-window drift is interpolated to every frame with
 a natural cubic spline and, like AIM's, zero-mean referenced. Unlike AIM it stays stable down to a few tens of
 localizations per window (AIM breaks down below ~3 frames of a dense movie), so fast drift or vibration can be
-followed with short windows, and it estimates z together with x and y in one 3D problem (on synthetic data its z
-drift error was about 4 nm where AIM's separate 1-D z pass gave 12 nm; AIM's z pass can return a flat line), at a cost of O(pairs) per cost evaluation (seconds for 10⁴–10⁵ localizations).
+followed with short windows, and it estimates z together with x and y in one 3D problem (AIM corrects
+x and y first, then z), at a cost of O(pairs) per cost evaluation (seconds for 10⁴–10⁵ localizations).
 Settings: the **final length scale** should match the localization precision — much smaller values fit noise
 (empty, shown as "auto", the default, or 0, uses the mode of the per-localization precision, else 10 nm); **Max pairs (millions)**
 (`driftCometMaxPairs`, 8 bytes per pair; 5 M on a memory-constrained device, and at most 40% of the memory
@@ -3214,7 +3221,8 @@ indices, emitter depth, working distance and a custom Zernike vector follow furt
 kernel numerics under Performance.</p>
 <p><b>Preview PSF</b> (top of the panel) builds this (cached) kernel and shows it as a z-scrollable
 stack in the raw panel: its z-plane slider takes the place of the Frame slider, and Contrast
-stretches each plane to its own range (Auto) until you move a handle. Click it again (<b>Hide
+stretches each plane to its own range (Auto) until you move a handle. A changed PSF setting updates it
+at the same z. Click it again (<b>Hide
 PSF</b>) to return to the movie; <b>Calib. 3D stack</b> renders a bead z-stack from the same kernel and fills in
 the 3D calibration settings. Both need the Zernike model. With <b>Use GPU acceleration</b> checked, the per-frame splat and camera noise
 of both run on the GPU (4–17× faster than the CPU workers on an integrated laptop GPU), drawing
@@ -3983,7 +3991,7 @@ the corrected result's own precision/resolution).
 <p>Four drift-estimation methods, picked by <b>Drift correction method</b> (<b>COMET</b> and <b>DME</b>, below, are the third and fourth). <b>AIM</b> (adaptive intersection maximization; Ma et al., <i>Sci. Adv.</i> 2024, after <code>picasso/aim.py</code>; see <a href="https://websmlm.readthedocs.io/en/latest/content/09-references-further-reading.html" target="_blank" rel="noopener">References &amp; further reading</a>) is point-based — it needs real localizations to already exist, so <b>Localize first, then Correct drift.</b> <b>Cross correlation</b> is image-based instead: it works directly off the raw movie (no Localize needed to ESTIMATE the drift — Correct drift itself still needs existing localizations to apply the correction TO), averaging <b>Average # of frames</b> raw frames into one representative image per segment and finding each segment's own shift relative to the first by FFT cross-correlation. Both still apply the same way once estimated: corrected coordinates are used by the render and CSV, the raw coordinates are kept.</p>
 <ul>
   <li><b>Average # of frames</b> is shared by AIM and Cross correlation — smaller segments track faster drift more closely but are noisier to estimate.</li>
-  <li><b>AIM</b>'s own settings, shown only when it's selected: <b>Search radius (nm)</b> must exceed the drift increment per segment — shrink the segment for faster drift; <b>Correct z too (3D)</b> additionally runs a 1-D z-drift correction (3D results only).</li>
+  <li><b>AIM</b>'s own settings, shown only when it's selected: <b>Search radius (nm)</b> must exceed the drift increment per segment — shrink the segment for faster drift; <b>Correct z too (3D)</b> then estimates the z drift in the same way, comparing z only between localizations at the same x/y position (3D results only). Segments with few localizations compared with the others, such as frames before the laser came on, are pooled with their neighbours.</li>
   <li><b>Cross correlation</b> has no additional settings of its own — no search radius (the whole frame is searched via FFT) and no z (a raw camera frame has no separate z channel to correlate against).</li>
   <li><b>COMET</b> (experimental; Reinkensmeier et al., bioRxiv 2026) maximises the overlap of all localizations over time windows of <b>Frames per window</b>, in x, y and z at once, and stays stable with only a few tens of localizations per window, where AIM does not. <b>Max drift (nm)</b> must exceed the total drift of the whole acquisition, peak to peak (not AIM's per-segment search radius — too small a value gives a poor, noisy result and the log warns); <b>Min localizations per window</b> merges short windows until each holds that many (about 250 or more keeps the curve smooth); <b>Smoothing (windows)</b> averages the drift over that many neighbouring windows (1 = off; smooth drift gains a lot, fast drift is blurred); <b>Final length scale (nm)</b> should match the localization precision (empty, "auto", = estimated from it); <b>Max pairs (millions)</b> caps the work and memory (a random share of the localizations is used above it). Slower than AIM on the CPU (seconds rather than a fraction of a second); the GPU brings it close.</li>
   <li><b>DME</b> (experimental; Cnossen et al., <i>Opt. Express</i> 2021) maximises a bound on the entropy of all drift-corrected localizations (2D). <b>Temporal model</b>: <b>Fixed bins</b> (default) is the classic DME (one spline knot per <b>Frames per bin</b>; empty = about 20 000 localizations per bin). <b>Learned temporal prior</b> measures the drift of short segments and smooths them with a small trained network; the segment length (1–192 frames), plain bins, or (with at least 30 localizations per frame) a drift value per frame without prior, whichever fits best, is chosen from the data by fitting one half of the field and scoring the other half, so it adapts to fast drift (vibration, steps) when the data support it and falls back to bins when they do not; on real data it can add a few nm of fast drift that the data do not support, so check it against Fixed bins. Uses the localization precision as kernel width; much faster with <b>Use GPU acceleration</b> (without it, at most 300 000 localizations are used).</li>

@@ -97,6 +97,8 @@ const ROSTER = [
   T('cpu', 'ftm-contrast', 'test-ftm-contrast.mjs'),
   T('cpu', 'ftm-median', 'test-ftm-median.mjs'),
   T('cpu', 'fitters', 'test-fitters.mjs'),
+  T('cpu', 'aim-z-drift', 'test-aim-z-drift.mjs'),
+  T('cpu', 'psf-preview', 'test-psf-preview.mjs'),
   T('cpu', 'detect-wasm', 'test-detect-wasm.mjs'),
   T('harness', 'report', 'test-report-generation.mjs'),
   T('harness', 'dashboard-inputs', 'test-dashboard-inputs.mjs'),

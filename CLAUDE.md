@@ -408,9 +408,12 @@ what makes GUI and command-line use interchangeable.
 - **drift** — AIM (point-based, 2D + z) or cross correlation (image-based, raw movie, no Localize
   needed), `driftMethod`; `driftCore()` restores raw coordinates (`x0/y0/z0`) before every estimate
   and applies corrections in place. Both support Stop (partial curve previewed, never applied).
-  - AIM round 2 is **leave-one-out** (`subFrom`/`addTo`; deliberately differs from Picasso's
-    `aim.py`), with `bestShift()`'s `best ≤ 0 → no shift` guard; segments are relative to `frame0`
+  - AIM round 2 is **leave-one-out** (`subFrom`/`addTo`), with `bestShift()`'s `best ≤ 0 → no shift` guard; segments are relative to `frame0`
     (the first frame present). The reference histogram is a dense grid (Map fallback, bit-identical).
+    The z pass (`aimDriftZ()`) counts in x/y/z voxels with the x/y drift removed: **never a histogram of z alone**,
+    which saturates and returns a flat line. Segments below `AIM_SPARSE_FRAC` (25 %) of the median count are pooled
+    with their neighbours (`aimPoolSparse()`; the arrays keep their length, smFRET merges them by index). Test:
+    `tests/cpu/test-aim-z-drift.mjs`.
   - `samplePct` ("Sampling (AIM & NeNA) %") is one shared control; AIM and NeNA each use their own
     seeded stream (`subsampleArray()`), floored at `AIM_SAMPLE_FLOOR`. FRC never subsamples (its
     resolution depends on density itself).
@@ -775,6 +778,8 @@ analysis-side label carry a "Simulated" prefix. The PSF phase-mask rows are hidd
   sums are Float32; only planes an emitter uses are prepared (`prepareSimKernelPlanes()`, sparse).
 - **Preview PSF** toggles (`previewPsf()`/`closePsfPreview()`): swaps the Frame slider for a z-plane
   slider and stashes the movie's contrast; any real frame draw, raw-panel plot or new stack leaves it.
+  While shown it follows the PSF settings (`refreshPsfPreview()`: same z, zoom and contrast mode). Test:
+  `tests/cpu/test-psf-preview.mjs`.
 
 **GPU frames**: `WGSL_SIM_FRAMES` fuses splat and noise, one thread per (pixel, frame), gathering the
 frame's emitters in list order (no atomics, the CPU's summation order); batches ≤ 64 MB, k+1 packed

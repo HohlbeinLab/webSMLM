@@ -85,27 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2814  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3756  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       3986  synthetic stack generator ("Simulate movie")
-    validation       6794  ground-truth scoring for simulated data ("Compare to GT")
-    detect           7732  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              7969  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           8647  super-resolution accumulation, view, colour maps, plots
-    workers         11601  frame-parallel detect/fit worker pool
-    gpu             12328  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          14959  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15471  astigmatic width-vs-z bead calibration
-    drift           15883  AIM and cross-correlation drift correction
-    locprecision    17776  NeNA and FRC
-    sSMLM           18950  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19555  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        21660  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             22797  single-particle tracking and diffusion coefficients
-    pipeline        25345  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26357  Micro-Manager/pycromanager bridge (experimental)
-    table           29847  localizations table, filters, histograms, clustering
-    headless API    30470  window.webSMLM.analyze()/analyzeBatch()
+    params           2815  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3757  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       3987  synthetic stack generator ("Simulate movie")
+    validation       6795  ground-truth scoring for simulated data ("Compare to GT")
+    detect           7733  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              7970  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           8648  super-resolution accumulation, view, colour maps, plots
+    workers         11602  frame-parallel detect/fit worker pool
+    gpu             12329  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          14960  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15472  astigmatic width-vs-z bead calibration
+    drift           15884  AIM and cross-correlation drift correction
+    locprecision    17833  NeNA and FRC
+    sSMLM           19007  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          19612  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        21717  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             22854  single-particle tracking and diffusion coefficients
+    pipeline        25402  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26414  Micro-Manager/pycromanager bridge (experimental)
+    table           29932  localizations table, filters, histograms, clustering
+    headless API    30555  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1767,7 +1767,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-24a</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-24b</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2022,7 +2022,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <p>Four drift-estimation methods, picked by <b>Drift correction method</b> (<b>COMET</b> and <b>DME</b>, below, are the third and fourth). <b>AIM</b> (adaptive intersection maximization; Ma et al., <i>Sci. Adv.</i> 2024, after <code>picasso/aim.py</code>; see <a href="https://websmlm.readthedocs.io/en/latest/content/09-references-further-reading.html" target="_blank" rel="noopener">References &amp; further reading</a>) is point-based — it needs real localizations to already exist, so <b>Localize first, then Correct drift.</b> <b>Cross correlation</b> is image-based instead: it works directly off the raw movie (no Localize needed to ESTIMATE the drift — Correct drift itself still needs existing localizations to apply the correction TO), averaging <b>Average # of frames</b> raw frames into one representative image per segment and finding each segment's own shift relative to the first by FFT cross-correlation. Both still apply the same way once estimated: corrected coordinates are used by the render and CSV, the raw coordinates are kept.</p>
           <ul>
           <li><b>Average # of frames</b> is shared by AIM and Cross correlation — smaller segments track faster drift more closely but are noisier to estimate.</li>
-          <li><b>AIM</b>'s own settings, shown only when it's selected: <b>Search radius (nm)</b> must exceed the drift increment per segment — shrink the segment for faster drift; <b>Correct z too (3D)</b> additionally runs a 1-D z-drift correction (3D results only).</li>
+          <li><b>AIM</b>'s own settings, shown only when it's selected: <b>Search radius (nm)</b> must exceed the drift increment per segment — shrink the segment for faster drift; <b>Correct z too (3D)</b> then estimates the z drift in the same way, comparing z only between localizations at the same x/y position (3D results only). Segments with few localizations compared with the others, such as frames before the laser came on, are pooled with their neighbours.</li>
           <li><b>Cross correlation</b> has no additional settings of its own — no search radius (the whole frame is searched via FFT) and no z (a raw camera frame has no separate z channel to correlate against).</li>
           <li><b>COMET</b> (experimental; Reinkensmeier et al., bioRxiv 2026) maximises the overlap of all localizations over time windows of <b>Frames per window</b>, in x, y and z at once, and stays stable with only a few tens of localizations per window, where AIM does not. <b>Max drift (nm)</b> must exceed the total drift of the whole acquisition, peak to peak (not AIM's per-segment search radius — too small a value gives a poor, noisy result and the log warns); <b>Min localizations per window</b> merges short windows until each holds that many (about 250 or more keeps the curve smooth); <b>Smoothing (windows)</b> averages the drift over that many neighbouring windows (1 = off; smooth drift gains a lot, fast drift is blurred); <b>Final length scale (nm)</b> should match the localization precision (empty, "auto", = estimated from it); <b>Max pairs (millions)</b> caps the work and memory (a random share of the localizations is used above it). Slower than AIM on the CPU (seconds rather than a fraction of a second); the GPU brings it close.</li>
           <li><b>DME</b> (experimental; Cnossen et al., <i>Opt. Express</i> 2021) maximises a bound on the entropy of all drift-corrected localizations (2D). <b>Temporal model</b>: <b>Fixed bins</b> (default) is the classic DME (one spline knot per <b>Frames per bin</b>; empty = about 20 000 localizations per bin). <b>Learned temporal prior</b> measures the drift of short segments and smooths them with a small trained network; the segment length (1–192 frames), plain bins, or (with at least 30 localizations per frame) a drift value per frame without prior, whichever fits best, is chosen from the data by fitting one half of the field and scoring the other half, so it adapts to fast drift (vibration, steps) when the data support it and falls back to bins when they do not; on real data it can add a few nm of fast drift that the data do not support, so check it against Fixed bins. Uses the localization precision as kernel width; much faster with <b>Use GPU acceleration</b> (without it, at most 300 000 localizations are used).</li>
@@ -2444,7 +2444,8 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           kernel numerics under Performance.</p>
           <p><b>Preview PSF</b> (top of the panel) builds this (cached) kernel and shows it as a z-scrollable
           stack in the raw panel: its z-plane slider takes the place of the Frame slider, and Contrast
-          stretches each plane to its own range (Auto) until you move a handle. Click it again (<b>Hide
+          stretches each plane to its own range (Auto) until you move a handle. A changed PSF setting updates it
+          at the same z. Click it again (<b>Hide
           PSF</b>) to return to the movie; <b>Calib. 3D stack</b> renders a bead z-stack from the same kernel and fills in
           the 3D calibration settings. Both need the Zernike model. With <b>Use GPU acceleration</b> checked, the per-frame splat and camera noise
           of both run on the GPU (4–17× faster than the CPU workers on an integrated laptop GPU), drawing
@@ -15928,6 +15929,37 @@ function subsampleSegments(seg, samplePct){
   }
 }
 
+// A segment with far fewer localizations than the others (the frames before the laser came on, a gap) has no
+// intersection peak above the noise, and its "best" shift is a random one within the search radius. Such segments
+// are pooled with the following ones until the pool holds AIM_SPARSE_FRAC of the median count (a full segment takes
+// the pool in; leftovers at the end join the last one). Moves the lists of `seg` in place, leaving pooled segments
+// empty, and returns fill(v): sets their entries of a per-segment result by interpolation between the estimated
+// ones. Without a sparse segment nothing changes.
+const AIM_SPARSE_FRAC = 0.25;
+function aimPoolSparse(seg){
+  const counts=seg.map(a=>a.length).filter(n=>n>0).sort((a,b)=>a-b), need=AIM_SPARSE_FRAC*(counts[counts.length>>1]||0);
+  const kept=[]; let pool=[], members=[];
+  for(let k=0;k<seg.length;k++){
+    const full=seg[k].length>0 && seg[k].length>=need;
+    if(full && !members.length){ kept.push(k); continue; }
+    pool=pool.concat(seg[k]); members.push(k); seg[k]=[];
+    if(!pool.length || pool.length<need) continue;
+    const at=full ? k : members[members.length>>1];
+    seg[at]=pool; kept.push(at); pool=[]; members=[];
+  }
+  if(pool.length && kept.length){ const l=kept[kept.length-1]; seg[l]=seg[l].concat(pool); }
+  return v=>{
+    if(kept.length===seg.length || !kept.length) return;
+    let q=0;                                       // kept[q] = first estimated segment at or after k
+    for(let k=0;k<v.length;k++){
+      while(q<kept.length && kept[q]<k) q++;
+      if(kept[q]===k) continue;
+      const a=q>0?kept[q-1]:-1, b=q<kept.length && kept[q]<v.length?kept[q]:-1;
+      if(a>=0 && b>=0) v[k]=v[a]+(v[b]-v[a])*(k-a)/(b-a); else if(a>=0) v[k]=v[a]; else if(b>=0) v[k]=v[b];
+    }
+  };
+}
+
 // Returns {fdx,fdy}: the per-frame correction to ADD (corrected = observed +
 // fd[frame]), plus per-segment estimates. px in nm; intersect/roi in nm.
 // onLog (optional) reports the dense-grid fallbacks.
@@ -15942,6 +15974,7 @@ async function aimDrift2D(locs, nFrames, px, segFrames, intersectNm, roiNm, samp
   // numbers would create empty leading segments, which bestShift() can't
   // handle and which then skew every later segment.
   for(const L of locs){ let s=((L.frame-frame0)/segFrames)|0; if(s>=nSeg)s=nSeg-1; if(s<0)s=0; seg[s].push(L); }
+  const fillSparse=aimPoolSparse(seg);
   subsampleSegments(seg, samplePct);
   const centers=[]; for(let k=0;k<nSeg;k++) centers.push(Math.min(nFrames-1, k*segFrames+segFrames/2));
   const KEY=(bx,by)=>(bx+16384)*32768+(by+16384);
@@ -16048,7 +16081,7 @@ async function aimDrift2D(locs, nFrames, px, segFrames, intersectNm, roiNm, samp
   // zero shift always scores the maximum Σcs, so round 2 could never correct
   // round 1. subFrom()/addTo() remove seg[k] while scoring it (O(N) overall);
   // bestShift()'s best<=0 guard covers an emptied reference (nSeg===1).
-  // Deliberately differs from Picasso's aim.py, which has the same issue.
+  // Picasso's aim.py does the same (exclude_self).
   let dx2, dy2, nSegEff;
   if(stopped){
     nSegEff=completed; dx2=dx.slice(0,completed); dy2=dy.slice(0,completed);
@@ -16084,6 +16117,7 @@ async function aimDrift2D(locs, nFrames, px, segFrames, intersectNm, roiNm, samp
     dy2 = stopped ? dy2f.slice(0,nSegEff) : dy2f;
   }
   const centersEff = stopped ? centers.slice(0,nSegEff) : centers;
+  fillSparse(dx2); fillSparse(dy2);
   // Drift is defined up to a constant → zero-reference by removing the mean
   // (over whatever segments actually got estimated, complete run or not).
   let mx=0,my=0; for(let k=0;k<nSegEff;k++){ mx+=dx2[k]; my+=dy2[k]; } mx/=nSegEff; my/=nSegEff;
@@ -16112,65 +16146,88 @@ function aimInterpolateToFrames(nFrames, segCenters, segdx, segdy){
   return {fdx, fdy};
 }
 
-// z drift: the same intersection-maximization, but a 1-D search on z (nm).
-async function aimDriftZ(locs, nFrames, segFrames, binNm, roiNm, samplePct, frame0, onProgress, onLog=()=>{}, shouldStop=()=>false){
+// z drift: the same intersection maximization over z shifts, with x/y (corrected by aimDrift2D()'s fdx/fdy) held.
+// Localizations are counted in voxels, AIM_Z_COL_NM columns in x/y by binNm in z, as Picasso's intersection_max_z()
+// does. A histogram of z alone cannot work: the localizations fill the whole calibrated z range, so once the growing
+// reference exceeds a segment in every bin the score is the same for every shift except at the ends of the range,
+// which do not drift, and the result is flat.
+const AIM_Z_COL_NM = 60;
+async function aimDriftZ(locs, nFrames, px, segFrames, binNm, roiNm, samplePct, frame0, fdx, fdy, onProgress, onLog=()=>{}, shouldStop=()=>false){
   let _yld=performance.now();
   const yieldMaybe=async p=>{ if(!onProgress) return; onProgress(p); if(performance.now()-_yld>50){ await tick(); _yld=performance.now(); } };
-  const qd=1/binNm, R=Math.max(1,Math.round(roiNm/binNm));
+  const qd=1/binNm, R=Math.max(1,Math.round(roiNm/binNm)), W=2*R+1;
   const nSeg=Math.max(1,Math.ceil(nFrames/segFrames));
   const seg=Array.from({length:nSeg},()=>[]);
   // Exclude clamped z (out of the calibrated range): they pile up at the z
   // bounds as non-drifting spikes. frame0 as in aimDrift2D().
-  let nz=0, ncl=0;
+  let nz=0, ncl=0, zlo=Infinity, zhi=-Infinity;
   for(const L of locs){ if(!isFinite(L.z)) continue; if(L.zClamped){ ncl++; continue; }
-    nz++; let s=((L.frame-frame0)/segFrames)|0; if(s>=nSeg)s=nSeg-1; if(s<0)s=0; seg[s].push(L.z); }
+    nz++; if(L.z<zlo) zlo=L.z; if(L.z>zhi) zhi=L.z;
+    let s=((L.frame-frame0)/segFrames)|0; if(s>=nSeg)s=nSeg-1; if(s<0)s=0; seg[s].push(L); }
+  const fillSparse=aimPoolSparse(seg);
   subsampleSegments(seg, samplePct);
   if(ncl) onLog(`z drift: using ${nz.toLocaleString()} in-range z, excluding ${ncl.toLocaleString()} clamped (out of calibration).`);
   const centers=[]; for(let k=0;k<nSeg;k++) centers.push(Math.min(nFrames-1,k*segFrames+segFrames/2));
-  const addTo=(map,list,o)=>{ for(const z of list){ const b=Math.floor((z+o)*qd); map.set(b,(map.get(b)||0)+1); } return map; };
-  // Inverse of addTo() — see aimDrift2D()'s own identical helper for why
-  // this exists (round 2's leave-one-out fix, below).
-  const subFrom=(map,list,o)=>{ for(const z of list){ const b=Math.floor((z+o)*qd);
-    const c=map.get(b); if(c===undefined) continue; if(c<=1) map.delete(b); else map.set(b,c-1); } return map; };
-  function bestShift(list,o,ref){
-    const bs=[],cs=[]; const m=addTo(new Map(),list,o);
-    for(const [b,c] of m){ bs.push(b); cs.push(c); }
-    const W=2*R+1, grid=new Float64Array(W); let best=-1,bb=0;
-    for(let sx=-R;sx<=R;sx++){ let t=0; for(let i=0;i<bs.length;i++){ const cr=ref.get(bs[i]+sx); if(cr) t+=Math.min(cs[i],cr); } grid[sx+R]=t; if(t>best){best=t;bb=sx;} }
-    // See aimDrift2D()'s own bestShift() for why this guard exists — same
-    // degenerate all-tied-at-0 case (no real evidence -> don't move it),
-    // needed here for the exact same leave-one-out reason.
-    if(best<=0) return 0;
-    const at=sx=>(sx<-R||sx>R)?0:grid[sx+R];
-    const par=(a,b,c)=>{ const d=a-2*b+c; return d<0?Math.max(-0.5,Math.min(0.5,0.5*(a-c)/d)):0; };
-    return (bb+par(at(bb-1),best,at(bb+1)))*binNm;
+  // The reference is a dense grid: one row of `rows` z bins per occupied x/y column, with room for a drift of the
+  // whole z range (at least 2 µm) either way; what leaves it no longer counts. Columns widen until the grid fits.
+  const span=nz?zhi-zlo:0, marg=Math.ceil(Math.max(span,2000)*qd)+R+1, rows=Math.floor(span*qd)+1+2*marg;
+  let colNm=AIM_Z_COL_NM, cols, base;
+  for(;;){
+    const q=px/colNm, idOf=new Map(), maxCols=Math.max(1,Math.floor(DRIFT_GRID_MAX_BYTES/4/rows));
+    base=seg.map(list=>{ const b=new Int32Array(list.length);
+      for(let i=0;i<list.length && idOf.size<=maxCols;i++){ const L=list[i], f=Math.min(nFrames-1,Math.max(0,(L.frame-frame0)|0));
+        const key=(Math.floor((L.x+fdx[f])*q)+1048576)*2097152+Math.floor((L.y+fdy[f])*q)+1048576;
+        let c=idOf.get(key); if(c===undefined){ c=idOf.size; idOf.set(key,c); } b[i]=c; }
+      return b; });
+    cols=idOf.size;
+    if(cols<=maxCols) break;
+    colNm*=1.5;
+  }
+  if(colNm>AIM_Z_COL_NM) onLog(`(z drift: x/y columns widened to ${colNm.toFixed(0)} nm to fit in memory.)`);
+  const ref=new Int32Array(cols*rows);
+  // Voxels of segment k shifted by o nm, sorted so that equal ones are adjacent; -1 = out of the grid.
+  const voxels=(k,o)=>{ const list=seg[k], b=base[k], v=new Int32Array(list.length);
+    for(let i=0;i<v.length;i++){ const r=Math.floor((list[i].z-zlo+o)*qd)+marg; v[i]=(r<R||r>=rows-R)?-1:b[i]*rows+r; }
+    return v.sort(); };
+  const addTo=(k,o,sign)=>{ for(const i of voxels(k,o)) if(i>=0) ref[i]+=sign; };
+  function bestShift(k,o){
+    const v=voxels(k,o), grid=new Float64Array(W);
+    for(let i=0;i<v.length;){
+      let j=i+1; while(j<v.length && v[j]===v[i]) j++;
+      if(v[i]>=0){ const c=j-i, b=v[i]-R; for(let s=0;s<W;s++){ const cr=ref[b+s]; if(cr) grid[s]+=Math.min(c,cr); } }
+      i=j;
+    }
+    let bi=R; for(let s=0;s<W;s++) if(grid[s]>grid[bi]) bi=s;
+    if(!(grid[bi]>0)) return 0;                    // no overlap: no evidence for a shift, as in aimDrift2D()
+    const l=bi>0?grid[bi-1]:0, r=bi<W-1?grid[bi+1]:0, d=l-2*grid[bi]+r;
+    return (bi-R+(d<0?Math.max(-0.5,Math.min(0.5,0.5*(l-r)/d)):0))*binNm;
   }
   // Same Stop-truncation shape as aimDrift2D() — see its own comment.
-  const dz=new Float64Array(nSeg); const ref=addTo(new Map(),seg[0],0);
+  const dz=new Float64Array(nSeg); addTo(0,0,1);
   let completed=1, stopped=false;
   for(let k=1;k<nSeg;k++){
     if(shouldStop()){ stopped=true; break; }
-    dz[k]=dz[k-1]+bestShift(seg[k],dz[k-1],ref); addTo(ref,seg[k],dz[k]); completed=k+1; await yieldMaybe(0.5*k/nSeg);
+    dz[k]=dz[k-1]+bestShift(k,dz[k-1]); addTo(k,dz[k],1); completed=k+1; await yieldMaybe(0.5*k/nSeg);
   }
   let dz2, nSegEff;
   if(stopped){
     nSegEff=completed; dz2=dz.slice(0,completed);
   }else{
-    // Leave-one-out round 2, as in aimDrift2D() (see its comment).
-    const full=new Map(); for(let k=0;k<nSeg;k++) addTo(full,seg[k],dz[k]);
+    // Leave-one-out round 2, as in aimDrift2D() (see its comment); `ref` already holds every segment.
     const dz2f=new Float64Array(nSeg);
     nSegEff=nSeg;
     for(let k=0;k<nSeg;k++){
       if(shouldStop()){ stopped=true; nSegEff=k; break; }
-      subFrom(full,seg[k],dz[k]);
-      dz2f[k]=dz[k]+bestShift(seg[k],dz[k],full);
-      addTo(full,seg[k],dz[k]);
+      addTo(k,dz[k],-1);
+      dz2f[k]=dz[k]+bestShift(k,dz[k]);
+      addTo(k,dz[k],1);
       await yieldMaybe(0.5+0.5*k/nSeg);
     }
     if(stopped && nSegEff===0) nSegEff=1;
     dz2 = stopped ? dz2f.slice(0,nSegEff) : dz2f;
   }
   const centersEff = stopped ? centers.slice(0,nSegEff) : centers;
+  fillSparse(dz2);
   let m=0; for(let k=0;k<nSegEff;k++) m+=dz2[k]; m/=nSegEff; for(let k=0;k<nSegEff;k++) dz2[k]-=m;
   _smoothSeg(dz2); _smoothSeg(dz2);
   const fdz=new Float64Array(nFrames);
@@ -17535,12 +17592,12 @@ async function driftCore(locs, px, config, hooks={}){
     d=await aimDrift2D(locs,nFrames,px,segF,intD,roiNm, samplePct, frame0, p=>onProgress(100*p), shouldStop, onLog);
   }
   d.frame0=frame0;   // so plots and scoring can label real frame numbers
-  // z drift (Phasor 3D): separate 1-D pass for AIM; skipped if 2D stopped, and for the correlation method
+  // z drift: a separate pass after x/y for AIM; skipped if 2D stopped, and for the correlation method
   // (no z) and COMET (z is part of its 3D cost, d.fdz).
   const has3d=locs.some(L=>isFinite(L.z));
   let dz=null;
   if(!d.stopped && has3d && config.driftZ && config.driftMethod==='aim'){
-    dz=await aimDriftZ(locs,nFrames,segF,40,roiNm, samplePct, frame0, p=>onProgress(100*p), onLog, shouldStop);
+    dz=await aimDriftZ(locs,nFrames,px,segF,40,roiNm, samplePct, frame0, d.fdx, d.fdy, p=>onProgress(100*p), onLog, shouldStop);
     d.fdz=dz.fdz;
   }
   // A stop in either pass: nothing is applied.
@@ -27877,6 +27934,34 @@ function closePsfPreview(){
   else { rawFull=null; rawPixelData=null; $('rawTitle').textContent='Raw frame'; const d=$('raw'); d.getContext('2d').clearRect(0,0,d.width,d.height); syncSaveImg(); }
 }
 $('psfPreviewBtn').addEventListener('click',previewPsf);
+// While the preview is up it follows the PSF settings: a change rebuilds the kernel and shows it at the same z, with
+// the same zoom and contrast mode. Presets and settings files write several fields in a row, hence the short wait; a
+// change during a build starts one more build. The Gaussian model has no kernel to show and closes the preview.
+const PSF_REFRESH_DELAY_MS=150;
+let _psfRefreshTimer=null, _psfRefreshBusy=false, _psfRefreshAgain=false;
+function schedulePsfPreviewRefresh(){
+  if(!rawPsfView) return;
+  clearTimeout(_psfRefreshTimer); _psfRefreshTimer=setTimeout(refreshPsfPreview,PSF_REFRESH_DELAY_MS);
+}
+async function refreshPsfPreview(){
+  if(!rawPsfView) return;
+  if(!psfModelIsZernike()){ closePsfPreview(); return; }
+  if(_psfRefreshBusy){ _psfRefreshAgain=true; return; }
+  _psfRefreshBusy=true;
+  try{
+    let next;
+    do{ _psfRefreshAgain=false; next=await getOrBuildPsfKernelStack(readPsfConfigFromUI()); }while(_psfRefreshAgain && rawPsfView);
+    if(!rawPsfView || next===psfPreviewStack) return;   // closed meanwhile, or nothing changed
+    const old=psfPreviewStack, zNm=(psfPreviewIndex-old.focusIndex)*old.zStepNm;
+    psfPreviewStack=next;
+    if(rawView._psfFitted===old && next.nx===old.nx && next.ny===old.ny) rawView._psfFitted=next;   // same size: keep the zoom
+    $('psfScrub').max=next.nz-1; $('psfScrubNum').max=next.nz;
+    showPsfSlice(next.focusIndex+Math.round(zNm/next.zStepNm));
+  } catch(e){ log('!!! Preview PSF failed: '+e.message); }
+  finally{ _psfRefreshBusy=false; }
+}
+for(const id of Object.keys(PARAMS).filter(k=>k==='simulation_pxnm' || (k.startsWith('simulation_psf') && k!=='simulation_psfInterp')))
+  if($(id)) $(id).addEventListener('change',schedulePsfPreviewRefresh);
 $('psfScrub').addEventListener('input', e=>showPsfSlice(+e.target.value));
 $('psfScrubNum').addEventListener('change', e=>showPsfSlice((+e.target.value||1)-1));
 
@@ -29735,7 +29820,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.11-dev · build 2026-12-24a — development version after v0.13.10.`);
+log(`webSMLM v0.13.11-dev · build 2026-12-24b — development version after v0.13.10.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
