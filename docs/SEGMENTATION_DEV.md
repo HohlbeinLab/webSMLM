@@ -298,6 +298,7 @@ the code changes.
   `tests/cpu/test-segmodel-ui.mjs`, `tests/cpu/test-segmodel-headless.mjs` (`analyze()` and the CLI),
   `tests/cpu/test-segmodel-live.mjs` (the live source: cache units, live labels = one-shot labels bit for bit on CPU and
   GPU, scheduling, marker rule, retry, refusals, new-data clears, no detect/fit pool; GPU rows SKIP without WebGPU),
+  `tests/cpu/test-cell-column.mjs` (`cell_id` of every localization: table, filters, exports, events, tracks, headless),
   `tests/cpu/test-seg-area-gate.mjs` (Min./Max. cell area: display = tracking, repaint, counts, caches),
   `tests/cpu/test-seg-post-worker.mjs` (the post-processing worker: labels bit for bit, latest wins, no-worker fallback,
   the longest main-thread task on a 2048² mask, "computing…", the GPU name),

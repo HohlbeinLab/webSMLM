@@ -132,9 +132,9 @@
 // Frame 0 only (a segmentation mask is a single image); a size mismatch
 // against --file logs a warning but still proceeds. --segAreaMin/
 // --segAreaMax (ordinary PARAMS overrides, default 50/no limit) gate which
-// cells' localizations actually get tracked; result.csv gains cell_id/
-// cell_area columns for every localization once this is set. Ignored
-// without --sptTrack (nothing to switch the tracking mode of).
+// cells' localizations actually get tracked. With or without --sptTrack,
+// result.csv gains cell_id/cell_area columns for every localization (0 = in
+// no cell).
 // --segmentationModel <model.safetensors> --segmentationSource <image.tif> segment
 // the single 2D source image with a learned model (tools/segmodel) instead of
 // reading a mask: the headless equivalent of Load model + Load source image +

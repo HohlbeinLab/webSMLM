@@ -85,27 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2822  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3872  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4102  synthetic stack generator ("Simulate movie")
-    validation       6911  ground-truth scoring for simulated data ("Compare to GT")
-    detect           7849  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8086  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           8764  super-resolution accumulation, view, colour maps, plots
-    workers         11720  frame-parallel detect/fit worker pool
-    gpu             12453  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
-    export          15084  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15589  astigmatic width-vs-z bead calibration
-    drift           16002  AIM and cross-correlation drift correction
-    locprecision    17950  NeNA and FRC
-    sSMLM           19091  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19702  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        21782  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             22919  single-particle tracking and diffusion coefficients
-    pipeline        25482  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26481  Micro-Manager/pycromanager bridge (experimental)
-    table           29958  localizations table, filters, histograms, clustering
-    headless API    30591  window.webSMLM.analyze()/analyzeBatch()
+    params           2823  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3873  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4103  synthetic stack generator ("Simulate movie")
+    validation       6912  ground-truth scoring for simulated data ("Compare to GT")
+    detect           7850  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8087  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           8765  super-resolution accumulation, view, colour maps, plots
+    workers         11722  frame-parallel detect/fit worker pool
+    gpu             12455  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
+    export          15086  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15592  astigmatic width-vs-z bead calibration
+    drift           16005  AIM and cross-correlation drift correction
+    locprecision    17954  NeNA and FRC
+    sSMLM           19095  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          19706  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        21786  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             22923  single-particle tracking and diffusion coefficients
+    pipeline        25539  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26538  Micro-Manager/pycromanager bridge (experimental)
+    table           30014  localizations table, filters, histograms, clustering
+    headless API    30650  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1769,7 +1769,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.1-dev · build 2026-12-25n</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.1-dev · build 2026-12-25o</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2664,7 +2664,8 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         </div>
         <button type="button" class="infobtn">more info…</button>
         <div class="hint" hidden id="hint-spt"><span class="pill">module: spt</span>
-          <p><b>Apply segmentation to filter tracks</b> (first row, off by default): ticked, it opens <b>Segmentation</b>, and <b>Track</b> stays greyed out until a mask is there (<b>Apply segmentation</b> or <b>Load segm. image</b>). With it ticked, <b>Track</b> links each qualifying cell's own localizations SEPARATELY (a track can never cross a cell boundary), rather than one whole-field-of-view pass — ported from the user's own <code>sptPALM-Python</code> pipeline's <code>apply_cell_segmentation_sptPALM.py</code>/<code>tracking_sptPALM.py</code> (<code>use_segmentations</code> branch). Every localization gets a <code>cell_id</code> (−1 if it's background or inside a cell outside the area range — never tracked) and, only once segmentation is applied, a <code>cell_area [px]</code> column alongside it in **Save localisations**/the table.</p>
+          <p><b>Apply segmentation to filter tracks</b> (first row, off by default): ticked, it opens <b>Segmentation</b>, and <b>Track</b> stays greyed out until a mask is there (<b>Apply segmentation</b> or <b>Load segm. image</b>). With it ticked, <b>Track</b> links each qualifying cell's own localizations SEPARATELY (a track can never cross a cell boundary), rather than one whole-field-of-view pass — ported from the user's own <code>sptPALM-Python</code> pipeline's <code>apply_cell_segmentation_sptPALM.py</code>/<code>tracking_sptPALM.py</code> (<code>use_segmentations</code> branch). Localizations in no cell are not tracked.</p>
+          <p><b>Cell numbers</b>: as soon as there is a mask, every localization has a <code>cell_id</code> (the cell it lies in; 0 = none: background, or a cell outside <b>Min./Max. cell area</b>) and that cell's <code>cell_area [px]</code>, with or without <b>Track</b>. Both are columns of <b>View data/filtering</b> (try <code>cell_id &gt; 0</code>) and of <b>Save localisations</b>, and follow a new mask or other area limits. One mask holds for the whole movie: dividing cells and generations are not followed.</p>
           <p>Links each frame's localizations onto the previous frames' active tracks — a trackpy-<b>inspired</b> variant (same <code>search_range</code>/<code>memory</code> terminology and linking philosophy as the Python <code>trackpy</code> package), not a literal port of its source, since there's no way to call real Python trackpy from a static HTML page. Frame-to-frame candidates within <b>Search range</b> are grouped into small connected clusters and each solved via an optimal (minimum total squared displacement) assignment, which keeps crossing trajectories from swapping identity in the common case. <b>Memory</b> lets a track skip up to that many frames with no detection and still be relinked when it reappears.</p>
           <p>Every localization gets a <code>track_id</code> (even length-1 tracks); track-length filtering happens only at the diffusion-coefficient step. <b>Track</b> is safe to re-run any time — it only sets/overwrites <code>track_id</code>/<code>D_coeff</code>, never drops or replaces rows, so there's no separate "original vs. tracked" state to manage the way sSMLM's Pair/Unpair needs.</p>
           <p>One diffusion coefficient (D, µm²/s) is computed per track with at least <b>Min track length</b> localizations, from the gap-corrected mean of ALL of that track's own single-frame squared displacements (an average, not a linear MSD-vs-lag-time fit) — corrected for <b>Localization error</b>: D = MSD/(4·frame time) − error²/frame time. Changing <b>Frame time</b> (pinned in the sidebar next to <b>Pixel size (nm)</b>, not inside this section) or <b>Localization error</b> after <b>Track</b> has run instantly rescales every already-computed D (and the shown histogram) from cached per-track MSDs, no re-tracking needed — only <b>Search range</b>/<b>Memory</b>/<b>Min track length</b> require a fresh <b>Track</b> click, since those change which tracks/steps exist in the first place.</p>
@@ -10306,6 +10307,7 @@ async function pcGpuFrameNow(g,p,x0,y0,s,ow,oh,cap,norm,opts){
 // (gridN sorted, tn in the tail). _pcFramesDrawn counts the frames that reached the panel (a test hook).
 let _pcIndex=null, _pcIndexSeq=0, _pcTimer=0, _pcFramesDrawn=0, _pcLiveNorm=null;   // _pcLiveNorm: pcLiveNorm()'s state
 function pcForgetIndex(){
+  _cellMarks=new WeakMap();   // positions moved: cell numbers are read from the mask again
   const X=_pcIndex; _pcIndex=null;
   if(!X || !_pcLiveNorm || _pcLiveNorm.locs===X.key.locs) _pcLiveNorm=null;   // its locs moved or reordered too
   if(!X) return;
@@ -15221,6 +15223,7 @@ function exportSmlm(){ return exportLocs('smlm'); }
 function exportPicasso(){ return exportLocs('hdf5'); }
 async function exportLocs(format){
   if(!lastResult||!lastResult.locs.length){ log('!!! Save localisations: no localisations — run Localize first.'); return; }
+  syncCellIds();
   const locs=renderLocs||lastResult.locs, {px}=lastResult;   // export the filtered/cropped subset, same as the reconstruction
   const gain=paramValue('gain'), camoffset=paramValue('camoffset'), sigPSF=paramValue('psf');
   // name after the source stack: "foo.ome.tif" -> "foo_locs.csv"
@@ -17813,6 +17816,7 @@ async function correctDrift(){
       if(d.fdz) lastResult.zr=null;
       setProg(null);
       rerender(true);
+      refreshCellIds();
       if(simTrueDrift){                              // score against the simulator's ground truth
         // Per-axis RMS after removing a constant offset. fdx is relative to
         // d.frame0; the ground truth uses absolute frame numbers.
@@ -23044,9 +23048,7 @@ async function linkTracks(locs, px, config, onProgress=()=>{}){
   return locs.map((L,i)=>({...L, track_id:trackId[i]}));
 }
 
-// Cell id of a loc from the segmentation labels, only for cells within
-// [areaMin, areaMax]; -1 = no (qualifying) cell, as in the reference pipeline
-// and like track_id's -1 (0 may be a real label).
+// The label of the mask pixel a loc lies in; 0 = background or outside the mask.
 // Masks paint pixel (x,y) over [x,x+1)×[y,y+1), the pixel-edge frame; a loc
 // sits at x + LOC_PX_EDGE there. Same pixel in display and analysis.
 function segIndexForLoc(L,w,h){
@@ -23056,9 +23058,9 @@ function segIndexForLoc(L,w,h){
 }
 function cellIdForLoc(L, segLabels){
   const {arr,w,h}=segLabels, i=segIndexForLoc(L,w,h);
-  if(i<0) return -1;
+  if(i<0) return 0;
   const v=Math.round(arr[i]);
-  return v>0 ? v : -1;
+  return v>0 ? v : 0;
 }
 // The one rule behind "this cell is tracked", for Track's cell gate (linkTracksPerCell()), the cell counts and
 // every cell overlay: its area (mask pixels) is inside the inclusive [areaMin, areaMax] (a blank Max is Infinity).
@@ -23068,18 +23070,69 @@ function segPassingIds(cells, areaMin, areaMax){
   const ids=[]; for(const c of cells) if(c.id>0 && segAreaPasses(c.areaPx, areaMin, areaMax)) ids.push(c.id);
   return ids;
 }
+// ---- Cell number of every localization (cell_id, cell_area) ----
+// cell_id is the mask's label of the cell a loc lies in, 0 = none: background, outside the mask, or a cell outside
+// Min./Max. cell area (what is shown is what Track tracks). One mask holds for the whole movie, so a cell that divides
+// keeps one number; numbers that change with time or a generation would be columns of their own, not another meaning here.
+// id → area of the cells inside the limits.
+function cellAreaMap(cells, areaMin, areaMax){
+  const areaOf=new Map(cells.map(c=>[c.id,c.areaPx]));
+  return new Map(segPassingIds(cells, areaMin, areaMax).map(id=>[id, areaOf.get(id)]));
+}
+// Writes both fields into rows (locs or merged events) from index `from` on; returns how many lie in a cell.
+function markCells(rows, segLabels, areas, from=0){
+  let n=0;
+  for(let i=from;i<rows.length;i++){
+    const L=rows[i], id=cellIdForLoc(L, segLabels), a=areas.get(id);
+    if(a===undefined){ L.cell_id=0; L.cell_area=0; } else { L.cell_id=id; L.cell_area=a; n++; }
+  }
+  return n;
+}
+// Which mask and limits an array of locs/events was last marked with (n: how many rows, an array may grow while
+// streaming). pcForgetIndex() starts it anew, since it is called wherever positions move in place.
+let _cellMarks=new WeakMap();
+// Brings the cell numbers of rows up to date with the committed mask. Called by everything that reads them (table, filters,
+// export, track data) rather than by everything that changes a mask or the locs. Without a mask, numbers from a file stay.
+// After a per-cell Track the locs keep the numbers their tracks were linked with, until the next Track or mask.
+function syncCellIds(rows=lastResult?.locs){
+  const M=segmentedImageLabels;
+  if(!rows || !M || (rows===lastResult?.locs && lastSpt?.usedSegmentation)) return;
+  const g=segAreaGate(), was=_cellMarks.get(rows), same=was && was.mask===M && was.key===g.key;
+  if(same && was.n===rows.length) return;
+  markCells(rows, M, cellAreaMap(segmentedImageData, g.lo, g.hi), same && was.n<rows.length ? was.n : 0);
+  _cellMarks.set(rows, {mask:M, key:g.key, n:rows.length});
+}
+const isCellFilter=f=>/\bcell_(id|area)\b/i.test(f.expr);
+// After a change of mask, area limits or positions: committed table filters on the cell columns are applied again. Other
+// filters don't depend on them, and a table that isn't open reads the numbers when it opens.
+function refreshCellIds(){
+  if(lastResult && segmentedImageLabels && _tableFilters.some(isCellFilter)) rebuildTableData();
+}
+// The mask is dropped while its localizations stay: their numbers go with it, and so do filters on them, except the
+// numbers a per-cell Track used.
+function forgetCellIds(){
+  if(!lastResult || lastSpt?.usedSegmentation) return;
+  for(const rows of [lastResult.locs, _clusterCache?.events])
+    if(rows && rows[0]?.cell_id!==undefined) for(const L of rows){ L.cell_id=undefined; L.cell_area=undefined; }
+  _cellMarks=new WeakMap();
+  _trackTableFilters=_trackTableFilters.filter(f=>!isCellFilter(f));
+  const gone=_tableFilters.filter(isCellFilter);
+  if(!gone.length) return;
+  _tableFilters=_tableFilters.filter(f=>!isCellFilter(f)); rebuildTableData();
+  log(`!!! Table filter ${gone.map(f=>f.expr).join(', ')} removed: its segmentation mask is gone — segment again, then add the filter again.`);
+}
 // Tracks each qualifying cell separately so no track crosses a cell boundary,
-// offsetting track ids to stay unique. cell_id -1 locs get track_id -1.
+// offsetting track ids to stay unique. Locs in no cell (cell_id 0) get track_id -1.
 // Cell areas are recomputed from segLabels (not the segmentedImageData
 // global, which headless analyze() never fills).
 async function linkTracksPerCell(locs, px, config, segLabels, areaMin, areaMax, onProgress=()=>{}){
   const cells=computeSegmentedImageData(segLabels.arr,segLabels.w,segLabels.h);
-  const areaOf=new Map(cells.map(c=>[c.id,c.areaPx])), passing=new Set(segPassingIds(cells, areaMin, areaMax));
+  const areas=cellAreaMap(cells, areaMin, areaMax);
   const byCell=new Map(), excluded=[];
   for(const L of locs){
-    const rawId=cellIdForLoc(L, segLabels), area=areaOf.get(rawId);
-    if(passing.has(rawId)){ let a=byCell.get(rawId); if(!a){a=[]; byCell.set(rawId,a);} a.push({...L, cell_id:rawId, cell_area:area}); }
-    else excluded.push({...L, cell_id:-1, cell_area:-1, track_id:-1});
+    const rawId=cellIdForLoc(L, segLabels), area=areas.get(rawId);
+    if(area!==undefined){ let a=byCell.get(rawId); if(!a){a=[]; byCell.set(rawId,a);} a.push({...L, cell_id:rawId, cell_area:area}); }
+    else excluded.push({...L, cell_id:0, cell_area:0, track_id:-1});
   }
   const cellIds=[...byCell.keys()].sort((a,b)=>a-b);
   let idOffset=0, out=[];
@@ -23309,7 +23362,8 @@ function sptTrackSummary(locs, px){
   for(const L of locs){
     if(L.track_id===undefined || L.track_id<0) continue;
     let a=byTrack.get(L.track_id);
-    if(!a){ a={n:0,sumX:0,sumY:0,minF:Infinity,maxF:-Infinity,D:NaN}; byTrack.set(L.track_id,a); }
+    if(!a){ a={n:0,sumX:0,sumY:0,minF:Infinity,maxF:-Infinity,D:NaN,cell:L.cell_id}; byTrack.set(L.track_id,a); }
+    if(L.cell_id!==a.cell) a.cell=0;   // a track of the whole field that crosses a cell's border is in none
     a.n++; a.sumX+=L.x; a.sumY+=L.y;
     if(L.frame<a.minF) a.minF=L.frame;
     if(L.frame>a.maxF) a.maxF=L.frame;
@@ -23318,18 +23372,20 @@ function sptTrackSummary(locs, px){
   return [...byTrack.entries()].sort((a,b)=>a[0]-b[0]).map(([track_id,a])=>({
     track_id, n_locs:a.n, D_coeff:a.D, mean_x:(a.sumX/a.n+LOC_PX_EDGE)*px, mean_y:(a.sumY/a.n+LOC_PX_EDGE)*px,
     first_frame:a.minF+1, last_frame:a.maxF+1,   // 1-indexed, same convention buildCsvText() uses for the per-loc "frame" column
+    ...(a.cell===undefined?{}:{cell_id:a.cell}),
   }));
 }
 // CSV text for sptTrackSummary()'s own per-track rows — "Save track data"'s
 // output shape.
 function buildSptSummaryCsvText(rows){
-  const lines=['"track_id","n_locs","D_coeff [um^2/s]","mean_x [nm]","mean_y [nm]","first_frame","last_frame"'];
-  for(const r of rows) lines.push(`${r.track_id},${r.n_locs},${isFinite(r.D_coeff)?r.D_coeff.toFixed(4):''},${r.mean_x.toFixed(1)},${r.mean_y.toFixed(1)},${r.first_frame},${r.last_frame}`);
+  const lines=['"track_id","n_locs","D_coeff [um^2/s]","mean_x [nm]","mean_y [nm]","first_frame","last_frame"'+(rows[0]?.cell_id===undefined?'':',"cell_id"')];
+  for(const r of rows) lines.push(`${r.track_id},${r.n_locs},${isFinite(r.D_coeff)?r.D_coeff.toFixed(4):''},${r.mean_x.toFixed(1)},${r.mean_y.toFixed(1)},${r.first_frame},${r.last_frame}${r.cell_id===undefined?'':','+r.cell_id}`);
   return lines.join('\n')+'\n';
 }
 // "Save track data" button handler: one row per track (not per loc).
 async function exportSptSummary(){
   if(!lastResult || !lastResult.locs.length){ log('!!! Save track data: no localisations — run Localize, then Track.'); return; }
+  syncCellIds();
   const rows=sptTrackSummary(lastResult.locs, lastResult.px);
   if(!rows.length){ log('!!! Save track data: no tracked localisations — run Track first.'); return; }
   const csvText=buildSptSummaryCsvText(rows);
@@ -23347,11 +23403,12 @@ async function exportSptSummary(){
 let _trackTableState={sortCol:'track_id', sortDir:1}, _trackTableData=null, _trackTableFiltered=null, _trackTableFilters=[];
 function openTrackTable(){
   if(!lastResult || !lastResult.locs.length){ log('!!! Show track data: no localisations — run Localize, then Track.'); return; }
+  syncCellIds();
   const rows=sptTrackSummary(lastResult.locs, lastResult.px);
   if(!rows.length){ log('!!! Show track data: no tracked localisations — run Track first.'); return; }
   _trackTableData={
-    cols:['track_id','n_locs','D_coeff','mean_x','mean_y','first_frame','last_frame'],
-    dec:{track_id:0,n_locs:0,D_coeff:4,mean_x:1,mean_y:1,first_frame:0,last_frame:0},
+    cols:['track_id','n_locs','D_coeff','mean_x','mean_y','first_frame','last_frame',...(rows[0].cell_id===undefined?[]:['cell_id'])],
+    dec:{track_id:0,n_locs:0,D_coeff:4,mean_x:1,mean_y:1,first_frame:0,last_frame:0,cell_id:0},
     unit:{D_coeff:'µm²/s',mean_x:'nm',mean_y:'nm'},
     rows,
   };
@@ -23899,12 +23956,13 @@ async function ensureSegSource(st){
   finally{ if(segSourceLoading?.promise===promise) segSourceLoading=null; }
 }
 function clearSegmentationResult(restoreRaw=false){
-  const wasOn=srSegLayerOn();
+  const wasOn=srSegLayerOn(), hadMask=!!segmentedImageLabels;
   segmentedImageData=null; segmentedImageLabels=null; rawSegView=false; segSourceShowing=false; segImageHeld=false;
   $('segShowModeBtn').style.display='none'; segShowMode='image';
   srSegOverlayOn=false; srSourceOverlayOn=false; _segOverlayCanvas=null; _segOverlayForLabels=null; _srSourceCanvas=null;
   $('srSegOverlayBtn').style.display='none'; $('srSegOverlayBtn').textContent='Show segm.'; syncButtons();
-  if(!restoreRaw) return;
+  if(!restoreRaw) return;   // new data: its locs come with their own numbers
+  if(hadMask) forgetCellIds();   // without one the numbers are a loaded file's own
   if(wasOn && srFull) drawView();
   if(stack){ showFrame(+$('scrub').value||0); }
   else{
@@ -23999,14 +24057,11 @@ function segLoadRestore(carry, w, h, what){
   log(`Segmentation kept for the ${what}: ${[carry.source && `source image ${carry.source.name}`, carry.mask && `its mask (${segmentedImageData.length} cells)`].filter(Boolean).join(', ')}.`);
 }
 function acceptSegmentation(img,w,h,source){
-  const hadSpt=!!lastSpt, hadCellIds=!!lastResult?.locs.some(L=>L.cell_id!==undefined);
-  if(hadSpt || hadCellIds){
-    for(const L of lastResult.locs){
-      L.cell_id=undefined; L.cell_area=undefined;
-      if(hadSpt){ L.track_id=undefined; L.D_coeff=undefined; }
-    }
+  // Tracks linked per cell belong to the mask they were linked with; other tracks and the table's filters stay.
+  if(lastSpt?.usedSegmentation){
+    for(const L of lastResult.locs){ L.cell_id=undefined; L.cell_area=undefined; L.track_id=undefined; L.D_coeff=undefined; }
     clearDerivedSptState();
-    if(hadSpt) log('Segmentation changed; click Track to recompute tracks and cell assignments.');
+    log('Segmentation changed; click Track to recompute tracks and cell assignments.');
   }
   drawSegmentedImage(img,w,h,source);
   if(updateCsvSegmentationField()) rerender();
@@ -24016,6 +24071,7 @@ function acceptSegmentation(img,w,h,source){
   segShowMode='image'; syncSegShowModeBtn();
   $('srSegOverlayBtn').style.display=''; syncSrSegOverlayBtn(); syncButtons();
   if(srSegLayerOn() && srFull) drawView();
+  refreshCellIds();
 }
 // Drops the tracks and the overlay and toggles that show them.
 function clearTrackState(){
@@ -25411,7 +25467,7 @@ function updateSegOpacity(){
 // committed Segmented image, the SR overlay, the live mask) and the cell counts from the label areas already held: no
 // network and no watershed. The area histogram dims the cells outside and ends its axis near an entered Max.
 let _segAreaRaf=0;                                   // the pending typing repaint
-function changeSegArea(){
+function changeSegArea(settled=true){
   if(!$('applySegmentation').checked) return;
   if(segmentedImageLabels){
     if(!segSourceShowing && rawSegView && $('rawTitle').textContent==='Segmented image'){
@@ -25424,9 +25480,10 @@ function changeSegArea(){
   }
   if(segLive.shown) segLiveRedraw();
   syncSegModelInfo();
+  if(settled) refreshCellIds();
 }
 // Typing repaints at most once per frame (input); the change that follows finds the pixels painted at these limits and only redraws.
-function inputSegArea(){ if(!_segAreaRaf) _segAreaRaf=requestAnimationFrame(()=>{ _segAreaRaf=0; changeSegArea(); }); }
+function inputSegArea(){ if(!_segAreaRaf) _segAreaRaf=requestAnimationFrame(()=>{ _segAreaRaf=0; changeSegArea(false); }); }
 $('segAreaMin').addEventListener('input', inputSegArea);
 $('segAreaMin').addEventListener('change', changeSegArea);
 $('segAreaMax').addEventListener('input', inputSegArea);
@@ -28139,7 +28196,7 @@ const LOC_COLUMNS=[
   {key:'nMerged', names:['n_merged'], kind:'', unit:'frames', emptyZero:true, table:{name:'nmerged'}, get:L=>L.nMerged===undefined?NaN:L.nMerged||1},
   {key:'track_id', names:['track_id'], kind:''},
   {key:'D_coeff', names:['d_coeff'], kind:'', out:'D_coeff', unit:'um^2/s', dec:4, table:{unit:'µm²/s'}},   // only tracks past the length filter have one
-  {key:'cell_id', names:['cell_id'], kind:'', group:'c'}, {key:'cell_area', names:['cell_area'], kind:'', unit:'px', group:'c'},   // per-cell tracking; id −1 = no qualifying cell; area in mask px
+  {key:'cell_id', names:['cell_id'], kind:'', group:'c'}, {key:'cell_area', names:['cell_area'], kind:'', unit:'px', group:'c'},   // syncCellIds(): 0 = in no cell; area in mask px
   {key:'llr', names:['llr'], kind:'', dec:3, table:{unit:'/px', dec:2}},   // the MLE shape test's statistic
 ];
 // The exported value of a column without its own get. The field access is compiled per column: one shared `L[key]` costs
@@ -28602,7 +28659,6 @@ function rescaleLoadedCsv(newPx){
   const pixelFields=['sigma','sigma1st','sx','sy','lpx','lpy',
     'sx0th','sy0th','sx1st','sy1st','sxAA','syAA'];
   const hadSpt=!!lastSpt?.usedSegmentation;
-  const hadCellIds=!!segmentedImageLabels && lastResult.locs.some(L=>L.cell_id!==undefined);
   for(const rows of [lastResult.locs,sSmlmOriginalLocs,sSmlmPairedLocs,lastSpt?.locs]){
     if(!rows) continue;
     for(const L of rows){
@@ -28610,8 +28666,7 @@ function rescaleLoadedCsv(newPx){
       seen.add(L);
       for(const key of posFields) if(Number.isFinite(L[key])) L[key]=(L[key]+E)*factor-E;
       for(const key of pixelFields) if(Number.isFinite(L[key])) L[key]*=factor;
-      if(hadCellIds){ L.cell_id=undefined; L.cell_area=undefined; }
-      if(hadSpt){ L.track_id=undefined; L.D_coeff=undefined; }
+      if(hadSpt){ L.cell_id=undefined; L.cell_area=undefined; L.track_id=undefined; L.D_coeff=undefined; }
     }
   }
   for(const key of ['fdx','fdy','segdx','segdy']){
@@ -28627,18 +28682,19 @@ function rescaleLoadedCsv(newPx){
   }
   lastResult.csvInferredW=Math.ceil(maxX+LOC_PX_EDGE)+10;
   lastResult.csvInferredH=Math.ceil(maxY+LOC_PX_EDGE)+10;
-  if(hadSpt || hadCellIds){
+  if(hadSpt){
     const wasSptPlot=rawPlotName==='sptMsd' || (rawPlotName==='histogram' && ['log10(D)','SPT track length'].includes(histData?.col));
     clearDerivedSptState();
     if(wasSptPlot && segmentedImageLabels) drawSegShow();
     else if(wasSptPlot) setRawPlot(false);
-    if(hadSpt) log('Pixel size updated; click Track to recompute tracks and cell assignments.');
+    log('Pixel size updated; click Track to recompute tracks and cell assignments.');
   }
   if(segmentedImageLabels) updateCsvSegmentationField();
   else{
     lastResult.w=lastResult.csvInferredW; lastResult.h=lastResult.csvInferredH;
     setFrameAspect(lastResult.w,lastResult.h);
   }
+  refreshCellIds();
   return true;
 }
 async function loadCsvFile(f, opts={}){
@@ -29846,7 +29902,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.1-dev · build 2026-12-25n — development version after v0.14.0.`);
+log(`webSMLM v0.14.1-dev · build 2026-12-25o — development version after v0.14.0.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -30063,9 +30119,11 @@ function getClusterParams(){ let xy=0,z=0,memory=0; for(const f of _tableFilters
 function getBaseLocs(){
   if(!lastResult) return [];
   const {xy,z,memory}=getClusterParams();
+  syncCellIds();
   if(!xy && !z) return lastResult.locs;
-  if(_clusterCache && _clusterCache.locsRef===lastResult.locs && _clusterCache.xy===xy && _clusterCache.z===z && _clusterCache.memory===memory) return _clusterCache.events;
+  if(_clusterCache && _clusterCache.locsRef===lastResult.locs && _clusterCache.xy===xy && _clusterCache.z===z && _clusterCache.memory===memory){ syncCellIds(_clusterCache.events); return _clusterCache.events; }
   const events=clusterEvents(lastResult.locs, xy, z, lastResult.px, memory);
+  syncCellIds(events);   // an event lies in the cell of its averaged position
   _clusterCache={locsRef:lastResult.locs, xy, z, memory, events};
   return events;
 }
@@ -30139,7 +30197,7 @@ function parseFilter(str,cols,valueOf){
   for(let i=0;i<parts.length;i++){ if(i%2===1){ ops.push(parts[i].toLowerCase()); continue; }
     const m=parts[i].match(/^\s*([a-zA-Z_]\w*)\s*(>=|<=|!=|==|=|>|<)\s*(-?[0-9.eE+]+)\s*$/);
     if(!m) return {ok:false, err:`can't parse "${parts[i].trim()}"`};
-    const f=cols.find(c=>c.toLowerCase()===m[1].toLowerCase()); if(!f) return {ok:false, err:`no column "${m[1]}"`};
+    const f=cols.find(c=>c.toLowerCase()===m[1].toLowerCase()); if(!f) return {ok:false, err:`no column "${m[1]}"${/^cell_/i.test(m[1])?' — it needs a segmentation mask':''}`};
     conds.push({f, op:m[2]==='='?'==':m[2], v:parseFloat(m[3])}); }
   const test=(c,item,i)=>{ const v=valueOf(item,i,c.f); if(!isFinite(v)) return false;
     return c.op==='>'?v>c.v:c.op==='<'?v<c.v:c.op==='>='?v>=c.v:c.op==='<='?v<=c.v:c.op==='=='?v===c.v:v!==c.v; };
@@ -30201,7 +30259,7 @@ function tableFilterExprList(){ return _tableFilters.map(f=>f.exprCLI||f.expr); 
 // DOM-free replay of a filter session (analyze()'s config.tableFilters): applies
 // each expression in order (clustering changes the base; others AND together)
 // and returns the filtered locs. commitFilter() keeps its own incremental path.
-function tableFiltersCore(locs, px, exprList){
+function tableFiltersCore(locs, px, exprList, segCtx=null){
   let cluster={xy:0, z:0, memory:0}, base=locs, info=tableColumnInfo(locs,false,px);
   const ordinary=[];
   for(const raw of exprList){
@@ -30210,6 +30268,7 @@ function tableFiltersCore(locs, px, exprList){
       const axis=cm[1].toLowerCase(), val=/^inf/i.test(cm[3])?Infinity:parseFloat(cm[3]);
       cluster[axis]=val;   // one active threshold per axis — replace, don't stack, same as commitFilter()
       base = (cluster.xy||cluster.z) ? clusterEvents(locs, cluster.xy, cluster.z, px, cluster.memory) : locs;
+      if(segCtx && base!==locs) markCells(base, segCtx.labels, cellAreaMap(segCtx.cells||computeSegmentedImageData(segCtx.labels.arr, segCtx.labels.w, segCtx.labels.h), segCtx.areaMin, segCtx.areaMax));
       info = tableColumnInfo(base, base!==locs, px);
       continue;
     }
@@ -30853,7 +30912,7 @@ async function analyze(config){
   // config.sptTrack = Track (MODULE: spt). Runs after correctDrift: uncorrected drift would inflate the
   // diffusion coefficients, and sptCore() never drops rows (track_id/D_coeff are added columns).
   //
-  // config.segmentationFile = Apply segmentation + Load segm. image: per-cell tracking (segCtx). Loaded as
+  // config.segmentationFile = Apply segmentation + Load segm. image: the cell numbers and per-cell tracking (segCtx). Loaded as
   // config.file is (loadTiffFile(), frame 0 only); segAreaMin/segAreaMax are ordinary PARAMS. Never touches the
   // interactive segmentedImageLabels/segmentedImageData or draws anything.
   //
@@ -30908,9 +30967,9 @@ async function analyze(config){
       else await onRecordBlob(cfg.onRecord, 'segtif', new Blob(encodeTiff16([res.labels], sw, sh, {pxNm:cfg.pxnm}).parts));
     }
   }
-  let spt=null;
-  if(cfg.sptTrack && locs.length){
-    let segCtx=null;
+  // Every localization gets its cell number (cell_id, 0 = none) from the mask, with or without sptTrack.
+  let spt=null, segCtx=null;
+  if(locs.length){
     if(cfg.segmentationFile){
       const segStack = await loadTiffFile(cfg.segmentationFile, onLog);
       if(segStack.n>1) onLog(`!!! Segmentation image has ${segStack.n} frames — using frame 1 only.`);
@@ -30923,6 +30982,13 @@ async function analyze(config){
       segCtx = { labels:{arr:segImg,w:mw,h:mh}, areaMin:cfg.segAreaMin, areaMax:cfg.segAreaMax };
     }
     else if(segLabels) segCtx = { labels:segLabels, areaMin:cfg.segAreaMin, areaMax:cfg.segAreaMax };
+  }
+  if(segCtx && !cfg.sptTrack){
+    segCtx.cells=computeSegmentedImageData(segCtx.labels.arr, segCtx.labels.w, segCtx.labels.h);
+    const n=markCells(locs, segCtx.labels, cellAreaMap(segCtx.cells, segCtx.areaMin, segCtx.areaMax));
+    onLog(`${n.toLocaleString()}/${locs.length.toLocaleString()} localization(s) lie in a cell (cell_id; 0 = none).`);
+  }
+  if(cfg.sptTrack && locs.length){
     const sr = await runStage('spt', stageCtx,
       () => sptCore(locs, cfg.pxnm, cfg, {onLog, onProgress, onRecord:cfg.onRecord}, segCtx), null);
     locs = sr.locs;
@@ -30932,7 +30998,7 @@ async function analyze(config){
   // filtered set while drift/NeNA/FRC reflect the full data.
   if(cfg.tableFilters && cfg.tableFilters.length && locs.length){
     const nBefore=locs.length;
-    locs = tableFiltersCore(locs, cfg.pxnm, cfg.tableFilters);
+    locs = tableFiltersCore(locs, cfg.pxnm, cfg.tableFilters, segCtx);
     onLog(`Table filters (${cfg.tableFilters.join(' | ')}): ${nBefore.toLocaleString()} -> ${locs.length.toLocaleString()} rows.`);
   }
   // Timed like every other stage. There is no GPU path here and never will be —
