@@ -153,7 +153,7 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
     algorithm.
   - **FFT-based automatic angle/distance detection**, matching `sSMLMAnalyzer`'s
     `AngleAnalyzer.java` (render localizations to an image, 2D-FFT it, find the dominant periodic
-    peak — not a drop-in for webSMLM's own inline FFT, a 1D radix-2 transform for FRC). **Preview
+    peak — not a drop-in for webSMLM's own inline FFT, a 1D radix-4 transform for FRC). **Preview
     pairs**' distance/angle histograms cover the same "find my window" need more simply for now.
   - A minimum-neighbour-count spatial consistency filter (reject sparse false pairs with too few
     nearby confirmed pairs) — `sSMLMAnalyzer` has one, webSMLM doesn't.

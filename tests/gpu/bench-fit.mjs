@@ -107,6 +107,11 @@ async function runLocalize(page, useGpu) {
   return page.evaluate(async (useGpu) => {
     document.getElementById('useGpu').checked = useGpu;
     document.getElementById('useGpu').dispatchEvent(new Event('change'));
+    // run() still renders the final image after runCore() returned: Localize stays disabled until then
+    for (const t = performance.now(); document.getElementById('runBtn').disabled;) {
+      if (performance.now() - t > 60000) throw new Error('Localize stayed disabled for 60s');
+      await new Promise(r => setTimeout(r, 20));
+    }
     let captured = null;
     const orig = window.runCore;
     window.runCore = async function (...args) {

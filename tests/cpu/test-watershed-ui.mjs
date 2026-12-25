@@ -538,7 +538,7 @@ try {
     const publishedMask=await resolveDatasetFile(dataset,'mask');
     const locFile=await resolveDatasetFile(dataset,'localizationsPart1');
     if(!brightfield || !publishedMask || !locFile) continue;
-    await page.evaluate(() => { $('pxnm').value='100'; });
+    await page.evaluate(() => { $('pxnm').value='100'; $('segAreaMax').value=''; });   // the limit entered above would stay and hide the large cells
     await page.setInputFiles('#file',locFile);
     await page.waitForFunction(n => lastResult?.fromCsv && lastResult.locs.length===n,count);
     await page.evaluate(() => { $('applySegmentation').checked=true; $('applySegmentation').dispatchEvent(new Event('change')); });

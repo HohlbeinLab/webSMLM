@@ -1000,7 +1000,8 @@ Editing a `.java` file does not update `target/webSMLM_Streaming.jar`; rebuild b
 mvn package -Dmm.install.dir="C:\path\to\your\Micro-Manager-install"
 ```
 
-(requirements in the plugin's README: MM 2.0, JDK 11+, Maven 3.6+; without `mvn`, use `javac`/`jar`
+(on macOS `ij.jar` sits in `ImageJ.app/Contents/Java/`: point `mm.install.dir` at a folder with links to it and to `plugins/`, then release with
+`--no-build`; requirements in the plugin's README: MM 2.0, JDK 11+, Maven 3.6+; without `mvn`, use `javac`/`jar`
 with the jars `pom.xml` lists). Confirm the jar contains the change (`jar tf`/`javap`). `target/` is
 gitignored; distribute jars via a GitHub Release asset (`npm --prefix tools run plugin:release`, see Branch & release workflow).
 
