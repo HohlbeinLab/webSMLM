@@ -85,27 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2824  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3770  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4000  synthetic stack generator ("Simulate movie")
-    validation       6808  ground-truth scoring for simulated data ("Compare to GT")
-    detect           7746  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              7983  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           8661  super-resolution accumulation, view, colour maps, plots
-    workers         11617  frame-parallel detect/fit worker pool
-    gpu             12350  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
-    export          14981  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15493  astigmatic width-vs-z bead calibration
-    drift           15905  AIM and cross-correlation drift correction
-    locprecision    17855  NeNA and FRC
-    sSMLM           18995  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19600  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        21705  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             22842  single-particle tracking and diffusion coefficients
-    pipeline        25390  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26402  Micro-Manager/pycromanager bridge (experimental)
-    table           29921  localizations table, filters, histograms, clustering
-    headless API    30557  window.webSMLM.analyze()/analyzeBatch()
+    params           2825  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3771  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4001  synthetic stack generator ("Simulate movie")
+    validation       6809  ground-truth scoring for simulated data ("Compare to GT")
+    detect           7747  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              7984  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           8662  super-resolution accumulation, view, colour maps, plots
+    workers         11618  frame-parallel detect/fit worker pool
+    gpu             12351  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
+    export          14982  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15494  astigmatic width-vs-z bead calibration
+    drift           15906  AIM and cross-correlation drift correction
+    locprecision    17856  NeNA and FRC
+    sSMLM           18997  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          19602  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        21707  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             22844  single-particle tracking and diffusion coefficients
+    pipeline        25392  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26404  Micro-Manager/pycromanager bridge (experimental)
+    table           29919  localizations table, filters, histograms, clustering
+    headless API    30555  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1768,7 +1768,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-25a</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-25b</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -1848,7 +1848,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         <label class="row" title="Camera baseline (ADU) subtracted before the gain conversion">Camera offset (ADU) <input type="number" id="camoffset" value="0" min="0" max="65535" step="1" class="num"></label>
         <label class="row" title="Variance inflation from an EMCCD's gain register (Var = F²·N). 1 for sCMOS/CCD, 2 for an EMCCD at high gain. Positions do not change; the photon counts and the fit's own uncertainty do.">Excess noise F² <input type="number" id="cameraExcessNoise" value="1" min="1" max="4" step="0.05" class="num"></label>
         <div class="btnrow" style="margin-top:2px">
-          <button id="gainOffsetFromPcfoBtn" disabled style="grid-column:2" title="Fill Gain/Camera offset in from a PCFO estimate (runs Estimate first if it hasn't been computed yet)">Get estimate</button>
+          <button id="gainOffsetFromPcfoBtn" disabled style="grid-column:2" title="Estimate gain and offset from the loaded movie and fill in the two fields above (same as Estimate under Gain &amp; offset estimation)">Get estimate</button>
         </div>
         <label class="row" style="margin-top:8px" title="Localization fitter: phasor (fast, closed form), least-squares Gaussian, or Poisson-MLE Gaussian (spherical, elliptical/astigmatic 3D, rotated elliptical)">Fit method
           <select id="method" class="sel">
@@ -2095,7 +2095,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         <label class="row" title="Spatial frequencies above this fraction of Nyquist are treated as pure noise">k_thresh (spatial freq.) <input type="number" id="pcfoK" value="0.9" min="0.1" max="1" step="0.05" class="num"></label>
         <label class="row" title="Read noise plus fixed-pattern offset noise (electrons); 0 if unknown or negligible">Readout noise σ (e⁻) <input type="number" id="pcfoRnstd" value="2.89" min="0" max="200" step="0.01" class="num"></label>
         <div class="btnrow" style="margin-top:6px">
-          <button id="pcfoBtn" type="button" disabled style="grid-column:2" title="Estimate gain/offset from the loaded/simulated stack">Estimate</button>
+          <button id="pcfoBtn" type="button" disabled style="grid-column:2" title="Estimate gain and offset from the loaded movie and fill them in under Localisation">Estimate</button>
         </div>
         <button type="button" class="infobtn">more info…</button>
         <div class="hint" hidden id="hint-pcfo"><span class="pill">module: fit</span>
@@ -2105,9 +2105,10 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           no separate calibration acquisition needed. Tiles a sample of frames, measures mean signal vs.
           high-spatial-frequency (noise-only) variance per tile, and fits gain/offset by linear regression, and
           draws a diagnostic signal-vs-noise-variance scatter + fitted line (R²) on the raw panel so the underlying
-          linearity assumption can be checked visually rather than trusted blindly. <b>Estimate</b> only computes —
-          it doesn't touch the Gain / Camera offset fields in Localisation itself; use <b>Get estimate</b>,
-          underneath those two fields, to fill them in (running Estimate first if it hasn't been run yet).</p>
+          linearity assumption can be checked visually rather than trusted blindly. <b>Estimate</b> also
+          fills in <b>Gain</b> and <b>Camera offset</b> under Localisation; <b>Get estimate</b>, underneath those
+          two fields, does exactly the same. The replaced values are written to the log. On EMCCD data the estimated
+          gain is too low by the <b>Excess noise F²</b> (about 2): multiply it by that factor.</p>
           <ul>
           <li><b>Frames sampled</b> — how many seeded-random frames to average over.</li>
           <li><b>k_thresh</b> — spatial-frequency cutoff (fraction of Nyquist) above which content is assumed
@@ -18836,7 +18837,7 @@ async function pcfoTilePointsCpu(stack,idx,S,kThresh,onProgress){
   }
   return pts;
 }
-let pcfoLastPts=null, pcfoLastFit=null, pcfoLastR2=NaN, pcfoLastGain=null, pcfoLastOffset=null;
+let pcfoLastPts=null, pcfoLastFit=null, pcfoLastR2=NaN;
 // Diagnostic scatter (LEFT/raw panel, see the plot pattern in MODULE: render):
 // image signal vs. noise variance per tile, with the fitted line — lets a user
 // visually confirm the tiles fall on a line before trusting the fitted gain/offset.
@@ -18915,10 +18916,10 @@ async function pcfoCore(config, stack, hooks={}){
   const idx=pickSeededFrames(stack.n,NFRAMES,0xC0FFEE);
   onLog(`\nEstimate gain/offset (PCFO): ${idx.length} seeded random frame(s), k_thresh ${K_THRESH}, ${TILES_X}×${TILES_Y} tile(s)/frame @ ${S}px (auto-sized from the ${stack.w}×${stack.h} field of view)…`);
   // PCFO reads gain off the variance-vs-mean slope, and an EM gain register doubles that variance, so on EMCCD
-  // data the number below is gain × F². Say so rather than divide by the F² setting, which would bury an
+  // data the photons/ADU below are the true gain ÷ F². Say so rather than multiply by the F² setting, which would bury an
   // assumption in a measurement.
   if((config.cameraExcessNoise||1)>1)
-    onLog(`!!! Excess noise F² = ${config.cameraExcessNoise} is set: PCFO measures the variance-to-mean slope, which an EM gain register inflates by exactly that factor, so the gain below comes out ~${config.cameraExcessNoise}× too high. Divide it yourself, or estimate gain on data from a camera without a gain register.`);
+    onLog(`!!! Excess noise F² = ${config.cameraExcessNoise} is set: PCFO measures the variance-to-mean slope, which an EM gain register inflates by exactly that factor, so the gain below (photons/ADU) comes out ~${config.cameraExcessNoise}× too low. Multiply it by ${config.cameraExcessNoise} yourself, or estimate gain on data from a camera without a gain register.`);
   // Tile FFTs on the GPU when enabled (stage 'pcfo'), else the CPU.
   let engine=null;
   const pts=await runStage('pcfo', {useGpu:!!config.useGpu, stageTimings:hooks.stageTimings, onLog},
@@ -18960,35 +18961,36 @@ async function pcfoCore(config, stack, hooks={}){
   }
   return { gain, gainStd, offset:fit.offset, offsetStd, r2, pts, fit };
 }
-// "Estimate" button handler: runs pcfoCore() on the loaded stack and plots
-// the signal-vs-noise-variance fit.
+// "Estimate" and "Get estimate" button handler: runs pcfoCore() on the loaded stack, fills
+// Gain/Camera offset (Localisation) with the result and plots the signal-vs-noise-variance fit.
+// Always a fresh estimate, so it follows the current crop and PCFO settings.
 async function estimateGainOffset(){
   if(!stack){ log('!!! Estimate: no movie — load one with Load data or run Simulate movie.'); return; }
   const myEpoch=newEpoch();   // see newEpoch()'s own comment (MODULE: in/out)
   $('pcfoBtn').disabled=true; $('gainOffsetFromPcfoBtn').disabled=true;
   try{
     const cfg={ pcfoFrames:paramValue('pcfoFrames'), pcfoK:paramValue('pcfoK'), pcfoRnstd:paramValue('pcfoRnstd'), useGpu:paramValue('useGpu') };
-    // Logged before running, as estimateGainOffset() (estimate and plot only;
+    // Logged before running, as estimateGainOffset() (no Localize;
     // the analyze() form would also Localize).
     const cmdCfg={estimateGainOffset:true, ...cfg, ...cropCmdFields()};
     logCmd(cmdCfg, overrideWithFields(cmdCfg, 'estimateGainOffset()'));
     const stageTimings=newStageTimings(), t0=performance.now();
-    const r=await pcfoCore(cfg, stack, {onLog:log, onProgress:setProg, stageTimings});
+    const r=await pcfoCore({...cfg, cameraExcessNoise:paramValue('cameraExcessNoise')}, stack, {onLog:log, onProgress:setProg, stageTimings});
     { const e=stageTimings.pcfo; if(e) log(`PCFO tile FFTs: ${e.gpuFailed?'GPU failed, used CPU':e.path==='gpu'?'GPU':'CPU'} (${e.reasons.join(', ')}) · ${(e.ms/1000).toFixed(2)} s; total ${((performance.now()-t0)/1000).toFixed(2)} s.`); }
     if(!r) return;
     if(staleEpoch(myEpoch)) return;   // superseded while pcfoCore() was running — see newEpoch()'s own comment
-    pcfoLastPts=r.pts; pcfoLastFit=r.fit; pcfoLastR2=r.r2; pcfoLastGain=r.gain; pcfoLastOffset=r.offset;
+    pcfoLastPts=r.pts; pcfoLastFit=r.fit; pcfoLastR2=r.r2;
+    applyPcfoEstimate(r);
     drawPcfoPlot();
   }catch(err){ log(`!!! PCFO estimate failed: ${err.name}: ${err.message}`); }
   finally{ $('pcfoBtn').disabled=false; $('gainOffsetFromPcfoBtn').disabled=false; setProg(null); }
 }
-// Applies the last PCFO estimate to Gain/Camera offset (a separate step, so a
-// stale estimate never overwrites hand-set values).
-function transferPcfoEstimate(){
-  if(pcfoLastGain==null || pcfoLastOffset==null) return;
-  $('gain').value=pcfoLastGain.toFixed(3); $('camoffset').value=Math.round(pcfoLastOffset);
+// Writes an estimate to Gain/Camera offset; the replaced values stay readable in the log.
+function applyPcfoEstimate(r){
+  const g0=$('gain').value, o0=$('camoffset').value;
+  $('gain').value=r.gain.toFixed(3); $('camoffset').value=Math.round(r.offset);
   $('gain').dispatchEvent(new Event('change')); $('camoffset').dispatchEvent(new Event('change'));
-  log(`Transferred PCFO estimate: gain = ${pcfoLastGain.toFixed(3)} photons/ADU, offset = ${Math.round(pcfoLastOffset)} ADU.`);
+  log(`Localisation updated: Gain ${g0} -> ${$('gain').value} photons/ADU, Camera offset ${o0} -> ${$('camoffset').value} ADU.`);
 }
 
 /* ===========================================================================
@@ -27042,7 +27044,7 @@ async function runSimulation(){
   }
   logCmd(cmdCfg, overrideWithFields(cmdCfg, 'runSimulation()'));
   const myEpoch=newEpoch();   // see newEpoch()'s own comment (MODULE: in/out)
-  $('genBtn').disabled=true; $('loadBtn').disabled=true; $('runBtn').disabled=true; $('pcfoBtn').disabled=true; $('gainOffsetFromPcfoBtn').disabled=true; $('rawCropBtn').disabled=true; $('calBtn').disabled=true; $('smfretLocateBtn').disabled=true; $('smfretTimeTracesBtn').disabled=true; $('smfretPairingBtn').disabled=true; $('smfretExportTracesBtn').disabled=$('smfretPlotTracesBtn').disabled=true; $('smfretEHistDexRow').style.display='none'; $('smfretEHistAARow').style.display='none'; pcfoLastGain=null; pcfoLastOffset=null; lastNena=null;
+  $('genBtn').disabled=true; $('loadBtn').disabled=true; $('runBtn').disabled=true; $('pcfoBtn').disabled=true; $('gainOffsetFromPcfoBtn').disabled=true; $('rawCropBtn').disabled=true; $('calBtn').disabled=true; $('smfretLocateBtn').disabled=true; $('smfretTimeTracesBtn').disabled=true; $('smfretPairingBtn').disabled=true; $('smfretExportTracesBtn').disabled=$('smfretPlotTracesBtn').disabled=true; $('smfretEHistDexRow').style.display='none'; $('smfretEHistAARow').style.display='none'; lastNena=null;
   // A fresh simulated stack has its own z distribution: clear any zmin/zmax of a PREVIOUS dataset, so View
   // ground truth fills in the range from THIS one.
   $('zmin').value=''; $('zmax').value='';
@@ -27281,7 +27283,7 @@ function clearAnalysisOutputs(){
   pcForgetIndex();
   view3dForget();
   clearTableState();
-  $('runBtn').disabled=true; $('pcfoBtn').disabled=true; $('gainOffsetFromPcfoBtn').disabled=true; $('rawCropBtn').disabled=true; $('calBtn').disabled=true; $('smfretLocateBtn').disabled=true; $('smfretTimeTracesBtn').disabled=true; $('smfretPairingBtn').disabled=true; $('smfretExportTracesBtn').disabled=$('smfretPlotTracesBtn').disabled=true; $('smfretEHistDexRow').style.display='none'; $('smfretEHistAARow').style.display='none'; pcfoLastGain=null; pcfoLastOffset=null; lastNena=null; lastResult=null; srFull=null; srIsPlot=false; srSpots=null; srLocs=null; setSrRecon(false); rawFull=null; rawIsPlot=false; measureLine=null; measurePt0=null; cropPt0=null; cropRect=null; calib=null; groundTruth=null; simTrueDrift=null; lastDrift=null; $('saveBtn').disabled=true; $('driftBtn').disabled=true; $('driftShowBtn').disabled=true; $('nenaBtn').disabled=true; $('sptLocErrorFromNenaBtn').disabled=true; $('frcBtn').disabled=true; $('tableBtn').disabled = true; groundTruthLocs=null; gtShowing=false; srFullBeforeGT=null;
+  $('runBtn').disabled=true; $('pcfoBtn').disabled=true; $('gainOffsetFromPcfoBtn').disabled=true; $('rawCropBtn').disabled=true; $('calBtn').disabled=true; $('smfretLocateBtn').disabled=true; $('smfretTimeTracesBtn').disabled=true; $('smfretPairingBtn').disabled=true; $('smfretExportTracesBtn').disabled=$('smfretPlotTracesBtn').disabled=true; $('smfretEHistDexRow').style.display='none'; $('smfretEHistAARow').style.display='none'; lastNena=null; lastResult=null; srFull=null; srIsPlot=false; srSpots=null; srLocs=null; setSrRecon(false); rawFull=null; rawIsPlot=false; measureLine=null; measurePt0=null; cropPt0=null; cropRect=null; calib=null; groundTruth=null; simTrueDrift=null; lastDrift=null; $('saveBtn').disabled=true; $('driftBtn').disabled=true; $('driftShowBtn').disabled=true; $('nenaBtn').disabled=true; $('sptLocErrorFromNenaBtn').disabled=true; $('frcBtn').disabled=true; $('tableBtn').disabled = true; groundTruthLocs=null; gtShowing=false; srFullBeforeGT=null;
   setViewGtBtn(false);
   $('sSmlmPreviewBtn').disabled=true; $('sSmlmPairBtn').disabled=true; $('sSmlmUnpairBtn').disabled=true; $('sSmlmHistBtn').disabled=true; $('sSmlmHistModeBtn').style.display='none'; $('sSmlmColorBtn').style.display='none'; $('smfretAlignOverlayBtn').style.display='none'; smfretAlignOverlayCanvas=null; smfretAlignOverlayData=null; smfretAlignOverlayShowing=false; $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false); sSmlmOriginalLocs=null; sSmlmPairedLocs=null; sSmlmShowingRaw=false; sSmlmPrevLut=null; setSptTrackHasLocs(false); $('sptHistBtn').disabled=true; $('sptHistModeBtn').style.display='none'; $('sptSaveBtn').disabled=true; $('sptShowTracksBtn').disabled=true; $('sptShowTrackDataBtn').disabled=true; { const b=$('srTracksOverlayBtn'); if(b){ b.style.display='none'; b.textContent='Show tracks'; } } srTracksOverlayOn=false; selectedTrackId=null; lastSpt=null;
   // A new stack replaces any crop: its rectangle and originalStack belong to the previous one.
@@ -27712,11 +27714,7 @@ function cycleTruthPlotMode(){
 }
 $('truthPlotModeBtn').addEventListener('click',cycleTruthPlotMode);
 $('pcfoBtn').addEventListener('click',estimateGainOffset);
-// Runs the PCFO estimate first if there is none yet, then fills gain/offset.
-$('gainOffsetFromPcfoBtn').addEventListener('click', async ()=>{
-  if(pcfoLastGain==null || pcfoLastOffset==null) await estimateGainOffset();
-  transferPcfoEstimate();   // no-ops silently if the estimate still failed — estimateGainOffset() already logged why
-});
+$('gainOffsetFromPcfoBtn').addEventListener('click',estimateGainOffset);
 
 // Whether the current method/localize3D combination produces real z; shared
 // by updateMethodUI() and applyWinrDefault().
@@ -29809,7 +29807,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.11-dev · build 2026-12-25a — development version after v0.13.10.`);
+log(`webSMLM v0.13.11-dev · build 2026-12-25b — development version after v0.13.10.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));

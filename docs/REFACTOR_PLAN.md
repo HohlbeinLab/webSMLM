@@ -489,9 +489,9 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
   (offset + read-noise variance, one file) and, for gain, a loader for SEVERAL movies at different
   known-varying conditions (a bright series or an exposure-time ladder) — genuinely new file/
   condition-management UI, not a reuse of whatever single stack happens to already be loaded. The
-  two existing buttons keep doing their own jobs, not new ones: **Estimate** runs either the current
+  existing **Estimate** button keeps its job: it runs either the current
   pooled-global regression (EMCCD) or the new per-pixel regression across the loaded calibration
-  movie(s) (sCMOS); **Transfer estimates** either writes the scalar `gain`/`camoffset` fields as it
+  movie(s) (sCMOS); filling in the result either writes the scalar `gain`/`camoffset` fields as it
   does today, or — sCMOS path — stashes the computed maps into new module-level state the fit
   pipeline reads instead of a scalar.
 
@@ -500,7 +500,7 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
     (https://picassosr.readthedocs.io/en/latest/localize.html#scmos-camera-calibration): dark movie
     (1000+ frames) → offset + read-noise-variance maps; optional bright reference series at several
     illumination levels → gain map. Loaded maps override the scalar `gain`/`camoffset` fields (set
-    to the maps' own medians, then disabled) — matches the "Transfer estimates" idea above closely.
+    to the maps' own medians, then disabled) — matches the idea above closely.
   - Diekmann, Deschamps, Li et al., "Photon-free (s)CMOS camera characterization…," *Nat. Commun.*
     **13**, 3362 (2022), https://doi.org/10.1038/s41467-022-30907-2, and its companion tool
     **ACCéNT** (github.com/ries-lab/Accent, GPL-3.0) — see the comparison above.

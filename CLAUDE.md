@@ -71,7 +71,8 @@ what makes GUI and command-line use interchangeable.
   - `addNumberSteppers()` wraps every `input.num` in `.numstep` with always-visible −/+ buttons
     (native spinners hidden), reading each field's own min/max/step and dispatching real events.
   - `pxnm` and `frametime` are pinned at the top of the sidebar (per-dataset acquisition properties);
-    `gain`/`camoffset`/**Get estimate** sit at the top of **Localisation**.
+    `gain`/`camoffset`/**Get estimate** sit at the top of **Localisation**; **Get estimate** and PCFO's
+    **Estimate** are one function (`estimateGainOffset()`: fresh estimate, fills both fields, plots).
   - No control label ends in "?". A disabled `select.sel` needs its explicit
     `{opacity:.45;cursor:not-allowed}` rule (its `color:var(--fg)` defeats native dimming).
   - Memory defaults: `memBudgetGB` (Total memory budget) is an opt-in ceiling (default Infinity),
@@ -256,8 +257,8 @@ what makes GUI and command-line use interchangeable.
     photons/bg/bgstd back by F²; positions are untouched, the CRLB widens by exactly F. `fitCandidate()`
     applies it, the one "which fitter" function of every CPU path (worker, serial loop, live preview, shape-test probe, GPU
     fallback; `addFitZ()` is the one z step), and the GPU result loop does (`makeGpuFitAccumulator()`; its seeds are packed
-    with the already-divided gain). **A new fit dispatch path uses these two functions.** PCFO measures gain·F² on EMCCD data and warns instead of
-    dividing.
+    with the already-divided gain). **A new fit dispatch path uses these two functions.** PCFO reads gain (photons/ADU) ÷ F² on EMCCD data and warns instead of
+    multiplying.
   - PSF-model fitting (`psfmle`) and `detection_mergeRadius` live on the `psf_fitting` branch.
 
 - **render** — accumulates locs into `srFull` (dense, O(W·H)); `view` is zoom/pan (zoom = CSS px

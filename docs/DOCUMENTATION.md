@@ -879,7 +879,8 @@ through shot noise; out-of-focus emitters cost both.
   how far read noise is pushed below the signal.
 - **Analysing EMCCD data**: set **Excess noise F²** (Localisation) to **2**. Positions do not change,
   but the reported precision becomes honest (CRLB coverage of the true error 0.66 at F² = 1, 0.93 at
-  F² = 2). **Get estimate** (PCFO) on EMCCD data measures gain × F² (it warns when F² > 1).
+  F² = 2). **Get estimate** (PCFO) on EMCCD data gives the gain (photons/ADU) divided by F²;
+  multiply it by F² (it warns when F² > 1).
 
 #### Drift and field of view
 
@@ -1100,9 +1101,9 @@ separate, one-off tool living in this module: Rieger–Heintzman PCFO
 gain/offset estimation from a loaded/simulated stack directly (no
 calibration acquisition needed) — see
 [§3/Gain-offset estimation (PCFO)](#pcfo-params). Its
-interactive wrapper is `estimateGainOffset()` (the **Estimate** button;
-`transferPcfoEstimate()`, the separate **Transfer estimates** button, then
-applies the result to `gain`/`camoffset`); `pcfoCore()` itself is DOM-free,
+interactive wrapper is `estimateGainOffset()` (the **Estimate** and
+**Get estimate** buttons, which do the same: estimate, fill `gain`/`camoffset`
+through `applyPcfoEstimate()` and draw the plot); `pcfoCore()` itself is DOM-free,
 same `*Core(config, stack,
 hooks)` split as `runCore`/`driftCore`/`calibrationCore`, reachable
 headlessly via `config.estimateGainOffset` ([§8](#8-headless-api-window-websmlm)).
@@ -3708,9 +3709,10 @@ Rieger, <a href="https://arxiv.org/abs/1611.05654" target="_blank" rel="noopener
 no separate calibration acquisition needed. Tiles a sample of frames, measures mean signal vs.
 high-spatial-frequency (noise-only) variance per tile, and fits gain/offset by linear regression, and
 draws a diagnostic signal-vs-noise-variance scatter + fitted line (R²) on the raw panel so the underlying
-linearity assumption can be checked visually rather than trusted blindly. <b>Estimate</b> only computes —
-it doesn't touch the Gain / Camera offset fields in Localisation itself; use <b>Get estimate</b>,
-underneath those two fields, to fill them in (running Estimate first if it hasn't been run yet).</p>
+linearity assumption can be checked visually rather than trusted blindly. <b>Estimate</b> also
+fills in <b>Gain</b> and <b>Camera offset</b> under Localisation; <b>Get estimate</b>, underneath those
+two fields, does exactly the same. The replaced values are written to the log. On EMCCD data the estimated
+gain is too low by the <b>Excess noise F²</b> (about 2): multiply it by that factor.</p>
 <ul>
   <li><b>Frames sampled</b> — how many seeded-random frames to average over.</li>
   <li><b>k_thresh</b> — spatial-frequency cutoff (fraction of Nyquist) above which content is assumed
@@ -4993,8 +4995,7 @@ const result = await window.webSMLM.analyze({
   (PCFO)](#pcfo-params)) on the SAME stack `config.file`/
   `config.files` just loaded, **before** the main run, then overrides
   `config.gain`/`config.camoffset` with the estimate — the headless
-  equivalent of clicking **Estimate**, **Transfer estimates**, then
-  **Localize**.
+  equivalent of clicking **Estimate**, then **Localize**.
   `pcfoFrames`/`pcfoK`/`pcfoRnstd` are ordinary `PARAMS` fields tuning it. If
   PCFO can't fit (too few usable tiles — e.g. a very small frame), `config.gain`/
   `config.camoffset` are left as given (or their `PARAMS` defaults) and
