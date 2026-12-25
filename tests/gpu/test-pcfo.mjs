@@ -22,18 +22,18 @@ try {
   // GPU only when its readbacks (one per 8 frames) cost less than the CPU would take: slow readback (120 ms) sends small jobs to the CPU, fast (5 ms) keeps the GPU, unmeasured keeps the GPU
   const crossover = await page.evaluate(() => [[20, 9, 128, 120], [200, 9, 128, 120], [100, 4, 512, 120], [20, 9, 128, 5], [200, 9, 128, 5], [20, 9, 128, NaN]].map(a => pcfoGpuEligible(...a)));
   assert.deepEqual(crossover, [false, false, true, true, true, true], 'PCFO GPU/CPU choice follows the readback latency');
-  // Both buttons estimate the movie on screen, fill Gain/Camera offset and leave the plot up; on EMCCD data the warning shows
+  // Both buttons estimate the movie on screen, fill Gain/Camera offset and leave the plot up; on EMCCD data F² is multiplied in
   for (const [btn, camera] of [['pcfoBtn', 'scmos'], ['gainOffsetFromPcfoBtn', 'scmos'], ['pcfoBtn', 'emccd']]) {
     const b = await page.evaluate(async ([btn, camera]) => {
       $('frames').value = 60; $('simulation_structureType').value = 'uniform3D'; $('simulation_cameraType').value = camera; $('simulation_seed').value = 7;
       await runSimulation(); const f2 = paramValue('cameraExcessNoise');
       $('gain').value = 1; $('camoffset').value = 0; const n = logHistory.length; $(btn).click();
       while ($(btn).disabled) await new Promise(r => setTimeout(r, 50));
-      return { f2, gain: +$('gain').value, offset: +$('camoffset').value, estimate: [+(1 / pcfoLastFit.gain).toFixed(3), Math.round(pcfoLastFit.offset)], plot: rawIsPlot && !!_replotRaw, warned: JSON.stringify(logHistory.slice(n)).includes('too low') };
+      return { f2, gain: +$('gain').value, offset: +$('camoffset').value, estimate: [+(f2 / pcfoLastFit.gain).toFixed(3), Math.round(pcfoLastFit.offset)], plot: rawIsPlot && !!_replotRaw, noted: JSON.stringify(logHistory.slice(n)).includes('the measured one × 2') };
     }, [btn, camera]);
     assert.deepEqual([b.gain, b.offset], b.estimate, `${btn} fills the fields with the estimate`);
-    assert.ok(Math.abs(b.gain * b.f2 / 0.34 - 1) < 0.2, `gain × F² is the simulated gain: ${JSON.stringify(b)}`);
-    assert.equal(b.f2, camera === 'emccd' ? 2 : 1); assert.equal(b.warned, camera === 'emccd'); assert.ok(b.plot, 'the PCFO plot stays');
+    assert.ok(Math.abs(b.gain / 0.34 - 1) < 0.2, `the estimate is the simulated gain: ${JSON.stringify(b)}`);
+    assert.equal(b.f2, camera === 'emccd' ? 2 : 1); assert.equal(b.noted, camera === 'emccd'); assert.ok(b.plot, 'the PCFO plot stays');
     console.log(`  ${btn}, ${camera}: gain ${b.gain}, offset ${b.offset}`);
   }
   await page.evaluate(() => { $('simulation_cameraType').value = 'scmos'; $('simulation_seed').value = 0; });

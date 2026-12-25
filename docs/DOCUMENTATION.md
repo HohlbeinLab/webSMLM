@@ -879,8 +879,8 @@ through shot noise; out-of-focus emitters cost both.
   how far read noise is pushed below the signal.
 - **Analysing EMCCD data**: set **Excess noise F²** (Localisation) to **2**. Positions do not change,
   but the reported precision becomes honest (CRLB coverage of the true error 0.66 at F² = 1, 0.93 at
-  F² = 2). **Get estimate** (PCFO) on EMCCD data gives the gain (photons/ADU) divided by F²;
-  multiply it by F² (it warns when F² > 1).
+  F² = 2). Set it before **Get estimate**: PCFO measures the gain (photons/ADU) divided
+  by F² and multiplies it by this setting.
 
 #### Drift and field of view
 
@@ -3711,8 +3711,9 @@ high-spatial-frequency (noise-only) variance per tile, and fits gain/offset by l
 draws a diagnostic signal-vs-noise-variance scatter + fitted line (R²) on the raw panel so the underlying
 linearity assumption can be checked visually rather than trusted blindly. <b>Estimate</b> also
 fills in <b>Gain</b> and <b>Camera offset</b> under Localisation; <b>Get estimate</b>, underneath those
-two fields, does exactly the same. The replaced values are written to the log. On EMCCD data the estimated
-gain is too low by the <b>Excess noise F²</b> (about 2): multiply it by that factor.</p>
+two fields, does exactly the same. The replaced values are written to the log. For an EMCCD, set
+<b>Excess noise F²</b> under Localisation (to 2) first: the movie alone gives the gain divided by F², and
+Estimate multiplies it back.</p>
 <ul>
   <li><b>Frames sampled</b> — how many seeded-random frames to average over.</li>
   <li><b>k_thresh</b> — spatial-frequency cutoff (fraction of Nyquist) above which content is assumed
@@ -3958,7 +3959,7 @@ Camera ADU→photon conversion fields specifically.
 |---|---|---|---|---|---|---|
 | `gain` | Camera gain (photons/ADU) | number | 0.001 | 1000 | 0.01 | 1 |
 | `camoffset` | Camera offset (ADU) | number | 0 | 65535 | 1 | 0 |
-| `cameraExcessNoise` | Excess noise factor F² — 1 for sCMOS/CCD, 2 for an EMCCD at high gain (see **fit**) | number | 1 | 4 | 0.05 | 1 |
+| `cameraExcessNoise` | Excess noise F² (EMCCD) — 1 for sCMOS/CCD, 2 for an EMCCD at high gain (see **fit**) | number | 1 | 4 | 0.05 | 1 |
 
 **In-app "more info…" popup**: `hint-export` no longer exists as its own
 div — Gain/Camera offset now sit right below **Real-time update**, at the
@@ -5132,7 +5133,8 @@ const result = await window.webSMLM.analyze({
   encoding needed).
 - `pcfo` is `{gain, gainStd, offset, offsetStd, r2, pts, fit}` (`pcfoCore()`'s
   return shape) when `estimateGainOffset` was requested and PCFO found
-  enough usable tiles to fit, else `null`. `gain`/`offset` are what
+  enough usable tiles to fit, else `null`. `gain` includes the factor F²
+  (`cameraExcessNoise`), `fit.gain` is the raw slope in ADU/photon. `gain`/`offset` are what
   `config.gain`/`config.camoffset` were overridden to (so already reflected
   in `settingsText`/every downstream photon-unit conversion); `pts` is the
   full per-tile signal/noise-variance point cloud PCFO fit, for a driving

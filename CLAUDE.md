@@ -257,8 +257,8 @@ what makes GUI and command-line use interchangeable.
     photons/bg/bgstd back by F²; positions are untouched, the CRLB widens by exactly F. `fitCandidate()`
     applies it, the one "which fitter" function of every CPU path (worker, serial loop, live preview, shape-test probe, GPU
     fallback; `addFitZ()` is the one z step), and the GPU result loop does (`makeGpuFitAccumulator()`; its seeds are packed
-    with the already-divided gain). **A new fit dispatch path uses these two functions.** PCFO reads gain (photons/ADU) ÷ F² on EMCCD data and warns instead of
-    multiplying.
+    with the already-divided gain). **A new fit dispatch path uses these two functions.** PCFO's slope gives gain (photons/ADU) ÷ F²;
+    `pcfoCore()` multiplies the F² setting back in (`fit.gain` stays the raw slope).
   - PSF-model fitting (`psfmle`) and `detection_mergeRadius` live on the `psf_fitting` branch.
 
 - **render** — accumulates locs into `srFull` (dense, O(W·H)); `view` is zoom/pan (zoom = CSS px
