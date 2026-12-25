@@ -102,10 +102,10 @@
     smFRET          19607  sites of interest, time traces, pairing, E(S) (experimental)
     segmodel        21712  learned cell-segmentation models: file contract, graph, CPU/GPU inference
     spt             22849  single-particle tracking and diffusion coefficients
-    pipeline        25410  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26422  Micro-Manager/pycromanager bridge (experimental)
-    table           29938  localizations table, filters, histograms, clustering
-    headless API    30574  window.webSMLM.analyze()/analyzeBatch()
+    pipeline        25421  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26433  Micro-Manager/pycromanager bridge (experimental)
+    table           29949  localizations table, filters, histograms, clustering
+    headless API    30585  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1768,7 +1768,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-25g</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-25h</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2616,7 +2616,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         <label class="row" id="segModelFgRow" style="display:none;padding-left:40px" title="Pixels whose foreground probability reaches this value belong to cells (0–1); blank = the model's own value">Foreground threshold <input type="number" id="segModelFgThreshold" min="0" max="1" step="0.05" data-step="0.1" class="num"></label>
         <label class="row" id="segModelHMinRow" style="display:none;padding-left:40px" title="Seed dynamics on the model's distance map (0–1); larger values merge touching cells, smaller values split them; blank = the model's own value">Seed dynamics (distance) <input type="number" id="segModelHMin" min="0" max="1" step="0.01" data-step="0.05" class="num"></label>
         <label class="row" id="segLiveRow" style="display:none;padding-left:40px" title="With a model and a movie of several frames (or a live-streaming session) and no source image, Apply segmentation segments the frame shown, live, as you move the Frame slider; untick to segment nothing live">Live segmentation (movies) <input type="checkbox" id="segLiveEnabled" checked></label>
-        <label class="row" id="segAreaMinRow" title="Cells smaller than this (mask pixels) are hidden and not tracked: what you see is what Track tracks. The default of 50 hides slivers under 50 px; the area histogram still shows every cell, those outside the limits dimmed">Min. cell area (px) <input type="number" id="segAreaMin" value="50" min="0" step="1" data-step="10" class="num"></label>
+        <label class="row" id="segAreaMinRow" title="Cells smaller than this (mask pixels) are hidden and not tracked: what you see is what Track tracks. The default of 50 hides slivers under 50 px; the area histogram dims the cells outside the limits">Min. cell area (px) <input type="number" id="segAreaMin" value="50" min="0" step="1" data-step="10" class="num"></label>
         <label class="row" id="segAreaMaxRow" title="Cells larger than this (mask pixels) are hidden and not tracked. Follows the largest cell of each new mask until you enter a value; empty the field to go back to that">Max. cell area (px) <input type="number" id="segAreaMax" min="0" step="1" data-step="50" class="num"></label>
         <div class="btnrow" style="margin-top:2px">
           <button id="segApplyBtn" disabled title="Segment now: a loaded source image, else the Data projection (Watershed) or, for a model, the one frame of one-frame data or the frame shown of a movie, live. Afterwards a changed setting segments again by itself">Apply segmentation</button>
@@ -2635,7 +2635,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <p><b>Segmentation method</b> chooses what makes the mask: <b>Watershed</b> or a learned model. <b>Load model…</b>, the last entry of the menu (also <b>Load data</b>), opens the file picker and adds a <code>.safetensors</code> model file written by <code>tools/segmodel</code> to the list and selects it (the menu keeps the previous method if you cancel), without touching the loaded movie or any result. At most 4 stay loaded (the least recently selected is unloaded). The bundled model is in <a href="https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation" target="_blank">models/segmentation</a> of the repository; on the web page a <b>Download</b> button under <b>Remember loaded models</b> fetches it from the same site, but only after a warning that this is a network request and you accept it. <b>Remember loaded models</b> (on by default, right below the menu) keeps a loaded model in this browser, so after a reload it is listed as <i>(saved)</i> and loaded when chosen; switching it off deletes the remembered models. What a model segments is automatic (see below) and gives an ordinary mask that the preview, <b>Show image</b>, the area limits and per-cell <b>Track</b> use as before; its rows replace the watershed rows, right below the menu. <b>Invert intensity</b> flips the image before the network, for cells brighter than their surroundings (the opposite of the training images): it can help or hurt, and the out-of-range warning may not notice a wrong polarity, so judge the mask by eye. <b>Foreground threshold</b> is the probability from which a pixel belongs to a cell and <b>Seed dynamics (distance)</b> merges (larger) or splits (smaller) touching cells; 0 or blank uses the model's own value, shown as the placeholder, and changing them re-runs only the post-processing, in a background worker (the mask on screen stays until the new one is ready, and the page keeps responding). A model is trained across a range of pixel sizes: inside it the image is used as it is, outside it is resampled to the nearer bound of the range (logged), and a <b>Pixel size (nm)</b> more than 4× outside is refused. When the image's features lie far from the model's training images a <code>!!!</code> line warns that the masks may be wrong; the result is never blocked or changed. The log shows the model and its last run (cells tracked of cells found, GPU with its adapter name / CPU workers / main thread, times: the network, and <b>cell splitting</b>, the model's own step that cuts touching cells apart; it is not the Watershed method).</p>
           <p><b>Seed dynamics (H)</b> suppresses shallow peaks; larger values tend to merge cells. <b>Intensity threshold</b> excludes dim pixels in the source's own units. <b>Peak flooding</b> sets how far peaks grow toward that threshold (100% reaches it). <b>Invert intensity</b> makes dark cells bright peaks; the image is shown inverted too (Source image, the grey under the cells, Show image, the overlay), as is a model's own Invert intensity while that model is selected. Each source starts with H at 10% of its intensity range, threshold at its minimum (rounded down to a whole number), flooding at 100%, and inversion off. The − and + buttons (and the arrow keys) move in steps that fit the source: about 2% of its intensity range for H and 5% for the threshold (5 and 10 for an 8-bit image); any value can be typed. At that minimum, watershed may assign visible background to cells; raise the threshold or load a mask with 0-valued background if it should be excluded from Track. Changing a control regenerates the mask without rereading the source.</p>
           <p><b>What Apply segmentation segments</b> follows one rule, and the log says what, right now (a <i>Segmenting: …</i> line each time it changes). <b>Watershed</b> segments a loaded source image, else the Data projection. A <b>model</b> segments a loaded source image (once); else, for one-frame data, the frame (once, committed: <b>Track</b>, <b>Show segm.</b> and the histogram use it); else, for a movie of several frames, the frame shown, live, while <b>Live segmentation (movies)</b> is ticked (the default), or the Data projection, once, while it is unticked. Live mode segments the frame while you move the <b>Frame</b> slider, with no source image; it needs <b>Apply segmentation</b>, <b>Live segmentation (movies)</b>, a model and a movie of several frames, or a live-streaming session (then it segments the newest streamed frame as the chunks arrive). Loading a source image or a mask ends it with one log line. The live mask is only a display layer on the raw panel, at <b>Segmentation opacity</b>: it is never the mask used for the reconstruction overlay or <b>Track</b> (to track from a model on a movie, load a source image of the same size or a mask, or untick <b>Live segmentation (movies)</b> to segment the Data projection). Each frame's network output is cached (up to 512 MiB, 64 MiB on a memory-constrained device; the Mem readout counts it), so going back to a frame or changing the model rows or <b>Use GPU acceleration</b> runs no network again, and the four frames on each side are computed when the browser is idle; a frame still being computed shows the nearest cached mask, named in the `Live:` log line. Turning each displayed frame's maps into labels (cell splitting) runs in a background worker, so the page keeps responding. The older <code>segSourceMode</code> setting is ignored with one info line; <code>analyze()</code> has no live mode.</p>
-          <p><b>Show image</b>, beside <b>Apply segmentation</b>: hold it to see the original source in both panels, with reconstruction localizations over it; release to restore the segmentation at the same opacity and zoom. <b>Segmentation opacity</b> blends cell colours over the grayscale source and the reconstruction: 0% shows the source or ordinary reconstruction alone; 100% gives opaque cell colours while localization signal remains visible. This display scaling does not change watershed pixel values. An imported mask with no matching source remains an opaque mask; the hold preview needs a matching source. The raw-panel toggle on the segmentation view cycles the segmented image, its source (the loaded source image, e.g. bright field, else the Data projection) and the cell-area histogram. <b>Min./Max. cell area (px)</b> (default 50 to no limit; inclusive) select the cells that are tracked <i>and</i> drawn, by one rule: what you see is what <b>Track</b> tracks, and the counts read "N cells tracked of M found". Changing a limit repaints at once, without running the model again; press <b>Track</b> again to re-track. The area histogram keeps every cell, because it is where the limits are chosen, but dims those outside the limits, marks Min. and Max. as dashed lines and follows a change at once; the default Min. of 50 px hides slivers on screen too. Blank Max. means no upper limit; a new mask of another kind sets it to its largest cell. <b>Apply segmentation to filter tracks</b>, the first row of <b>Single-particle tracking</b>, makes <b>Track</b> link each cell separately with these limits. <b>Track</b> reports an invalid area range or a missing mask (with only a live mask it points to <b>Load source image</b> or <b>Load segm. image</b>).</p>
+          <p><b>Show image</b>, beside <b>Apply segmentation</b>: hold it to see the original source in both panels, with reconstruction localizations over it; release to restore the segmentation at the same opacity and zoom. <b>Segmentation opacity</b> blends cell colours over the grayscale source and the reconstruction: 0% shows the source or ordinary reconstruction alone; 100% gives opaque cell colours while localization signal remains visible. This display scaling does not change watershed pixel values. An imported mask with no matching source remains an opaque mask; the hold preview needs a matching source. The raw-panel toggle on the segmentation view cycles the segmented image, its source (the loaded source image, e.g. bright field, else the Data projection) and the cell-area histogram. <b>Min./Max. cell area (px)</b> (default 50 to no limit; inclusive) select the cells that are tracked <i>and</i> drawn, by one rule: what you see is what <b>Track</b> tracks, and the counts read "N cells tracked of M found". Changing a limit repaints at once, without running the model again; press <b>Track</b> again to re-track. The area histogram dims the cells outside the limits, marks Min. and Max. as dashed lines and follows a change at once; its axis ends just above a Max. you entered, and before that leaves off a region far larger than the cells, such as a watershed's background (counted in its label); the default Min. of 50 px hides slivers on screen too. Blank Max. means no upper limit; a new mask of another kind sets it to its largest cell. <b>Apply segmentation to filter tracks</b>, the first row of <b>Single-particle tracking</b>, makes <b>Track</b> link each cell separately with these limits. <b>Track</b> reports an invalid area range or a missing mask (with only a live mask it points to <b>Load source image</b> or <b>Load segm. image</b>).</p>
           <p>Once a segmentation image is loaded, <b>SMLM reconstruction</b>'s panel title gains a <b>Show segm.</b> button — the full mask is blended over the ordinary reconstruction at the same opacity as the raw panel, with sparse localization signal kept visible. Click again, now <b>Show overlay</b>, for the localizations on the source image itself (a loaded source image such as bright field, else the Data projection), as while holding <b>Show image</b> but kept on (offered once there are localizations and a source image of the mask's size); <b>Show recon.</b> goes back. Before Localize the same button blends the cells over the Data projection (with one-frame data and a model as soon as the mask is committed); cells outside the area limits are not drawn. Both panels use the same image-pixel coordinates, and per-cell tracking reads those mask pixels. For CSV data, <b>Pixel size (nm)</b> converts positions in nm to image pixels; use the acquisition's camera calibration. Changing it moves localizations relative to the fixed image, but does not trim the mask, change cell areas or delete CSV rows. The reconstruction keeps all CSV points visible, including those outside the mask. Their count is reported, and <b>Track</b> stops until the coordinates are calibrated. After changing Pixel size, click <b>Track</b> again to recompute previous per-cell results. Watershed itself needs only image pixels; sparse localization bounds cannot establish the camera pixel size exactly.</p>
           <p>CSV detections can leave an empty rim inside the image when localization fitting needs space near its edges. The mask still covers the source image's real pixels; an edge without detections cannot create tracks. The app reports the observed rim when it spans every edge. Keep the image mask at its native size rather than trimming it to the outermost detection.</p>
           <p><b>Crop and zoom.</b> Cropping (and restoring the full frame) keeps the segmentation on and segments the new region: the model sees only the cropped pixels, live mode restarts on the cropped frames, one-frame data gives one mask of the region. A loaded source image or mask of the original movie's size is cut with the same rectangle and restored on uncrop; one of any other size is dropped with a <code>!!!</code> line saying why. When a parameter changes (<b>Foreground threshold</b>, <b>Seed dynamics</b>, <b>Invert intensity</b>, the Watershed's settings, the method), the left panel keeps its zoom and pan, and the reconstruction panel its own; the view is fitted again only for a new image size.</p>
@@ -25217,24 +25217,35 @@ async function loadSegmentedImage(file){
   }catch(err){ if(job===segJob) log(`!!! Segmented image load failed: ${err.message}`); }
   finally{ if(job===segJob) segPending=false; }
 }
-// Cell-area histogram (px, linear count axis).
+// The largest area the cell-area histogram's axis has to reach, so that one huge region (a watershed's background) does
+// not squeeze the cells into the first bar: 1.2 × an entered Max. cell area; while Max. follows the mask, everything up
+// to 3 × the 95th percentile (of the cells above Min., without the largest). Infinity = show every cell.
+function segAreaHistTop(areas){
+  const {lo,hi}=segAreaGate();
+  let top=Infinity;
+  if(!segAreaMaxIsAuto()) top=hi*1.2;
+  else{ const a=areas.filter(v=>v>=lo).sort((x,y)=>x-y); if(a.length>=5) top=3*a[Math.min(a.length-2,Math.floor(0.95*(a.length-1)))]; }
+  return areas.some(v=>v<=top) ? top : Infinity;
+}
+// Cell-area histogram (px, linear count axis). Cells beyond segAreaHistTop() are left off the axis and counted in its label.
 function drawSegAreaHist(){
   if(!segmentedImageData || !segmentedImageData.length){ log('!!! Show area histogram: no cells in the segmentation mask. Adjust watershed or import a mask.'); return; }
-  const prev = histData?.segArea && histView ? {lo:histData.lo, hi:histData.hi, view:{...histView}} : null;
+  const zoom = histData?.segCells===segmentedImageData && histView && (histView.x0>histData.lo || histView.x1<histData.hi) ? {...histView} : null;
   const areas=segmentedImageData.map(c=>c.areaPx);
-  computeHist('Cell area', areas, 'px');
-  segAreaHistGate(areas);
-  if(prev && prev.lo===histData.lo && prev.hi===histData.hi) histView=prev.view;   // same cells: a limit change keeps the x zoom
+  const top=segAreaHistTop(areas), shown=areas.filter(v=>v<=top), max=segAreaGate().hi, larger=areas.length-shown.length;
+  computeHist('Cell area', shown, 'px', null, false, larger && !segAreaMaxIsAuto() ? max : -Infinity);   // an entered Max. stays in view
+  histData.n=areas.length; histData.larger=larger; histData.segCells=segmentedImageData;
+  segAreaHistGate(shown); histData.nKept=areas.filter(v=>segAreaPasses(v,segAreaGate().lo,max)).length;
+  if(zoom && zoom.x0<histData.hi) histView={x0:zoom.x0, x1:Math.min(zoom.x1,histData.hi)};   // same cells: a limit change keeps the x zoom
   drawHistogram();
 }
-// Every cell stays in the histogram (the limits are chosen on it); the bars of cells outside Min./Max. cell area are drawn
+// The bars of cells outside Min./Max. cell area are drawn
 // dimmed (histData.kept: per bin, the cells that pass segAreaPasses()) and the limits are dashed markers.
 function segAreaHistGate(areas){
   const {lo,hi}=segAreaGate(), kept=new Float64Array(histData.nb);
-  let nKept=0;
-  for(const v of areas){ if(!segAreaPasses(v,lo,hi)) continue; nKept++;
+  for(const v of areas){ if(!segAreaPasses(v,lo,hi)) continue;
     let b=((v-histData.lo)/histData.bw)|0; if(b<0)b=0; if(b>=histData.nb)b=histData.nb-1; kept[b]++; }
-  histData.kept=kept; histData.nKept=nKept; histData.segArea=true;
+  histData.kept=kept; histData.segArea=true;
   histData.markers=[];
   if(lo>0) histData.markers.push({x:lo, label:'Min.'});
   if(Number.isFinite(hi)) histData.markers.push({x:hi, label:'Max.'});
@@ -25337,7 +25348,7 @@ function updateSegOpacity(){
 }
 // Min./Max. cell area: the cells shown are the cells Track tracks (segAreaPasses()). Repaints whatever shows cells (the
 // committed Segmented image, the SR overlay, the live mask) and the cell counts from the label areas already held: no
-// network and no watershed. The area histogram keeps every cell, as the limits are chosen on it, and dims those outside.
+// network and no watershed. The area histogram dims the cells outside and ends its axis near an entered Max.
 let _segAreaRaf=0;                                   // the pending typing repaint
 function changeSegArea(){
   if(!$('applySegmentation').checked) return;
@@ -29826,7 +29837,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.11-dev · build 2026-12-25g — development version after v0.13.10.`);
+log(`webSMLM v0.13.11-dev · build 2026-12-25h — development version after v0.13.10.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -30274,9 +30285,9 @@ function plotColumnHistogram(col){
   $('tableModal').classList.remove('open');   // reveal the raw panel where the histogram is drawn
 }
 // Bins values over the full range (lo = min(0, data min)). markers: optional
-// [{x,label}] reference lines (e.g. sSMLM's distance window).
-function computeHist(col, vals, unit, markers, logY){
-  let dmin=Infinity, dmax=-Infinity; for(const v of vals){ if(v<dmin)dmin=v; if(v>dmax)dmax=v; }
+// [{x,label}] reference lines (e.g. sSMLM's distance window). reach: a value the axis includes even without data there.
+function computeHist(col, vals, unit, markers, logY, reach=-Infinity){
+  let dmin=Infinity, dmax=reach; for(const v of vals){ if(v<dmin)dmin=v; if(v>dmax)dmax=v; }
   const lo=Math.min(0,dmin); let hi=dmax; if(hi<=lo) hi=lo+1;
   // 5% right headroom so an extreme bin doesn't merge with the axis.
   hi = lo + (hi-lo)*1.05;
@@ -30347,7 +30358,7 @@ function drawHistogram(){
   ctx.fillStyle=C.axis; ctx.font='12px '+PLOT_FONT; ctx.textAlign='center'; ctx.textBaseline='top';
   ctx.fillText(`${col}${unit?` (${unit})`:''}`, mL+pw/2, mT+ph+26);
   ctx.save(); ctx.translate(14,mT+ph/2); ctx.rotate(-Math.PI/2); ctx.textBaseline='middle'; ctx.fillText(logY?'count (log)':'count',0,0); ctx.restore();
-  ctx.textAlign='right'; ctx.textBaseline='alphabetic'; ctx.fillText(kept ? `n = ${histData.nKept.toLocaleString()} of ${n.toLocaleString()} within limits` : `n = ${n.toLocaleString()}`, mL+pw, mT-4);
+  ctx.textAlign='right'; ctx.textBaseline='alphabetic'; ctx.fillText(kept ? `n = ${histData.nKept.toLocaleString()} of ${n.toLocaleString()} within limits${histData.larger?` · ${histData.larger.toLocaleString()} larger not shown`:''}` : `n = ${n.toLocaleString()}`, mL+pw, mT-4);
   if(curve && histData.curveLabel){ ctx.fillStyle='#c81cc8'; ctx.fillText(histData.curveLabel, mL+pw, mT-18); }
   const zoomed = x0>lo+1e-9 || x1<hi-1e-9;
   $('rawInfo').textContent=`— histogram of ${col} · ${n.toLocaleString()} values (filtered)${zoomed?` · x ${x0.toFixed(decX)}–${x1.toFixed(decX)} (scroll/drag · dbl-click reset)`:' · scroll/pinch to zoom x'} · scrub a frame to return`;

@@ -130,8 +130,8 @@ the code changes.
       Both bundled Cas12a cases fit at 119 nm/px. Min./Max. cell area (mask pixels, inclusive, blank Max =
      no limit) is one rule, `segAreaPasses()`, behind two things: the per-cell tracking gate in
      `linkTracksPerCell()` (headless `analyze()` too) and every cell overlay (committed Segmented image, SR
-     overlay, live raw-panel mask), so what is shown is what Track tracks. The area histogram keeps all cells
-     (the limits are chosen on it) and dims those outside them (`segAreaHistGate()`, redrawn by `changeSegArea()`); Track rejects Min. > Max. The counts read "N cells tracked of M found"
+     overlay, live raw-panel mask), so what is shown is what Track tracks. The area histogram dims the cells outside
+     them (`segAreaHistGate()`, redrawn by `changeSegArea()`); its axis ends at `segAreaHistTop()`, so a watershed's background does not stretch it; Track rejects Min. > Max. The counts read "N cells tracked of M found"
      (`segCountText()`). A limits change (`changeSegArea()`) repaints and recounts from the label areas held
      (`segmentedImageData`; the live mask's `areas`, which `segmentWithModelCore()` returns), never re-segments;
      the cached cell sets and the SR overlay canvas are keyed on the limits (`segAreaGate()`), the cells' hues on
