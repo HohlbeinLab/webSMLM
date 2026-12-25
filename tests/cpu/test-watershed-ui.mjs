@@ -317,7 +317,7 @@ try {
       {labels,areaMin:min,areaMax:max})).locs.map(L=>L.cell_id);
     return {small:await run(0,2),large:await run(3,4),all:await run(0,Infinity)};
   });
-  assert.deepEqual(areaAndScale, {small:[1,1,0,0],large:[2,2,0,0],all:[1,1,2,2]});
+  assert.deepEqual(areaAndScale, {small:[1,1,-1,-1],large:[2,2,-1,-1],all:[1,1,2,2]});
 
   // The displayed mask pixel under a subpixel localization is its containing
   // image pixel. Tracking and the out-of-field check must use that same pixel.
@@ -329,7 +329,7 @@ try {
     return [[0.75,0.25],[0.75,0.75],[1.75,1.75],[-0.2,0.2],[2,1],[1.5,1.5]]
       .map(([x,y])=>cellIdForLoc({x:x-LOC_PX_EDGE,y:y-LOC_PX_EDGE},labels));
   });
-  assert.deepEqual(subpixelCells,[1,1,2,0,0,2]);
+  assert.deepEqual(subpixelCells,[1,1,2,-1,-1,2]);
 
   const reconstructionOpacity = await page.evaluate(async () => {
     const oldSr=srFull, oldRecon=srIsRecon, oldResult=lastResult, oldOverlay=srSegOverlayOn;
@@ -415,7 +415,7 @@ try {
     const excluded=lastResult.locs.map(L=>L.cell_id);
     return {included,excluded};
   });
-  assert.deepEqual(interactiveAreaAndScale,{included:[1,1,0],excluded:[0,0,0]});
+  assert.deepEqual(interactiveAreaAndScale,{included:[1,1,-1],excluded:[-1,-1,-1]});
 
   const stale = await page.evaluate(async () => {
     let release;
@@ -588,7 +588,7 @@ try {
       let same=0;
       for(const L of lastResult.locs){
         const px=Math.floor(L.x+LOC_PX_EDGE),py=Math.floor(L.y+LOC_PX_EDGE);
-        const reference=mask.arr[py*mask.w+px]||0;
+        const reference=mask.arr[py*mask.w+px]||-1;
         if(cellIdForLoc(L,mask)===reference) same++;
       }
        const panel=$('sr');

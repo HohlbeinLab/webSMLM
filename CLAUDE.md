@@ -567,7 +567,7 @@ what makes GUI and command-line use interchangeable.
   without re-linking; ensemble MSD-vs-lag plot.
   - Tracks overlay: line width = `view.zoom` (one srFull pixel, never `mag·view.zoom`), clamped;
     the % sample draws once per track id over the full list (stable subsets).
-  - **Cell number of every loc** (`cell_id` = the mask's label, 0 = none, and `cell_area`; `syncCellIds()`/`markCells()`):
+  - **Cell number of every loc** (`cell_id` = the mask's label (> 0), −1 = none as in `track_id`, and `cell_area`; `syncCellIds()`/`markCells()`):
     written when something reads it (table, filters, exports, track data), never by whatever changes the mask or the locs, so
     **a new reader calls `syncCellIds()` first**. A changed mask, limits or positions (`pcForgetIndex()` resets the marks)
     calls `refreshCellIds()`, which applies committed `cell_id` filters again. After a per-cell Track the numbers stay as linked;

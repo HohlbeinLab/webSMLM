@@ -2700,16 +2700,17 @@ offset so `track_id` stays globally unique across the whole result.
 
 **The cell number of every localization.** As soon as there is a mask, every
 localization has a `cell_id`, with or without **Track**: the mask's label of the cell it
-lies in, or `0` for none (background, outside the mask, or a cell outside
-**Min./Max. cell area**; the `sptPALM-Python` pipeline writes `-1` there), and that
-cell's `cell_area [px]` (`0` for none). Both are columns of **View data/filtering**
-(`cell_id > 0` keeps what lies in cells, `cell_id = 5` one cell) and of **Save
+lies in, counted from 1 (a loaded mask keeps its own labels), or `-1` for none
+(background, outside the mask, or a cell outside **Min./Max. cell area**; the same
+convention as `track_id` and the `sptPALM-Python` pipeline), and that
+cell's `cell_area [px]` (`-1` for none). Both are columns of **View data/filtering**
+(`cell_id > 0` keeps what lies in cells, `cell_id = 5` one cell, `cell_id = -1` the rest) and of **Save
 localisations**. A new mask, other area limits and a drift correction renumber the
 localizations, and a filter on `cell_id` is applied again. After a per-cell
 **Track** the localizations keep the numbers their tracks were linked with, until the
 next **Track** or mask. Merged events (temporal clustering) get the cell of their
 averaged position. The track table and **Save track data** have a `cell_id` too
-(`0` for a track of the whole field that crosses a cell's border). The live
+(`-1` for a track of the whole field that crosses a cell's border). The live
 per-frame mask of a model numbers nothing: it is a display, and its labels change from
 frame to frame. One mask holds for the whole movie, so cells that grow, move or divide
 during it are not followed, and `cell_id` says nothing about generations.
@@ -4329,7 +4330,7 @@ and the temporary `sptFrameTime` back-compat alias.
 
 <!-- HINT:spt -->
 <p><b>Apply segmentation to filter tracks</b> (first row, off by default): ticked, it opens <b>Segmentation</b>, and <b>Track</b> stays greyed out until a mask is there (<b>Apply segmentation</b> or <b>Load segm. image</b>). With it ticked, <b>Track</b> links each qualifying cell's own localizations SEPARATELY (a track can never cross a cell boundary), rather than one whole-field-of-view pass — ported from the user's own <code>sptPALM-Python</code> pipeline's <code>apply_cell_segmentation_sptPALM.py</code>/<code>tracking_sptPALM.py</code> (<code>use_segmentations</code> branch). Localizations in no cell are not tracked.</p>
-<p><b>Cell numbers</b>: as soon as there is a mask, every localization has a <code>cell_id</code> (the cell it lies in; 0 = none: background, or a cell outside <b>Min./Max. cell area</b>) and that cell's <code>cell_area [px]</code>, with or without <b>Track</b>. Both are columns of <b>View data/filtering</b> (try <code>cell_id &gt; 0</code>) and of <b>Save localisations</b>, and follow a new mask or other area limits. One mask holds for the whole movie: dividing cells and generations are not followed.</p>
+<p><b>Cell numbers</b>: as soon as there is a mask, every localization has a <code>cell_id</code> (the cell it lies in, counted from 1; −1 = none: background, or a cell outside <b>Min./Max. cell area</b>) and that cell's <code>cell_area [px]</code>, with or without <b>Track</b>. Both are columns of <b>View data/filtering</b> (try <code>cell_id &gt; 0</code>) and of <b>Save localisations</b>, and follow a new mask or other area limits. One mask holds for the whole movie: dividing cells and generations are not followed.</p>
 <p>Links each frame's localizations onto the previous frames' active tracks — a trackpy-<b>inspired</b> variant (same <code>search_range</code>/<code>memory</code> terminology and linking philosophy as the Python <code>trackpy</code> package), not a literal port of its source, since there's no way to call real Python trackpy from a static HTML page. Frame-to-frame candidates within <b>Search range</b> are grouped into small connected clusters and each solved via an optimal (minimum total squared displacement) assignment, which keeps crossing trajectories from swapping identity in the common case. <b>Memory</b> lets a track skip up to that many frames with no detection and still be relinked when it reappears.</p>
 <p>Every localization gets a <code>track_id</code> (even length-1 tracks); track-length filtering happens only at the diffusion-coefficient step. <b>Track</b> is safe to re-run any time — it only sets/overwrites <code>track_id</code>/<code>D_coeff</code>, never drops or replaces rows, so there's no separate "original vs. tracked" state to manage the way sSMLM's Pair/Unpair needs.</p>
 <p>One diffusion coefficient (D, µm²/s) is computed per track with at least <b>Min track length</b> localizations, from the gap-corrected mean of ALL of that track's own single-frame squared displacements (an average, not a linear MSD-vs-lag-time fit) — corrected for <b>Localization error</b>: D = MSD/(4·frame time) − error²/frame time. Changing <b>Frame time</b> (pinned in the sidebar next to <b>Pixel size (nm)</b>, not inside this section) or <b>Localization error</b> after <b>Track</b> has run instantly rescales every already-computed D (and the shown histogram) from cached per-track MSDs, no re-tracking needed — only <b>Search range</b>/<b>Memory</b>/<b>Min track length</b> require a fresh <b>Track</b> click, since those change which tracks/steps exist in the first place.</p>
@@ -4465,7 +4466,7 @@ not available for Phasor 3D), `sigma1st` (sSMLM paired results only — the
 **Track** has run — every localization gets one, see §2 spt), `D_coeff`
 (µm²/s, only on localizations whose track met **SPT min track length**),
 `cell_id` and `cell_area` (once there is a segmentation mask: the cell the
-localization lies in, `0` = none; e.g. `cell_id > 0`, see §2 segmentation).
+localization lies in, `-1` = none; e.g. `cell_id > 0`, see §2 segmentation).
 
 **Filter syntax:** `field op value`, chained with `and`/`or`
 (e.g. `intensity > 1000 and uncertainty < 20`); `op` ∈ `> < >= <= == = !=`.
@@ -4576,10 +4577,9 @@ Written by **Save localisations** (`exportCSV()`), ThunderSTORM-compatible:
   after the standard columns — safe for a strict ThunderSTORM reader to
   ignore.
 - `cell_id`/`cell_area [px]` are present whenever there is a segmentation mask (see §2
-  segmentation), with or without **Track**: the cell the localization lies in, `0` for
-  none (background, or a cell outside **Min./Max. cell area**). `sptPALM-Python`'s
-  `apply_cell_segmentation_sptPALM.py` writes `-1` for none, as webSMLM did up to
-  v0.14.0; `cell_id > 0` selects the same rows in both. Round-trips through **Load
+  segmentation), with or without **Track**: the cell the localization lies in, `-1` for
+  none (background, or a cell outside **Min./Max. cell area**), matching `sptPALM-Python`'s
+  `apply_cell_segmentation_sptPALM.py`. Round-trips through **Load
   data**; loading a mask replaces a file's own numbers.
 - `dist [nm]` is sSMLM-**Pair**-specific: the inter-order distance
   (see §2 sSMLM) — an INDEPENDENT column from `z [nm]`, never a substitute
@@ -4963,7 +4963,7 @@ const result = await window.webSMLM.analyze({
   once external scripts/settings have had time to migrate — new Save
   settings/Save localisations always write the new `frametime` key.
 - `config.segmentationFile` (v0.11.6) — a `File`, not a `PARAMS` entry. Every
-  localization gets its `cell_id`/`cell_area` from it (`0` = in no cell), with or
+  localization gets its `cell_id`/`cell_area` from it (`-1` = in no cell), with or
   without `sptTrack`, so `tableFilters` can use `cell_id > 0`. Its
   presence also switches `sptTrack` (above) from one whole-field-of-view
   tracking pass to cell-by-cell tracking, the headless equivalent of
@@ -5609,7 +5609,7 @@ segmentation mask is a single image); a size mismatch against `--file` logs
 a warning but still proceeds. `--segAreaMin`/`--segAreaMax` (ordinary
 `PARAMS` overrides, default 50/no limit) gate which cells' localizations
 actually get tracked. With or without `--sptTrack`, `result.csv` gains the
-`cell_id`/`cell_area` columns (`0` = in no cell) — see
+`cell_id`/`cell_area` columns (`-1` = in no cell) — see
 [§8](#8-headless-api-window-websmlm)'s `config.segmentationFile`.
 `--segmentationModel <model.safetensors>` with `--segmentationSource <image.tif>`
 segments that single 2D image with a learned model ([§2](#segmodel)) instead of

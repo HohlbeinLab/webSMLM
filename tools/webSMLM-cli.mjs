@@ -133,7 +133,7 @@
 // against --file logs a warning but still proceeds. --segAreaMin/
 // --segAreaMax (ordinary PARAMS overrides, default 50/no limit) gate which
 // cells' localizations actually get tracked. With or without --sptTrack,
-// result.csv gains cell_id/cell_area columns for every localization (0 = in
+// result.csv gains cell_id/cell_area columns for every localization (-1 = in
 // no cell).
 // --segmentationModel <model.safetensors> --segmentationSource <image.tif> segment
 // the single 2D source image with a learned model (tools/segmodel) instead of

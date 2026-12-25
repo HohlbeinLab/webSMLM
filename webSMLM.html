@@ -1769,7 +1769,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.1-dev · build 2026-12-25o</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.1-dev · build 2026-12-25p</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2665,7 +2665,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         <button type="button" class="infobtn">more info…</button>
         <div class="hint" hidden id="hint-spt"><span class="pill">module: spt</span>
           <p><b>Apply segmentation to filter tracks</b> (first row, off by default): ticked, it opens <b>Segmentation</b>, and <b>Track</b> stays greyed out until a mask is there (<b>Apply segmentation</b> or <b>Load segm. image</b>). With it ticked, <b>Track</b> links each qualifying cell's own localizations SEPARATELY (a track can never cross a cell boundary), rather than one whole-field-of-view pass — ported from the user's own <code>sptPALM-Python</code> pipeline's <code>apply_cell_segmentation_sptPALM.py</code>/<code>tracking_sptPALM.py</code> (<code>use_segmentations</code> branch). Localizations in no cell are not tracked.</p>
-          <p><b>Cell numbers</b>: as soon as there is a mask, every localization has a <code>cell_id</code> (the cell it lies in; 0 = none: background, or a cell outside <b>Min./Max. cell area</b>) and that cell's <code>cell_area [px]</code>, with or without <b>Track</b>. Both are columns of <b>View data/filtering</b> (try <code>cell_id &gt; 0</code>) and of <b>Save localisations</b>, and follow a new mask or other area limits. One mask holds for the whole movie: dividing cells and generations are not followed.</p>
+          <p><b>Cell numbers</b>: as soon as there is a mask, every localization has a <code>cell_id</code> (the cell it lies in, counted from 1; −1 = none: background, or a cell outside <b>Min./Max. cell area</b>) and that cell's <code>cell_area [px]</code>, with or without <b>Track</b>. Both are columns of <b>View data/filtering</b> (try <code>cell_id &gt; 0</code>) and of <b>Save localisations</b>, and follow a new mask or other area limits. One mask holds for the whole movie: dividing cells and generations are not followed.</p>
           <p>Links each frame's localizations onto the previous frames' active tracks — a trackpy-<b>inspired</b> variant (same <code>search_range</code>/<code>memory</code> terminology and linking philosophy as the Python <code>trackpy</code> package), not a literal port of its source, since there's no way to call real Python trackpy from a static HTML page. Frame-to-frame candidates within <b>Search range</b> are grouped into small connected clusters and each solved via an optimal (minimum total squared displacement) assignment, which keeps crossing trajectories from swapping identity in the common case. <b>Memory</b> lets a track skip up to that many frames with no detection and still be relinked when it reappears.</p>
           <p>Every localization gets a <code>track_id</code> (even length-1 tracks); track-length filtering happens only at the diffusion-coefficient step. <b>Track</b> is safe to re-run any time — it only sets/overwrites <code>track_id</code>/<code>D_coeff</code>, never drops or replaces rows, so there's no separate "original vs. tracked" state to manage the way sSMLM's Pair/Unpair needs.</p>
           <p>One diffusion coefficient (D, µm²/s) is computed per track with at least <b>Min track length</b> localizations, from the gap-corrected mean of ALL of that track's own single-frame squared displacements (an average, not a linear MSD-vs-lag-time fit) — corrected for <b>Localization error</b>: D = MSD/(4·frame time) − error²/frame time. Changing <b>Frame time</b> (pinned in the sidebar next to <b>Pixel size (nm)</b>, not inside this section) or <b>Localization error</b> after <b>Track</b> has run instantly rescales every already-computed D (and the shown histogram) from cached per-track MSDs, no re-tracking needed — only <b>Search range</b>/<b>Memory</b>/<b>Min track length</b> require a fresh <b>Track</b> click, since those change which tracks/steps exist in the first place.</p>
@@ -23048,7 +23048,7 @@ async function linkTracks(locs, px, config, onProgress=()=>{}){
   return locs.map((L,i)=>({...L, track_id:trackId[i]}));
 }
 
-// The label of the mask pixel a loc lies in; 0 = background or outside the mask.
+// The label of the mask pixel a loc lies in; −1 = background or outside the mask.
 // Masks paint pixel (x,y) over [x,x+1)×[y,y+1), the pixel-edge frame; a loc
 // sits at x + LOC_PX_EDGE there. Same pixel in display and analysis.
 function segIndexForLoc(L,w,h){
@@ -23058,9 +23058,9 @@ function segIndexForLoc(L,w,h){
 }
 function cellIdForLoc(L, segLabels){
   const {arr,w,h}=segLabels, i=segIndexForLoc(L,w,h);
-  if(i<0) return 0;
+  if(i<0) return -1;
   const v=Math.round(arr[i]);
-  return v>0 ? v : 0;
+  return v>0 ? v : -1;
 }
 // The one rule behind "this cell is tracked", for Track's cell gate (linkTracksPerCell()), the cell counts and
 // every cell overlay: its area (mask pixels) is inside the inclusive [areaMin, areaMax] (a blank Max is Infinity).
@@ -23071,7 +23071,7 @@ function segPassingIds(cells, areaMin, areaMax){
   return ids;
 }
 // ---- Cell number of every localization (cell_id, cell_area) ----
-// cell_id is the mask's label of the cell a loc lies in, 0 = none: background, outside the mask, or a cell outside
+// cell_id is the mask's label of the cell a loc lies in, −1 = none (as track_id): background, outside the mask, or a cell outside
 // Min./Max. cell area (what is shown is what Track tracks). One mask holds for the whole movie, so a cell that divides
 // keeps one number; numbers that change with time or a generation would be columns of their own, not another meaning here.
 // id → area of the cells inside the limits.
@@ -23084,7 +23084,7 @@ function markCells(rows, segLabels, areas, from=0){
   let n=0;
   for(let i=from;i<rows.length;i++){
     const L=rows[i], id=cellIdForLoc(L, segLabels), a=areas.get(id);
-    if(a===undefined){ L.cell_id=0; L.cell_area=0; } else { L.cell_id=id; L.cell_area=a; n++; }
+    if(a===undefined){ L.cell_id=-1; L.cell_area=-1; } else { L.cell_id=id; L.cell_area=a; n++; }
   }
   return n;
 }
@@ -23122,7 +23122,7 @@ function forgetCellIds(){
   log(`!!! Table filter ${gone.map(f=>f.expr).join(', ')} removed: its segmentation mask is gone — segment again, then add the filter again.`);
 }
 // Tracks each qualifying cell separately so no track crosses a cell boundary,
-// offsetting track ids to stay unique. Locs in no cell (cell_id 0) get track_id -1.
+// offsetting track ids to stay unique. Locs in no cell (cell_id -1) get track_id -1.
 // Cell areas are recomputed from segLabels (not the segmentedImageData
 // global, which headless analyze() never fills).
 async function linkTracksPerCell(locs, px, config, segLabels, areaMin, areaMax, onProgress=()=>{}){
@@ -23132,7 +23132,7 @@ async function linkTracksPerCell(locs, px, config, segLabels, areaMin, areaMax, 
   for(const L of locs){
     const rawId=cellIdForLoc(L, segLabels), area=areas.get(rawId);
     if(area!==undefined){ let a=byCell.get(rawId); if(!a){a=[]; byCell.set(rawId,a);} a.push({...L, cell_id:rawId, cell_area:area}); }
-    else excluded.push({...L, cell_id:0, cell_area:0, track_id:-1});
+    else excluded.push({...L, cell_id:-1, cell_area:-1, track_id:-1});
   }
   const cellIds=[...byCell.keys()].sort((a,b)=>a-b);
   let idOffset=0, out=[];
@@ -23363,7 +23363,7 @@ function sptTrackSummary(locs, px){
     if(L.track_id===undefined || L.track_id<0) continue;
     let a=byTrack.get(L.track_id);
     if(!a){ a={n:0,sumX:0,sumY:0,minF:Infinity,maxF:-Infinity,D:NaN,cell:L.cell_id}; byTrack.set(L.track_id,a); }
-    if(L.cell_id!==a.cell) a.cell=0;   // a track of the whole field that crosses a cell's border is in none
+    if(L.cell_id!==a.cell) a.cell=-1;   // a track of the whole field that crosses a cell's border is in none
     a.n++; a.sumX+=L.x; a.sumY+=L.y;
     if(L.frame<a.minF) a.minF=L.frame;
     if(L.frame>a.maxF) a.maxF=L.frame;
@@ -28196,7 +28196,7 @@ const LOC_COLUMNS=[
   {key:'nMerged', names:['n_merged'], kind:'', unit:'frames', emptyZero:true, table:{name:'nmerged'}, get:L=>L.nMerged===undefined?NaN:L.nMerged||1},
   {key:'track_id', names:['track_id'], kind:''},
   {key:'D_coeff', names:['d_coeff'], kind:'', out:'D_coeff', unit:'um^2/s', dec:4, table:{unit:'µm²/s'}},   // only tracks past the length filter have one
-  {key:'cell_id', names:['cell_id'], kind:'', group:'c'}, {key:'cell_area', names:['cell_area'], kind:'', unit:'px', group:'c'},   // syncCellIds(): 0 = in no cell; area in mask px
+  {key:'cell_id', names:['cell_id'], kind:'', group:'c'}, {key:'cell_area', names:['cell_area'], kind:'', unit:'px', group:'c'},   // syncCellIds(): −1 = in no cell; area in mask px
   {key:'llr', names:['llr'], kind:'', dec:3, table:{unit:'/px', dec:2}},   // the MLE shape test's statistic
 ];
 // The exported value of a column without its own get. The field access is compiled per column: one shared `L[key]` costs
@@ -29902,7 +29902,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.1-dev · build 2026-12-25o — development version after v0.14.0.`);
+log(`webSMLM v0.14.1-dev · build 2026-12-25p — development version after v0.14.0.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -30967,7 +30967,7 @@ async function analyze(config){
       else await onRecordBlob(cfg.onRecord, 'segtif', new Blob(encodeTiff16([res.labels], sw, sh, {pxNm:cfg.pxnm}).parts));
     }
   }
-  // Every localization gets its cell number (cell_id, 0 = none) from the mask, with or without sptTrack.
+  // Every localization gets its cell number (cell_id, −1 = none) from the mask, with or without sptTrack.
   let spt=null, segCtx=null;
   if(locs.length){
     if(cfg.segmentationFile){
@@ -30986,7 +30986,7 @@ async function analyze(config){
   if(segCtx && !cfg.sptTrack){
     segCtx.cells=computeSegmentedImageData(segCtx.labels.arr, segCtx.labels.w, segCtx.labels.h);
     const n=markCells(locs, segCtx.labels, cellAreaMap(segCtx.cells, segCtx.areaMin, segCtx.areaMax));
-    onLog(`${n.toLocaleString()}/${locs.length.toLocaleString()} localization(s) lie in a cell (cell_id; 0 = none).`);
+    onLog(`${n.toLocaleString()}/${locs.length.toLocaleString()} localization(s) lie in a cell (cell_id; -1 = none).`);
   }
   if(cfg.sptTrack && locs.length){
     const sr = await runStage('spt', stageCtx,
