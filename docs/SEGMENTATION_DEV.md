@@ -19,7 +19,7 @@ the code changes.
   `concat`, its weights, a post-processing id (`distance-watershed`) and an out-of-range reference; the app
   runs it with its own interpreter and kernels and never executes code from the file. Everything in the
   module is DOM-free. `loadFiles()` routes a sniffed model file to `loadSegModel()` before
-  `loadMovieFiles()` (which clears the outputs first). `segCompileGraph()` makes one buffer plan used by CPU
+  `loadMovieFiles()`. `segCompileGraph()` makes one buffer plan used by CPU
   and GPU; `segTileHalo()` computes the exact halo (level-aware, backward from the outputs and the OOD
   feature) so tiled = untiled bit for bit; `segmentWithModelCore()` is the one entry point (sizes and
   refusals, percentile normalisation, resampling into the trained pixel-size range, tiled network via

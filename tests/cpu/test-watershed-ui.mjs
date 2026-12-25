@@ -279,7 +279,7 @@ try {
 
   // Apply segmentation to filter tracks: ticking it opens Segmentation and greys Track out until a mask is there.
   const gate = await page.evaluate(() => {
-    $('segBox').open=false; setSptTrackHasLocs(true);
+    $('segBox').open=false; lastResult={locs:[{x:5,y:5,frame:0}],px:100};
     $('segFilterTracks').checked=true; $('segFilterTracks').dispatchEvent(new Event('change'));
     return { opened:$('segBox').open, trackDisabled:$('sptTrackBtn').disabled, waits:/Waiting for a segmentation/.test($('sptTrackBtn').title) };
   });

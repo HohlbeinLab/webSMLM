@@ -76,6 +76,12 @@ below for what it does.
 | **View data/filtering** | `tableBtn` | Opens the sortable, filterable localizations table — see [§5](#5-table--filter-grammar). Disabled until there are localizations; during **Live streaming** this enables as soon as any localization has arrived, same as **Correct drift**/NeNA/FRC — see [§2](#table)'s "Available during Live streaming" note for what's restricted (committing a new filter) vs. not (browsing/sorting/histograms). Loading a CSV back in (via **Load data** above) works exactly as after a Run — table, reconstruction, NeNA/FRC/drift/re-export all function on it, using only what's in the CSV plus the *current* Pixel size / Magnification controls; there's no raw frame data, so `stack` is left untouched and re-detection/live preview stay unavailable for CSV-loaded data — see [§6](#6-csv-export-format). |
 | **Quick guide** | `helpBtn` | Opens the in-app quick-reference modal (guided workflow, acknowledgements, licence). Shares its row with **View data/filtering**. |
 
+**Greyed-out buttons**: a button can be clicked only when it has what it needs. Hover over a greyed-out one and its
+tooltip starts with the reason, for example *Needs localizations: run Localize*. While something is being calculated,
+all action buttons are locked except **Stop** (where the step can be stopped), **Save settings** and **Save plot/image**. While
+a file is being read, **Load data** stays usable too: a newer choice replaces the one still loading. A file that cannot be read
+changes nothing: the movie and localizations loaded before stay.
+
 **Drag and drop**: every Load button — **Load data**, **Load settings**, **Load calibration…**, **Load ground truth**, **Load source image** and **Load segm. image** — also takes files dragged onto it. While files are dragged over the page, the buttons that can take a drop (enabled, on screen, not inside a closed section) get a dashed outline, and the one nearest the cursor grows into a larger drop pad that names its target; the pad follows the cursor from button to button and closes when the cursor is away from all of them (the cursor then shows "no drop"). A drop hands the files to that button's own file input, so the result is exactly that of choosing them in the dialog. **Load data** takes several files at once; the other buttons take one (if several are dropped the first loads and a `!!!` line in the Log says so), and a folder is refused. A drop anywhere else loads nothing, and the browser no longer opens the file in place of webSMLM.
 
 **Keyboard hotkeys**: hold **Alt** (the same physical key macOS labels
@@ -2838,9 +2844,7 @@ decides whether the table's base row set is raw `lastResult.locs` or
 export, NeNA, FRC) is unaware of the distinction.
 
 **Available during Live streaming** (enabled as soon as any localization
-has arrived, same condition as **Correct drift**/NeNA/FRC — reported that
-it stayed disabled for the whole session even though locs were visibly
-rendering). Sorting, browsing and per-column histograms all work on
+has arrived, same condition as **Correct drift**/NeNA/FRC). Sorting, browsing and per-column histograms all work on
 whatever has accumulated so far, since they read `_tableData`/
 `_tableFiltered` directly and need no filter to work at all. *Committing a
 new filter* (typing an expression and pressing Enter, or the reconstruction

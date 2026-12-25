@@ -142,7 +142,7 @@ what makes GUI and command-line use interchangeable.
     headless, `analyze({crop*})` cuts a `segmentationSource`/`segmentationFile` of the uncropped size with the crop.
   - **Play** (`rawPlayBtn`, left of the raw crop tool; `toggleMoviePlayback()`/`playMovie()`/`stopMovie()`):
     a rAF loop shows the frame due at **Frame time (s)** (frames skipped when `showFrame()` is slower), stops at
-    the last frame or on scrubbing. Its enabled state mirrors `rawCropBtn`'s (a MutationObserver). Every panel
+    the last frame or on scrubbing. It is usable whenever `rawCropBtn` is (same `BUTTON_RULES` entry). Every panel
     claim (`setRawPlot(true)`, PSF preview, segmentation view) bumps `_rawPanelClaim` and stops playback;
     `showFrame()` drops a frame whose read finished after a claim, so it never draws over the plot.
   - **FTM** (temporal median; controls in Localisation): scrub preview per frame
@@ -580,12 +580,12 @@ what makes GUI and command-line use interchangeable.
     mask made from it or an imported mask (same pixel size) over to the new data (`segLoadCarry()`/`segLoadRestore()`).
   - **Sidebar**: its own section, **(Advanced) Segmentation** (`segBox`, above `sptBox`; the code stays in MODULE: spt):
     the load buttons first, the method menu, then the method's own rows indented (padding-left:40px).
-    The **Apply segmentation** button (`applySegmentationNow()`, greyed out by `syncSegApplyBtn()` with nothing to segment)
+    The **Apply segmentation** button (`applySegmentationNow()`, greyed out with nothing to segment, `segApplyPossible()`)
     switches the segmentation on; that state is the hidden checkbox `applySegmentation` (every reader and the tests use it;
     new data clears it, a loaded mask sets it without a run). Once on, a changed setting segments again. **Apply
     segmentation to filter tracks** (`segFilterTracks`, default off, first row of `sptBox`; `segFiltersTracks()`) is what
-    Track reads to track per cell: ticking it opens `segBox`, and `syncSptTrackBtn()` keeps Track greyed out until a mask
-    exists (Track's enabled state goes only through `setSptTrackHasLocs()`/`syncSptTrackBtn()`). Headless, giving a
+    Track reads to track per cell: ticking it opens `segBox`, and Track stays greyed out until a mask
+    exists. Headless, giving a
     segmentation file or model is what makes `analyze()` track per cell. **Load model…** is the method menu's last entry (`SEG_LOAD_MODEL_OPTION`,
     `pickSegModelFile()`: the menu keeps the previous method; never a `segMethod` value, `segMethodAvailable()` refuses it).
   - **Segmentation method** (`segMethod`: `watershed`, `model:<key>`, or `saved:<key>` for a remembered
@@ -616,8 +616,15 @@ what makes GUI and command-line use interchangeable.
   - Raw preview during GPU-fit runs keeps a small ring of recent frames, each collecting its fits as they arrive,
     and shows the newest one whose fits are back.
   - `_sessionEpoch`: every long action captures `myEpoch = newEpoch()` and checks
-    `staleEpoch(myEpoch)` before later writes (especially after an await); button re-enabling is not
-    epoch-guarded.
+    `staleEpoch(myEpoch)` before later writes (especially after an await).
+  - **Buttons**: `BUTTON_RULES` (next to `newEpoch()`; button id → why it can't be used now, `''` when it can) is the only
+    place that decides whether an action button is enabled. `syncButtons()` applies it and puts the reason in front of the
+    tooltip. **Never set `.disabled` on a ruled button**: change the state the rule reads and call `syncButtons()` (or one of
+    the chokepoints that do). A new action button is one entry. A long action holds `const busy=busyStart(label,
+    {stop, load})` and calls `busyEnd(busy)` in its `finally` (not epoch-guarded): meanwhile only Stop (with `stop:true`), the
+    `BTN_ALWAYS` buttons and those without a rule stay usable; with `load:true` Load data does too. Settings are not
+    dimmed. `clearPairingState()`/`clearTrackState()` drop those results wherever localizations are replaced. Test:
+    `tests/cpu/test-button-states.mjs`.
   - Log: `log()` prose is marked `// ` (or `# ` in CLI style) and wrapped at 80 columns
     (`wrapCommentLine()`); multi-line messages use one `onLog()` with `"\n"` and a 2-space indent.
     `logCmd(config, jsOverride)` logs runnable commands (`jsOverride` for actions whose `analyze()`
@@ -637,8 +644,9 @@ what makes GUI and command-line use interchangeable.
   - **Load data** (`loadFiles()`): movie, CSV, or JSON routed by its `format` field
     (`loadJsonFile()`: smFRET traces, settings, calibration; older files by their keys). A segmentation
     model (`isSegModelFile()`, or any `*.safetensors` name) goes to `loadSegModel()` before
-    `loadMovieFiles()`, which clears the outputs first; a selection that mixes a model with other files is
-    refused, several models load the first.
+    `loadMovieFiles()`; a selection that mixes a model with other files is
+    refused, several models load the first. The current data and results are cleared only once the new file has been read,
+    so an unreadable file changes nothing.
   - **Drag-and-drop loading** (`DROP_TARGETS`, `dnd*()`, window-level drag listeners, file drags only): each
     Load button in the table is a target while enabled and visible (`dndLiveTargets()`: `elementFromPoint()` at its
     centre); a drop sets the target's hidden input's `files` and fires `change`, so the picker's handler runs. A new
@@ -710,8 +718,7 @@ on. User walk-through: `docs/DOCUMENTATION.md` §2, "Simulation guide".
 **Sidebar**: top level = Structure type, Frames to simulate (no maximum; `checkSimMovieSize()` counts frames and blinks and refuses over the
 memory budget — half of it on a memory-constrained device, `SIM_MOVIE_CONSTRAINED_SHARE` — and warns from 1 GB, naming the TIFF size), Emitter density preset, Physics detail preset,
 then a 2×3 `.btnrow` (`simToolsRow`: Preview PSF, Calib. 3D stack, Load/Save ground truth, View ground truth,
-Compare to GT — disabled, never hidden, when unavailable: `updatePsfModelUI()`, `setViewGtBtn()` →
-`syncGtFileBtns()`); sub-groups Sample (incl.
+Compare to GT — disabled, never hidden, when unavailable); sub-groups Sample (incl.
 Move view below Focus height, microtubules only) / Fluorophore / Background / Camera / Point spread
 function / Ground-truth comparison (headers upper case, accent triangle). Rarely changed settings sit
 in their own sub-group below a plain `.simsec` divider line (Sample, Background, Camera, Point spread

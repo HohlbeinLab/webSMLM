@@ -85,27 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2820  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3770  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4000  synthetic stack generator ("Simulate movie")
-    validation       6808  ground-truth scoring for simulated data ("Compare to GT")
-    detect           7746  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              7983  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           8661  super-resolution accumulation, view, colour maps, plots
-    workers         11617  frame-parallel detect/fit worker pool
-    gpu             12350  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
-    export          14981  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15493  astigmatic width-vs-z bead calibration
-    drift           15905  AIM and cross-correlation drift correction
-    locprecision    17855  NeNA and FRC
-    sSMLM           18996  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19601  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        21706  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             22843  single-particle tracking and diffusion coefficients
-    pipeline        25415  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26427  Micro-Manager/pycromanager bridge (experimental)
-    table           29943  localizations table, filters, histograms, clustering
-    headless API    30579  window.webSMLM.analyze()/analyzeBatch()
+    params           2821  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3871  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4101  synthetic stack generator ("Simulate movie")
+    validation       6910  ground-truth scoring for simulated data ("Compare to GT")
+    detect           7848  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8085  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           8763  super-resolution accumulation, view, colour maps, plots
+    workers         11719  frame-parallel detect/fit worker pool
+    gpu             12452  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
+    export          15083  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15595  astigmatic width-vs-z bead calibration
+    drift           16008  AIM and cross-correlation drift correction
+    locprecision    17956  NeNA and FRC
+    sSMLM           19097  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          19708  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        21788  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             22925  single-particle tracking and diffusion coefficients
+    pipeline        25485  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26484  Micro-Manager/pycromanager bridge (experimental)
+    table           29961  localizations table, filters, histograms, clustering
+    headless API    30597  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1473,7 +1473,8 @@ X.B(E,Y);return E}return J}())
   /* Disabled primary/danger buttons take the neutral look, so they don't read
      as active. */
   button.primary:disabled, button.danger:disabled{background:var(--surface);color:var(--fg);border-color:var(--surface);font-weight:400}
-  button:disabled{opacity:.45;cursor:not-allowed}
+  /* The delay keeps the sidebar from flickering when a short calculation locks it. */
+  button:disabled{opacity:.45;cursor:not-allowed;transition:opacity .1s .15s}
   button:disabled:hover{border-color:var(--surface)}
   input[type=file]{width:100%;font-size:12px;color:var(--muted)}
   /* Native number spinners are hidden (inconsistent, hover-only); see
@@ -1768,7 +1769,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.1-dev · build 2026-12-25j</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.1-dev · build 2026-12-25k</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -3744,11 +3745,111 @@ let stack=null, groundTruth=null, lastResult=null, stackName='webSMLM';
 // drift, calibration, tracking, pairing, SOI, FRET data, PCFO, loads, crop)
 // takes myEpoch = newEpoch() and checks staleEpoch(myEpoch) before each later
 // write, especially after an await, discarding its result if a newer action
-// started (the terminal can bypass the disabled buttons). It doesn't stop the
+// started (the terminal can bypass the locked buttons). It doesn't stop the
 // older action; its result is simply dropped.
 let _sessionEpoch=0;
 function newEpoch(){ return ++_sessionEpoch; }
 function staleEpoch(myEpoch){ return myEpoch!==_sessionEpoch; }
+// ---- Which buttons can be used ----
+// BUTTON_RULES (button id → why it can't be used now, '' when it can) is the one place that decides it:
+// syncButtons() writes .disabled and puts the reason in front of the tooltip. Nothing else sets .disabled on these
+// buttons; code that changes what a rule reads (stack, lastResult, lastDrift, …) calls syncButtons() afterwards (the
+// shared chokepoints setRawPlot(), setSrRecon(), syncSaveImg(), busyStart()/busyEnd() do). A new action button is one
+// entry here. The rules only read state, so a function called from the log terminal still checks for itself.
+const BTN_NEEDS={
+  movie:()=>stack ? '' : 'Needs a movie: Load data or Simulate movie',
+  zstack:()=>stack ? '' : 'Needs a bead z-stack: Load data or Calib. 3D stack',
+  anyLocs:()=>lastResult && lastResult.locs && lastResult.locs.length ? ''
+    : stack ? 'Needs localizations: run Localize' : 'Needs localizations: load a movie and run Localize, or load a localization file',
+  // Localizations of the frames, not the sites of interest of an averaged image (Localize SOI).
+  locs:()=>BTN_NEEDS.anyLocs() || (lastResult.fromSmfretSOI ? 'Needs localizations: these are sites of interest of an averaged image, run Localize' : ''),
+  streamEnd:()=>liveStreamState && liveStreamState.active ? 'Live streaming is running: press Stop to end it first' : '',
+  soi:()=>smfretSOI && smfretSOI.length ? '' : 'Needs sites of interest: run Localize SOI',
+  traces:()=>smfretTraces ? '' : 'Needs time traces: run Get traces',
+  tracks:()=>lastSpt && lastSpt.trackLengths.length ? '' : 'Needs tracks: run Track',
+  frame:()=>BTN_NEEDS.movie() || (rawPsfView ? 'Needs a movie frame in this window: click Hide PSF' : rawIsPlot ? 'Needs a movie frame in this window: move the Frame slider' : ''),
+  recon:()=>srIsRecon ? (view3d.on ? 'Not available in the tilted view' : '') : 'Needs a reconstruction: run Localize or load a localization file',
+  zernike:()=>psfModelIsZernike() ? '' : 'Needs PSF model = Zernike-aberrated (Point spread function)',
+};
+const BUTTON_RULES=(N=>({
+  loadBtn:()=>'', loadSetBtn:()=>'', loadCalBtn:()=>'', segSourceBtn:()=>'', segLoadBtn:()=>'',
+  genBtn:N.streamEnd,
+  runBtn:()=>N.streamEnd() || N.movie(),
+  saveBtn:()=>N.streamEnd() || N.anyLocs(),
+  saveImgBtn:()=>srFull||srIsPlot||rawFull||rawIsPlot ? '' : 'Both windows are empty',
+  tableBtn:N.anyLocs,
+  gainOffsetFromPcfoBtn:N.movie, pcfoBtn:N.movie,
+  calBtn:()=>N.streamEnd() || N.zstack(),
+  calSaveBtn:()=>calib ? '' : 'Needs a calibration: run Calibrate',
+  driftBtn:N.locs, nenaBtn:N.locs, frcBtn:N.locs, sptLocErrorFromNenaBtn:N.locs,
+  driftShowBtn:()=>lastDrift ? '' : 'Needs a drift estimate: run Correct drift',
+  liveStreamConnectBtn:()=>liveStreamWs ? 'Already connected: press Stop to end the connection' : '',
+  liveStreamClearBtn:()=>liveStreamState ? '' : 'Nothing streamed yet',
+  sSmlmPreviewBtn:()=>N.streamEnd() || N.anyLocs(), sSmlmPairBtn:()=>N.streamEnd() || N.anyLocs(),
+  sSmlmHistBtn:()=>sSmlmLastCands ? '' : 'Needs candidate pairs: run Preview pairs',
+  sSmlmUnpairBtn:()=>sSmlmOriginalLocs ? '' : 'Nothing is paired',
+  smfretLocateBtn:()=>N.streamEnd() || N.movie(),
+  smfretPairingBtn:()=>N.soi() || (paramValue('smfretFretEnabled') ? '' : 'Needs Analyse FRET to be ticked'),
+  smfretTimeTracesBtn:()=>N.movie() || N.soi(),
+  smfretPlotTracesBtn:N.traces, smfretExportTracesBtn:N.traces,
+  segApplyBtn:()=>segApplyPossible() ? '' : 'Needs an image to segment: Load data or Load source image',
+  segShowBtn:()=>segmentedImageLabels ? '' : 'Needs a segmentation: click Apply segmentation or Load segm. image',
+  // A ticked Apply segmentation to filter tracks waits for its mask.
+  sptTrackBtn:()=>N.streamEnd() || N.locs() || (segFiltersTracks() && !segmentedImageLabels
+    ? 'Waiting for a segmentation (Apply segmentation to filter tracks is ticked): click Apply segmentation or Load segm. image in Segmentation, or untick it' : ''),
+  sptHistBtn:N.tracks, sptShowTracksBtn:N.tracks, sptShowTrackDataBtn:N.tracks, sptSaveBtn:N.tracks,
+  psfPreviewBtn:N.zernike,
+  genCalBtn:()=>N.streamEnd() || N.zernike(),
+  gtLoadBtn:()=>stack ? '' : 'Needs the simulated movie: load it with Load data first',
+  gtSaveBtn:()=>groundTruthEvents && groundTruthEvents.length ? '' : 'Needs a ground truth: run Simulate movie',
+  viewGtBtn:()=>stack && groundTruthLocs && groundTruthLocs.length ? '' : 'Needs a ground truth: run Simulate movie or Load ground truth',
+  truthBtn:()=>groundTruthEvents ? N.locs() : 'Needs a ground truth: run Simulate movie or Load ground truth',
+  simShowBtn:()=>N.streamEnd() || (simMovie ? '' : 'Needs a simulated movie: run Simulate movie'),
+  simSaveBtn:()=>simSaved ? '' : 'Needs a simulated movie: run Simulate movie or Calib. 3D stack',
+  rawPlayBtn:N.frame, rawCropBtn:N.frame,
+  cropBtn:()=>N.streamEnd() || N.recon(), measureBtn:N.recon,
+}))(BTN_NEEDS);
+// Usable during a calculation too: they only read what is there.
+const BTN_ALWAYS=new Set(['saveImgBtn','measureBtn','segShowBtn','liveStreamClearBtn']);
+// Running actions. busyStart(label) locks every other ruled button until busyEnd(token) (call it in a finally: it is
+// not epoch-guarded, a superseded action ends its own token). {stop:true}: Stop can end it (stopRequested). {load:true}:
+// Load data stays usable, a newer load replaces the one still reading.
+let _busy=[], _buttonsReady=false;            // _buttonsReady: every variable the rules read exists (initPage())
+function busyStart(label, {stop=false, load=false}={}){
+  const t={label, stop, load};
+  if(load) _busy=_busy.filter(b=>!b.load);
+  _busy.push(t); syncButtons();
+  return t;
+}
+function busyEnd(t){ _busy=_busy.filter(b=>b!==t); syncButtons(); }
+// Why the buttons are locked ('' when idle); id: that button's own exception.
+function busyReason(id){
+  const b=_busy[_busy.length-1];
+  if(!b || BTN_ALWAYS.has(id) || (id==='loadBtn' && _busy.every(x=>x.load))) return '';
+  return `Wait until ${b.label} has finished${_busy.some(x=>x.stop) ? ', or press Stop' : ''}`;
+}
+function stopReason(){
+  if(liveStreamState && liveStreamState.active) return '';
+  if(!_busy.length) return 'Nothing is running';
+  if(!_busy.some(b=>b.stop)) return `${_busy[_busy.length-1].label} can't be stopped`;
+  return stopRequested ? 'Stopping' : '';
+}
+// Writes only what changed. The tooltip is "<reason>.", a blank line and the button's own title; a title other code
+// writes later becomes the new own title.
+const _btnTitles=new Map();                   // button → {own, shown}
+function syncButton(el, why){
+  if(el.disabled!==!!why) el.disabled=!!why;
+  let t=_btnTitles.get(el);
+  if(!t || el.title!==t.shown) _btnTitles.set(el, t={own:el.title, shown:el.title});
+  const title=why ? `${why}.${t.own ? `\n\n${t.own}` : ''}` : t.own;
+  if(title!==t.shown) el.title=t.shown=title;
+}
+function syncButtons(){
+  if(!_buttonsReady) return;
+  for(const id in BUTTON_RULES) syncButton($(id), busyReason(id) || BUTTON_RULES[id]());
+  syncButton($('stopBtn'), stopReason());
+  if($('rawPlayBtn').disabled) stopMovie();
+}
 // The pre-crop stack, kept only so the raw-panel crop tool (below) can restore
 // it on "uncrop" — null whenever no crop is active. See makeCroppedStack().
 let originalStack=null;
@@ -5922,7 +6023,7 @@ function drawPsfPreviewSlice(zi){
   ctx.putImageData(im,0,0);
   rawPixelData={arr:slice, w:nx, h:ny}; rawSpots=null; rawLocs=null;
   rawSegView=false;   // reclaim from a shown segmentation image too, if one was up
-  rawPsfView=true; rawShownFrame=null; setRawPlot(false); _rawPanelClaim++; stopMovie(); $('rawCropBtn').disabled=true;
+  rawPsfView=true; rawShownFrame=null; setRawPlot(false); _rawPanelClaim++; stopMovie();
   rawCropMode=false; $('rawCropBtn').classList.remove('on'); rawCropPt0=null;
   setFrameAspect(nx, ny);
   if(!rawView.zoom || rawView._psfFitted!==psfPreviewStack){ fitRawView(); rawView._psfFitted=psfPreviewStack; }
@@ -5948,6 +6049,7 @@ function leavePsfPreviewMode(){
   const liveOwns = typeof liveStreamOwnsRawPanel==='function' && liveStreamOwnsRawPanel();
   if(stack && stack.n>1 && !liveOwns) $('scrubRow').style.display='flex';
   if(!stack && !liveOwns) $('rawContrastRow').style.display='none';
+  syncButtons();
 }
 function showPsfSlice(zi){
   if(!psfPreviewStack) return;
@@ -7715,7 +7817,7 @@ function truthScoreConfig(cfg, det, run){
 async function computeTruthScore(){
   if(!lastResult||!lastResult.locs.length){ log('!!! Compare to GT: no localisations — run Localize or load them with Load data.'); return; }
   if(!groundTruthEvents){ log('!!! Compare to GT: no ground truth — run Simulate movie, or load one with Load ground truth.'); return; }
-  $('truthBtn').disabled=true;
+  const busy=busyStart('Compare to GT');
   try{
     logCmd({scoreVsTruth:true, pxnm:paramValue('pxnm'),
             validation_matchRadius:paramValue('validation_matchRadius'), validation_zBins:paramValue('validation_zBins'),
@@ -7739,7 +7841,7 @@ async function computeTruthScore(){
         `so the axial error is measured, never used to pair.`);
     drawTruthScorePlot(r);
   }catch(err){ log(`!!! Compare to GT failed: ${err.name}: ${err.message}`); }
-  finally{ $('truthBtn').disabled=false; setProg(null); }
+  finally{ busyEnd(busy); setProg(null); }
 }
 
 /* ===========================================================================
@@ -8675,9 +8777,10 @@ function setSrRecon(v){ srIsRecon=v;
   // Crop is a one-time filter snapshot, so it's locked while streaming (this
   // runs on every render, so the lock follows the session). Measure is fine.
   const streamLocked = !!(liveStreamState && liveStreamState.active);
-  const b=$('cropBtn'); if(b) b.disabled = !v || streamLocked || view3d.on; const m=$('measureBtn'); if(m) m.disabled=!v || view3d.on;
+  const b=$('cropBtn'), m=$('measureBtn');
   if((!v || streamLocked || view3d.on) && cropMode){ cropMode=false; if(b) b.classList.remove('on'); cropPt0=null; cropRect=null; }
-  if((!v || view3d.on) && measureMode){ measureMode=false; if(m) m.classList.remove('on'); measurePt0=null; } }
+  if((!v || view3d.on) && measureMode){ measureMode=false; if(m) m.classList.remove('on'); measurePt0=null; }
+  syncButtons(); }
 // nm per srFull pixel: px/mag for a real reconstruction; the projection and
 // composites are drawn at 1 canvas px = 1 camera px. Used by the scale bar and
 // line profile. `&& lastResult`: a stale in-flight render can call drawView()
@@ -10448,7 +10551,7 @@ function clampView(){
 }
 // "Save image" is available whenever either panel has something to show
 // (a reconstruction/frame, or a drift/calibration plot).
-function syncSaveImg(){ const b=$('saveImgBtn'); if(b) b.disabled = !(srFull||srIsPlot||rawFull||rawIsPlot); syncSrProjToggle(); }
+function syncSaveImg(){ syncButtons(); syncSrProjToggle(); }
 // Sizes a canvas backing store to its box × devicePixelRatio with a matching
 // transform (crisp 12px text); returns {ctx,W,H} in CSS px. isPlot letterboxes
 // a targetRatio (default 4:3) sub-rectangle instead of resizing the panel, so
@@ -11407,12 +11510,11 @@ function setSrContrastRowVisible(v){
 // A plot can own either panel instead of an image; these flags say so (for
 // "Save plot/image" and for guards).
 let rawIsPlot=false, srIsPlot=false, rawPlotName='plot';   // which plot the left panel shows (drift / nena)
-// Sole owner of rawIsPlot and rawCropBtn's enabled state (crop needs a real
-// frame and a stack).
+// Sole owner of rawIsPlot (rawCropBtn's rule reads it).
 // _rawPanelClaim counts plot claims, so a showFrame() already reading its frame
 // leaves the plot alone (see showFrame()); a claim also stops movie playback.
 let _rawPanelClaim=0;
-function setRawPlot(v){ if(v){ leavePsfPreviewMode(); rawShownFrame=null; _rawPanelClaim++; stopMovie(); } rawIsPlot=v; const b=$('rawCropBtn'); if(b) b.disabled = v || !stack;
+function setRawPlot(v){ if(v){ leavePsfPreviewMode(); rawShownFrame=null; _rawPanelClaim++; stopMovie(); } rawIsPlot=v; syncButtons();
   const c=$('raw'); c.classList.remove('plot-tall'); c.style.aspectRatio=''; }   // drawSmfretTrace() re-applies them
 const rawView={zoom:1,cx:0,cy:0,atFit:true};
 // Raw-panel counterparts of fitZoom()/fitView()/clampView() (MODULE: render,
@@ -15725,7 +15827,8 @@ async function runCalibration(){
   const fixedXY=paramValue('calFixedXY');
   stopRequested=false;
   const myEpoch=newEpoch();   // see newEpoch()'s own comment (MODULE: in/out)
-  $('calBtn').disabled=true; $('runBtn').disabled=true; $('calSaveBtn').disabled=true; $('stopBtn').disabled=false; calib=null;
+  calib=null;
+  const busy=busyStart('Calibrate',{stop:true});
   try{
     const config=Object.assign(buildConfigFromParams(),
       { calFirst:first, calLast:last, calFixedPts:fixedXY?calFixedPts:null, sourceFile:stackName });
@@ -15750,9 +15853,9 @@ async function runCalibration(){
     calib=r.calib; cal3d=r.cal3d; cal3dW=r.cal3dW; calMethods=r.calMethods;
     updateCalStatus();
     srFull=null; srIsPlot=true; srSpots=null; srLocs=null; setSrRecon(false); syncSaveImg();  // hand the SR panel over to the plot
-    drawCalibration(); $('calSaveBtn').disabled=false;
+    drawCalibration();
   }catch(err){ log(`!!! Calibration failed: ${err.message}`); }
-  finally{ setProg(null); $('calBtn').disabled=false; $('runBtn').disabled=false; $('stopBtn').disabled=true; stopRequested=false; }
+  finally{ setProg(null); stopRequested=false; busyEnd(busy); }
 }
 
 // Light-background scatter plot on the SR canvas: x-series dark green, y-series
@@ -17692,7 +17795,7 @@ async function correctDrift(){
   const {locs,px}=lastResult;
   stopRequested=false;
   const myEpoch=newEpoch();   // see newEpoch()'s own comment (MODULE: in/out)
-  $('driftBtn').disabled=true; $('stopBtn').disabled=false;
+  const busy=busyStart('Correct drift',{stop:true});
   try{
     const driftMethod=paramValue('driftMethod');
     const config={driftSeg:paramValue('driftSeg'), driftMethod, driftRoi:paramValue('driftRoi'), driftZ:paramValue('driftZ'), samplePct:paramValue('samplePct'), stack,
@@ -17726,12 +17829,10 @@ async function correctDrift(){
       }
       log(`corrected coordinates now drive the render and CSV export.`);
     }
-    $('driftShowBtn').disabled=false;
     driftPlotMode='frame';   // a fresh correction always opens on the default view, not wherever a previous session's toggle left it
     drawDriftCurve();
   }catch(err){ log(`!!! Drift correction failed: ${err.name}: ${err.message}`); }
-  // Not epoch-guarded: always re-enable the buttons.
-  finally{ $('driftBtn').disabled=false; $('stopBtn').disabled=true; stopRequested=false; setProg(null); }
+  finally{ stopRequested=false; busyEnd(busy); setProg(null); }
 }
 // Plot the estimated drift (nm) vs frame on the RAW (left) canvas (measured drift = −correction).
 // Dispatches to one of two views by driftPlotMode — see its own comment above.
@@ -18018,7 +18119,7 @@ let lastNena=null;
 // the resulting histogram + fit.
 async function computeNeNA(){
   if(!lastResult||!lastResult.locs.length){ log('!!! NeNA: no localisations — run Localize or load them with Load data.'); return; }
-  $('nenaBtn').disabled=true; $('sptLocErrorFromNenaBtn').disabled=true;
+  const busy=busyStart('NeNA');
   try{
     // Logged before running, with samplePct, as computeNeNA() (uses the
     // existing result; the analyze() form would Localize first).
@@ -18037,7 +18138,7 @@ async function computeNeNA(){
     log('Measures precision only (Endesfelder et al., NeNA); best run after drift correction — compare with FRC resolution when available.');
     drawNenaPlot(r);                                  // histogram + fit on the left panel
   }catch(err){ log(`!!! NeNA failed: ${err.name}: ${err.message}`); }
-  finally{ $('nenaBtn').disabled=false; $('sptLocErrorFromNenaBtn').disabled=false; setProg(null); }
+  finally{ busyEnd(busy); setProg(null); }
 }
 
 /* ---- FRC (Fourier Ring Correlation) — image resolution at the 1/7 threshold
@@ -18488,7 +18589,7 @@ function drawFrcPlot(r){
 // "Compute FRC" button handler: runs frcResolution() and plots the curve.
 async function computeFRC(){
   if(!lastResult||!lastResult.locs.length){ log('!!! FRC: no localisations — run Localize or load them with Load data.'); return; }
-  $('frcBtn').disabled=true;
+  const busy=busyStart('FRC');
   try{
     // Logged before running, as computeFRC() (no samplePct, see frcTargetPixel()).
     const cmdCfg={computeFRC:true, frcSplit:paramValue('frcSplit'), frcLink:paramValue('frcLink')};
@@ -18512,7 +18613,7 @@ async function computeFRC(){
     log('FRC folds in labelling density and residual drift — expect it coarser than the NeNA precision; run after drift correction.');
     drawFrcPlot(r);
   }catch(err){ log(`!!! FRC failed: ${err.name}: ${err.message}`); }
-  finally{ $('frcBtn').disabled=false; setProg(null); }
+  finally{ busyEnd(busy); setProg(null); }
 }
 
 /* ---- PCFO (photon-conversion-factor & offset) — camera gain/offset from the
@@ -18966,7 +19067,7 @@ async function pcfoCore(config, stack, hooks={}){
 async function estimateGainOffset(){
   if(!stack){ log('!!! Estimate: no movie — load one with Load data or run Simulate movie.'); return; }
   const myEpoch=newEpoch();   // see newEpoch()'s own comment (MODULE: in/out)
-  $('pcfoBtn').disabled=true; $('gainOffsetFromPcfoBtn').disabled=true;
+  const busy=busyStart('Estimate');
   try{
     const cfg={ pcfoFrames:paramValue('pcfoFrames'), pcfoK:paramValue('pcfoK'), pcfoRnstd:paramValue('pcfoRnstd'), cameraExcessNoise:paramValue('cameraExcessNoise'), useGpu:paramValue('useGpu') };
     // Logged before running, as estimateGainOffset() (no Localize;
@@ -18982,7 +19083,7 @@ async function estimateGainOffset(){
     applyPcfoEstimate(r);
     drawPcfoPlot();
   }catch(err){ log(`!!! PCFO estimate failed: ${err.name}: ${err.message}`); }
-  finally{ $('pcfoBtn').disabled=false; $('gainOffsetFromPcfoBtn').disabled=false; setProg(null); }
+  finally{ busyEnd(busy); setProg(null); }
 }
 // Writes an estimate to Gain/Camera offset; the replaced values stay readable in the log.
 function applyPcfoEstimate(r){
@@ -19464,19 +19565,26 @@ async function previewSSmlmPairsCore(){
   if(sSmlmLastCands.length) fitSSmlmDistAndAngle();
   return sSmlmLastCands;
 }
+// Drops the pairing (sSMLM or DD + DA), its candidate pairs and the panel toggles that show them: whatever replaces or
+// discards the localizations calls it.
+function clearPairingState(){
+  for(const id of ['sSmlmHistModeBtn','sSmlmColorBtn','smfretAlignOverlayBtn']) $(id).style.display='none';
+  smfretAlignOverlayCanvas=null; smfretAlignOverlayData=null; smfretAlignOverlayShowing=false;
+  sSmlmOriginalLocs=null; sSmlmPairedLocs=null; sSmlmShowingRaw=false; sSmlmPrevLut=null; sSmlmLastCands=null;
+  smfretPairedSoiKeys=null; $('smfretDonorAngle').disabled=true;   // its frozen options belong to the dropped pairs
+}
 async function previewSSmlmPairs(){
   if(!lastResult||!lastResult.locs.length){ log('!!! Preview pairs: no localisations — run Localize or load them with Load data.'); return; }
-  $('sSmlmPreviewBtn').disabled=true;
+  const busy=busyStart('Preview pairs');
   try{
     // Logged as previewSSmlmPairs() (scans the existing result; the analyze()
     // form would Localize first). sSmlmDistMin isn't logged: the scan ignores it.
     const cmdCfg={sSmlmPreview:true, sSmlmDistMax:paramValue('sSmlmDistMax')};
     logCmd(cmdCfg, overrideWithFields(cmdCfg, 'previewSSmlmPairs()'));
     await previewSSmlmPairsCore();
-    $('sSmlmHistBtn').disabled=false;
     sSmlmHistMode='dist';   // a fresh Preview opens on Distances
     drawSSmlmHist();
-  } finally { $('sSmlmPreviewBtn').disabled=false; setProg(null); }
+  } finally { busyEnd(busy); setProg(null); }
 }
 // Pairing step: pairCore() on the raw locs, applied to the pairing state and
 // lastResult.locs (no LUT/view changes, so Pair DD + DA can use it). Zero
@@ -19499,7 +19607,7 @@ async function runSSmlmPair(){
   // pairCore() itself throws on real-3D or already-paired input (see its own
   // guards) — caught below, same as any other pairing failure.
   const myEpoch=newEpoch();   // see newEpoch()'s own comment (MODULE: in/out)
-  $('sSmlmPairBtn').disabled=true;
+  const busy=busyStart('Pair & plot sSMLM');
   try{
     const cfg={ sSmlmDistMin:paramValue('sSmlmDistMin'), sSmlmDistMax:paramValue('sSmlmDistMax'),
       sSmlmAngleCenter:paramValue('sSmlmAngleCenter'), sSmlmAngleTol:paramValue('sSmlmAngleTol') };
@@ -19520,12 +19628,11 @@ async function runSSmlmPair(){
     if(sSmlmPrevLut===null) sSmlmPrevLut=$('lut').value;
     $('lut').value='hsvBlue';
     rerender(true);
-    $('sSmlmUnpairBtn').disabled=false;
     $('sSmlmColorBtn').style.display='';
     updateSSmlmColorBtnLabel();
       log(`Reconstruction now shows the paired result, colour-coded by inter-order distance (not real z) — click "${$('sSmlmColorBtn').textContent}" above the reconstruction to compare against the original, unpaired data.`);
   }catch(err){ log(`!!! sSMLM pairing failed: ${err.name}: ${err.message}`); }
-  finally{ $('sSmlmPairBtn').disabled=false; setProg(null); }
+  finally{ busyEnd(busy); setProg(null); }
 }
 // "Unpair" button handler: discards the paired result and restores the
 // original (unpaired) locs.
@@ -19534,12 +19641,12 @@ function unpairSSmlm(){
   const nPaired=sSmlmPairedLocs ? sSmlmPairedLocs.length : lastResult.locs.length;
   lastResult.locs=sSmlmOriginalLocs;
   sSmlmOriginalLocs=null; sSmlmPairedLocs=null; sSmlmShowingRaw=false;
-  smfretPairedSoiKeys=null; $('smfretDonorAngle').disabled=true; refreshSmfretTimeTracesBtn(); if(srLocs===smfretSOI){ clampView(); drawView(); }   // clear paired marks; Position donor options are stale without a pairing
+  smfretPairedSoiKeys=null; $('smfretDonorAngle').disabled=true; if(srLocs===smfretSOI){ clampView(); drawView(); }   // clear paired marks; Position donor options are stale without a pairing
   clearTableState(); $('zmin').value=''; $('zmax').value='';
   // Restore the pre-Pair colour map, if stashed.
   if(sSmlmPrevLut!==null){ $('lut').value=sSmlmPrevLut; sSmlmPrevLut=null; }
   rerender(true);
-  $('sSmlmUnpairBtn').disabled=true;
+  syncButtons();
   $('sSmlmColorBtn').style.display='none'; $('smfretAlignOverlayBtn').style.display='none'; smfretAlignOverlayCanvas=null; smfretAlignOverlayData=null; smfretAlignOverlayShowing=false; $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false);
   log(`Unpaired — restored ${lastResult.locs.length.toLocaleString()} original localizations (was ${nPaired.toLocaleString()} pairs).`);
   logCmd({}, 'unpairSSmlm()');
@@ -19666,7 +19773,7 @@ async function locateSmfretSOI(preservePairing=false){
   // (preservePairing) does not, since traces don't depend on which composite
   // is shown.
   if(smfretTraces && !preservePairing){ smfretTraces=null; smfretTraceView=null; smfretShowRawFrame=false; $('smfretTraceScrubRow').style.display='none';
-    $('smfretTraceModeBtn').style.display='none'; $('smfretExportTracesBtn').disabled=$('smfretPlotTracesBtn').disabled=true;
+    $('smfretTraceModeBtn').style.display='none';
     $('smfretEHistDexRow').style.display='none'; $('smfretEHistAARow').style.display='none';
     if(stack.n>1){ $('scrubRow').style.display='flex'; } showFrame(+$('scrub').value); }
   const alex=paramValue('alexEnabled');
@@ -19677,6 +19784,7 @@ async function locateSmfretSOI(preservePairing=false){
     // alexProjChannel is shared with the Data projection view.
     alexEnabled:alex, alexFirstFrame:paramValue('alexFirstFrame'),
     smfretSoiChannel: alex ? (alexProjChannel==='dirDonorExc'?'donor':'acceptor') : undefined };
+  const busy=busyStart('Localize SOI');
   try{
     const core=await smfretSOICore(cfg, stack);
     if(!core) return;                               // stack changed underneath us
@@ -19720,12 +19828,10 @@ async function locateSmfretSOI(preservePairing=false){
     syncSaveImg();
     // "Fix SOI x,y" is a status flag: set, without dispatching 'change'.
     $('smfretFixSOI').checked=true;
-    refreshSmfretPairingBtn();
     // View toggle with an existing pairing: stop here, leaving lastResult and
     // the pairing untouched. The paired-key Sets still match the re-detected
     // sites by value.
     if(preservePairing && smfretHasDDDAPairing()){
-      refreshSmfretTimeTracesBtn();
       log(`smFRET: Localize SOI — averaged ${used} frame${used>1?'s':''}, found ${fitted.length} site(s) of interest (${cfg.smfretSoiChannel==='donor'?'donor':'acceptor'}-excitation view — existing DD+DA pairing kept).`);
       return;
     }
@@ -19739,14 +19845,9 @@ async function locateSmfretSOI(preservePairing=false){
     }
     lastResult={locs:fitted, w, h, px:paramValue('pxnm'), mag:paramValue('mag'), det:null, fromSmfretSOI:true};
     clearTableState();
-    sSmlmOriginalLocs=null; sSmlmPairedLocs=null; sSmlmShowingRaw=false; sSmlmPrevLut=null; smfretPairedSoiKeys=null;   // a fresh SOI result invalidates any prior pairing state
-    $('smfretDonorAngle').disabled=true;   // its frozen options belonged to the previous SOI set, no fit has run against this one yet
-    refreshSmfretTimeTracesBtn();   // re-evaluate with the new smfretSOI
-    $('sSmlmUnpairBtn').disabled=true; $('sSmlmHistBtn').disabled=true; $('sSmlmHistModeBtn').style.display='none';
-    // alexProjToggleBtn keeps the state set above.
-    $('sSmlmColorBtn').style.display='none'; $('smfretAlignOverlayBtn').style.display='none'; smfretAlignOverlayCanvas=null; smfretAlignOverlayData=null; smfretAlignOverlayShowing=false;
-    $('tableBtn').disabled=!fitted.length; $('saveBtn').disabled=!fitted.length;
-    $('sSmlmPreviewBtn').disabled=!fitted.length; $('sSmlmPairBtn').disabled=!fitted.length;
+    const histShown=rawIsPlot && $('rawTitle').textContent==='Pairing histogram';
+    clearPairingState();   // a fresh SOI result invalidates any prior pairing state (alexProjToggleBtn keeps the state set above)
+    if(histShown) showFrame(+$('scrub').value);   // its candidate pairs are gone
     // With ALEX, also detect+fit the other channel: its count is logged and
     // its composite cached (for AA thumbnails); its positions are not kept.
     let channelBreakdown='';
@@ -19768,6 +19869,7 @@ async function locateSmfretSOI(preservePairing=false){
     log(`smFRET: Localize SOI — averaged ${used} frame${used>1?'s':''}, found ${fitted.length} site(s) of interest${channelBreakdown} `+
         `— available in View data/filtering and Pairing for sSMLM or FRET (Preview pairs/Pair & plot sSMLM, or Pair DD + DA above) for donor/acceptor pairing.`);
   }catch(err){ log(`!!! Localize SOI failed: ${err.name}: ${err.message}`); }
+  finally{ busyEnd(busy); }
 }
 // Wrapped: passing locateSmfretSOI directly would hand it the click Event as
 // a truthy preservePairing.
@@ -19903,7 +20005,7 @@ async function getSmfretPairingFromDonor(){
   }
   if(!lastResult || !lastResult.locs || !lastResult.locs.length){ log('!!! Pair DD + DA: no sites of interest — run Localize SOI first.'); return; }
   const myEpoch=newEpoch();   // see newEpoch()'s own comment (MODULE: in/out)
-  $('smfretPairingBtn').disabled=true;
+  const busy=busyStart('Pair DD + DA');
   try{
     sSmlmPairContext='smfret';   // see its own declaration for what this decides later (refreshSmfretPairingLive())
     // The auto-fit inside previewSSmlmPairsCore() sets the window, so cfg is
@@ -19912,7 +20014,6 @@ async function getSmfretPairingFromDonor(){
     if(staleEpoch(myEpoch)) return;
     if(!sSmlmLastCands || !sSmlmLastCands.length){ log('smFRET: Pair DD + DA — no sSMLM candidate pairs found among the sites of interest.'); return; }
     // Distances/Angles histogram in the raw panel, as Preview pairs shows.
-    $('sSmlmHistBtn').disabled=false;
     sSmlmHistMode='dist';
     drawSSmlmHist();
     const cfg={ sSmlmDistMin:paramValue('sSmlmDistMin'), sSmlmDistMax:paramValue('sSmlmDistMax'),
@@ -19923,7 +20024,6 @@ async function getSmfretPairingFromDonor(){
     const r=await pairSSmlm(cfg, myEpoch);
     if(!r) return;   // superseded while pairCore() was running, see pairSSmlm()'s own comment
     if(!r.nPairs){ log('smFRET: Pair DD + DA — no pairs found; widen the Distance/Angle window in Pairing for sSMLM or FRET and try again.'); return; }
-    $('sSmlmUnpairBtn').disabled=false; $('sSmlmHistBtn').disabled=false;
     markSmfretSoiPairedKeys(r.locs);
     log(`smFRET: Pair DD + DA — paired ${r.nPairs.toLocaleString()} site(s); Get traces below will now split DD into DD/DA.`);
     await smfretEnrichPairedWithAA(r.locs, myEpoch);   // this pairing method never fits an acceptor-excitation composite itself — see that function's own comment
@@ -19932,7 +20032,7 @@ async function getSmfretPairingFromDonor(){
     lastResult.smfretPsfEst=smfretEstimatePsfFromPairing(r.locs,'distAngle');
     smfretLogPsfEstimate(lastResult.smfretPsfEst,'distAngle');
   }catch(err){ log(`!!! Pair DD + DA failed: ${err.name}: ${err.message}`); }
-  finally{ refreshSmfretPairingBtn(); setProg(null); }
+  finally{ busyEnd(busy); setProg(null); }
 }
 $('smfretPairingBtn').addEventListener('click', pairSmfretSites);
 // Via channel matching: for spatially separated donor/acceptor regions
@@ -20124,7 +20224,7 @@ async function alignSmfretChannels(){
   const soi = sSmlmOriginalLocs || smfretSOI;
   if(!soi || !soi.length){ log('!!! Pair DD + DA: no sites of interest — run Localize SOI first.'); return; }
   const myEpoch=newEpoch();   // see newEpoch()'s own comment (MODULE: in/out)
-  $('smfretPairingBtn').disabled=true;
+  const busy=busyStart('Pair DD + DA');
   try{
     const w=lastResult.w, px=lastResult.px;
     const splitX=smfretFovSplitX(soi, w);
@@ -20206,9 +20306,7 @@ async function alignSmfretChannels(){
     lastResult.locs=paired;
     clearTableState();
     sSmlmPairContext='smfret';   // marker drags then re-pair instead of re-rendering the reconstruction
-    refreshSmfretTimeTracesBtn();
     markSmfretSoiPairedKeys(paired);
-    $('sSmlmUnpairBtn').disabled=false;
     log(`Align channels: paired ${paired.length.toLocaleString()}/${ddPoints.length.toLocaleString()} DD site(s); Get traces below will now split DD into DD/DA.`);
     await smfretEnrichPairedWithAA(paired, myEpoch, acceptorFitted);   // reuses the acceptor-excitation fit already computed above — see that function's own comment
     if(!staleEpoch(myEpoch)){
@@ -20236,7 +20334,7 @@ async function alignSmfretChannels(){
       }
     }
   }catch(err){ log(`!!! Align channels failed: ${err.name}: ${err.message}`); }
-  finally{ refreshSmfretPairingBtn(); setProg(null); }
+  finally{ busyEnd(busy); setProg(null); }
 }
 // "Pair DD + DA": dispatch on the Pairing method selector.
 function pairSmfretSites(){
@@ -20270,7 +20368,6 @@ function clearSmfretFixSOI(){
   smfretContrastByChannel={dirDonorExc:null, dirAcceptorExc:null};
   $('smfretTraceScrubRow').style.display='none';
   $('smfretTraceModeBtn').style.display='none';
-  $('smfretTimeTracesBtn').disabled=true; $('smfretPairingBtn').disabled=true; $('smfretExportTracesBtn').disabled=$('smfretPlotTracesBtn').disabled=true;
   $('smfretEHistDexRow').style.display='none'; $('smfretEHistAARow').style.display='none';
   if(srSpots||srLocs){   // was showing our SOI composite — clear it and restore the general overview
     srFull=null; srIsPlot=false; srSpots=null; srLocs=null; setSrRecon(false);
@@ -20281,14 +20378,9 @@ function clearSmfretFixSOI(){
   // lastResult was only the SOI positions (fromSmfretSOI): discard it too.
   if(lastResult && lastResult.fromSmfretSOI){
     lastResult=null; clearTableState();
-    sSmlmOriginalLocs=null; sSmlmPairedLocs=null; sSmlmShowingRaw=false; sSmlmPrevLut=null; smfretPairedSoiKeys=null;
-    $('smfretDonorAngle').disabled=true;
-    $('tableBtn').disabled=true; $('saveBtn').disabled=true;
-    $('sSmlmPreviewBtn').disabled=true; $('sSmlmPairBtn').disabled=true;
-    $('sSmlmUnpairBtn').disabled=true; $('sSmlmHistBtn').disabled=true; $('sSmlmHistModeBtn').style.display='none';
-    // alexProjToggleBtn keeps the state showStackProjection() just set.
-    $('sSmlmColorBtn').style.display='none'; $('smfretAlignOverlayBtn').style.display='none'; smfretAlignOverlayCanvas=null; smfretAlignOverlayData=null; smfretAlignOverlayShowing=false;
+    clearPairingState();   // alexProjToggleBtn keeps the state showStackProjection() just set
   }
+  syncButtons();
 }
 $('smfretFixSOI').addEventListener('change',clearSmfretFixSOI);
 // Aperture photometry: model-free intensity at a known position, using the
@@ -20647,9 +20739,9 @@ async function getSmfretTimeTraces(preserveView=false){
     sigmaAA: (!useAperture && showAA) ? new Float64Array(n).fill(NaN) : null,
     sigmaDA: (!useAperture && paired) ? new Float64Array(n).fill(NaN) : null }));
   // Drift is estimated once, up front (null = unchecked or failed: fixed
-  // windows). The button disable and try/finally start before it so an error
-  // in the drift step is logged and the button re-enabled.
-  $('smfretTimeTracesBtn').disabled=true;
+  // windows). The busy token and try/finally start before it, so an error in
+  // the drift step is logged and the buttons come back.
+  const busy=busyStart('Get traces');
   let drift=null;
   try{
     if(paramValue('smfretApplyDrift')){
@@ -20710,7 +20802,6 @@ async function getSmfretTimeTraces(preserveView=false){
     traces.pinAxes=pinAxes;
     traces.psfEst=psfEst;   // batch-level, for the sigma plot's axis label
     smfretTraces=traces; smfretShowRawFrame=false;
-    $('smfretExportTracesBtn').disabled=$('smfretPlotTracesBtn').disabled=false;
     smfretUpdateEHistThresholdRanges();
     // preserveView: clamp the old index/zoom; a fresh run opens on site 1.
     smfretTraceIdx = preserveView ? Math.max(0, Math.min(idxBefore, traces.length-1)) : 0;
@@ -20729,7 +20820,7 @@ async function getSmfretTimeTraces(preserveView=false){
     const cmdCfg={psf:sigma, winr:paramValue('winr'), gain, camoffset,  smfretApertureMode:useAperture, smfretFloorZero:floorZero, smfretAnchorBg:paramValue('smfretAnchorBg'), smfretApplyDrift:!!drift};
     logCmd(cmdCfg, overrideWithFields(cmdCfg, 'getSmfretTimeTraces()'));
   }catch(err){ log(`!!! Get traces failed: ${err.name}: ${err.message}`); }
-  finally{ refreshSmfretTimeTracesBtn(); setProg(null); }
+  finally{ busyEnd(busy); setProg(null); }
 }
 // Wrapped: passing the function directly would hand it the click Event as a
 // truthy preserveView.
@@ -20827,7 +20918,6 @@ async function loadSmfretTraces(f){
     if(typeof payload.alex_enabled==='boolean'){ $('alexEnabled').checked=payload.alex_enabled; $('alexEnabled').dispatchEvent(new Event('change')); }
     if(payload.alex_first_frame){ $('alexFirstFrame').value=payload.alex_first_frame; $('alexFirstFrame').dispatchEvent(new Event('change')); }
     smfretShowRawFrame=false;
-    $('smfretExportTracesBtn').disabled=$('smfretPlotTracesBtn').disabled=false;
     // Older files may carry the E(S) ranges; restore them (null max = no
     // upper limit, clearing any stale value).
     if(payload.e_s_histogram){
@@ -20849,7 +20939,7 @@ async function loadSmfretTraces(f){
       + (stack ? ' (ROI thumbnails will use the currently loaded movie — only meaningful if it is the same one these traces came from).' : ' (no movie loaded — ROI thumbnails and the SOI composite stay unavailable).'));
     logCmd({}, `loadSmfretTraces("${f.name}")`);
   }catch(err){ log(`!!! Load traces failed: ${err.name}: ${err.message}`); }
-  finally{ refreshSmfretTimeTracesBtn(); }
+  finally{ syncButtons(); }
 }
 // Plot traces: re-shows the traces already in memory (from Get (FRET)
 // data or a loaded traces file) after the panels were switched to something
@@ -21285,15 +21375,7 @@ $('smfretDonorAngle').addEventListener('change', ()=>{
 function smfretHasDDDAPairing(){
   return !!(lastResult && lastResult.fromSmfretSOI && lastResult.locs && lastResult.locs.length && isFinite(lastResult.locs[0].dist));
 }
-// Get traces only needs sites of interest.
-function refreshSmfretTimeTracesBtn(){
-  $('smfretTimeTracesBtn').disabled = !(smfretSOI && smfretSOI.length);
-}
-// Pair DD + DA needs sites and Analyse FRET ticked; the other buttons don't.
-function refreshSmfretPairingBtn(){
-  $('smfretPairingBtn').disabled = !(smfretSOI && smfretSOI.length) || !paramValue('smfretFretEnabled');
-}
-$('smfretFretEnabled').addEventListener('change', refreshSmfretPairingBtn);
+$('smfretFretEnabled').addEventListener('change', syncButtons);
 // True while the trace plot (not the raw frame) owns the raw panel; routes
 // wheel-scrub to the site scrubber, like liveStreamOwnsRawPanel().
 function smfretOwnsRawPanel(){ return smfretTraces!==null && !smfretShowRawFrame; }
@@ -23191,7 +23273,7 @@ async function runSptTrack(){
     log('!!! Track: Pixel size and CSV coordinates differ. Change Pixel size in the sidebar to update the loaded CSV.'); return;
   }
   const myEpoch=newEpoch();   // see newEpoch()'s own comment (MODULE: in/out)
-  _sptTracking=true; syncSptTrackBtn();
+  const busy=busyStart('Track');
   try{
     const cfg={ sptSearchRange:paramValue('sptSearchRange'), sptMemory:paramValue('sptMemory'),
       frametime:paramValue('frametime'), sptLocError:paramValue('sptLocError'),
@@ -23215,10 +23297,6 @@ async function runSptTrack(){
     // A fresh Track opens on the MSD plot; falls back to D, then to the
     // track-length histogram when there's no data for the former.
     sptHistMode='msd';
-    $('sptHistBtn').disabled=!r.trackLengths.length;
-    $('sptSaveBtn').disabled=!r.trackLengths.length;
-    $('sptShowTracksBtn').disabled=!r.trackLengths.length;
-    $('sptShowTrackDataBtn').disabled=!r.trackLengths.length;
     if(r.trackLengths.length){
       computeSptMsd();
       if(!sptMsdData) sptHistMode = r.diffCoeffs.length ? 'D' : 'length';
@@ -23228,7 +23306,7 @@ async function runSptTrack(){
     // A new locs array rebuilds the overlay cache; redraw if it's showing.
     if(srTracksOverlayOn) drawView();
   }catch(err){ log(`!!! SPT tracking failed: ${err.name}: ${err.message}`); }
-  finally{ _sptTracking=false; syncSptTrackBtn(); setProg(null); }
+  finally{ busyEnd(busy); setProg(null); }
 }
 // One row per track (not per loc), from the tracked locs, so every linked
 // track has a row (D_coeff blank if it didn't qualify).
@@ -23829,12 +23907,12 @@ async function ensureSegSource(st){
 function clearSegmentationResult(restoreRaw=false){
   const wasOn=srSegLayerOn();
   segmentedImageData=null; segmentedImageLabels=null; rawSegView=false; segSourceShowing=false; segImageHeld=false;
-  $('segShowBtn').disabled=true; $('segShowModeBtn').style.display='none'; segShowMode='image';
+  $('segShowModeBtn').style.display='none'; segShowMode='image';
   srSegOverlayOn=false; srSourceOverlayOn=false; _segOverlayCanvas=null; _segOverlayForLabels=null; _srSourceCanvas=null;
-  $('srSegOverlayBtn').style.display='none'; $('srSegOverlayBtn').textContent='Show segm.'; syncSptTrackBtn();
+  $('srSegOverlayBtn').style.display='none'; $('srSegOverlayBtn').textContent='Show segm.'; syncButtons();
   if(!restoreRaw) return;
   if(wasOn && srFull) drawView();
-  if(stack){ $('rawCropBtn').disabled=false; showFrame(+$('scrub').value||0); }
+  if(stack){ showFrame(+$('scrub').value||0); }
   else{
     rawFull=null; rawPixelData=null;
     const rt=$('rawTitle'); if(rt) rt.textContent='Raw frame';
@@ -23942,16 +24020,18 @@ function acceptSegmentation(img,w,h,source){
   const alignment=segmentationAlignmentNote();
   if(alignment) log(alignment);
   segShowMode='image'; syncSegShowModeBtn();
-  $('segShowBtn').disabled=false;
-  $('srSegOverlayBtn').style.display=''; syncSrSegOverlayBtn(); syncSptTrackBtn();
+  $('srSegOverlayBtn').style.display=''; syncSrSegOverlayBtn(); syncButtons();
   if(srSegLayerOn() && srFull) drawView();
 }
-function clearDerivedSptState(){
-  lastSpt=null; sptMsdData=null; sptMsdView=null;
-  for(const id of ['sptHistBtn','sptSaveBtn','sptShowTracksBtn','sptShowTrackDataBtn']) $(id).disabled=true;
+// Drops the tracks and the overlay and toggles that show them.
+function clearTrackState(){
+  lastSpt=null; srTracksOverlayOn=false; selectedTrackId=null;
   $('sptHistModeBtn').style.display='none';
-  srTracksOverlayOn=false; _tracksOverlayForLocs=null; _visTracksForLocs=null;
   $('srTracksOverlayBtn').style.display='none'; $('srTracksOverlayBtn').textContent='Show tracks';
+}
+function clearDerivedSptState(){
+  clearTrackState(); sptMsdData=null; sptMsdView=null;
+  _tracksOverlayForLocs=null; _visTracksForLocs=null;
   clearTableState();
 }
 function updateCsvSegmentationField(){
@@ -24103,7 +24183,7 @@ let _segInfoReady=false;
 // Logs what is segmented, but not "nothing loaded yet", not the not-yet wording (every load switches the segmentation off) and not the live
 // wording (live mode's own start line says that, and a stream's frame count changes with every chunk).
 function syncSegSourceInfo(){
-  syncSegApplyBtn();
+  syncButtons();
   if(!_segInfoReady) return;
   const t=segSourceText();
   if(/^Segmenting: (?!nothing loaded)(?!.*, live)/.test(t)) segLogStatus('source', t);
@@ -24709,7 +24789,6 @@ function segApplyPossible(){
   if(segSourceImage || stack) return true;
   return !!(_segInfoReady && liveStreamState && (liveStreamState.active || liveStreamKept()) && segSelectedModel() && $('segLiveEnabled').checked);
 }
-function syncSegApplyBtn(){ $('segApplyBtn').disabled=!segApplyPossible(); }
 // Live segmentation (movies): with the segmentation on, the rule is applied again (live mode starts, or ends and the model
 // segments the Data projection once instead).
 function changeSegLiveEnabled(){
@@ -24718,19 +24797,10 @@ function changeSegLiveEnabled(){
 }
 // Apply segmentation to filter tracks (Single-particle tracking): Track tracks per cell, and waits for a mask.
 function segFiltersTracks(){ return paramValue('segFilterTracks'); }
-// Ticking it opens Segmentation, where the mask is made; Track stays greyed out until there is one (syncSptTrackBtn()).
+// Ticking it opens Segmentation, where the mask is made; Track stays greyed out until there is one (its BUTTON_RULES entry).
 function changeSegFilterTracks(){
   if(segFiltersTracks()) $('segBox').open=true;
-  syncSptTrackBtn();
-}
-// Track's enabled state: localizations to track (setSptTrackHasLocs()), no Track running, and a mask when Apply segmentation
-// to filter tracks is ticked. Called wherever one of the three changes (a mask is accepted or cleared, the checkbox).
-var _sptHasLocs=false, _sptTracking=false;           // var: clearSegmentationResult() may run before this line at startup
-function setSptTrackHasLocs(on){ _sptHasLocs=!!on; syncSptTrackBtn(); }
-function syncSptTrackBtn(){
-  const wait=segFiltersTracks() && !segmentedImageLabels, b=$('sptTrackBtn');
-  b.disabled=!_sptHasLocs || _sptTracking || wait;
-  b.title=wait ? 'Waiting for a segmentation: Apply segmentation to filter tracks is ticked — click Apply segmentation or Load segm. image in Segmentation, or untick it' : 'Link localizations into trajectories and compute a diffusion coefficient per track';
+  syncButtons();
 }
 // srSegOverlayBtn's segmentation step: SR panel blends cells over the reconstruction (drawView()).
 // Caches: _segOverlayCanvas keyed on segmentedImageLabels identity and the
@@ -24856,7 +24926,7 @@ function drawSegmentedImage(labelArr,w,h,source='imported'){
   paintSegmentedMask();
   rawPixelData={arr:labelArr,w,h}; rawSpots=null; rawLocs=null;
   leavePsfPreviewMode();   // reclaim from a shown PSF preview too
-  rawSegView=true; rawShownFrame=null; setRawPlot(false); _rawPanelClaim++; stopMovie();   // setRawPlot() owns the crop button: enabled over the mask, disabled only for a plot or without a stack
+  rawSegView=true; rawShownFrame=null; setRawPlot(false); _rawPanelClaim++; stopMovie();   // the crop button stays enabled over the mask (its BUTTON_RULES entry)
   if(!keepView) rawCropPt0=null;                             // the crop tool's state is the user's: a mask replacing another keeps a first corner already picked, a new size drops it
   // The segmentation defines the true FOV shape, so it sets --frame-ar (a CSV
   // load only estimated it from the data).
@@ -26337,11 +26407,11 @@ async function run(){
     if(sSmlmPairedLocs) cleared.push('sSMLM pairing');
     log(`!!! Starting Localize — clearing ${cleared.join(', ')} from memory (Save first if you still need it).`);
   }
-  // lock the data sources too: swapping the stack mid-run would pull frames
-  // out from under the loop.
-  $('runBtn').disabled=true; $('loadBtn').disabled=true; $('genBtn').disabled=true;
-  $('stopBtn').disabled=false; $('saveBtn').disabled=true; $('driftBtn').disabled=true; $('driftShowBtn').disabled=true; $('nenaBtn').disabled=true; $('sptLocErrorFromNenaBtn').disabled=true; $('frcBtn').disabled=true; $('tableBtn').disabled = true; lastDrift=null; calib=null; srIsPlot=false; setRawPlot(false); measureLine=null; measurePt0=null; cropPt0=null; cropRect=null; clearTableState(); $('zmin').value=''; $('zmax').value=''; gtShowing=false; srFullBeforeGT=null;
-  $('sSmlmPreviewBtn').disabled=true; $('sSmlmPairBtn').disabled=true; $('sSmlmUnpairBtn').disabled=true; $('sSmlmHistBtn').disabled=true; $('sSmlmHistModeBtn').style.display='none'; $('sSmlmColorBtn').style.display='none'; $('smfretAlignOverlayBtn').style.display='none'; smfretAlignOverlayCanvas=null; smfretAlignOverlayData=null; smfretAlignOverlayShowing=false; $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false); sSmlmOriginalLocs=null; sSmlmPairedLocs=null; sSmlmShowingRaw=false; sSmlmPrevLut=null; setSptTrackHasLocs(false); $('sptHistBtn').disabled=true; $('sptHistModeBtn').style.display='none'; $('sptSaveBtn').disabled=true; $('sptShowTracksBtn').disabled=true; $('sptShowTrackDataBtn').disabled=true; { const b=$('srTracksOverlayBtn'); if(b){ b.style.display='none'; b.textContent='Show tracks'; } } srTracksOverlayOn=false; selectedTrackId=null; lastSpt=null;
+  // Locks everything but Stop, the data sources included: swapping the stack
+  // mid-run would pull frames out from under the loop.
+  const busy=busyStart('Localize',{stop:true});
+  lastDrift=null; calib=null; srIsPlot=false; setRawPlot(false); measureLine=null; measurePt0=null; cropPt0=null; cropRect=null; clearTableState(); $('zmin').value=''; $('zmax').value=''; gtShowing=false; srFullBeforeGT=null;
+  clearPairingState(); clearTrackState(); $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false);
   try{
     const method=paramValue('method');
     const localize3D=paramValue('localize3D');
@@ -26403,23 +26473,10 @@ async function run(){
     // refresh the raw panel with the accepted localizations (magenta) overlaid,
     // now that lastResult exists so locsForFrame() can index them
     if(r.lastFrame) drawRaw(r.lastFrame,r.w,r.h,r.lastSpots, r.lastFrameIdx>=0?locsForFrame(r.lastFrameIdx):null);
-
-    $('saveBtn').disabled = r.locs.length===0; $('tableBtn').disabled = r.locs.length===0; $('driftBtn').disabled = r.locs.length===0;
-    $('nenaBtn').disabled = $('sptLocErrorFromNenaBtn').disabled = $('frcBtn').disabled = r.locs.length===0;
-    // Compare to GT additionally needs something to score AGAINST, so it stays greyed out on
-    // real data exactly as NeNA/FRC stay greyed out before a Run.
-    $('truthBtn').disabled = r.locs.length===0 || !groundTruthEvents;
-    $('sSmlmPreviewBtn').disabled = $('sSmlmPairBtn').disabled = r.locs.length===0;
-    setSptTrackHasLocs(r.locs.length>0);
     if(groundTruth) log(`Ground-truth emitters in structure: ${groundTruth.length}.`);
   }catch(err){
     log(`!!! Run failed: ${err.name}: ${err.message}`);
-  // Not epoch-guarded: always re-enable buttons (a superseding action may not
-  // manage them).
-  }finally{
-    $('runBtn').disabled=false;                    // always re-enable, even on error
-    $('loadBtn').disabled=false; $('genBtn').disabled=false;
-    $('stopBtn').disabled=true; stopRequested=false; setProg(null);
+  }finally{ stopRequested=false; busyEnd(busy); setProg(null);
   }
 }
 
@@ -26495,9 +26552,7 @@ function startLiveStreamingSession(){
   const zcal = method==='phasor3d' ? cal3d : null;
   const wcal = (method==='mle3d'||method==='gaussmleEll') && localize3D && cal3dW ? {qx:cal3dW.qx,qy:cal3dW.qy,zmin:cal3dW.zmin,zmax:cal3dW.zmax,px} : null;
   lastResult=null; srFull=null; srIsPlot=false; setRawPlot(false); clearTableState();
-  $('zmin').value=''; $('zmax').value=''; lastDrift=null;
-  $('saveBtn').disabled=true; $('tableBtn').disabled=true;
-  $('driftBtn').disabled=true; $('driftShowBtn').disabled=true; $('nenaBtn').disabled=true; $('sptLocErrorFromNenaBtn').disabled=true; $('truthBtn').disabled=true; $('frcBtn').disabled=true;
+  $('zmin').value=''; $('zmax').value=''; lastDrift=null; clearPairingState(); clearTrackState();
   // A fresh Start always begins a new session: a previous one's raw-frame history and scrub position are
   // discarded. lastSrMs/previewInterval: runCore()'s adaptive render cadence (at most once per srPreviewMs,
   // growing to ~10x a render's own cost, capped at srPreviewMaxMs). lastSrMs:-Infinity, so the first chunk
@@ -26511,9 +26566,6 @@ function startLiveStreamingSession(){
   segLiveReset();
   if(segLiveWanted()) segLiveStart();
   syncSegSourceInfo();   // the segmentation line follows the session
-  $('liveStreamClearBtn').disabled=false;
-  // Stop ends the session (both the bridge and WebSocket paths).
-  $('stopBtn').disabled=false;
   $('liveStreamStatus').textContent='Streaming — armed, waiting for chunks…';
   $('liveStreamScrubRow').style.display='none'; $('liveStreamScrubNote').style.display='none';
   // The streaming scrubber takes over the raw panel for the duration of the session —
@@ -26544,14 +26596,10 @@ async function liveStreamPushChunkFile(file){
   liveStreamState.frameOffset+=chunkStack.n;
   liveStreamState.chunkCount++;
   lastResult={locs:liveStreamState.allLocs, w:r.w, h:r.h, px:cfg.pxnm, mag:paramValue('mag'), det:r.det};
-  // Drift/NeNA/FRC only need lastResult.locs, so enable them as soon as locs
-  // exist. Correct drift is idempotent; locs arriving later need another click.
-  if(liveStreamState.allLocs.length){
-    $('driftBtn').disabled=false; $('nenaBtn').disabled=false; $('sptLocErrorFromNenaBtn').disabled=false; $('truthBtn').disabled=!groundTruthEvents; $('frcBtn').disabled=false;
-    // View data/filtering only reads lastResult.locs (openTable()/rebuildTableData()), so it works during a
-    // session. Committing a NEW filter is refused while streaming (commitFilter()'s guard).
-    $('tableBtn').disabled=false;
-  }
+  // Drift/NeNA/FRC and the table only need lastResult.locs: their buttons come on with the first locs. Correct
+  // drift is idempotent; locs arriving later need another click. A NEW table filter is refused while streaming
+  // (commitFilter()'s guard).
+  syncButtons();
   // Idle detector: when chunks stop arriving, render once without ending the
   // session. Threshold adapts to the chunk cadence (EMA), clamped to 3–20 s;
   // rescheduled only by a new chunk.
@@ -26661,7 +26709,7 @@ function liveStreamWsConnect(){
   catch(err){ log(`Live streaming: could not open a WebSocket to ${url}: ${err.message}`); return; }
   ws.binaryType='blob';
   liveStreamWs=ws;
-  $('liveStreamConnectBtn').disabled=true; $('liveStreamWsUrl').disabled=true;
+  $('liveStreamWsUrl').disabled=true; syncButtons();
   // Connect arms a session only if none is active (a reconnect keeps
   // accumulated data).
   ws.addEventListener('open', ()=>{
@@ -26703,7 +26751,7 @@ function liveStreamWsConnect(){
 // Clears liveStreamWs and restores Connect/URL to their pre-connection state.
 function liveStreamWsResetButtons(){
   liveStreamWs=null;
-  $('liveStreamConnectBtn').disabled=false; $('liveStreamWsUrl').disabled=false;
+  $('liveStreamWsUrl').disabled=false; syncButtons();
 }
 $('liveStreamConnectBtn').addEventListener('click', liveStreamWsConnect);
 
@@ -26728,17 +26776,10 @@ function endLiveStreamingSession(){
   liveStreamState.active=false; liveStreamState.kept=true;
   syncSegSourceInfo();
   if(liveStreamState.idleTimer){ clearTimeout(liveStreamState.idleTimer); liveStreamState.idleTimer=null; }
-  // Single choke point every "session ended" path runs through (Stop click,
-  // WS 'close', external end()) — resets stopBtn regardless of which fired.
-  $('stopBtn').disabled=true;
   $('liveStreamStatus').textContent='Not streaming.';
   // The streaming scrubber row stays (history remains scrubbable); a fresh
   // load reclaims it. One final render so the display matches all locs.
-  if(lastResult && lastResult.locs.length){
-    $('saveBtn').disabled=false; $('tableBtn').disabled=false;
-    $('driftBtn').disabled=false; $('nenaBtn').disabled=false; $('sptLocErrorFromNenaBtn').disabled=false; $('truthBtn').disabled=!groundTruthEvents; $('frcBtn').disabled=false;
-    rerender(true,false);
-  }
+  if(lastResult && lastResult.locs.length) rerender(true,false);
 }
 
 // Discards all accumulated locs, reconstruction and history while keeping the
@@ -26750,16 +26791,14 @@ function clearLiveStreamingLocalizations(){
   liveStreamState.allLocs=[]; liveStreamState.frameOffset=0; liveStreamState.chunkCount=0;
   liveStreamState.rawFrames=[]; liveStreamState.rawFrameBaseIdx=0; liveStreamState.rawFrameCap=null;
   liveStreamState.followLive=true; liveStreamState.lastChunkAt=0; liveStreamState.chunkIntervalMs=null;
-  lastResult=null; srFull=null; clearTableState(); lastDrift=null;
+  lastResult=null; srFull=null; clearTableState(); lastDrift=null; clearPairingState(); clearTrackState();
   $('zmin').value=''; $('zmax').value='';
-  $('saveBtn').disabled=true; $('tableBtn').disabled=true;
-  $('driftBtn').disabled=true; $('driftShowBtn').disabled=true; $('nenaBtn').disabled=true; $('sptLocErrorFromNenaBtn').disabled=true; $('truthBtn').disabled=true; $('frcBtn').disabled=true;
   $('liveStreamScrubRow').style.display='none'; $('liveStreamScrubNote').style.display='none';
   $('liveStreamStatus').textContent = liveStreamState.active ? 'Streaming — armed, waiting for chunks…' : 'Not streaming.';
   rawFull=null; $('rawInfo').textContent='';
   segLiveReset();   // frame numbers start again at 0: the cached masks of the old ones must not be taken for them
   if(liveStreamState.active && segLiveWanted()) segLiveStart();
-  drawView(); drawRawView();
+  drawView(); drawRawView(); syncButtons();
 }
 
 $('liveStreamClearBtn').addEventListener('click', clearLiveStreamingLocalizations);
@@ -27067,7 +27106,8 @@ async function runSimulation(){
   }
   logCmd(cmdCfg, overrideWithFields(cmdCfg, 'runSimulation()'));
   const myEpoch=newEpoch();   // see newEpoch()'s own comment (MODULE: in/out)
-  $('genBtn').disabled=true; $('loadBtn').disabled=true; $('runBtn').disabled=true; $('pcfoBtn').disabled=true; $('gainOffsetFromPcfoBtn').disabled=true; $('rawCropBtn').disabled=true; $('calBtn').disabled=true; $('smfretLocateBtn').disabled=true; $('smfretTimeTracesBtn').disabled=true; $('smfretPairingBtn').disabled=true; $('smfretExportTracesBtn').disabled=$('smfretPlotTracesBtn').disabled=true; $('smfretEHistDexRow').style.display='none'; $('smfretEHistAARow').style.display='none'; lastNena=null;
+  const busy=busyStart('Simulate movie');
+  $('smfretEHistDexRow').style.display='none'; $('smfretEHistAARow').style.display='none'; lastNena=null;
   // A fresh simulated stack has its own z distribution: clear any zmin/zmax of a PREVIOUS dataset, so View
   // ground truth fills in the range from THIS one.
   $('zmin').value=''; $('zmax').value='';
@@ -27079,8 +27119,7 @@ async function runSimulation(){
     // Superseded (a load, a crop, another Simulate, …) while generateSynthetic()
     // was running — see newEpoch()'s own comment.
     if(staleEpoch(myEpoch)) return;
-    stack=rotateNewStack(generated); clearTableState(); lastResult=null; srFull=null; srIsPlot=false; srSpots=null; srLocs=null; setSrRecon(false); rawFull=null; rawIsPlot=false; measureLine=null; measurePt0=null; cropPt0=null; cropRect=null; calib=null; stackName='webSMLM_simulated'; $('saveBtn').disabled=true; $('driftBtn').disabled=true; $('driftShowBtn').disabled=true; $('nenaBtn').disabled=true; $('sptLocErrorFromNenaBtn').disabled=true; $('frcBtn').disabled=true; $('tableBtn').disabled = true; lastDrift=null; gtShowing=false; srFullBeforeGT=null;
-    setViewGtBtn(!!(groundTruthLocs && groundTruthLocs.length));
+    stack=rotateNewStack(generated); clearTableState(); lastResult=null; srFull=null; srIsPlot=false; srSpots=null; srLocs=null; setSrRecon(false); rawFull=null; rawIsPlot=false; measureLine=null; measurePt0=null; cropPt0=null; cropRect=null; calib=null; stackName='webSMLM_simulated'; lastDrift=null; gtShowing=false; srFullBeforeGT=null;
     // Ground truth is in unrotated camera coordinates: with Rotate movie set it
     // no longer matches the frames, so drop it rather than score against it.
     const simGt=groundTruthEvents, simDrift=simTrueDrift;
@@ -27090,7 +27129,7 @@ async function runSimulation(){
     // Saved as generated (unrotated), so the ground truth still matches the saved frames.
     setSimSaved({stack:generated, kind:'movie', name:'webSMLM_simulated', gt:simGt, drift:simDrift, frameTimeS:paramValue('frametime')});
     simMovie.saved=simSaved;
-    $('sSmlmPreviewBtn').disabled=true; $('sSmlmPairBtn').disabled=true; $('sSmlmUnpairBtn').disabled=true; $('sSmlmHistBtn').disabled=true; $('sSmlmHistModeBtn').style.display='none'; $('sSmlmColorBtn').style.display='none'; $('smfretAlignOverlayBtn').style.display='none'; smfretAlignOverlayCanvas=null; smfretAlignOverlayData=null; smfretAlignOverlayShowing=false; $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false); sSmlmOriginalLocs=null; sSmlmPairedLocs=null; sSmlmShowingRaw=false; sSmlmPrevLut=null; setSptTrackHasLocs(false); $('sptHistBtn').disabled=true; $('sptHistModeBtn').style.display='none'; $('sptSaveBtn').disabled=true; $('sptShowTracksBtn').disabled=true; $('sptShowTrackDataBtn').disabled=true; { const b=$('srTracksOverlayBtn'); if(b){ b.style.display='none'; b.textContent='Show tracks'; } } srTracksOverlayOn=false; selectedTrackId=null; lastSpt=null;
+    clearPairingState(); $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false); clearTrackState();
     // A new stack replaces any crop: its rectangle and originalStack belong to the previous one.
     originalStack=null; rawCropMode=false; rawCropPt0=null; $('rawCropBtn').classList.remove('on');
     rawFtmView=false; $('rawFtmBtn').textContent='Show FTM corrected';   // a new stack starts on the raw view
@@ -27102,44 +27141,38 @@ async function runSimulation(){
     await estimateRawContrastRange(stack);   // Contrast slider's fixed [black,white] default, before the first frame paints
     showStackProjection();      // background fill of the SR panel — not awaited
     await showFrame(0);         // paints frame 1 (live preview if RT-update is checked)
-    $('runBtn').disabled=false; $('pcfoBtn').disabled=false; $('gainOffsetFromPcfoBtn').disabled=false; $('rawCropBtn').disabled=false; $('calBtn').disabled=false; $('smfretLocateBtn').disabled=false;
     log(`Stack ready: ${stack.n} frames · ${stack.w}×${stack.h}. Click “Localize”.`);
   }catch(err){
     log(`!!! Simulation failed: ${err.name}: ${err.message}`); setProgRange(null); setProg(null);
-    // On error, re-enable the buttons disabled above (a stale-but-successful
-    // return defers to whatever superseded it).
-    $('runBtn').disabled=false; $('pcfoBtn').disabled=false; $('gainOffsetFromPcfoBtn').disabled=false; $('rawCropBtn').disabled=false; $('calBtn').disabled=false; $('smfretLocateBtn').disabled=false;
-  }finally{
-    setProgRange(null);
-    $('genBtn').disabled=false; $('loadBtn').disabled=false;
-  }
+  }finally{ setProgRange(null); busyEnd(busy); }
 }
 $('genBtn').addEventListener('click',runSimulation);
 
 // "Show movie": the last Simulate movie stays in memory (simMovie) until a new Simulate movie or
 // Load data of a movie replaces it, so Calib. 3D stack or a crop can't lose it. Restoring it
 // clears the current results, like a load, and brings back its ground truth and Save sim. movie.
-function setSimMovie(v){ simMovie=v; const b=$('simShowBtn'); if(b) b.disabled=!v; }
+function setSimMovie(v){ simMovie=v; syncButtons(); }
 async function showSimulatedMovie(){
   const sm=simMovie;
   if(!sm){ log('!!! Show movie: no simulated movie in memory — run Simulate movie first.'); return; }
   if(unrotatedStack===sm.stack && stack===rotatedStack){ log('The simulated movie is already shown.'); return; }
   logCmd({}, 'showSimulatedMovie()');
-  const myEpoch=newEpoch();   // see newEpoch()'s own comment (MODULE: in/out)
-  clearAnalysisOutputs();
-  $('zmin').value=''; $('zmax').value='';   // as runSimulation(): View ground truth picks its own z range
-  stack=rotateNewStack(sm.stack); stackName='webSMLM_simulated';
-  setSimSaved(sm.saved);
-  if(appliedRotation) log(`Rotate movie is ${appliedRotation}°: the ground truth is not rotated with the frames, so Compare to GT and View ground truth are off for this movie.`);
-  else{
-    ({groundTruth, groundTruthEvents, groundTruthLocs, simTrueDrift}=sm);
-    setViewGtBtn(!!(groundTruthLocs && groundTruthLocs.length));
-  }
-  $('pxnm').value=stack.px;
-  if(sm.camera) applySimulatedCameraSettings(sm.camera);   // the camera this movie was simulated with, not the sidebar's current one
-  drawView(); syncSaveImg();
-  if(!await presentStack(myEpoch)) return;
-  log(`Simulated movie shown again: ${stack.n} frames · ${stack.w}×${stack.h}. Click “Localize”.`);
+  const myEpoch=newEpoch(), busy=busyStart('Show movie');   // see newEpoch()'s own comment (MODULE: in/out)
+  try{
+    clearAnalysisOutputs();
+    $('zmin').value=''; $('zmax').value='';   // as runSimulation(): View ground truth picks its own z range
+    stack=rotateNewStack(sm.stack); stackName='webSMLM_simulated';
+    setSimSaved(sm.saved);
+    if(appliedRotation) log(`Rotate movie is ${appliedRotation}°: the ground truth is not rotated with the frames, so Compare to GT and View ground truth are off for this movie.`);
+    else{
+      ({groundTruth, groundTruthEvents, groundTruthLocs, simTrueDrift}=sm);
+    }
+    $('pxnm').value=stack.px;
+    if(sm.camera) applySimulatedCameraSettings(sm.camera);   // the camera this movie was simulated with, not the sidebar's current one
+    drawView(); syncSaveImg();
+    if(!await presentStack(myEpoch)) return;
+    log(`Simulated movie shown again: ${stack.n} frames · ${stack.w}×${stack.h}. Click “Localize”.`);
+  }finally{ busyEnd(busy); }
 }
 $('simShowBtn').addEventListener('click', showSimulatedMovie);
 
@@ -27149,11 +27182,11 @@ async function runCalibrationSimulation(){
   log('Simulating calibration stack…');
   logCmd({}, 'runCalibrationSimulation()');   // no headless form exists
   const myEpoch=newEpoch();   // see newEpoch()'s own comment (MODULE: in/out)
-  $('genCalBtn').disabled=true; $('genBtn').disabled=true; $('loadBtn').disabled=true;
-  clearAnalysisOutputs();
+  const busy=busyStart('Calib. 3D stack');
   try{
     const {stack:s, focusIndex, zStepNm}=await generateCalibrationStack();
     if(staleEpoch(myEpoch)) return;   // superseded while generating — see newEpoch()
+    clearAnalysisOutputs();   // only once there is a stack to replace the current data with
     // Not rotated: calStep/calRef below describe the stack as generated.
     stack=s; stackName='webSMLM_simulated_calib';
     setSimSaved({stack:s, kind:'bead stack', name:'webSMLM_simulated_calib', gt:null, drift:null, frameTimeS:0,
@@ -27170,10 +27203,7 @@ async function runCalibrationSimulation(){
         `z=0 ref frame ${focusIndex+1}. Click "Calibrate" under Gain, offset & 3D calibration.`);
   }catch(err){
     log(`!!! Calib. 3D stack failed: ${err.name}: ${err.message}`); setProg(null);
-    if(stack){ $('runBtn').disabled=false; $('pcfoBtn').disabled=false; $('gainOffsetFromPcfoBtn').disabled=false; $('rawCropBtn').disabled=false; $('calBtn').disabled=false; $('smfretLocateBtn').disabled=false; }
-  }finally{
-    $('genCalBtn').disabled=!psfModelIsZernike(); $('genBtn').disabled=false; $('loadBtn').disabled=false;
-  }
+  }finally{ busyEnd(busy); }
 }
 $('genCalBtn').addEventListener('click',runCalibrationSimulation);
 
@@ -27184,14 +27214,6 @@ $('genCalBtn').addEventListener('click',runCalibrationSimulation);
 // zmax) without being one. Swaps srFull directly (stashing/restoring whatever was there before)
 // rather than going through lastResult, since lastResult is null right after Simulate movie,
 // before any Localize run.
-// The View ground truth button stays in its grid slot; it is only enabled while ground truth exists.
-function setViewGtBtn(on){ const b=$('viewGtBtn'); if(b){ b.disabled=!on; b.textContent='View ground truth'; } syncGtFileBtns(); }
-// Save ground truth needs one; Load ground truth needs a movie to attach it to.
-function syncGtFileBtns(){
-  const sb=$('gtSaveBtn'), lb=$('gtLoadBtn');
-  if(sb) sb.disabled=!(groundTruthEvents && groundTruthEvents.length);
-  if(lb) lb.disabled=!stack;
-}
 // The reconstruction panel's view as it is now, to carry across a swap of srFull (keepViewAfterSwap()).
 function snapshotSrView(){ return {zoom:view.zoom, cx:view.cx, cy:view.cy, atFit:view.atFit, w:srFull?srFull.width:0}; }
 // After srFull was replaced by an image of another size (ground truth in or out): a zoomed view keeps
@@ -27205,7 +27227,7 @@ function keepViewAfterSwap(v0){
 }
 async function toggleGtLocalizations(){
   if(!groundTruthLocs || !groundTruthLocs.length || !stack){ log('!!! View ground truth: no simulated ground truth — run Simulate movie first.'); return; }
-  const btn=$('viewGtBtn'); btn.disabled=true;
+  const btn=$('viewGtBtn'), busy=busyStart('View ground truth');
   try{
     gtShowing=!gtShowing;
     const v0=snapshotSrView();   // GT in/out must not reset a zoomed view
@@ -27270,9 +27292,7 @@ async function toggleGtLocalizations(){
     syncSaveImg();
   }catch(err){
     log(`!!! View ground truth failed: ${err.message}`); gtShowing=false;
-  }finally{
-    btn.disabled=false;
-  }
+  }finally{ busyEnd(busy); }
 }
 $('viewGtBtn').addEventListener('click',toggleGtLocalizations);
 
@@ -27299,19 +27319,18 @@ function maybeShowMemWarning(){
     `<b>Magnification</b>, or try a smaller/cropped file.`;
   $('memWarnModal').classList.add('open');
 }
-// Clears every result tied to the current stack and disables the actions
-// that need one (a new movie, or a rotation of the current one).
+// Clears every result tied to the current stack (a new movie, or a rotation
+// of the current one).
 function clearAnalysisOutputs(){
   clearSegmentationForNewData();
   pcForgetIndex();
   view3dForget();
   clearTableState();
-  $('runBtn').disabled=true; $('pcfoBtn').disabled=true; $('gainOffsetFromPcfoBtn').disabled=true; $('rawCropBtn').disabled=true; $('calBtn').disabled=true; $('smfretLocateBtn').disabled=true; $('smfretTimeTracesBtn').disabled=true; $('smfretPairingBtn').disabled=true; $('smfretExportTracesBtn').disabled=$('smfretPlotTracesBtn').disabled=true; $('smfretEHistDexRow').style.display='none'; $('smfretEHistAARow').style.display='none'; lastNena=null; lastResult=null; srFull=null; srIsPlot=false; srSpots=null; srLocs=null; setSrRecon(false); rawFull=null; rawIsPlot=false; measureLine=null; measurePt0=null; cropPt0=null; cropRect=null; calib=null; groundTruth=null; simTrueDrift=null; lastDrift=null; $('saveBtn').disabled=true; $('driftBtn').disabled=true; $('driftShowBtn').disabled=true; $('nenaBtn').disabled=true; $('sptLocErrorFromNenaBtn').disabled=true; $('frcBtn').disabled=true; $('tableBtn').disabled = true; groundTruthLocs=null; gtShowing=false; srFullBeforeGT=null;
-  setViewGtBtn(false);
-  $('sSmlmPreviewBtn').disabled=true; $('sSmlmPairBtn').disabled=true; $('sSmlmUnpairBtn').disabled=true; $('sSmlmHistBtn').disabled=true; $('sSmlmHistModeBtn').style.display='none'; $('sSmlmColorBtn').style.display='none'; $('smfretAlignOverlayBtn').style.display='none'; smfretAlignOverlayCanvas=null; smfretAlignOverlayData=null; smfretAlignOverlayShowing=false; $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false); sSmlmOriginalLocs=null; sSmlmPairedLocs=null; sSmlmShowingRaw=false; sSmlmPrevLut=null; setSptTrackHasLocs(false); $('sptHistBtn').disabled=true; $('sptHistModeBtn').style.display='none'; $('sptSaveBtn').disabled=true; $('sptShowTracksBtn').disabled=true; $('sptShowTrackDataBtn').disabled=true; { const b=$('srTracksOverlayBtn'); if(b){ b.style.display='none'; b.textContent='Show tracks'; } } srTracksOverlayOn=false; selectedTrackId=null; lastSpt=null;
+  $('smfretEHistDexRow').style.display='none'; $('smfretEHistAARow').style.display='none'; lastNena=null; lastResult=null; srFull=null; srIsPlot=false; srSpots=null; srLocs=null; setSrRecon(false); rawFull=null; rawIsPlot=false; measureLine=null; measurePt0=null; cropPt0=null; cropRect=null; calib=null; groundTruth=null; simTrueDrift=null; lastDrift=null; groundTruthLocs=null; gtShowing=false; srFullBeforeGT=null;
+  clearPairingState(); $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false); clearTrackState();
   // A new stack replaces any crop: its rectangle and originalStack belong to the previous one.
   originalStack=null; rawCropMode=false; rawCropPt0=null; $('rawCropBtn').classList.remove('on');
-  clearSimGroundTruth();
+  clearSimGroundTruth();   // also syncs the buttons
 }
 // Drops the simulator's ground truth (it describes a stack that is gone, or
 // one rotated or cropped away from it) and the controls that read it.
@@ -27319,7 +27338,7 @@ function clearAnalysisOutputs(){
 // with the ground truth and drift they were made with (simSaved, declared with the other
 // ground-truth state). Cleared with the ground truth (clearSimGroundTruth()) whenever other data
 // replaces the simulation.
-function setSimSaved(v){ simSaved=v; const b=$('simSaveBtn'); if(b) b.disabled=!v; }
+function setSimSaved(v){ simSaved=v; syncButtons(); }
 // Ground truth of a simulated movie as CSV parts: one row per emitter per frame it was on, in the
 // localisation CSV's conventions (1-based frame, nm = camera px × pixel size). x/y are where the
 // emitter appears in the movie (simulated drift included); x/y_structure leave the drift out, for
@@ -27344,7 +27363,7 @@ function buildGroundTruthCsv(gtEvents, nFrames, pxNm, drift){
 // ground truth as CSV — a second save dialog, only after the TIFF was saved.
 async function saveSimulatedMovie(){
   const sv=simSaved; if(!sv){ log('!!! Save sim. movie: nothing simulated — run Simulate movie (or Calib. 3D stack) first.'); return; }
-  const btn=$('simSaveBtn'); btn.disabled=true;
+  const busy=busyStart('Save sim. movie');
   try{
     const st=sv.stack, frames=await st.getFrames(0,st.n);
     const {parts,big}=encodeTiff16(frames, st.w, st.h, {pxNm:st.px, frameTimeS:sv.frameTimeS, extraDesc:sv.extraDesc||''});
@@ -27359,13 +27378,13 @@ async function saveSimulatedMovie(){
     }
     logCmd({}, 'saveSimulatedMovie()');
   }catch(err){ log(`!!! Saving the simulated movie failed: ${err.message}`); }
-  finally{ btn.disabled=!simSaved; }
+  finally{ busyEnd(busy); }
 }
 $('simSaveBtn').addEventListener('click', saveSimulatedMovie);
 function clearSimGroundTruth(){
   groundTruth=null; groundTruthEvents=null; groundTruthLocs=null; simTrueDrift=null; gtShowing=false; srFullBeforeGT=null;
   setSimSaved(null);
-  $('truthBtn').disabled=true; setViewGtBtn(false);
+  $('viewGtBtn').textContent='View ground truth'; syncButtons();
 }
 // "Save ground truth": groundTruthEvents (one entry per blink, camera px of the unrotated,
 // uncropped movie, with fractional on/off times), the per-frame true drift and the movie's size,
@@ -27428,8 +27447,7 @@ async function loadGroundTruth(file){
   groundTruthLocs=ev.filter(e=>!e.haze).map(e=>({x:e.x, y:e.y, z:e.z, photons:e.photonsTotal, moleculeId:e.moleculeId, lpx:gtLp, lpy:gtLp}));
   const d=o.drift;
   simTrueDrift = d ? {n:m.frames, px:m.pxNm, total:d.totalPx, dx:f=>d.dxNm[Math.min(f,d.dxNm.length-1)]||0, dy:f=>d.dyNm[Math.min(f,d.dyNm.length-1)]||0} : null;
-  setViewGtBtn(groundTruthLocs.length>0);
-  $('truthBtn').disabled=!(lastResult && lastResult.locs && lastResult.locs.length);
+  $('viewGtBtn').textContent='View ground truth'; syncButtons();
   $('zmin').value=''; $('zmax').value='';   // View ground truth picks its own z range, as after Simulate movie
   log(`Loaded ground truth from ${file.name}: ${N.toLocaleString()} blinks over ${m.frames.toLocaleString()} frames`+
       (d?`, ${d.totalPx} px simulated drift`:'')+`. View ground truth and Compare to GT now use it.`);
@@ -27439,7 +27457,7 @@ $('gtSaveBtn').addEventListener('click', saveGroundTruth);
 $('gtLoadBtn').addEventListener('click', ()=>$('gtFileInput').click());
 $('gtFileInput').addEventListener('change', async e=>{ const f=e.target.files[0]; e.target.value=''; registerTerminalFile(f); await loadGroundTruth(f); });
 // Shows a newly set `stack` (load or rotation): scrubber, contrast, SR-panel
-// projection, frame 1; re-enables the stack actions. False if superseded.
+// projection, frame 1. False if superseded.
 async function presentStack(myEpoch){
   syncSegSourceInfo();
   rawFtmView=false; $('rawFtmBtn').textContent='Show FTM corrected';   // a new stack starts on the raw view
@@ -27450,8 +27468,6 @@ async function presentStack(myEpoch){
   showStackProjection();      // background fill of the SR panel — not awaited
   await showFrame(0);         // paints frame 1 (live preview if RT-update is checked)
   if(staleEpoch(myEpoch)) return false;   // superseded during the await just above
-  $('runBtn').disabled=false; $('pcfoBtn').disabled=false; $('gainOffsetFromPcfoBtn').disabled=false; $('rawCropBtn').disabled=false; $('calBtn').disabled=false; $('smfretLocateBtn').disabled=false;
-  syncGtFileBtns();
   return true;
 }
 // Rotate movie: unrotatedStack is the stack as loaded; `stack` is it wrapped
@@ -27472,12 +27488,14 @@ async function applyMovieRotation(){
   if(!current || deg===appliedRotation) return;
   const cmdCfg={rotateMovie:String(deg)};
   logCmd(cmdCfg, overrideWithFields(cmdCfg, 'applyMovieRotation()'));
-  const myEpoch=newEpoch();
-  clearAnalysisOutputs();
-  appliedRotation=deg;
-  stack=rotatedStack = deg ? makeRotatedStack(unrotatedStack,deg) : unrotatedStack;
-  log(`Movie rotated ${deg}° clockwise: ${stack.w}×${stack.h} px. Previous results cleared.`);
-  await presentStack(myEpoch);
+  const myEpoch=newEpoch(), busy=busyStart('Rotate movie');
+  try{
+    clearAnalysisOutputs();
+    appliedRotation=deg;
+    stack=rotatedStack = deg ? makeRotatedStack(unrotatedStack,deg) : unrotatedStack;
+    log(`Movie rotated ${deg}° clockwise: ${stack.w}×${stack.h} px. Previous results cleared.`);
+    await presentStack(myEpoch);
+  }finally{ busyEnd(busy); }
 }
 $('rotateMovie').addEventListener('change',applyMovieRotation);
 // Loads one or more movie files (called by loadFiles()).
@@ -27487,10 +27505,6 @@ async function loadMovieFiles(fs){
   fs.forEach(f=>registerTerminalFile(f));   // makes this exact selection recallable-by-name in the log terminal, see registerTerminalFile()'s own comment
   const myEpoch=newEpoch();   // see newEpoch()'s own comment (MODULE: in/out)
   const multi=fs.length>1;
-  const segCarry=segLoadCarry();   // a source image / its mask / an imported mask survive the load (segLoadRestore() below)
-  clearAnalysisOutputs(); setSimMovie(null);   // a loaded movie replaces the simulated one (frees its memory)
-  syncSaveImg();   // the previous stack's content (if any) is gone; disable Save image until showFrame(0) below draws something new
-  stackName = multi ? `${fs[0].name} (+${fs.length-1} more)` : fs[0].name;
   // Logged before loading (announce, then narrate). Single-file only (the CLI
   // takes one --file). pxnm/frametime are logged here, the one place they
   // belong; other commands omit them and the terminal backfills them from
@@ -27500,18 +27514,27 @@ async function loadMovieFiles(fs){
     logCmd(cmdCfg, overrideWithFields(cmdCfg, `loadFiles(["${fs[0].name}"])`)); }
   // Leading "\n" after a logged command (single file).
   log(multi ? `Loading ${fs.length} selected files…` : `\nLoading ${fs[0].name}…`);
+  const busy=busyStart('Load data',{load:true});
+  let replaced=false;
   try{
+    // The current data stays until the new movie is read, so an unreadable
+    // file costs nothing.
     const loaded = multi ? await loadTiffFilesAuto(fs) : await loadTiffFile(fs[0]);
     // Superseded while decoding: don't overwrite the newer state.
     if(staleEpoch(myEpoch)) return;
+    const segCarry=segLoadCarry();   // a source image / its mask / an imported mask survive the load (segLoadRestore() below)
+    replaced=true;
+    clearAnalysisOutputs(); setSimMovie(null);   // a loaded movie replaces the simulated one (frees its memory)
+    syncSaveImg();   // the previous stack's content (if any) is gone until showFrame(0) below draws something new
+    stackName = multi ? `${fs[0].name} (+${fs.length-1} more)` : fs[0].name;
     stack = rotateNewStack(loaded);
     segLoadRestore(segCarry, stack.w, stack.h, 'movie');   // before presentStack(): its frame 1 then takes the panel
     if(!(await presentStack(myEpoch))) return;
     log(`Ready to localize (${stack.px} nm/px). ${stack.n>1?'Drag the Frame slider, type a frame number, or scroll over the image to browse the stack.':''}`);
   }catch(err){
-    log('!!! Load data failed: '+err.message);
-    // On error, re-enable the buttons disabled above (a stale return defers).
-    $('runBtn').disabled=false; $('pcfoBtn').disabled=false; $('gainOffsetFromPcfoBtn').disabled=false; $('rawCropBtn').disabled=false; $('calBtn').disabled=false; $('smfretLocateBtn').disabled=false;
+    setProg(null);
+    log(`!!! Load data failed: ${err.message}${!replaced && (stack || lastResult) ? ' — the data loaded before is unchanged' : ''}`);
+  }finally{ busyEnd(busy);
   }
 }
 
@@ -27645,7 +27668,7 @@ function initScrub(){
     smfretSOI=null; smfretDonorCompositeImg=null; smfretAcceptorCompositeImg=null;
     smfretContrastByChannel={dirDonorExc:null, dirAcceptorExc:null};
     smfretTraces=null; smfretTraceView=null; smfretShowRawFrame=false; $('smfretTraceScrubRow').style.display='none';
-    $('smfretTraceModeBtn').style.display='none'; $('smfretTimeTracesBtn').disabled=true; $('smfretPairingBtn').disabled=true; $('smfretExportTracesBtn').disabled=$('smfretPlotTracesBtn').disabled=true;
+    $('smfretTraceModeBtn').style.display='none';
     $('smfretEHistDexRow').style.display='none'; $('smfretEHistAARow').style.display='none'; }
 }
 $('scrub').addEventListener('input',e=>showFrame(+e.target.value));
@@ -27823,7 +27846,7 @@ function updatePsfModelUI(){
   for(const id of PSF_ZERNIKE_ROW_IDS){ const r=$(id); if(r) r.style.display = on ? 'flex' : 'none'; }
   $('psfMaskTypeRow').style.display = on && SHOW_PSF_PHASE_MASK ? 'flex' : 'none';
   for(const id of ['advPsfHead','advPerfHead']) $(id).style.display = on ? 'block' : 'none';
-  $('psfPreviewBtn').disabled = !on; $('genCalBtn').disabled = !on;
+  syncButtons();
 }
 $('simulation_psfModel').addEventListener('change',updatePsfModelUI);
 updatePsfModelUI();
@@ -27924,9 +27947,8 @@ wirePreset('simulation_realism', {
 // Preview PSF toggles: a second click (the button reads "Hide PSF") returns the
 // raw panel to the movie, or empties it when nothing is loaded.
 async function previewPsf(){
-  const btn=$('psfPreviewBtn');
   if(rawPsfView){ closePsfPreview(); return; }
-  btn.disabled=true;
+  const busy=busyStart('Preview PSF');
   try{
     const cfg=readPsfConfigFromUI();
     psfPreviewStack=await getOrBuildPsfKernelStack(cfg);
@@ -27935,7 +27957,7 @@ async function previewPsf(){
     showPsfSlice(psfPreviewIndex);
     log(`PSF preview shown, starting at focus (plane ${psfPreviewIndex+1}/${psfPreviewStack.nz}).`);
   } catch(e){ log('!!! Preview PSF failed: '+e.message); }
-  btn.disabled=!psfModelIsZernike();
+  finally{ busyEnd(busy); }
 }
 function closePsfPreview(){
   if(!rawPsfView) return;
@@ -28628,6 +28650,8 @@ async function loadCsvFile(f, opts={}){
   const myEpoch=newEpoch();   // see newEpoch()'s own comment (MODULE: in/out)
   // Logged before parsing; a runnable command (analyze() handles .csv too).
   logCmd({file: f.name, pxnm: paramValue('pxnm'), frametime: paramValue('frametime')});
+  const busy=busyStart('Load data',{load:true});
+  let replaced=false;
   try{
     const parsed=await parseLocTableFile(f, {onLog:log, onProgress:setProg, memBudgetGB:paramValue('memBudgetGB'), yamlFile:opts.yamlFile});
     setProg(null);
@@ -28644,22 +28668,20 @@ async function loadCsvFile(f, opts={}){
       px=paramValue('pxnm');
     }
     const segCarry=segLoadCarry();
+    replaced=true;
     liveStreamEndHold(); clearSegmentationForNewData(); stack=null; rawFull=null; rawPixelData=null;
     srFull=null; srIsPlot=false; srSpots=null; srLocs=null; setSrRecon(false);
     setRawPlot(false); measureLine=null; measurePt0=null; cropPt0=null; cropRect=null;
-    lastDrift=null; $('driftShowBtn').disabled=true; lastNena=null;
+    lastDrift=null; lastNena=null;
     clearTableState(); $('zmin').value=''; $('zmax').value='';
     lastResult={locs, w, h, px, mag:paramValue('mag'), det:null, fromCsv:true, csvCoordinatePx:px, csvInferredW:w, csvInferredH:h, coordsInPx:!!coordsInPx};
     // No stack for a CSV load: size the panel to the data's bounding box so
     // the fit view and scale bar sit on the data.
     setFrameAspect(w, h);
     rerender();
-    $('saveBtn').disabled=false; $('tableBtn').disabled = false; $('driftBtn').disabled=false;
-    $('nenaBtn').disabled=false; $('sptLocErrorFromNenaBtn').disabled=false; $('truthBtn').disabled=!groundTruthEvents; $('frcBtn').disabled=false;
-    $('sSmlmPreviewBtn').disabled=false; $('sSmlmPairBtn').disabled=false;
-    $('sSmlmUnpairBtn').disabled=true; $('sSmlmHistBtn').disabled=true; $('sSmlmHistModeBtn').style.display='none'; $('sSmlmColorBtn').style.display='none'; $('smfretAlignOverlayBtn').style.display='none'; smfretAlignOverlayCanvas=null; smfretAlignOverlayData=null; smfretAlignOverlayShowing=false; $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false); sSmlmOriginalLocs=null; sSmlmPairedLocs=null; sSmlmShowingRaw=false; sSmlmPrevLut=null;   // a freshly-loaded result invalidates any prior pairing state
+    clearPairingState(); $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false);   // a freshly-loaded result invalidates any prior pairing state
     clearSimGroundTruth();   // a CSV-loaded result has no simulated ground truth
-    setSptTrackHasLocs(true); $('sptHistBtn').disabled=true; $('sptHistModeBtn').style.display='none'; $('sptSaveBtn').disabled=true; $('sptShowTracksBtn').disabled=true; $('sptShowTrackDataBtn').disabled=true; { const b=$('srTracksOverlayBtn'); if(b){ b.style.display='none'; b.textContent='Show tracks'; } } srTracksOverlayOn=false; selectedTrackId=null; lastSpt=null;   // Track is safe to re-run even on a CSV that already has track_id/D_coeff columns; the histograms themselves need a fresh Track click (lastSpt isn't reconstructed from a loaded CSV)
+    clearTrackState();   // Track is safe to re-run even on a CSV that already has track_id/D_coeff columns; the histograms themselves need a fresh Track click (lastSpt isn't reconstructed from a loaded CSV)
     let nFrames=0; for(const L of locs) if(L.frame+1>nFrames) nFrames=L.frame+1;
     $('rawInfo').textContent='— no raw frame data (loaded from a localization file)';
     const has3d=locs.some(L=>isFinite(L.z)), hasDist=locs.some(L=>isFinite(L.dist)), isClustered=locs[0].nMerged!==undefined;
@@ -28668,7 +28690,8 @@ async function loadCsvFile(f, opts={}){
         `${has3d?' (3D)':''}${hasDist?' (sSMLM paired)':''} — using the current Pixel size (${px} nm) and Magnification to render; `+
         `no raw frame data, so re-detection/live preview aren't available for this data.`);
     segLoadRestore(segCarry, null, null, 'localization file');
-  }catch(err){ setProg(null); log('!!! Load data failed: '+err.message+'.'); }
+  }catch(err){ setProg(null); log(`!!! Load data failed: ${err.message}${!replaced && (stack || lastResult) ? ' — the data loaded before is unchanged' : ''}`); }
+  finally{ busyEnd(busy); }
 }
 // Pushes an analyze() result (from the log terminal) into the live session,
 // like loadCsvFile(): same resets, minimal lastResult, buttons. `stack` is
@@ -28682,18 +28705,16 @@ function applyHeadlessResultToSession(result){
   rawFull=null; rawPixelData=null;
   srFull=null; srIsPlot=false; srSpots=null; srLocs=null; setSrRecon(false);
   setRawPlot(false); measureLine=null; measurePt0=null; cropPt0=null; cropRect=null;
-  lastDrift=null; $('driftShowBtn').disabled=true; lastNena=null;
+  lastDrift=null; lastNena=null;
   clearTableState(); $('zmin').value=''; $('zmax').value='';
   stack=null;
   lastResult={locs:result.locs, w:result.w, h:result.h, px:result.px, mag:result.mag, det:null};
   setFrameAspect(result.w, result.h);
   rerender();
-  $('saveBtn').disabled=false; $('tableBtn').disabled=false; $('driftBtn').disabled=false;
-  $('nenaBtn').disabled=false; $('sptLocErrorFromNenaBtn').disabled=false; $('frcBtn').disabled=false;
-  $('sSmlmPreviewBtn').disabled=false; $('sSmlmPairBtn').disabled=false;
-  $('sSmlmUnpairBtn').disabled=true; $('sSmlmHistBtn').disabled=true; $('sSmlmHistModeBtn').style.display='none'; $('sSmlmColorBtn').style.display='none'; $('smfretAlignOverlayBtn').style.display='none'; smfretAlignOverlayCanvas=null; smfretAlignOverlayData=null; smfretAlignOverlayShowing=false; $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false); sSmlmOriginalLocs=null; sSmlmPairedLocs=null; sSmlmShowingRaw=false; sSmlmPrevLut=null;
-  setSptTrackHasLocs(true); $('sptHistBtn').disabled=true; $('sptHistModeBtn').style.display='none'; $('sptSaveBtn').disabled=true; $('sptShowTracksBtn').disabled=true; $('sptShowTrackDataBtn').disabled=true; { const b=$('srTracksOverlayBtn'); if(b){ b.style.display='none'; b.textContent='Show tracks'; } } srTracksOverlayOn=false; selectedTrackId=null; lastSpt=null;
+  clearPairingState(); $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false);
+  clearTrackState();
   $('rawInfo').textContent='— no raw frame data (result from a log-terminal analyze() call)';
+  syncButtons();
 }
 // The terminal's Up/Down list: every logged command plus every terminal
 // statement, oldest first, always as JS.
@@ -28785,7 +28806,7 @@ async function loadFiles(fs){
   const isYaml=f=>/\.ya?ml$/i.test(f.name), yamlFiles=fs.filter(isYaml);
   fs=fs.filter(f=>!isYaml(f));
   // Segmentation models (sniffed under any name) and any *.safetensors name: never passed to
-  // loadMovieFiles(), which clears the outputs first.
+  // loadMovieFiles().
   const segKinds=await Promise.all(fs.map(f=>isCsv(f) ? null : isSegModelFile(f)));
   const modelFiles=fs.filter((f,i)=>segKinds[i] || /\.safetensors$/i.test(f.name));
   if(modelFiles.length){
@@ -29117,10 +29138,10 @@ function requestStop(){
   // its next message would re-arm it). stopRequested is for the *Core() runs.
   if(liveStreamState && liveStreamState.active){
     if(liveStreamWs){ const ws=liveStreamWs; liveStreamWsResetButtons(); ws.close(); }
-    endLiveStreamingSession();   // also disables stopBtn itself
+    endLiveStreamingSession();
     return;
   }
-  stopRequested=true; $('stopBtn').disabled=true; log('Stopping…');
+  stopRequested=true; syncButtons(); log('Stopping…');
 }
 $('stopBtn').addEventListener('click',requestStop);
 // re-render (not re-localize) when any display setting changes
@@ -29444,13 +29465,12 @@ function rawClickToNative(e){
 // (spatial).
 function resetAfterCropChange(carry=null){
   clearSegmentationForNewData();
-  $('rawCropBtn').disabled=false;
   clearTableState();
   lastResult=null; srFull=null; srIsPlot=false; srSpots=null; srLocs=null; setSrRecon(false);
   setRawPlot(false); measureLine=null; measurePt0=null; cropPt0=null; cropRect=null; calib=null; clearSimGroundTruth(); lastDrift=null; lastNena=null;
-  $('saveBtn').disabled=true; $('driftBtn').disabled=true; $('driftShowBtn').disabled=true; $('nenaBtn').disabled=true; $('sptLocErrorFromNenaBtn').disabled=true; $('frcBtn').disabled=true; $('tableBtn').disabled = true;
   // Also reset sSMLM pairing state (lastResult is gone).
-  $('sSmlmPreviewBtn').disabled=true; $('sSmlmPairBtn').disabled=true; $('sSmlmUnpairBtn').disabled=true; $('sSmlmHistBtn').disabled=true; $('sSmlmHistModeBtn').style.display='none'; $('sSmlmColorBtn').style.display='none'; $('smfretAlignOverlayBtn').style.display='none'; smfretAlignOverlayCanvas=null; smfretAlignOverlayData=null; smfretAlignOverlayShowing=false; $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false); sSmlmOriginalLocs=null; sSmlmPairedLocs=null; sSmlmShowingRaw=false; sSmlmPrevLut=null; setSptTrackHasLocs(false); $('sptHistBtn').disabled=true; $('sptHistModeBtn').style.display='none'; $('sptSaveBtn').disabled=true; $('sptShowTracksBtn').disabled=true; $('sptShowTrackDataBtn').disabled=true; { const b=$('srTracksOverlayBtn'); if(b){ b.style.display='none'; b.textContent='Show tracks'; } } srTracksOverlayOn=false; selectedTrackId=null; lastSpt=null;
+  clearPairingState(); $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false); clearTrackState();
+  syncButtons();
   if(carry) segRestoreAfterCrop(carry);   // last: what the segmentation keeps goes back once the results are cleared
 }
 // Applies the raw-panel crop tool's selected rectangle: swaps `stack` for a
@@ -29534,7 +29554,7 @@ $('rawCropBtn').addEventListener('click',async()=>{
 // takes the panel.
 let _moviePlay=null;
 function playMovie(){
-  if(!stack || $('rawCropBtn').disabled || _moviePlay) return;
+  if(!stack || $('rawPlayBtn').disabled || _moviePlay) return;
   const ft=paramValue('frametime');
   if(!(ft>0)){ log('!!! Play: Frame time (s) is not set — enter it at the top of the sidebar.'); return; }
   let start=+$('scrub').value||0;
@@ -29569,12 +29589,10 @@ $('rawPlayBtn').addEventListener('click',toggleMoviePlayback);
 // Scrubbing by hand pauses playback (the slider's own input event, not showFrame's writes).
 $('scrub').addEventListener('pointerdown',stopMovie);
 $('scrubNum').addEventListener('focus',stopMovie);
-new MutationObserver(()=>{ const d=$('rawCropBtn').disabled; $('rawPlayBtn').disabled=d; if(d) stopMovie(); })
-  .observe($('rawCropBtn'),{attributes:true,attributeFilter:['disabled']});
 $('raw').addEventListener('click',async e=>{
   // rawCropMode stays on after a crop; ignore clicks while a plot owns the
   // canvas, and clicks that end a pan (rawWasDrag()).
-  if(!rawCropMode || !stack || rawIsPlot || rawWasDrag()) return;
+  if(!rawCropMode || !stack || rawIsPlot || rawWasDrag() || busyReason()) return;   // busyReason(): the stack must not change under a calculation
   const {nx,ny}=rawClickToNative(e);
   if(!rawCropPt0){ rawCropPt0={x:nx,y:ny}; drawRawView(); return; }
   const x0=Math.max(0,Math.floor(Math.min(rawCropPt0.x,nx)));
@@ -29831,7 +29849,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.1-dev · build 2026-12-25j — development version after v0.14.0.`);
+log(`webSMLM v0.14.1-dev · build 2026-12-25k — development version after v0.14.0.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -31140,7 +31158,7 @@ async function runAutorun(){
 window.webSMLM.runAutorun = runAutorun;   // exposed so a driving script can trigger/re-trigger it explicitly too
 
 // Final page-load wiring, called once at the bottom of the script.
-function initPage(){ wireHelp(); wireInfoButtons(); wireHotkeys(); runAutorun(); }
+function initPage(){ _buttonsReady=true; syncButtons(); wireHelp(); wireInfoButtons(); wireHotkeys(); runAutorun(); }
 if(document.readyState==='loading') window.addEventListener('DOMContentLoaded',initPage); else initPage();
 
 </script>

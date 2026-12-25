@@ -324,7 +324,7 @@ try {
   const n12 = await page.evaluate(() => segModels.size), o12 = await options();
   const g11 = await after(() => page.evaluate(async () => {
     clearSegmentationForNewData(); stack = null;
-    syncSegApplyBtn();
+    syncButtons();
     const afterClear = { apply: $('segApplyBtn').disabled, size: segModels.size, n: $('segMethod').options.length };
     $('applySegmentation').checked = true; $('applySegmentation').dispatchEvent(new Event('change'));
     await new Promise(r => setTimeout(r, 100));
