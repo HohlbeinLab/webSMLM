@@ -58,8 +58,12 @@ try {
     const ranges = [1, 255, 4095, 65535].map(forRange);
     const r8 = (forRange(255), [click('segHMin', 1, '12.75'), click('segHMin', 0, '12.75'), click('segHMin', 0, '3'), click('segThreshold', 1, '20'), click('segPeakFlooding', 0, '100'), click('segModelFgThreshold', 1, ''), click('segModelHMin', 0, '0.35'), click('segAreaMin', 1, '50')]);
     [$('segHMin').dataset.step, $('segThreshold').dataset.step] = saved;
-    return { ranges, r8 };
+    const v = ['segHMin', 'segThreshold'].map(i => $(i).value); segDefaultsFor = null; setSegmentationDefaults(Float32Array.from({ length: 100 }, (_, i) => 98.7 + i), {});
+    const avg = $('segThreshold').value; segDefaultsFor = flat; ['segHMin', 'segThreshold'].forEach((i, k) => { $(i).value = v[k]; });
+    [$('segHMin').dataset.step, $('segThreshold').dataset.step] = saved;
+    return { ranges, r8, avg };
   });
+  assert.equal(steps.avg, '98', 'an averaged source starts at a whole threshold, not above its minimum');
   assert.deepEqual(steps.ranges, [[1, 1], [5, 10], [100, 200], [1000, 2000]]);
   assert.deepEqual(steps.r8, ['15', '10', '0', '30', '95', '0.6', '0.30', '60'].map(String));
   await page.waitForFunction(() => !segPending && segmentedImageLabels?.w === 32);
