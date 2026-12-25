@@ -2366,9 +2366,9 @@ histogram shows every cell, because it is where the limits are chosen, but
 dims the cells outside the limits, marks Min. and Max. as dashed lines, reads
 "n = N of M within limits" and follows a limit change at once; the
 default Min. of 50 px hides slivers under 50 px on screen as well as in
-tracking. A new mask of another kind (a source image, an imported mask, the
-other method) sets Max. cell area to its largest cell, so no cell starts hidden;
-a threshold change on the same kind of mask does not. If Min. exceeds Max., no
+tracking. Until you enter a value, Max. cell area follows the largest cell of
+each new mask, so no cell starts hidden. A value you enter stays, whatever is
+segmented or loaded next; empty the field to let it follow the mask again. If Min. exceeds Max., no
 cell is drawn and **Track** reports the invalid range. When Apply is checked but
 no mask is ready, **Track** reports the problem and stops; with only a live mask
 it says that mask is a display only and points to **Load source image** and
@@ -4250,7 +4250,7 @@ for the first implementation.
 | id | Label | Type | Min | Max | Step | Default |
 |---|---|---|---|---|---|---|
 | `segAreaMin` | Min. cell area (px) | number (int) | 0 | — | 1 (buttons 10) | 50 |
-| `segAreaMax` | Max. cell area (px) | number (int) | 0 | — | 1 (buttons 50) | ∞ (blank field) |
+| `segAreaMax` | Max. cell area (px) | number (int) | 0 | — | 1 (buttons 50) | ∞ (blank field; shows the largest cell of the mask until a value is entered) |
 | `segMethod` | Segmentation method | enum (`watershed`, `model:<key>`) | — | — | — | Watershed |
 | `segLiveEnabled` | Live segmentation (movies) | bool | — | — | — | true |
 | `segHMin` | Seed dynamics (H) | number | 0 | — | any (buttons: about 2% of the source range) | 10% of source range on load |

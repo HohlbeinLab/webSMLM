@@ -722,8 +722,8 @@ The kit has no Python port of this function or of `hWatershedLabels()`: it runs 
 
 `min_area_um2` is post-processing: fragments vanish from the preview and the histogram. The
 existing `segAreaMin`/`segAreaMax` stay tracking-only gates (inclusive), unchanged.
-`acceptSegmentation(..., resetAreaMax)` resets **Max. cell area** to the largest cell on a new
-source, or when replacing an imported mask, exactly as for watershed.
+**Max. cell area** follows the largest cell of every new mask until the user enters a value, which
+then stays (`segAreaMaxIsAuto()`), exactly as for watershed.
 
 ### 6.4 New PARAMS (after `segOpacity`, `webSMLM.html:3034`)
 
@@ -1049,7 +1049,7 @@ Other markup changes:
   - reuses `segModelMapCache` (`{key, sourceRef, f, w, h, fg, dist, ood, info}`) when the
     model, the source identity and the size factor f (§5.4) are unchanged, so threshold,
     seed-dynamics and in-range Pixel size edits re-run only post-processing;
-  - commits with `acceptSegmentation(labels, w, h, 'model', resetAreaMax || !segmentedImageLabels || segmentedImageLabels.source==='imported')`;
+  - commits with `acceptSegmentation(labels, w, h, 'model')`;
   - logs §8.4 and the commands of §8.5.
 - **Re-run triggers.**
   - `segMethod` change → `changeSegMethod()`, which calls `syncSegRows()` and then

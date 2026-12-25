@@ -48,6 +48,16 @@ try {
   await page.evaluate(() => $('segApplyBtn').click());
   await page.waitForFunction(() => segmentedImageLabels?.w === 32);
   assert.equal(await page.evaluate(() => $('segSourceBtn').disabled), false);
+  // an entered Max. cell area survives Apply segmentation; an emptied one follows the mask again and is saved as "no limit"
+  const maxKept = await page.evaluate(async () => {
+    const run = async () => { const old = segmentedImageLabels; $('segApplyBtn').click(); while (segPending || segmentedImageLabels === old) await new Promise(r => setTimeout(r, 20)); return $('segAreaMax').value; };
+    const enter = v => { $('segAreaMax').value = v; $('segAreaMax').dispatchEvent(new Event('input')); $('segAreaMax').dispatchEvent(new Event('change')); };
+    const saved = async () => { let o; const real = window.showSaveFilePicker; window.showSaveFilePicker = async () => ({ name: 's.json', createWritable: async () => ({ write: async b => { o = JSON.parse(await b.text()); }, close: async () => {} }) });
+      await saveSettingsJson(); window.showSaveFilePicker = real; return o.values.segAreaMax; };
+    enter('77'); const typed = await run(), typedSaved = await saved(); enter(''); const auto = await run(), autoSaved = await saved();
+    return { typed, typedSaved, follows: +auto === Math.max(...segmentedImageData.map(c => c.areaPx)), autoSaved };
+  });
+  assert.deepEqual(maxKept, { typed: '77', typedSaved: 77, follows: true, autoSaved: null });
   // the +/- buttons: 1-2-5 steps from the intensity range, landing on multiples; a blank model field starts from its placeholder
   const steps = await page.evaluate(() => {
     const click = (id, plus, v) => { const e = $(id), old = e.value, ph = e.placeholder; if (id.startsWith('segModel')) e.placeholder = '0.50'; e.value = v;

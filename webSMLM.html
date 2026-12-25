@@ -102,10 +102,10 @@
     smFRET          19607  sites of interest, time traces, pairing, E(S) (experimental)
     segmodel        21712  learned cell-segmentation models: file contract, graph, CPU/GPU inference
     spt             22849  single-particle tracking and diffusion coefficients
-    pipeline        25409  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26421  Micro-Manager/pycromanager bridge (experimental)
-    table           29936  localizations table, filters, histograms, clustering
-    headless API    30572  window.webSMLM.analyze()/analyzeBatch()
+    pipeline        25410  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26422  Micro-Manager/pycromanager bridge (experimental)
+    table           29938  localizations table, filters, histograms, clustering
+    headless API    30574  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1768,7 +1768,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-25f</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-25g</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2617,7 +2617,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         <label class="row" id="segModelHMinRow" style="display:none;padding-left:40px" title="Seed dynamics on the model's distance map (0–1); larger values merge touching cells, smaller values split them; blank = the model's own value">Seed dynamics (distance) <input type="number" id="segModelHMin" min="0" max="1" step="0.01" data-step="0.05" class="num"></label>
         <label class="row" id="segLiveRow" style="display:none;padding-left:40px" title="With a model and a movie of several frames (or a live-streaming session) and no source image, Apply segmentation segments the frame shown, live, as you move the Frame slider; untick to segment nothing live">Live segmentation (movies) <input type="checkbox" id="segLiveEnabled" checked></label>
         <label class="row" id="segAreaMinRow" title="Cells smaller than this (mask pixels) are hidden and not tracked: what you see is what Track tracks. The default of 50 hides slivers under 50 px; the area histogram still shows every cell, those outside the limits dimmed">Min. cell area (px) <input type="number" id="segAreaMin" value="50" min="0" step="1" data-step="10" class="num"></label>
-        <label class="row" id="segAreaMaxRow" title="Cells larger than this (mask pixels) are hidden and not tracked; blank = no upper limit">Max. cell area (px) <input type="number" id="segAreaMax" min="0" step="1" data-step="50" class="num" title="Blank = no upper limit"></label>
+        <label class="row" id="segAreaMaxRow" title="Cells larger than this (mask pixels) are hidden and not tracked. Follows the largest cell of each new mask until you enter a value; empty the field to go back to that">Max. cell area (px) <input type="number" id="segAreaMax" min="0" step="1" data-step="50" class="num"></label>
         <div class="btnrow" style="margin-top:2px">
           <button id="segApplyBtn" disabled title="Segment now: a loaded source image, else the Data projection (Watershed) or, for a model, the one frame of one-frame data or the frame shown of a movie, live. Afterwards a changed setting segments again by itself">Apply segmentation</button>
           <button id="segShowBtn" disabled title="Hold to compare the source image with localizations in the reconstruction; release to restore the segmentation overlay">Show image</button>
@@ -23855,7 +23855,7 @@ function clearSegmentationForNewData(){
   $('applySegmentation').checked=false;
   syncSegRows();
   clearSegmentationResult();
-  $('segAreaMax').value='';
+  if(segAreaMaxIsAuto()) $('segAreaMax').value='';
 }
 // ---- Crop and uncrop (resetAfterCropChange()): the segmentation follows the region without starting over ----
 // The pixels [x0,x1)×[y0,y1) of a plane w px wide, as a new array of the same kind.
@@ -23894,7 +23894,7 @@ function segRestoreAfterCrop(carry){
   if(carry.source) segSourceImage=carry.source;
   if(carry.keepDefaults) segDefaultsFor=segSourceImage||stack;   // the Watershed's settings stay (not recomputed from the new region)
   syncSegRows();
-  if(carry.mask){ acceptSegmentation(carry.mask.arr, carry.mask.w, carry.mask.h, 'imported', true); if(carry.mask.full) segmentedImageLabels.full=carry.mask.full; }
+  if(carry.mask){ acceptSegmentation(carry.mask.arr, carry.mask.w, carry.mask.h, 'imported'); if(carry.mask.full) segmentedImageLabels.full=carry.mask.full; }
 }
 // After the crop's redraw: the segmentation runs again on the new stack (live restarts on the cropped frames, one-frame
 // data gives one committed mask of the region, the Watershed takes the cropped projection; the network sees only the
@@ -23902,7 +23902,7 @@ function segRestoreAfterCrop(carry){
 async function segAfterCrop(carry){
   if(!carry.apply) return;
   if(carry.mask){ if(segLiveWanted()) await runAutoSegmentation(); return; }
-  await runAutoSegmentation(true);
+  await runAutoSegmentation();
 }
 // ---- Loading new data (a movie, a localization file) keeps a segmentation that belongs to no dataset ----
 // A loaded source image, the committed mask made from it (Watershed or a model: with a source image the rule segments
@@ -23915,8 +23915,7 @@ function segLoadCarry(){
   if(!si && !(L && L.source==='imported')) return null;
   const full=x=>x && (x.full ? {...x, ...x.full, full:undefined} : x);
   return { apply:$('applySegmentation').checked, source:full(si), keepDefaults:segDefaultsFor!==null,
-    mask: L && (L.source==='imported' || maskFromSource) ? {...full(L), kind:L.source} : null,
-    areaMax:$('segAreaMax').value };
+    mask: L && (L.source==='imported' || maskFromSource) ? {...full(L), kind:L.source} : null };
 }
 // Puts the carried segmentation back on the new data (w×h: a movie's frame size; null for a localization file, whose
 // size is only estimated); one of another size is dropped with a line saying why.
@@ -23929,12 +23928,11 @@ function segLoadRestore(carry, w, h, what){
   }
   if(carry.source){ segSourceImage=carry.source; if(carry.keepDefaults) segDefaultsFor=segSourceImage; }
   $('applySegmentation').checked=carry.apply;
-  $('segAreaMax').value=carry.areaMax;
   syncSegRows();
-  if(carry.mask){ acceptSegmentation(carry.mask.arr, carry.mask.w, carry.mask.h, carry.mask.kind, false); }
+  if(carry.mask){ acceptSegmentation(carry.mask.arr, carry.mask.w, carry.mask.h, carry.mask.kind); }
   log(`Segmentation kept for the ${what}: ${[carry.source && `source image ${carry.source.name}`, carry.mask && `its mask (${segmentedImageData.length} cells)`].filter(Boolean).join(', ')}.`);
 }
-function acceptSegmentation(img,w,h,source,resetAreaMax=true){
+function acceptSegmentation(img,w,h,source){
   const hadSpt=!!lastSpt, hadCellIds=!!lastResult?.locs.some(L=>L.cell_id!==undefined);
   if(hadSpt || hadCellIds){
     for(const L of lastResult.locs){
@@ -23944,7 +23942,7 @@ function acceptSegmentation(img,w,h,source,resetAreaMax=true){
     clearDerivedSptState();
     if(hadSpt) log('Segmentation changed; click Track to recompute tracks and cell assignments.');
   }
-  drawSegmentedImage(img,w,h,source,resetAreaMax);
+  drawSegmentedImage(img,w,h,source);
   if(updateCsvSegmentationField()) rerender();
   log(`Segmented image: ${segmentedImageData.length} cell(s), ${w}×${h}.`);
   const alignment=segmentationAlignmentNote();
@@ -23999,10 +23997,10 @@ async function segResolveSource(st,shouldStop){
 // a loaded source image, else (one-frame data) the frame, once, each committed as the mask Track, the SR overlay and
 // the histogram use; else (a movie of several frames) the frame shown, live (segLiveWanted()). Another rule applying
 // than the one live mode started under ends it quietly.
-async function runAutoSegmentation(resetAreaMax=false){
+async function runAutoSegmentation(){
   if(segLiveWanted()) return segLiveStart();
   if(segLive.on) segLiveStop();
-  if(paramValue('segMethod')!=='watershed') return segmentWithModel(resetAreaMax);
+  if(paramValue('segMethod')!=='watershed') return segmentWithModel();
   const st=stack, job=++segJob;
   if(!st && !segSourceImage){ segPending=false; clearSegmentationResult(true); log('!!! Watershed needs a loaded image, movie, or separate source image. Load one, or import a segmentation mask.'); return; }
   segPending=true;
@@ -24016,7 +24014,7 @@ async function runAutoSegmentation(resetAreaMax=false){
       peakFlooding:paramValue('segPeakFlooding'), invert:paramValue('segInvert')}, 'oneshot');
     if(!ws || shouldStop() || source.key!==currentWatershedSourceKey(st)) return;   // null: a newer run superseded this one
     const img=ws.labels;
-    acceptSegmentation(img,source.w,source.h,'watershed',resetAreaMax || segmentedImageLabels?.source!=='watershed');   // Max. follows a new kind of mask
+    acceptSegmentation(img,source.w,source.h,'watershed');
     committed=true;
   }catch(err){ if(job===segJob) log(`!!! Watershed failed: ${err.message}`); }
   finally{ if(job===segJob){ segPending=false; if(!committed) clearSegmentationResult(true); } }
@@ -24365,7 +24363,7 @@ function segBusyStart(label){
 // them, runs the core (on segModelMapCache's maps when they still apply; a network run logs its command)
 // and commits the mask. A newer run or a stop supersedes this one: it ends silently and its late error is
 // dropped.
-async function segmentWithModel(resetAreaMax=false){
+async function segmentWithModel(){
   const st=stack, job=++segJob, model=segSelectedModel();
   if(!model){ segPending=false; clearSegmentationResult(true); log('!!! Segmentation model: no model selected — choose Load model… in Segmentation method and pick a .safetensors file (the bundled model: '+SEG_MODELS_URL+').'); return; }
   if(!st && !segSourceImage){ segPending=false; clearSegmentationResult(true); log('!!! Segmentation model: no image to segment — load a movie or image, or click Load source image.'); return; }
@@ -24396,7 +24394,7 @@ async function segmentWithModel(resetAreaMax=false){
       shouldStop, onLog:log, memBudgetGB:paramValue('memBudgetGB'), residentBytes:(st&&st.residentBytes||0)+segModelsResidentBytes()+segLive.cache.bytes,
       postRunner:p=>segPostRun('post', p, 'oneshot'), onPath:busy.path, onProgress:p=>{ if(job===segJob){ barMoved=true; setProg(p); busy.progress(p); } }});
     if(r.cancelled || shouldStop() || source.key!==currentWatershedSourceKey(st)) return;
-    acceptSegmentation(r.labels, source.w, source.h, 'model', resetAreaMax || segmentedImageLabels?.source!=='model');   // Max. follows a new kind of mask
+    acceptSegmentation(r.labels, source.w, source.h, 'model');
     segModelMapCache={key:model.key, sourceRef:source.img, f:r.info.f, invert:inv, w:source.w, h:source.h, fg:r.maps.fg, dist:r.maps.dist, ood:r.ood, info:r.info};
     committed=true;
     model.lastRunInfo={nCells:r.nCells, cells:segAreaRows(r.areas), path:r.info.path, adapter:r.info.adapter, msNetwork:r.info.msNetwork, msPost:r.info.msPost,
@@ -24710,7 +24708,7 @@ function changeApplySegmentation(){
 function applySegmentationNow(){
   if(!segApplyPossible()){ log('!!! Apply segmentation: nothing to segment — load a movie, an image or a CSV with a source image (Load source image), or import a mask with Load segm. image.'); return; }
   if(!$('applySegmentation').checked){ $('applySegmentation').checked=true; changeApplySegmentation(); }
-  else runAutoSegmentation(true);
+  else runAutoSegmentation();
 }
 // Something Apply segmentation can segment: a source image, a loaded movie or image, or (a model, live) a streaming session.
 function segApplyPossible(){
@@ -24843,14 +24841,17 @@ function computeSegmentedImageData(labelArr,w,h){
 }
 // Drawn through the rawFull/rawView frame machinery (pan/zoom, raster PNG
 // export), not as a plot.
-// resetAreaMax: Max. cell area becomes the largest cell's area before the first paint, so no cell starts hidden.
+// Max. cell area shows the largest cell's area of every new mask, set before the first paint so no cell starts hidden,
+// as long as the field is blank or still holds the number put there; a value entered by the user or a settings file stays.
+let _segAreaMaxAuto=null;
+function segAreaMaxIsAuto(){ const v=$('segAreaMax').value; return v==='' || v===_segAreaMaxAuto; }
 // The raw panel's zoom and pan stay when the image it shows (a frame or a mask) has the size of the new mask: a threshold,
 // Invert, Watershed or method change replaces the mask in place; the view is fitted only for a new size (new data, a crop or
 // uncrop) or when nothing was shown before.
-function drawSegmentedImage(labelArr,w,h,source='imported',resetAreaMax=false){
+function drawSegmentedImage(labelArr,w,h,source='imported'){
   segmentedImageLabels={arr:labelArr,w,h,source};   // kept independently of the raw panel, for Show image and per-cell tracking
   segmentedImageData=computeSegmentedImageData(labelArr,w,h);
-  if(resetAreaMax && segmentedImageData.length) $('segAreaMax').value=segmentedImageData.reduce((m,c)=>c.areaPx>m?c.areaPx:m,0);
+  if(segAreaMaxIsAuto() && segmentedImageData.length) $('segAreaMax').value=_segAreaMaxAuto=String(segmentedImageData.reduce((m,c)=>c.areaPx>m?c.areaPx:m,0));
   segmentedImageLabels.coversField=segmentedImageData.reduce((n,c)=>n+(c.id>0?c.areaPx:0),0)===w*h;
   segSourceShowing=false; segImageHeld=false;
   { const rt=$('rawTitle'); if(rt) rt.textContent='Segmented image'; }
@@ -25169,7 +25170,7 @@ async function loadSegmentationSource(file){
     if(proj){
       log(`!!! Caution: ${file.name} is a stack of ${image.n} frames — the segmentation source is its Data projection (average of ${segProjUsedText(proj.used,image.n)} frames), shown in the left panel, and every further segmentation and per-cell tracking uses that average, not a single frame.`);
     }else log(`Segmentation source image: ${file.name} (${image.w}×${image.h}).`);
-    if($('applySegmentation').checked) await runAutoSegmentation(true);
+    if($('applySegmentation').checked) await runAutoSegmentation();
   }catch(err){ if(job===segJob) log(`!!! Load source image failed: ${err.message}`); }
   finally{ if(job===segJob) segPending=false; }
 }
@@ -28042,6 +28043,7 @@ $('setFile').addEventListener('change',async e=>{
 });
 async function saveSettingsJson(){
   const values=buildConfigFromParams();
+  if(segAreaMaxIsAuto()) values.segAreaMax=Infinity;   // this image's largest cell is not a setting
   const obj=buildSettingsJson(values);
   const blob=new Blob([JSON.stringify(obj,null,2)],{type:'application/json'});
   const saved=await saveBlob(blob,'webSMLM_settings.json','JSON settings','application/json','.json');
@@ -29824,7 +29826,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.11-dev · build 2026-12-25f — development version after v0.13.10.`);
+log(`webSMLM v0.13.11-dev · build 2026-12-25g — development version after v0.13.10.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));

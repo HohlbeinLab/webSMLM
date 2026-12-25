@@ -135,7 +135,7 @@ the code changes.
      (`segCountText()`). A limits change (`changeSegArea()`) repaints and recounts from the label areas held
      (`segmentedImageData`; the live mask's `areas`, which `segmentWithModelCore()` returns), never re-segments;
      the cached cell sets and the SR overlay canvas are keyed on the limits (`segAreaGate()`), the cells' hues on
-     all cells, so a cell keeps its colour. A new mask sets Max. to its largest cell before the first paint (also when the other method's mask was there).
+     all cells, so a cell keeps its colour. A new mask sets Max. to its largest cell before the first paint unless the user entered a value (`segAreaMaxIsAuto()`).
   - Interactive watershed is a 2D port of Fiji Interactive-H-Watershed (`hWatershedLabels()`;
     BSD-3-Clause notice in the HTML head banner). `Load source image` accepts one separate
      2D image for segmentation while localization keeps its movie or CSV; the button is
@@ -171,8 +171,8 @@ the code changes.
     model is the method + no `segSourceImage` + (an active live-streaming session, else `stack.n > 1`); a model on a multi-frame
     movie has no average-projection mask any more, so tracking from it needs a source image (or LIVE-3), and Track says so when
     only a live mask exists. A source image or a mask loaded while live is on ends it with one line (`segLiveEndsFor()`), also in
-    a streaming session; live starting clears a committed Watershed/model mask (a loaded mask stays). A new mask from
-    another kind (a source image, an imported mask, the other method) sets Max. cell area to its largest cell. **Crop**: `applyCropToRaw()`/`uncropRaw()` keep Apply ticked and the method;
+    a streaming session; live starting clears a committed Watershed/model mask (a loaded mask stays). Max. cell area
+    follows every new mask's largest cell until the user enters a value (`segAreaMaxIsAuto()`). **Crop**: `applyCropToRaw()`/`uncropRaw()` keep Apply ticked and the method;
     `segCropCarry()` cuts a loaded source image or imported mask of the ORIGINAL movie's size with the same rectangle (the
     full plane rides along as `.full`, so a re-crop cuts from it and an uncrop restores it; any other size is dropped with a
     `!!!` line), `segRestoreAfterCrop()` puts that back synchronously (also the Watershed's settings, so they are not

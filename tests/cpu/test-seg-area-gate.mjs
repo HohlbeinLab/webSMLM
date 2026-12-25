@@ -108,21 +108,26 @@ try {
     typed.afterInput === 1 && typed.afterChange === 1 && json(typed.shown) === '[6]', json(typed));
   await set(0, '');
 
-  // ---- 4c. A newly committed mask is painted at the limits then current (its Max. resets), and the next limits change
-  // repaints it even when the numbers equal the ones typed before it. ----
+  // ---- 4c. A newly committed mask is painted at the limits entered before it (they stay); a blank Max. follows
+  // the next mask's largest cell. ----
   const load = (name, buf) => page.evaluate(() => { window.__prev = segmentedImageLabels; }).then(() => page.setInputFiles('#segFile', { name, mimeType: 'image/tiff', buffer: buf }))
     .then(() => page.waitForFunction(() => segmentedImageLabels !== window.__prev && segmentedImageLabels?.source === 'imported' && !segPending));
   await load('a.tif', maskA); await set(0, 400);
   const aInfo = await info();
-  await load('b.tif', maskB);                                      // Max. resets to 2000: the 2000 px cell is shown
+  await load('b.tif', maskB);                                      // Max. stays 400: the 2000 px cell is hidden
   const bFirst = { info: await info(), max: await page.evaluate(() => paramValue('segAreaMax')) };
-  await set(0, 400);                                               // the same limits as typed for mask A
   const big = await page.evaluate(() => Array.from(rawFull.getContext('2d').getImageData(2, 40, 1, 1).data));   // a pixel of the 2000 px cell
-  record('mask A at limits 0–400: "2 cells tracked of 3 found"; mask B commits with Max. reset to its largest cell and shows all three',
-    aInfo === '— 2 cells tracked of 3 found' && bFirst.max === 2000 && bFirst.info === '— 3 cells tracked of 3 found', json({ aInfo, bFirst }));
-  record('the same limits typed again over mask B repaint it: the 2000 px cell is black and the text says "2 cells tracked of 3 found" (no stale mask)',
+  record('mask A at limits 0–400: "2 cells tracked of 3 found"; mask B keeps the entered Max. of 400',
+    aInfo === '— 2 cells tracked of 3 found' && bFirst.max === 400 && bFirst.info === '— 2 cells tracked of 3 found', json({ aInfo, bFirst }));
+  record('mask B is painted at those limits: the 2000 px cell is black and the text says "2 cells tracked of 3 found" (no stale mask)',
     big[0] === 0 && big[1] === 0 && big[2] === 0 && (await info()) === '— 2 cells tracked of 3 found' && json(await shownIds()) === '[1,2]', json({ big, info: await info(), shown: await shownIds() }));
-  await load('mask.tif', maskBytes); await set(0, '');
+  await set(0, ''); await load('b.tif', maskB);
+  const auto = { info: await info(), max: await page.evaluate(() => paramValue('segAreaMax')) };
+  await load('mask.tif', maskBytes);
+  auto.next = await page.evaluate(() => [paramValue('segAreaMax'), Math.max(...segmentedImageData.map(c => c.areaPx))]);
+  record('an emptied Max. follows the largest cell of each new mask, so nothing is hidden',
+    auto.max === 2000 && auto.info === '— 3 cells tracked of 3 found' && auto.next[0] === auto.next[1], json(auto));
+  await set(0, '');
 
   // ---- 5. Unticked Apply segmentation: the limits rows are hidden, a stray change event does nothing. ----
   record('a limits change with Apply segmentation unticked does nothing and throws nothing', await page.evaluate(() => {
