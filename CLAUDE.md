@@ -579,7 +579,8 @@ what makes GUI and command-line use interchangeable.
     drops source and mask on new data, except that a movie or localization-file load first carries a loaded source image, the
     mask made from it or an imported mask (same pixel size) over to the new data (`segLoadCarry()`/`segLoadRestore()`).
   - **Sidebar**: its own section, **(Advanced) Segmentation** (`segBox`, above `sptBox`; the code stays in MODULE: spt):
-    the load buttons first, the method menu, then the method's own rows indented (padding-left:40px).
+    the load buttons first, the method menu, **Remember loaded models** (shown only with a loaded or remembered model), then the
+    method's own rows indented (padding-left:40px), then what every method has: Invert intensity, Min./Max. cell area.
     The **Apply segmentation** button (`applySegmentationNow()`, greyed out with nothing to segment, `segApplyPossible()`)
     switches the segmentation on; that state is the hidden checkbox `applySegmentation` (every reader and the tests use it;
     new data clears it, a loaded mask sets it without a run). Once on, a changed setting segments again. **Apply
