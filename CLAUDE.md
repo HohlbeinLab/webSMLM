@@ -69,7 +69,9 @@ what makes GUI and command-line use interchangeable.
   `syncParamControls()`, `loadSettingsJson()`, `runAutorun()`) handles all four. Excluded: display/layout (CSS) and per-dataset working
   state (`calFirst`/`calLast`/`zmin`/`zmax`).
   - `addNumberSteppers()` wraps every `input.num` in `.numstep` with always-visible −/+ buttons
-    (native spinners hidden), reading each field's own min/max/step and dispatching real events.
+    (native spinners hidden), reading each field's own min/max/step and dispatching real events. `data-step` = a coarser
+    step for the buttons and arrow keys (multiples of it); the Watershed's follow the source's intensity range
+    (`setSegmentationDefaults()`).
   - `pxnm` and `frametime` are pinned at the top of the sidebar (per-dataset acquisition properties);
     `gain`/`camoffset`/**Get estimate** sit at the top of **Localisation**; **Get estimate** and PCFO's
     **Estimate** are one function (`estimateGainOffset()`: fresh estimate, fills both fields, plots).
