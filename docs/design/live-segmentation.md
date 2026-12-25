@@ -2335,7 +2335,7 @@ the pixel size p (nm). Both are relabelled to consecutive ids. Edge-touching cel
     f32 `best.pt` (the actual unfolded model with a feature hook, through the same bridge path) on
     synth-test for `metrics.quantisation.delta_mAP_synth_test`.
   - `watershed:default`: `hWatershedLabels` through the bridge on the raw image with webSMLM's
-    source defaults (H = 5 % of the range, threshold = minimum, flooding 100, invert off).
+    source defaults (H = 10 % of the range, threshold = minimum, flooding 100, invert off).
   - `watershed:tuned`: a grid on synthetic val: H ∈ {2.5, 5, 10, 20} % of the range; threshold
     ∈ {min, P10, P30}; invert ∈ {off, on}.
   - `omnipose:default` and `omnipose:tuned`: §13.3. `baseline` writes only under `runs/<id>/baseline/`,
