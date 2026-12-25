@@ -396,9 +396,10 @@ what makes GUI and command-line use interchangeable.
   `L[key]` lookup is several times slower). Test:
   `tests/io/test-save-loc-formats.mjs` (h5py, and Picasso when `PICASSO_PYTHON`/python3 has it).
   ThunderSTORM-compatible CSV (`buildCsvText()` returns ~5000-row `parts`, never one
-  string). Every save (`saveBlob()`, `savePlotEither()`, `pickLocSaveTarget()`/`writeLocSave()`) uses the File System Access
-  picker where it exists, else `downloadBlob()` (Firefox/Safari; a plot downloads both
-  PNG and SVG); one hint, `logNoPickerHint()`. Test: `tests/io/test-browser-fallbacks.mjs`. Optional columns appear only when a loc carries the field (`sigma_x/y`, `angle`, `x2/y2/
+  string). Every save (`saveBlob()`, `pickLocSaveTarget()`/`writeLocSave()`) uses the File System Access
+  picker where it exists, else `downloadBlob()` (Firefox/Safari); a file type is
+  therefore always asked in the page, one click = one file (**Save plot/image**: `saveImageClicked()`, `#saveImgModal`, a row per
+  window, `exportPanel(which, 'png'|'svg')`); one hint, `logNoPickerHint()`. Test: `tests/io/test-browser-fallbacks.mjs`. Optional columns appear only when a loc carries the field (`sigma_x/y`, `angle`, `x2/y2/
   pairAngle`, `sx0th…`, `sx_AA/sy_AA`, `cell_id/cell_area`, `track_id/D_coeff`, `llr`). `analyze()` returns
   `csvParts` always and `csvText` only below `CSV_TEXT_MAX_CHARS`; `config.exportCsvRows` streams
   chunks via `onRecord('csv', …)` (the CLI always sets it). **A new per-loc field from the

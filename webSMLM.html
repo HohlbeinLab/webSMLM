@@ -95,17 +95,17 @@
     workers         11720  frame-parallel detect/fit worker pool
     gpu             12453  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
     export          15084  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15596  astigmatic width-vs-z bead calibration
-    drift           16009  AIM and cross-correlation drift correction
-    locprecision    17957  NeNA and FRC
-    sSMLM           19098  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19709  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        21789  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             22926  single-particle tracking and diffusion coefficients
-    pipeline        25489  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26488  Micro-Manager/pycromanager bridge (experimental)
-    table           29965  localizations table, filters, histograms, clustering
-    headless API    30601  window.webSMLM.analyze()/analyzeBatch()
+    3D calibration  15589  astigmatic width-vs-z bead calibration
+    drift           16002  AIM and cross-correlation drift correction
+    locprecision    17950  NeNA and FRC
+    sSMLM           19091  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          19702  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        21782  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             22919  single-particle tracking and diffusion coefficients
+    pipeline        25482  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26481  Micro-Manager/pycromanager bridge (experimental)
+    table           29958  localizations table, filters, histograms, clustering
+    headless API    30591  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1529,10 +1529,10 @@ X.B(E,Y);return E}return J}())
   #dropPad span{font-size:11px;color:var(--muted)}
   @keyframes dropPadIn{from{opacity:.3;transform:scale(.8)}to{opacity:1;transform:none}}
   @media (prefers-reduced-motion:reduce){ #dropPad{animation:none;transition:none} }
-  /* The save modal's third button: its own row, centred (width:auto overrides
-     button{width:100%}). */
   .savefmts{display:grid;gap:8px;margin-top:12px}
-  #saveImgBoth{grid-column:1/-1;justify-self:center;width:auto;min-width:140px}
+  .saverows{display:grid;grid-template-columns:1fr 84px 84px;gap:8px;align-items:center;text-align:left;font-size:13px}
+  .saverows span{line-height:1.3;overflow-wrap:anywhere}
+  .saverows button{margin:0;padding:6px 4px}
   .runrow{grid-template-columns:2fr 1fr}   /* Calibrate keeps the weight */
   .runrow button{padding:5px 8px;font-size:12px}
   /* collapsed-by-default simulation settings */
@@ -1769,7 +1769,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.1-dev · build 2026-12-25l</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.1-dev · build 2026-12-25m</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -1803,7 +1803,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
       </div>
       <div class="btnrow">
         <button id="saveBtn" disabled title="Save the localizations as a ThunderSTORM-compatible CSV, a .smlm (ShareLoc) or a Picasso .hdf5 — you are asked which (localizations only — plots via Save plot/image, settings via Save settings)">Save localisations</button>
-        <button id="saveImgBtn" disabled title="Save a window (left or right) as an image — plots also offer SVG in the save dialog's file-type dropdown">Save plot/image</button>
+        <button id="saveImgBtn" disabled title="Save a window (left or right) as an image: PNG, or for a plot PNG or SVG, as you choose in the next step">Save plot/image</button>
       </div>
       <div class="btnrow" style="margin-top:6px">
         <button id="tableBtn" disabled title="Show the localizations in a sortable, filterable table">View data/filtering</button>
@@ -10718,7 +10718,7 @@ function makeSvgPlotCanvas(w,h){
   const ctx=new SvgRecordingContext(w,h);
   return {clientWidth:w, clientHeight:h, width:w, height:h, getContext:()=>ctx, _svgCtx:ctx};
 }
-// Set only for the duration of exportPlotEither() below, to redirect the 7
+// Set only for the duration of exportPlot() below, to redirect the 7
 // plot functions' hardcoded setupPlot($('raw'|'sr'),true) target to an
 // SvgRecordingContext canvas instead of the real DOM one.
 let _plotTarget=null;
@@ -15114,27 +15114,6 @@ async function saveBlob(blob,name,desc,mime,ext){
   await downloadBlob(blob,name);
   return name;
 }
-// Plot save offering PNG and SVG as file types in one native dialog; the
-// chosen type is read from the handle's extension. Without a picker the PNG
-// and the SVG both download (no way to ask which one).
-async function savePlotEither(pngBlob, svgText, pngName){
-  if(window.showSaveFilePicker){
-    try{
-      const h=await window.showSaveFilePicker({suggestedName:pngName,
-        types:[{description:'PNG image',accept:{'image/png':['.png']}},
-               {description:'SVG image',accept:{'image/svg+xml':['.svg']}}]});
-      const isSvg=/\.svg$/i.test(h.name);
-      const blob=isSvg ? new Blob([svgText],{type:'image/svg+xml'}) : pngBlob;
-      const ws=await h.createWritable(); await ws.write(blob); await ws.close();
-      return h.name;
-    }catch(err){ if(err&&err.name==='AbortError') return null;   // cancelled
-      log(`(save dialog unavailable: ${err&&err.message||err}; downloading instead)`); }
-  } else logNoPickerHint('plots (PNG and SVG)');
-  await downloadBlob(pngBlob,pngName);
-  await downloadBlob(new Blob([svgText],{type:'image/svg+xml'}),pngName.replace(/\.png$/i,'.svg'));
-  return pngName;
-}
-
 // Thompson/Larson/Webb localization precision, with the pixelation and
 // background terms: sigma^2 = (s^2 + a^2/12)/N + 8*pi*s^4*b^2/(a^2*N^2)
 // s, a in nm; N in photons; b = background std in photons.
@@ -15486,22 +15465,23 @@ async function buildPicassoBlob(locs, px, sigPSF, fileName, field={}, onProgress
 }
 
 // What each window holds and how to name its export, or null if empty ('sr'
-// right, 'raw' left).
+// right, 'raw' left); plot: it can be saved as SVG too.
 function windowContent(which){
   if(which==='sr') return srFull ? {label:'right window (reconstruction)',suffix:'_SMLM'+(view3d.on?`_tilt${view3d.tilt.toFixed(0)}_rot${view3d.rot.toFixed(0)}`:'')}
-                                 : (srIsPlot ? {label:'right window (calibration plot)',suffix:'_calib'} : null);
+                                 : !srIsPlot ? null : smfretHistShown() ? {plot:true,label:`right window (${$('srTitle').textContent})`,suffix:$('srTitle').textContent.startsWith('E/S')?'_ES_histogram':'_E_histogram'}
+                                 : {plot:true,label:'right window (calibration plot)',suffix:'_calib'};
   return rawFull ? {label:'left window (raw frame)',suffix:'_rawframe'}
-                 : (rawIsPlot ? {label:`left window (${rawPlotName} plot)`,suffix:'_'+rawPlotName} : null);
+                 : (rawIsPlot ? {plot:true,label:`left window (${rawPlotName} plot)`,suffix:'_'+rawPlotName} : null);
 }
 // Export a window as shown. Images (frame/reconstruction) are re-rendered from
 // their full-resolution source at a supersampled size with overlays, as PNG
-// (long edge ≥ PARAMS.exportMinLong); plots go to exportPlotEither() (PNG or
-// SVG).
-async function exportPanel(which){
+// (long edge ≥ PARAMS.exportMinLong); plots go to exportPlot(), as format 'png'
+// or 'svg' (ignored for an image).
+async function exportPanel(which, format='png'){
   const c=windowContent(which); if(!c){ log('!!! Save plot/image: that window is empty — load a movie or show a plot first.'); return; }
   const isSR = which==='sr', d=$(isSR?'sr':'raw');
   const full = isSR ? srFull : rawFull, V = isSR ? view : rawView;
-  if(!full) return exportPlotEither(which);
+  if(!full) return exportPlot(which, format);
   const DW=d.clientWidth||d.width, DH=d.clientHeight||d.height;   // logical (CSS) view size — matches on-screen field of view
   const vp=!!full._viewport;
   let s=Math.max(1/V.zoom, 2, paramValue('exportMinLong')/Math.max(DW,DH));
@@ -15543,48 +15523,61 @@ async function exportPanel(which){
   // Logged after a completed save, as exportPanel('raw'|'sr') (no CLI form).
   logCmd({}, `exportPanel('${which}')`);
 }
-// Save plot/image: ask which window if both have content, else save the one
-// shown.
+// Save plot/image: asks in the page which window and, for a plot, which file type (a browser's own save dialog has
+// no type choice everywhere): one row per window that has content, one button per type it can be saved as, each click
+// one file. A single window holding an image has nothing to ask and is saved as PNG at once.
 function saveImageClicked(){
-  const L=windowContent('raw'), R=windowContent('sr');
-  if(L&&R){
-    // Top/Bottom wording when the panels are stacked (same buttons).
-    const stacked=$('canvases').classList.contains('stacked');
-    $('saveImgRaw').textContent = stacked ? 'Top window' : 'Left window';
-    $('saveImgSR').textContent = stacked ? 'Bottom window' : 'Right window';
-    $('saveImgModal').classList.add('open');
+  const wins=['raw','sr'].filter(windowContent);
+  if(!wins.length){ log('!!! Save plot/image: both windows are empty — load a movie or show a plot first.'); return; }
+  if(wins.length===1 && !windowContent(wins[0]).plot){ exportPanel(wins[0]); return; }
+  const stacked=$('canvases').classList.contains('stacked'), box=$('saveImgRows'); box.textContent='';
+  const row=(name, what, btns)=>{
+    const l=document.createElement('span'); l.innerHTML='<b></b><br><small></small>';
+    l.firstChild.textContent=name; l.lastChild.textContent=what; box.appendChild(l);
+    for(const [text,title,fn] of btns){
+      const b=document.createElement('button'); b.textContent=text; b.title=title; if(btns.length===1) b.style.gridColumn='span 2';
+      b.addEventListener('click',()=>{ $('saveImgModal').classList.remove('open'); fn(); }); box.appendChild(b);
+    }};
+  const PNG='Pixel image, for slides and quick use', SVG='Vector graphic: stays sharp at any size, editable in Illustrator or Inkscape';
+  for(const w of wins) row(w==='raw' ? (stacked?'Top window':'Left window') : (stacked?'Bottom window':'Right window'),
+    $(w+'Title').textContent, [['PNG',PNG,()=>exportPanel(w,'png')], ...(windowContent(w).plot ? [['SVG',SVG,()=>exportPanel(w,'svg')]] : [])]);
+  if(wins.length===2){
+    const plots=wins.filter(w=>windowContent(w).plot).length;
+    row('Both windows','two files',[['PNG',PNG,()=>saveBothPanels('png')],
+      ...(plots ? [[plots===2?'SVG':'SVG + PNG', plots===2 ? SVG : 'The plot as SVG, the image as PNG', ()=>saveBothPanels('svg')]] : [])]);
   }
-  else if(R) exportPanel('sr');
-  else if(L) exportPanel('raw');
-  else log('!!! Save plot/image: both windows are empty — load a movie or show a plot first.');
+  $('saveImgModal').classList.add('open'); box.querySelector('button').focus();
 }
-// Both windows; each exportPanel() logs its own command.
-async function saveBothPanels(){ await exportPanel('raw'); await exportPanel('sr'); }
-// Plot export: renders a PNG (the canvas) and an SVG (SvgRecordingContext via
-// _plotTarget) up front, then the save dialog picks one (savePlotEither()).
-async function exportPlotEither(which){
+// Both windows; each exportPanel() logs its own command. An image is always PNG.
+async function saveBothPanels(format='png'){ await exportPanel('raw',format); await exportPanel('sr',format); }
+// Plot export in the theme-independent export palette: 'png' is the canvas at screen resolution, 'svg' a replay of the
+// plot into an SvgRecordingContext (via _plotTarget).
+async function exportPlot(which, format='png'){
   const c=windowContent(which); if(!c){ log('!!! Save plot/image: that window is empty — load a movie or show a plot first.'); return; }
-  const isSR=which==='sr', d=$(isSR?'sr':'raw'), replot=isSR?_replotSr:_replotRaw;
+  const isSR=which==='sr', d=$(isSR?'sr':'raw'), replot=isSR?_replotSr:_replotRaw, svg=format==='svg';
   if(!replot){ log('!!! Save plot/image: that window shows an image, not a plot — save it as an image instead.'); return; }
   const outW=d.width, outH=d.height;
-  _plotExportMode=true; replot();
-  const pngBlob=await new Promise(r=>d.toBlob(r,'image/png'));
-  _plotExportMode=false; replot();                       // restore the on-screen (dark/light/contrast theme) view
-  if(!pngBlob){ log('!!! Save plot/image failed: the browser returned no image data.'); return; }
-  const DW=d.clientWidth||d.width, DH=d.clientHeight||d.height;
-  const rec=makeSvgPlotCanvas(DW,DH);
-  try{ _plotExportMode=true; _plotTarget=rec; replot(); }
-  finally{ _plotTarget=null; _plotExportMode=false; }
-  const svgText=rec._svgCtx.serialize();
+  let blob;
+  if(svg){
+    const rec=makeSvgPlotCanvas(d.clientWidth||d.width, d.clientHeight||d.height);
+    try{ _plotExportMode=true; _plotTarget=rec; replot(); }
+    finally{ _plotTarget=null; _plotExportMode=false; }
+    blob=new Blob([rec._svgCtx.serialize()],{type:'image/svg+xml'});
+  }else{
+    _plotExportMode=true; replot();
+    blob=await new Promise(r=>d.toBlob(r,'image/png'));
+    _plotExportMode=false; replot();                       // restore the on-screen (dark/light/contrast theme) view
+    if(!blob){ log('!!! Save plot/image failed: the browser returned no image data.'); return; }
+  }
   const baseName=stackName.replace(/\.(ome\.)?tiff?$/i,'').replace(/\.[^.]*$/,'')+c.suffix;
-  const saved=await savePlotEither(pngBlob, svgText, baseName+'.png');
+  const saved=svg ? await saveBlob(blob, baseName+'.svg', 'SVG image', 'image/svg+xml', '.svg')
+                  : await saveBlob(blob, baseName+'.png', 'PNG image', 'image/png', '.png');
   if(!saved){ log('Image save cancelled.'); return; }
-  const isSvg=/\.svg$/i.test(saved);
-  log(`Saved ${c.label} as ${saved} (${isSvg?'vector SVG':`${outW}×${outH} px, screen resolution`}).`);
+  log(`Saved ${c.label} as ${saved} (${svg?'vector SVG':`${outW}×${outH} px, screen resolution`}).`);
   // config.exportPlots covers drift/NeNA/FRC/PCFO/calibration, config.exportHistograms the main table's columns
   // (keyed on the column name). The remaining plots have no headless form and so no recordable command here:
   // the sSMLM, SPT and cell-area histograms (not per-loc columns), the MSD-vs-lag plot and the line profile.
-  if(isSR || ['drift','nena','frc','pcfo','truth'].includes(rawPlotName)){
+  if((isSR && !smfretHistShown()) || ['drift','nena','frc','pcfo','truth'].includes(rawPlotName)){
     logCmd({exportPlots:true});
   }else if(rawPlotName==='histogram' && histData){
     const NON_COLUMN_HIST_LABELS=new Set(['log10(D)','SPT track length','Cell area','sSMLM pair distance','sSMLM pair angle']);
@@ -29853,7 +29846,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.1-dev · build 2026-12-25l — development version after v0.14.0.`);
+log(`webSMLM v0.14.1-dev · build 2026-12-25m — development version after v0.14.0.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -30553,9 +30546,6 @@ function wireHelp(){
   document.addEventListener('keydown',e=>{ if(e.key==='Escape') lhide(); });
   const sm=$('saveImgModal');
   if(sm){ const shide=()=>sm.classList.remove('open');
-    $('saveImgSR').addEventListener('click',()=>{ shide(); exportPanel('sr'); });
-    $('saveImgRaw').addEventListener('click',()=>{ shide(); exportPanel('raw'); });
-    $('saveImgBoth').addEventListener('click',()=>{ shide(); saveBothPanels(); });
     $('saveImgCancel').addEventListener('click',shide);
     sm.addEventListener('click',e=>{ if(e.target===sm) shide(); });
     window.addEventListener('keydown',e=>{ if(e.key==='Escape') shide(); }); }
@@ -31181,13 +31171,8 @@ if(document.readyState==='loading') window.addEventListener('DOMContentLoaded',i
 
 <div class="modal-bg" id="saveImgModal">
   <div class="modal" style="max-width:340px;text-align:center">
-    <h2 style="margin:0 0 8px">Save which window?</h2>
-    <p style="margin:0 0 14px">Both windows have content — pick which to export.</p>
-    <div class="btnrow">
-      <button id="saveImgRaw">Left window</button>
-      <button id="saveImgSR">Right window</button>
-      <button id="saveImgBoth">Both windows</button>
-    </div>
+    <h2 style="margin:0 0 14px">Save plot/image as</h2>
+    <div class="saverows" id="saveImgRows"></div>
     <button id="saveImgCancel" style="margin-top:10px">Cancel</button>
   </div>
 </div>

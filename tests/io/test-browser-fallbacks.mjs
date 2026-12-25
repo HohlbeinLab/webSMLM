@@ -1,5 +1,5 @@
-// Browser capability fallbacks: no Save-As picker (Firefox/Safari) downloads directly, a plot downloads PNG + SVG,
-// a missing WebGPU stays silent, and a worker failure shows a dismissible notice.
+// Browser capability fallbacks: no Save-As picker (Firefox/Safari) downloads directly, a missing WebGPU stays
+// silent, a worker failure shows a dismissible notice, and Save plot/image asks for window and file type in the page.
 import assert from 'node:assert/strict';
 import { launchPage } from '../lib/launch.mjs';
 
@@ -28,13 +28,6 @@ try {
   assert.equal((await rejected).suggestedFilename(), 'rejected.txt');
   assert.match(await page.locator('#logText').textContent(), /permission denied/i);
 
-  await noPicker();
-  const names = [];
-  page.on('download', d => names.push(d.suggestedFilename()));
-  await page.evaluate(() => savePlotEither(new Blob(['png'], { type: 'image/png' }), '<svg/>', 'plot.png'));
-  await page.waitForEvent('download', { predicate: d => d.suggestedFilename() === 'plot.svg' }).catch(() => {});
-  assert.deepEqual(names.filter(n => n.startsWith('plot.')).sort(), ['plot.png', 'plot.svg']);
-
   const gpu = await page.evaluate(async () => {
     Object.defineProperty(navigator, 'gpu', { configurable: true, value: undefined });
     return (await getGpuEngine()).available;
@@ -56,6 +49,24 @@ try {
 
   assert.equal(await page.evaluate(() => getRenderWorker()), null);
   assert.match(await page.locator('#compatNotice').textContent(), /reconstruction worker.*main thread/i);
+  // On a fresh page: the checks above switched GPU and workers off.
+  await page.reload(); await page.waitForFunction(() => typeof _buttonsReady !== 'undefined' && _buttonsReady); await noPicker();
+  const names = [];
+  page.on('download', d => names.push(d.suggestedFilename()));
+  // Save plot/image: the page asks for window and file type, and one click saves exactly that one file.
+  const rows = () => page.evaluate(() => { $('saveImgBtn').click(); const m = $('saveImgModal').classList.contains('open');
+    return { m, btns: [...$('saveImgRows').children].map(e => e.tagName === 'BUTTON' ? e.textContent : `[${e.firstChild.textContent}: ${e.lastChild.textContent}]`).join(' ') }; });
+  const pick = i => page.evaluate(i => $('saveImgRows').querySelectorAll('button')[i].click(), i);
+  const wait = () => page.waitForTimeout(900);
+  const took = async () => { await wait(); return names.splice(0).sort(); };
+  await page.evaluate(async () => { $('frames').value = 20; await runSimulation(); await run(); await correctDrift(); });
+  names.length = 0;
+  const plotAndImage = await rows();
+  assert.ok(plotAndImage.m && /^\[Left window: [^\]]+\] PNG SVG \[Right window: SMLM reconstruction\] PNG \[Both windows: two files\] PNG SVG \+ PNG$/.test(plotAndImage.btns), JSON.stringify(plotAndImage));
+  await pick(1); assert.deepEqual(await took(), ['webSMLM_simulated_drift.svg']);
+  await rows(); await pick(0); assert.deepEqual(await took(), ['webSMLM_simulated_drift.png']);
+  await rows(); await pick(4); assert.deepEqual(await took(), ['webSMLM_simulated_SMLM.png', 'webSMLM_simulated_drift.svg']);
+  assert.ok(await page.evaluate(() => rawIsPlot && !_plotExportMode && !_plotTarget), 'the plot is back in the screen theme');
   console.log('PASS browser capability fallbacks');
 } finally {
   await browser.close();
