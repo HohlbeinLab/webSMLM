@@ -4249,7 +4249,7 @@ for the first implementation.
 | id | Label | Type | Min | Max | Step | Default |
 |---|---|---|---|---|---|---|
 | `segAreaMin` | Min. cell area (px) | number (int) | 0 | — | 1 (buttons 10) | 50 |
-| `segAreaMax` | Max. cell area (px) | number (int) | 0 | — | 1 (buttons 50) | ∞ (blank field; shows the largest cell of the mask until a value is entered) |
+| `segAreaMax` | Max. cell area (px) | number (int) | 0 | — | 1 (buttons 50) | ∞ (shown in the empty field; then the largest cell of the mask until a value is entered) |
 | `segMethod` | Segmentation method | enum (`watershed`, `model:<key>`) | — | — | — | Watershed |
 | `segLiveEnabled` | Live segmentation (movies) | bool | — | — | — | true |
 | `segHMin` | Seed dynamics (H) | number | 0 | — | any (buttons: about 2% of the source range) | 10% of source range on load |

@@ -1769,7 +1769,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.1-dev · build 2026-12-25m</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.1-dev · build 2026-12-25n</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2613,7 +2613,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         <label class="row" id="segInvertRow" style="display:none" title="Invert intensity before watershed for images whose cells are darker than their surroundings; the image is shown inverted too">Invert intensity <input type="checkbox" id="segInvert"></label>
         <label class="row" id="segModelInvertRow" style="display:none" title="Flips the image's intensities before the network; use it when the cells are brighter, not darker, than their surroundings in your image (the opposite of the model's training images). The out-of-range warning may not notice a wrong polarity: judge the mask by eye. The image is shown inverted too">Invert intensity <input type="checkbox" id="segModelInvert"></label>
         <label class="row" id="segAreaMinRow" title="Cells smaller than this (mask pixels) are hidden and not tracked: what you see is what Track tracks. The default of 50 hides slivers under 50 px; the area histogram dims the cells outside the limits">Min. cell area (px) <input type="number" id="segAreaMin" value="50" min="0" step="1" data-step="10" class="num"></label>
-        <label class="row" id="segAreaMaxRow" title="Cells larger than this (mask pixels) are hidden and not tracked. Follows the largest cell of each new mask until you enter a value; empty the field to go back to that">Max. cell area (px) <input type="number" id="segAreaMax" min="0" step="1" data-step="50" class="num"></label>
+        <label class="row" id="segAreaMaxRow" title="Cells larger than this (mask pixels) are hidden and not tracked. ∞ (empty) = no limit. Follows the largest cell of each new mask until you enter a value; empty the field to go back to that">Max. cell area (px) <input type="number" id="segAreaMax" placeholder="∞" min="0" step="1" data-step="50" class="num"></label>
         <div class="btnrow" style="margin-top:2px">
           <button id="segApplyBtn" disabled title="Segment now: a loaded source image, else the Data projection (Watershed) or, for a model, the one frame of one-frame data or the frame shown of a movie, live. Afterwards a changed setting segments again by itself">Apply segmentation</button>
           <button id="segShowBtn" disabled title="Hold to compare the source image with localizations in the reconstruction; release to restore the segmentation overlay">Show image</button>
@@ -29846,7 +29846,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.1-dev · build 2026-12-25m — development version after v0.14.0.`);
+log(`webSMLM v0.14.1-dev · build 2026-12-25n — development version after v0.14.0.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
