@@ -380,8 +380,9 @@ what makes GUI and command-line use interchangeable.
   The segmentation network has its own kernels (`wgslSegConv()`, `WGSL_SEG_POOL`, `WGSL_SEG_UP`, stage
   `segModel`), sized to the default limits too; see **segmodel**.
 
-- **export** — **Save localisations** (`saveLocalisations()`: one dialog, the chosen extension picks the
-  writer; `exportCSV()`/`exportSmlm()`/`exportPicasso()` skip the choice, all through `exportLocs(format)`).
+- **export** — **Save localisations** (`saveLocalisations()` asks for the format in the page, `#saveLocsModal`:
+  a browser's save dialog has no type choice everywhere; its buttons call `exportCSV()`/`exportSmlm()`/`exportPicasso()`,
+  all through `exportLocs(format)`).
   `.smlm` (`buildSmlmBlob()`: ZIP via `zipEntryWriter()`/`zipBlob()`, pako raw deflate, CRC-32, no ZIP64;
   columns from `smlmTableColumns()`, the CSV's set in nm with `LOC_PX_EDGE`, names `LOC_COLUMNS` reads
   back) and Picasso `.hdf5` (`buildPicassoBlob()`: `hdf5LocsHead()` writes a minimal h5py-style file,
@@ -393,7 +394,7 @@ what makes GUI and command-line use interchangeable.
   `tests/io/test-save-loc-formats.mjs` (h5py, and Picasso when `PICASSO_PYTHON`/python3 has it).
   ThunderSTORM-compatible CSV (`buildCsvText()` returns ~5000-row `parts`, never one
   string). Every save (`saveBlob()`, `savePlotEither()`, `pickLocSaveTarget()`/`writeLocSave()`) uses the File System Access
-  picker where it exists, else `downloadBlob()` (Firefox/Safari: CSV unless a format button was used; a plot downloads both
+  picker where it exists, else `downloadBlob()` (Firefox/Safari; a plot downloads both
   PNG and SVG); one hint, `logNoPickerHint()`. Test: `tests/io/test-browser-fallbacks.mjs`. Optional columns appear only when a loc carries the field (`sigma_x/y`, `angle`, `x2/y2/
   pairAngle`, `sx0th…`, `sx_AA/sy_AA`, `cell_id/cell_area`, `track_id/D_coeff`, `llr`). `analyze()` returns
   `csvParts` always and `csvText` only below `CSV_TEXT_MAX_CHARS`; `config.exportCsvRows` streams

@@ -85,27 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2823  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3769  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       3999  synthetic stack generator ("Simulate movie")
-    validation       6807  ground-truth scoring for simulated data ("Compare to GT")
-    detect           7745  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              7982  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           8660  super-resolution accumulation, view, colour maps, plots
-    workers         11616  frame-parallel detect/fit worker pool
-    gpu             12349  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
-    export          14980  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15491  astigmatic width-vs-z bead calibration
-    drift           15903  AIM and cross-correlation drift correction
-    locprecision    17853  NeNA and FRC
-    sSMLM           18993  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19598  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        21703  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             22840  single-particle tracking and diffusion coefficients
-    pipeline        25388  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26400  Micro-Manager/pycromanager bridge (experimental)
-    table           29919  localizations table, filters, histograms, clustering
-    headless API    30550  window.webSMLM.analyze()/analyzeBatch()
+    params           2824  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3770  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4000  synthetic stack generator ("Simulate movie")
+    validation       6808  ground-truth scoring for simulated data ("Compare to GT")
+    detect           7746  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              7983  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           8661  super-resolution accumulation, view, colour maps, plots
+    workers         11617  frame-parallel detect/fit worker pool
+    gpu             12350  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
+    export          14981  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15493  astigmatic width-vs-z bead calibration
+    drift           15905  AIM and cross-correlation drift correction
+    locprecision    17855  NeNA and FRC
+    sSMLM           18995  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          19600  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        21705  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             22842  single-particle tracking and diffusion coefficients
+    pipeline        25390  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26402  Micro-Manager/pycromanager bridge (experimental)
+    table           29921  localizations table, filters, histograms, clustering
+    headless API    30557  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1530,6 +1530,7 @@ X.B(E,Y);return E}return J}())
   @media (prefers-reduced-motion:reduce){ #dropPad{animation:none;transition:none} }
   /* The save modal's third button: its own row, centred (width:auto overrides
      button{width:100%}). */
+  .savefmts{display:grid;gap:8px;margin-top:12px}
   #saveImgBoth{grid-column:1/-1;justify-self:center;width:auto;min-width:140px}
   .runrow{grid-template-columns:2fr 1fr}   /* Calibrate keeps the weight */
   .runrow button{padding:5px 8px;font-size:12px}
@@ -1767,7 +1768,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-24k</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-25a</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -1800,7 +1801,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         <button class="danger" id="stopBtn" title="Stop the running Localize (localizations found so far are kept), drift correction or 3D calibration (both discarded), or end a live-streaming session" disabled>Stop</button>
       </div>
       <div class="btnrow">
-        <button id="saveBtn" disabled title="Save the localizations as a ThunderSTORM-compatible CSV, a .smlm (ShareLoc) or a Picasso .hdf5 — pick the type in the dialog (localizations only — plots via Save plot/image, settings via Save settings)">Save localisations</button>
+        <button id="saveBtn" disabled title="Save the localizations as a ThunderSTORM-compatible CSV, a .smlm (ShareLoc) or a Picasso .hdf5 — you are asked which (localizations only — plots via Save plot/image, settings via Save settings)">Save localisations</button>
         <button id="saveImgBtn" disabled title="Save a window (left or right) as an image — plots also offer SVG in the save dialog's file-type dropdown">Save plot/image</button>
       </div>
       <div class="btnrow" style="margin-top:6px">
@@ -15120,15 +15121,19 @@ function encodeTiff16(frames, w, h, {pxNm=0, frameTimeS=0, extraDesc='', bigTiff
   return {parts, big, bytes:pos};
 }
 // "Save localisations": the current filtered/cropped locs as a ThunderSTORM CSV
-// (buildCsvText()), a .smlm (ShareLoc) or a Picasso .hdf5. One dialog offers
-// all three and the chosen file type decides (saveLocalisations()); the three
-// exportXxx() functions skip the choice. Logged as the matching call.
+// (buildCsvText()), a .smlm (ShareLoc) or a Picasso .hdf5. saveLocalisations()
+// asks for the format in the page, as the browser's save dialog has no usable type
+// choice everywhere (none at all in Firefox and Safari); its buttons call the three
+// exportXxx() functions. Logged as the matching call.
 const LOC_SAVE_TYPES={
   csv:{ext:'.csv', desc:'CSV (ThunderSTORM)', mime:'text/csv', call:'exportCSV()'},
   smlm:{ext:'.smlm', desc:'.smlm (ShareLoc)', mime:'application/zip', call:'exportSmlm()'},
   hdf5:{ext:'.hdf5', desc:'HDF5 (Picasso)', mime:'application/x-hdf5', call:'exportPicasso()'},
 };
-function saveLocalisations(){ return exportLocs(null); }
+function saveLocalisations(){
+  if(!lastResult||!lastResult.locs.length){ log('!!! Save localisations: no localisations — run Localize first.'); return; }
+  $('saveLocsModal').classList.add('open'); $('saveLocsCsv').focus();
+}
 function exportCSV(){ return exportLocs('csv'); }
 function exportSmlm(){ return exportLocs('smlm'); }
 function exportPicasso(){ return exportLocs('hdf5'); }
@@ -15170,23 +15175,20 @@ async function exportLocs(format){
   }
   logCmd({}, T.call);
 }
-// Where to save: the native dialog offering the requested type (all three when
-// `format` is null; the type is read from the chosen name's extension), or a
-// plain download without the File System Access API (then CSV unless asked).
+// Where to save: the native dialog for the requested type (another known extension
+// typed there changes the type), or a plain download without the File System Access API.
 // -> {format, name, handle} or null (cancelled).
 async function pickLocSaveTarget(format, base){
-  const typeOf=name=>Object.keys(LOC_SAVE_TYPES).find(k=>name.toLowerCase().endsWith(LOC_SAVE_TYPES[k].ext))||'csv';
-  const kinds=format ? [format] : Object.keys(LOC_SAVE_TYPES);
+  const typeOf=name=>Object.keys(LOC_SAVE_TYPES).find(k=>name.toLowerCase().endsWith(LOC_SAVE_TYPES[k].ext))||format, T=LOC_SAVE_TYPES[format];
   if(window.showSaveFilePicker){
     try{
-      const h=await window.showSaveFilePicker({suggestedName:base+LOC_SAVE_TYPES[kinds[0]].ext,
-        types:kinds.map(k=>({description:LOC_SAVE_TYPES[k].desc, accept:{[LOC_SAVE_TYPES[k].mime]:[LOC_SAVE_TYPES[k].ext]}}))});
-      return {format:format||typeOf(h.name), name:h.name, handle:h};
+      const h=await window.showSaveFilePicker({suggestedName:base+T.ext,
+        types:[{description:T.desc, accept:{[T.mime]:[T.ext]}}]});
+      return {format:typeOf(h.name), name:h.name, handle:h};
     }catch(err){ if(err&&err.name==='AbortError') return null;   // cancelled
       log(`(save dialog unavailable: ${err&&err.message||err})`); }
   } else logNoPickerHint('files');
-  format=format||'csv';
-  return {format, name:base+LOC_SAVE_TYPES[format].ext, handle:null};
+  return {format, name:base+T.ext, handle:null};
 }
 async function writeLocSave(target, blob){
   if(target.handle){
@@ -29807,7 +29809,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.11-dev · build 2026-12-24k — development version after v0.13.10.`);
+log(`webSMLM v0.13.11-dev · build 2026-12-25a — development version after v0.13.10.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -30500,6 +30502,11 @@ function wireHelp(){
   m.addEventListener('click',e=>{ if(e.target===m) hide(); });
   window.addEventListener('keydown',e=>{ if(e.key==='Escape') hide(); });
   // the "save which view?" chooser (same deferred wiring — its markup follows the script)
+  const lm=$('saveLocsModal'), lhide=()=>lm.classList.remove('open');
+  for(const [id,fn] of [['saveLocsCsv',exportCSV],['saveLocsSmlm',exportSmlm],['saveLocsHdf5',exportPicasso]]) $(id).addEventListener('click',()=>{ lhide(); fn(); });
+  $('saveLocsCancel').addEventListener('click',lhide);
+  lm.addEventListener('click',e=>{ if(e.target===lm) lhide(); });
+  document.addEventListener('keydown',e=>{ if(e.key==='Escape') lhide(); });
   const sm=$('saveImgModal');
   if(sm){ const shide=()=>sm.classList.remove('open');
     $('saveImgSR').addEventListener('click',()=>{ shide(); exportPanel('sr'); });
@@ -31115,6 +31122,18 @@ function initPage(){ wireHelp(); wireInfoButtons(); wireHotkeys(); runAutorun();
 if(document.readyState==='loading') window.addEventListener('DOMContentLoaded',initPage); else initPage();
 
 </script>
+
+<div class="modal-bg" id="saveLocsModal">
+  <div class="modal" style="max-width:340px;text-align:center">
+    <h2 style="margin:0 0 8px">Save localisations as</h2>
+    <div class="savefmts">
+      <button id="saveLocsCsv" title="Comma-separated table, readable by ThunderSTORM, Excel and most SMLM tools">CSV (ThunderSTORM)</button>
+      <button id="saveLocsSmlm" title="Compressed binary table for ShareLoc; the same columns as the CSV in a smaller file">.smlm (ShareLoc)</button>
+      <button id="saveLocsHdf5" title="Picasso's own localization file; columns Picasso does not know are left out">.hdf5 (Picasso)</button>
+    </div>
+    <button id="saveLocsCancel" style="margin-top:10px">Cancel</button>
+  </div>
+</div>
 
 <div class="modal-bg" id="saveImgModal">
   <div class="modal" style="max-width:340px;text-align:center">

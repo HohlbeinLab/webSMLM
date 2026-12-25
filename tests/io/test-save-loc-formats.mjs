@@ -163,7 +163,18 @@ print(json.dumps({'smlm_rows': n, 'h5_rows': int(len(d)), 'x0': float(d['x'][0])
     });
     const [dl] = await Promise.all([page.waitForEvent('download'), page.evaluate(f => ({ csv: exportCSV, smlm: exportSmlm, hdf5: exportPicasso })[f](), fmt)]);
     assert.equal(dl.suggestedFilename(), 'movie_locs' + ext);
+    // the button asks for the format; the choice gives that file
+    await page.evaluate(() => { $('saveBtn').disabled = false; });
+    await page.click('#saveBtn');
+    const [dl2] = await Promise.all([page.waitForEvent('download'), page.click({ csv: '#saveLocsCsv', smlm: '#saveLocsSmlm', hdf5: '#saveLocsHdf5' }[fmt])]);
+    assert.equal(dl2.suggestedFilename(), 'movie_locs' + ext);
+    assert.equal(await page.locator('#saveLocsModal').isVisible(), false);
+    // with a save dialog, it is opened for exactly that type
+    const asked = await page.evaluate(async f => { let o; window.showSaveFilePicker = async q => { o = q; throw new DOMException('', 'AbortError'); }; await exportLocs(f); return [o.suggestedName, o.types.length, Object.values(o.types[0].accept)[0][0]]; }, fmt);
+    assert.deepEqual(asked, ['movie_locs' + ext, 1, ext]);
   }
-  console.log('  exportCSV() / exportSmlm() / exportPicasso(): download as movie_locs.csv / .smlm / .hdf5');
+  await page.click('#saveBtn'); await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#saveLocsModal').isVisible(), false, 'Escape closes the format question');
+  console.log('  Save localisations asks for the format; exportCSV() / exportSmlm() / exportPicasso(): download as movie_locs.csv / .smlm / .hdf5');
   console.log('Save localisation formats: PASS');
 } finally { await browser.close(); }
