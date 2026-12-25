@@ -5,6 +5,10 @@ type: software
 authors:
   - family-names: Hohlbein
     given-names: Johannes
+  - family-names: Rost
+    given-names: Florian
+  - family-names: Al Atiat
+    given-names: Aun
   - family-names: Martens
     given-names: Koen J. A.
   - family-names: Smith
