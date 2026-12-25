@@ -58,6 +58,7 @@ const ROSTER = [
   T('cpu', 'smfret-fit-robustness', 'test-smfret-fit-robustness.mjs'),
   T('cpu', 'watershed', 'test-watershed.mjs'),
   T('cpu', 'watershed-ui', 'test-watershed-ui.mjs'),
+  T('cpu', 'hotkeys', 'test-hotkeys.mjs'),
   T('cpu', 'segmodel-cpu', 'test-segmodel-cpu.mjs'),
   T('cpu', 'segmodel-conv-exact', 'test-segmodel-conv-exact.mjs'),
   T('cpu', 'segmodel-ui', 'test-segmodel-ui.mjs'),

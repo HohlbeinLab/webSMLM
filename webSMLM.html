@@ -85,27 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2826  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3776  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4006  synthetic stack generator ("Simulate movie")
-    validation       6814  ground-truth scoring for simulated data ("Compare to GT")
-    detect           7752  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              7989  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           8667  super-resolution accumulation, view, colour maps, plots
-    workers         11623  frame-parallel detect/fit worker pool
-    gpu             12356  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
-    export          14987  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15499  astigmatic width-vs-z bead calibration
-    drift           15911  AIM and cross-correlation drift correction
-    locprecision    17861  NeNA and FRC
-    sSMLM           19002  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19607  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        21712  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             22849  single-particle tracking and diffusion coefficients
-    pipeline        25421  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26433  Micro-Manager/pycromanager bridge (experimental)
-    table           29949  localizations table, filters, histograms, clustering
-    headless API    30585  window.webSMLM.analyze()/analyzeBatch()
+    params           2820  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3770  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4000  synthetic stack generator ("Simulate movie")
+    validation       6808  ground-truth scoring for simulated data ("Compare to GT")
+    detect           7746  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              7983  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           8661  super-resolution accumulation, view, colour maps, plots
+    workers         11617  frame-parallel detect/fit worker pool
+    gpu             12350  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
+    export          14981  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15493  astigmatic width-vs-z bead calibration
+    drift           15905  AIM and cross-correlation drift correction
+    locprecision    17855  NeNA and FRC
+    sSMLM           18996  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          19601  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        21706  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             22843  single-particle tracking and diffusion coefficients
+    pipeline        25415  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26427  Micro-Manager/pycromanager bridge (experimental)
+    table           29943  localizations table, filters, histograms, clustering
+    headless API    30579  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1768,7 +1768,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-25h</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-25i</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -1848,7 +1848,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         <label class="row" title="Camera baseline (ADU) subtracted before the gain conversion">Camera offset (ADU) <input type="number" id="camoffset" value="0" min="0" max="65535" step="1" class="num"></label>
         <label class="row" title="Variance inflation from an EMCCD's gain register (Var = F²·N). 1 for sCMOS/CCD, 2 for an EMCCD at high gain. Positions do not change; the photon counts and the fit's own uncertainty do. Set it before Get estimate, which uses it.">Excess noise F² (EMCCD) <input type="number" id="cameraExcessNoise" value="1" min="1" max="4" step="0.05" class="num"></label>
         <div class="btnrow" style="margin-top:2px">
-          <button id="gainOffsetFromPcfoBtn" disabled style="grid-column:2" title="Estimate gain and offset from the loaded movie and fill in the two fields above (same as Estimate under Gain &amp; offset estimation). For an EMCCD, set Excess noise F² first">Get estimate</button>
+          <button id="gainOffsetFromPcfoBtn" disabled style="grid-column:2" title="Estimate gain and offset from the loaded movie and fill in the two fields above (same as Estimate under Gain, offset &amp; 3D calibration). For an EMCCD, set Excess noise F² first">Get estimate</button>
         </div>
         <label class="row" style="margin-top:8px" title="Localization fitter: phasor (fast, closed form), least-squares Gaussian, or Poisson-MLE Gaussian (spherical, elliptical/astigmatic 3D, rotated elliptical)">Fit method
           <select id="method" class="sel">
@@ -1886,11 +1886,11 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         <label class="row" title="The fit window half-width used whenever a 2D method (or a 3D-capable method with 3D localisation unchecked) is active.">Fit radius 2D (px) <input type="number" id="winr2d" min="2" max="10" step="1" value="3" class="num"></label>
         <label class="row" title="The fit window half-width used whenever a genuinely 3D fit (real z coming out) is active — wider, since an astigmatic PSF's elongated axis needs more pixels.">Fit radius 3D (px) <input type="number" id="winr3d" min="2" max="10" step="1" value="4" class="num"></label>
         <label class="row" id="shapeTestRow" style="margin-top:8px" title="Drop an MLE fit whose shape does not match the Gaussian model: the mean log-likelihood ratio per pixel over the fit window (Smith et al. 2010) is below the threshold. Catches windows with a second emitter and PSFs the model does not describe. MLE methods only">Shape test <input type="checkbox" id="shapeTest" checked></label>
-        <label class="row" id="shapeTestThrRow" style="padding-left:40px" title="Fits scoring below this are dropped. A correct single-emitter fit scores about -0.5 per pixel whatever its photons or background, so -1 leaves a wide margin; lower is more permissive, 0 drops almost everything. sCMOS read noise (Readout noise σ under Gain &amp; offset estimation) is allowed for">Min. log-lik. ratio <input type="number" id="shapeTestThr" value="-1" min="-20" max="0" step="0.1" class="num"></label>
+        <label class="row" id="shapeTestThrRow" style="padding-left:40px" title="Fits scoring below this are dropped. A correct single-emitter fit scores about -0.5 per pixel whatever its photons or background, so -1 leaves a wide margin; lower is more permissive, 0 drops almost everything. sCMOS read noise (Readout noise σ under Gain, offset &amp; 3D calibration) is allowed for">Min. log-lik. ratio <input type="number" id="shapeTestThr" value="-1" min="-20" max="0" step="0.1" class="num"></label>
         <button type="button" class="infobtn">more info…</button>
         <div class="hint" hidden id="hint-detectfit"><span class="pill">module: detect/fit &amp; export</span>
           <ul>
-          <li><b>Gain (photons/ADU)</b>/<b>Camera offset (ADU)</b> convert every pixel to true photon units before fitting — with gain 1 the exported “intensity [photon]” is really <b>ADU</b> (analog-to-digital unit, the camera's raw pixel count before any photon conversion), and the uncertainty column (∝ 1/√N) is not physically meaningful. A single scalar gain suits <b>EMCCD</b>; on <b>sCMOS</b> gain, offset and read noise vary per pixel, so a scalar is only an approximation — see <code>docs/REFACTOR_PLAN.md</code>. <b>Get estimate</b> fills both fields in from a PCFO estimate (Gain &amp; offset estimation, runs <b>Estimate</b> first if it hasn't been computed yet) — it never runs on its own, so these fields keep whatever you last set until you click it.</li>
+          <li><b>Gain (photons/ADU)</b>/<b>Camera offset (ADU)</b> convert every pixel to true photon units before fitting — with gain 1 the exported “intensity [photon]” is really <b>ADU</b> (analog-to-digital unit, the camera's raw pixel count before any photon conversion), and the uncertainty column (∝ 1/√N) is not physically meaningful. A single scalar gain suits <b>EMCCD</b>; on <b>sCMOS</b> gain, offset and read noise vary per pixel, so a scalar is only an approximation — see <code>docs/REFACTOR_PLAN.md</code>. <b>Get estimate</b> fills both fields in from a PCFO estimate (the same as <b>Estimate</b> under Gain, offset &amp; 3D calibration) — it never runs on its own, so these fields keep whatever you last set until you click it.</li>
           <li><b>Excess noise F²</b> — 1 for sCMOS/CCD, 2 for an EMCCD at high gain, whose gain register makes each pixel's variance F² times its mean. The fit then runs in F²-photon units: positions do not move, photon counts stay in real photons, and the reported precision widens by √F² to match the real spread.</li>
           </ul>
           <p><b>Fit method</b> — σ_noise below is the spread of the filtered image, not the PSF width.</p>
@@ -1902,7 +1902,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           </ul>
           <p><b>3D localisation</b> (only shown for the two elliptical methods above) — <b>checked</b> (default): a free rotation angle recovered per emitter, plus z from a loaded calibration, same as <b>Gauss MLE elliptical</b>. <b>Unchecked</b>: a calibration-free fit with no z — for <b>Gauss MLE elliptical</b> this is a plain 2D elliptical fit; for the rotated method the angle is instead fixed to the sSMLM pairing step's own dispersion bearing (Pairing for sSMLM or FRET → Primary angle).</p>
           <p><b>Fit radius 2D</b>/<b>Fit radius 3D</b> set the fit window half-width used for a 2D vs. a genuinely 3D fit respectively — whichever one is relevant switches in automatically as you change method/<b>3D localisation</b>, so there's no separate "current Fit radius" field to keep in sync by hand.</p>
-          <p><b>Shape test</b> (MLE methods only, on by default) drops a fit whose shape does not match the Gaussian model: the mean log-likelihood ratio per pixel over the fit window (Smith et al. 2010, Stirling form) must be at least <b>Min. log-lik. ratio</b>. A correct single-emitter fit scores about −0.5 whatever its photons or background, so the default −1 leaves a wide margin; a second emitter reaching into the window, or a PSF the model does not describe, scores far lower. Mostly it removes windows with a neighbour in reach, not pairs closer than a fixed distance. sCMOS read noise (<b>Readout noise σ</b> under Gain &amp; offset estimation) is allowed for; for an aberrated PSF fitted with a Gaussian (astigmatism, double helix) switch it off. The score is kept as <code>llr</code> in the table and CSV. It assumes photon units: it is greyed out and not applied while Gain is 1 and Camera offset 0, and a camera that is set but wrong makes it skip itself and untick the box (the log says so) rather than dropping every fit.</p>
+          <p><b>Shape test</b> (MLE methods only, on by default) drops a fit whose shape does not match the Gaussian model: the mean log-likelihood ratio per pixel over the fit window (Smith et al. 2010, Stirling form) must be at least <b>Min. log-lik. ratio</b>. A correct single-emitter fit scores about −0.5 whatever its photons or background, so the default −1 leaves a wide margin; a second emitter reaching into the window, or a PSF the model does not describe, scores far lower. Mostly it removes windows with a neighbour in reach, not pairs closer than a fixed distance. sCMOS read noise (<b>Readout noise σ</b> under Gain, offset &amp; 3D calibration) is allowed for; for an aberrated PSF fitted with a Gaussian (astigmatism, double helix) switch it off. The score is kept as <code>llr</code> in the table and CSV. It assumes photon units: it is greyed out and not applied while Gain is 1 and Camera offset 0, and a camera that is set but wrong makes it skip itself and untick the box (the log says so) rather than dropping every fit.</p>
           <p><b>Detection filter</b> — Wavelet and DoG both band-pass the frame (suppress smooth background, enhance PSF-sized spots); candidates are strict local maxima above <b>k·σ_noise</b>. The three filters respond very differently, so <b>re-tune the threshold</b> when switching between them.</p>
           <ul>
           <li><b>Wavelet (B-spline)</b> (default) — the à trous cubic-B-spline wavelet used by ThunderSTORM: no σ (scale is fixed by the wavelet levels), roughly 2× faster to filter, and the recommended choice.</li>
@@ -2089,17 +2089,32 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <p><b>Correct drift</b>/<b>NeNA</b>/<b>FRC</b> become available as soon as any localizations have been accumulated, and can be run at any point — including while the session is still active — the same as after a normal Localize. Re-running <b>Correct drift</b> mid-stream always re-estimates from scratch across everything accumulated so far, so it stays safe to re-run as more chunks arrive, but localizations that arrive <i>after</i> a click won't retroactively pick up that correction until it's run again. Temporal median filtering (FTM), by contrast, genuinely isn't available in streaming mode (no cross-chunk context, see above) — for that, run a full accurate Localize on the complete saved acquisition file afterwards (e.g. via <code>tools/webSMLM-cli.mjs</code>).</p>
         </div>
       </details>
-      <details class="sim" id="pcfoBox">
-        <summary title="Estimate camera gain and offset from the loaded movie itself (PCFO), no calibration acquisition needed">Gain &amp; offset estimation</summary>
-        <label class="row" title="How many random frames the estimate uses">Frames sampled <input type="number" id="pcfoFrames" value="200" min="1" max="5000" step="10" class="num"></label>
+      <details class="sim" id="calibBox">
+        <summary title="Two calibrations: camera gain and offset, estimated from the loaded recording itself (PCFO), and the astigmatic 3D calibration (PSF width vs. z) from a bead z-stack">Gain, offset &amp; 3D calibration</summary>
+        <label class="row" title="How many random frames of the loaded recording the gain and offset estimate uses">Frames sampled (loc. data) <input type="number" id="pcfoFrames" value="200" min="1" max="5000" step="10" class="num"></label>
         <label class="row" title="Spatial frequencies above this fraction of Nyquist are treated as pure noise">k_thresh (spatial freq.) <input type="number" id="pcfoK" value="0.9" min="0.1" max="1" step="0.05" class="num"></label>
         <label class="row" title="Read noise plus fixed-pattern offset noise (electrons); 0 if unknown or negligible">Readout noise σ (e⁻) <input type="number" id="pcfoRnstd" value="2.89" min="0" max="200" step="0.01" class="num"></label>
         <div class="btnrow" style="margin-top:6px">
-          <button id="pcfoBtn" type="button" disabled style="grid-column:2" title="Estimate gain and offset from the loaded movie and fill them in under Localisation. For an EMCCD, set Excess noise F² there first">Estimate</button>
+          <button id="pcfoBtn" type="button" disabled style="grid-column:2" title="Estimate gain and offset from the loaded recording and fill them in under Localisation. For an EMCCD, set Excess noise F² there first">Estimate</button>
+        </div>
+        <label class="row" style="margin-top:12px" title="First frame of the bead z-stack used for the 3D calibration">First frame calibration file
+          <input type="number" id="calFirst" value="1" min="1" step="1" class="num"></label>
+        <label class="row" title="Last frame of the bead z-stack used for the 3D calibration">Last frame calibration file
+          <input type="number" id="calLast" value="1" min="1" step="1" class="num"></label>
+        <label class="row" title="Stage step between consecutive calibration frames (nm)">z-step (nm)
+          <input type="number" id="calStep" value="10" min="0.1" step="1" class="num"></label>
+        <label class="row" title="Frame taken as z = 0; 0 = automatic (where σx = σy)">z = 0 ref frame (0 = auto)
+          <input type="number" id="calRef" value="0" min="0" step="1" class="num"></label>
+        <label class="row" style="margin-top:6px" title="Take each bead&#x27;s x,y once from a composite instead of re-detecting it in every frame (robust when defocused)">Fix bead x,y (robust at high defocus)
+          <input type="checkbox" id="calFixedXY"></label>
+        <div class="hint" id="calLocateStatus" style="display:none"></div>
+        <div class="btnrow">
+          <button id="calBtn" title="Build a 3D (astigmatic) calibration from the loaded bead z-stack: PSF width vs. z over the calibration frame range" disabled>Calibrate</button>
+          <button id="calSaveBtn" disabled title="Save the calibration curves as JSON">Save calib.</button>
         </div>
         <button type="button" class="infobtn">more info…</button>
-        <div class="hint" hidden id="hint-pcfo"><span class="pill">module: fit</span>
-          <p>Estimates camera gain (photons/ADU) and offset (ADU) directly from the loaded stack via the
+        <div class="hint" hidden id="hint-calibration"><span class="pill">module: fit · 3D calibration</span>
+          <p><b>Gain and offset</b> (upper fields, <b>Estimate</b>): estimates camera gain (photons/ADU) and offset (ADU) directly from the loaded stack via the
           Rieger–Heintzman photon-conversion-factor method (PCFO; Heintzmann, Relich, Nieuwenhuizen, Lidke &amp;
           Rieger, <a href="https://arxiv.org/abs/1611.05654" target="_blank" rel="noopener">arXiv:1611.05654</a>) —
           no separate calibration acquisition needed. Tiles a sample of frames, measures mean signal vs.
@@ -2111,7 +2126,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <b>Excess noise F²</b> under Localisation (to 2) first: the movie alone gives the gain divided by F², and
           Estimate multiplies it back.</p>
           <ul>
-          <li><b>Frames sampled</b> — how many seeded-random frames to average over.</li>
+          <li><b>Frames sampled (loc. data)</b> — how many seeded-random frames to average over.</li>
           <li><b>k_thresh</b> — spatial-frequency cutoff (fraction of Nyquist) above which content is assumed
           noise-only; 0.9 follows the Rieger–Heintzman default.</li>
           <li><b>Readout noise σ</b> — camera dark-frame std, in electrons; set to 0 if unknown/negligible. Must
@@ -2131,28 +2146,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           Firefox, whose readbacks are slow). Results match to f32 precision; the Log reports which path ran and
           how long it took. If a job is slower with GPU enabled on your device, turn off <b>Use GPU
           acceleration</b> or sample fewer frames (50 can give the same gain on clean data).</p>
-        </div>
-      </details>
-      <details class="sim" id="calibBox">
-        <summary title="Build an astigmatic 3D calibration (PSF width vs. z) from a bead z-stack, or load a saved one">3D calibration</summary>
-        <label class="row" style="margin-top:6px" title="First frame of the bead z-stack used for the calibration">First frame
-          <input type="number" id="calFirst" value="1" min="1" step="1" class="num"></label>
-        <label class="row" title="Last frame of the bead z-stack used for the calibration">Last frame
-          <input type="number" id="calLast" value="1" min="1" step="1" class="num"></label>
-        <label class="row" title="Stage step between consecutive calibration frames (nm)">z-step (nm)
-          <input type="number" id="calStep" value="10" min="0.1" step="1" class="num"></label>
-        <label class="row" title="Frame taken as z = 0; 0 = automatic (where σx = σy)">z = 0 ref frame (0 = auto)
-          <input type="number" id="calRef" value="0" min="0" step="1" class="num"></label>
-        <label class="row" style="margin-top:6px" title="Take each bead&#x27;s x,y once from a composite instead of re-detecting it in every frame (robust when defocused)">Fix bead x,y (robust at high defocus)
-          <input type="checkbox" id="calFixedXY"></label>
-        <div class="hint" id="calLocateStatus" style="display:none"></div>
-        <div class="btnrow">
-          <button id="calBtn" title="Build a 3D (astigmatic) calibration from the loaded bead z-stack: PSF width vs. z over the calibration frame range" disabled>Calibrate</button>
-          <button id="calSaveBtn" disabled title="Save the calibration curves as JSON">Save calib.</button>
-        </div>
-        <button type="button" class="infobtn">more info…</button>
-        <div class="hint" hidden id="hint-calibration"><span class="pill">module: 3D calibration</span>
-          <p>Load a bead z-stack (stage scanned through focus). Uses the detection settings above. Crop the range to ~±500 nm around focus for a good fit.</p>
+          <p><b>3D calibration</b> (lower fields, <b>Calibrate</b>): needs a different movie, a bead z-stack (stage scanned through focus), loaded with <b>Load data</b>. Uses the detection settings under Localisation. Crop the range (<b>First/Last frame calibration file</b>) to ~±500 nm around focus for a good fit.</p>
           <ul>
           <li>Detects every spot per frame.</li>
           <li>Fits an elliptical Gaussian → σ_x / σ_y vs z.</li>
@@ -2191,7 +2185,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         <label class="row" title="How much physics — and compute — a simulation spends. Basic: every molecule blinks once at constant brightness on a flat, dark background (fastest). Realistic: molecules blink repeatedly and bleach, brightness varies, and the background fades and carries out-of-focus haze — nearly free per frame. Full: also adds blinking out-of-focus emitters rendered with the real defocused PSF — roughly doubles the simulation time. It only writes fields under Fluorophore and Background; edit any of them and this switches to Custom.">Physics detail <select id="simulation_realism" class="sel"><option value="min">Basic (fastest)</option><option value="med" selected>Realistic</option><option value="max">Full (slowest)</option><option value="custom">Custom</option></select></label>
         <div class="btnrow" id="simToolsRow">
           <button type="button" id="psfPreviewBtn" title="Build the PSF kernel from the PSF settings and show it in the raw panel as a z-scrollable stack. Zernike PSF model only.">Preview PSF</button>
-          <button type="button" id="genCalBtn" title="Simulate a bead z-stack from the same PSF kernel as Preview PSF (PSF z range/step), focus exactly on the centre frame, and write z-step/z=0 ref frame into the 3D calibration section — Calibrate then needs no other setting changed. Zernike PSF model only.">Calib. 3D stack</button>
+          <button type="button" id="genCalBtn" title="Simulate a bead z-stack from the same PSF kernel as Preview PSF (PSF z range/step), focus exactly on the centre frame, and write z-step/z=0 ref frame into the Gain, offset &amp; 3D calibration section — Calibrate then needs no other setting changed. Zernike PSF model only.">Calib. 3D stack</button>
           <button type="button" id="gtLoadBtn" disabled title="Load a ground truth saved with Save ground truth for the movie now loaded (e.g. the TIFF from Save sim. movie), so View ground truth and Compare to GT work on it">Load ground truth</button>
           <button type="button" id="gtSaveBtn" disabled title="Save the simulated movie's ground truth (every blink with its position, z, on/off times and photons, plus the simulated drift) as a JSON file, to score this movie again later">Save ground truth</button>
           <input type="file" id="gtFileInput" accept=".json" hidden>
@@ -2458,7 +2452,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           stretches each plane to its own range (Auto) until you move a handle. A changed PSF setting updates it
           at the same z. Click it again (<b>Hide
           PSF</b>) to return to the movie; <b>Calib. 3D stack</b> renders a bead z-stack from the same kernel and fills in
-          the 3D calibration settings. Both need the Zernike model. With <b>Use GPU acceleration</b> checked, the per-frame splat and camera noise
+          the 3D calibration fields. Both need the Zernike model. With <b>Use GPU acceleration</b> checked, the per-frame splat and camera noise
           of both run on the GPU (4–17× faster than the CPU workers on an integrated laptop GPU), drawing
           exactly the same random numbers as the CPU. FFT phase-shift placement and the Gaussian PSF model
           always run on the CPU.</p>
@@ -25466,13 +25460,13 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
   // applyExcessNoise(). `gain` from here on is what the FITTER sees, not what the user typed.
   const excessF2=Math.max(1, config.cameraExcessNoise||1), gain=config.gain/excessF2;
   // Shape test (PARAMS.shapeTest), MLE fits only. rnVar: the sCMOS read-noise variance the statistic
-  // allows for (Readout noise σ, Gain & offset estimation); none behind an EMCCD's gain register.
+  // allows for (Readout noise σ, Gain, offset & 3D calibration); none behind an EMCCD's gain register.
   const shapeMle=method==='gaussmle'||method==='mle3d'||method==='gaussmleEll', shapeCamera=shapeCameraSet(config.gain,config.camoffset);
   let shapeTestOn=config.shapeTest!==false && shapeMle && shapeCamera, shapeSkipped=null;
   if(config.shapeTest!==false && shapeMle && !shapeCamera){
     shapeSkipped={reason:'defaults'};
     onLog(`Shape test not applied: Gain ${config.gain} photons/ADU and Camera offset ${config.camoffset||0} ADU are their defaults, so the counts are not known to be photons — `+
-          `set them (Get estimate under Gain & offset estimation; Excess noise F² 2 for an EMCCD) to use it.`);
+          `set them (Get estimate, Localisation; Excess noise F² 2 for an EMCCD) to use it.`);
   }
   const shapeThr=isFinite(config.shapeTestThr)?config.shapeTestThr:-1;
   const rnVar=excessF2>1 ? 0 : Math.pow(Math.max(0,config.pcfoRnstd||0),2);
@@ -25609,7 +25603,7 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
         shapeTestOn=false; shapeSkipped={reason:'probe', median:pr.median, n:pr.n};
         onLog(`!!! Shape test skipped: the median log-likelihood ratio of this movie's fits is ${pr.median.toFixed(1)} per pixel (a correct model scores about -0.5), `+
               `too far off to be a PSF mismatch — Gain (${config.gain} photons/ADU) and Camera offset (${camoffset} ADU) probably do not describe this camera. `+
-              `Set them (Get estimate under Gain & offset estimation; Excess noise F² 2 for an EMCCD) to use the test.`);
+              `Set them (Get estimate, Localisation; Excess noise F² 2 for an EMCCD) to use the test.`);
       }
     }catch(err){ onLog(`(Shape test calibration check failed: ${err.message} — the test stays on.)`); }
   }
@@ -26176,7 +26170,7 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
     onLog(`Shape test (mean log-likelihood ratio per pixel ≥ ${shapeThr}${rnVar>0?`, read noise σ ${Math.sqrt(rnVar).toFixed(2)} e⁻ allowed for`:''}): `+
           `dropped ${nShapeRej.toLocaleString()} of ${nFitsAll.toLocaleString()} fits (${(100*nShapeRej/nFitsAll).toFixed(1)}%) — a second emitter in the window, or a PSF the fit model does not describe.`);
   if(shapeTestOn && nFitsAll>=100 && nShapeRej>0.5*nFitsAll)
-    onLog(`!!! Shape test: over half of the fits were dropped — if that is unexpected, check Gain, Camera offset and Excess noise F² (Get estimate under Gain & offset estimation), or untick Shape test.`);
+    onLog(`!!! Shape test: over half of the fits were dropped — if that is unexpected, check Gain, Camera offset and Excess noise F² (Get estimate, Localisation), or untick Shape test.`);
   if((method==='gaussmle'||method==='mle3d'||method==='gaussmleEll')&&locs.length){   // at-a-glance MLE confirmation + quality stat
     const ps=locs.map(L=>Math.sqrt((L.lpx*L.lpx+L.lpy*L.lpy)/2)*px).filter(isFinite).sort((a,b)=>a-b);
     if(ps.length) onLog(`${label}: median CRLB precision ≈ ${ps[ps.length>>1].toFixed(1)} nm (lateral).`); }
@@ -27173,7 +27167,7 @@ async function runCalibrationSimulation(){
     $('calRef').value = focusIndex+1;
     if(!await presentStack(myEpoch)) return;
     log(`Calibration stack ready: ${stack.n} frames · ${stack.w}×${stack.h} · z-step ${zStepNm}nm · `+
-        `z=0 ref frame ${focusIndex+1}. Click "Calibrate" in the 3D calibration section.`);
+        `z=0 ref frame ${focusIndex+1}. Click "Calibrate" under Gain, offset & 3D calibration.`);
   }catch(err){
     log(`!!! Calib. 3D stack failed: ${err.name}: ${err.message}`); setProg(null);
     if(stack){ $('runBtn').disabled=false; $('pcfoBtn').disabled=false; $('gainOffsetFromPcfoBtn').disabled=false; $('rawCropBtn').disabled=false; $('calBtn').disabled=false; $('smfretLocateBtn').disabled=false; }
@@ -27781,7 +27775,7 @@ function syncShapeTestRows(){
   row.style.display = mle ? 'flex' : 'none';
   thr.style.display = mle && paramValue('shapeTest') ? 'flex' : 'none';
   if(!row.dataset.title) row.dataset.title=row.title;
-  row.title = set ? row.dataset.title : 'Needs Gain and Camera offset: at their defaults (1 photons/ADU, 0 ADU) the counts are not known to be photons, so the shape test is not applied. Set them (Get estimate under Gain & offset estimation) first.';
+  row.title = set ? row.dataset.title : 'Needs Gain and Camera offset: at their defaults (1 photons/ADU, 0 ADU) the counts are not known to be photons, so the shape test is not applied. Set them (Get estimate) first.';
   for(const r of [row,thr]) r.classList.toggle('dimmed', !set);
   $('shapeTest').disabled=!set; $('shapeTestThr').disabled=!set;
 }
@@ -29837,7 +29831,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.11-dev · build 2026-12-25h — development version after v0.13.10.`);
+log(`webSMLM v0.13.11-dev · build 2026-12-25i — development version after v0.13.10.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -30435,14 +30429,14 @@ function wireFilterAutocomplete(inp, box, getCols, onCommit){
   });
 }
 // Hotkeys: Alt+1..0 hint badges and clicks for the 10 action buttons,
-// Alt+Shift+1..0 and Alt+Shift+- for the 11 module sections, Alt+T the terminal. Alt, not Ctrl
+// Alt+Shift+1..0 for the 10 module sections, Alt+T the terminal. Alt, not Ctrl
 // (Ctrl+digit switches tabs); modifier-gated, so no input-focus guard needed.
 // Numbering is fixed to on-screen position. Matched by e.code: macOS changes
 // e.key for digits while Option is held.
-const HOTKEY_DIGITS=['1','2','3','4','5','6','7','8','9','0','-'];
-const HOTKEY_CODES=['Digit1','Digit2','Digit3','Digit4','Digit5','Digit6','Digit7','Digit8','Digit9','Digit0','Minus'];
+const HOTKEY_DIGITS=['1','2','3','4','5','6','7','8','9','0'];
+const HOTKEY_CODES=['Digit1','Digit2','Digit3','Digit4','Digit5','Digit6','Digit7','Digit8','Digit9','Digit0'];
 const HOTKEY_BUTTONS=['loadBtn','genBtn','loadSetBtn','saveSetBtn','runBtn','stopBtn','saveBtn','saveImgBtn','tableBtn','helpBtn'];
-const HOTKEY_SECTIONS=['locBox','renderBox','driftBox','memBox','pcfoBox','calibBox','simBox','sSmlmBox','smfretBox','segBox','sptBox'];
+const HOTKEY_SECTIONS=['locBox','renderBox','driftBox','memBox','calibBox','simBox','sSmlmBox','smfretBox','segBox','sptBox'];
 // Alt+<letter> fixed bindings (either Shift state, badges shown with both hint
 // sets). 'focus' focuses and selects an input; 'click' clicks a button.
 const HOTKEY_LETTERS={
@@ -30499,7 +30493,7 @@ function wireHotkeys(){
       return;
     }
     const i=HOTKEY_CODES.indexOf(e.code); if(i<0) return;
-    const id=(e.shiftKey?HOTKEY_SECTIONS:HOTKEY_BUTTONS)[i], el=id && $(id); if(!el) return;   // Alt+- alone is no hotkey (Option+- types a dash)
+    const id=(e.shiftKey?HOTKEY_SECTIONS:HOTKEY_BUTTONS)[i], el=$(id); if(!el) return;
     e.preventDefault();
     if(e.shiftKey){
       el.open=!el.open;
@@ -31286,15 +31280,15 @@ if(document.readyState==='loading') window.addEventListener('DOMContentLoaded',i
       <li><b>Set detection &amp; fit.</b> Pick a <b>Fit method</b> first — the relevant parameters follow it. <b>Phasor</b> is the simplest and fastest fit (no iteration); <b>Gaussian (LS)</b> and <b>Gaussian (MLE)</b> are more precise, with MLE reporting a proper per-localization CRLB uncertainty and covering spherical, elliptical, 3D-astigmatic and rotated-elliptical (sSMLM) variants — see the <b>Fit method</b> popup and the full docs for when to use which. Adjust <b>Threshold (k·σ_noise)</b> if too many/few spots are boxed in the raw view, and set <b>σ_PSF</b> to match your spot size.</li>
       <li><b>Localize.</b> The raw view refreshes live with detected ROIs (green boxes) and accepted localizations as the run progresses; the right panel builds the super-resolution image.</li>
       <li><b>Explore the result.</b> Set <b>Pixel size (nm)</b> (e.g. 100 or 160) — it defines the physical scale for the scale bar and export. Change <b>Magnification</b>/<b>σ_render</b> to re-render instantly (no refit). Scroll or pinch to zoom, drag to pan, double-click/tap to reset.</li>
-       <li><b>Optional extras.</b> Each remaining sidebar section is a self-contained add-on, opened as needed: <b>Gain &amp; offset estimation</b> calibrates real camera photon units; <b>3D calibration</b> fits an astigmatic width-vs-z curve for 3D localization; <b>Drift correction &amp; precision</b> removes sample drift (AIM or cross correlation) and reports NeNA/FRC; <b>Pairing for sSMLM or FRET</b> pairs 0th/1st-order localizations from a diffraction grating (or a prism-split donor/acceptor pair); <b>Time traces and FRET</b> finds sites of interest, pairs donor/acceptor channels and reads out DD/DA/AA intensity-vs-time traces; <b>Single-particle tracking</b> links per-frame localizations into trajectories and estimates diffusion coefficients; optionally load a separate source image there for watershed cell segmentation of the same field of view. Adjust the shared segmentation opacity in both image panels, or hold <b>Show image</b> to see the source alone. For localization CSVs, set Pixel size to the image's camera pixel size. You can change it after loading: the reconstruction and mask alignment update without reloading either file. Re-run Track after a change.</li>
+       <li><b>Optional extras.</b> Each remaining sidebar section is a self-contained add-on, opened as needed: <b>Gain, offset &amp; 3D calibration</b> calibrates real camera photon units and fits an astigmatic width-vs-z curve for 3D localization; <b>Drift correction &amp; precision</b> removes sample drift (AIM or cross correlation) and reports NeNA/FRC; <b>Pairing for sSMLM or FRET</b> pairs 0th/1st-order localizations from a diffraction grating (or a prism-split donor/acceptor pair); <b>Time traces and FRET</b> finds sites of interest, pairs donor/acceptor channels and reads out DD/DA/AA intensity-vs-time traces; <b>Single-particle tracking</b> links per-frame localizations into trajectories and estimates diffusion coefficients; optionally load a separate source image there for watershed cell segmentation of the same field of view. Adjust the shared segmentation opacity in both image panels, or hold <b>Show image</b> to see the source alone. For localization CSVs, set Pixel size to the image's camera pixel size. You can change it after loading: the reconstruction and mask alignment update without reloading either file. Re-run Track after a change.</li>
     </ol>
 
     <h3>Keyboard hotkeys</h3>
-    <p>Hold <b>Alt</b> (the same key macOS labels Option/⌥) to show numbered hints over the action buttons above — tap a digit to click one. Add <b>Shift</b> and the same digits (and <b>-</b> for the last one) instead open or close one of the sidebar sections below, scrolling to it and focusing its header so the next Tab press lands straight on its first field.</p>
+    <p>Hold <b>Alt</b> (the same key macOS labels Option/⌥) to show numbered hints over the action buttons above — tap a digit to click one. Add <b>Shift</b> and the same digits instead open or close one of the sidebar sections below, scrolling to it and focusing its header so the next Tab press lands straight on its first field.</p>
 
     <h3>Acknowledgements</h3>
     <ul>
-      <li><b>Koen J. A. Martens</b> contributed the uniform box-filter detection method (Huang et al. 2011), the <b>Real-time update</b> live-preview toggle, the wheel-zoom / ctrl+wheel-scrub raw-panel scroll rework, sizing the green ROI box from the actual fit radius (<a href="https://github.com/HohlbeinLab/webSMLM/pull/4" target="_blank">PR #4</a>, v0.9.1), <b>Gain &amp; offset estimation</b> (the PCFO photon-conversion-factor method), and the Simulation module's physically-motivated emitter-lifetime and camera forward models (<a href="https://github.com/HohlbeinLab/webSMLM/pull/5" target="_blank">PR #5</a>, v0.10.2)., and the 0.13.0 simulator &mdash; the Zernike-aberrated PSF and 3D simulation, worker-pool frame rendering, the nuclear-pore-complex model and the microtubule cell field from his <a href="https://github.com/kjamartens/inSiliScope" target="_blank">inSiliScope</a> world model (<a href="https://github.com/HohlbeinLab/webSMLM/pull/10" target="_blank">PR #10</a>, v0.13.0).</li>
+      <li><b>Koen J. A. Martens</b> contributed the uniform box-filter detection method (Huang et al. 2011), the <b>Real-time update</b> live-preview toggle, the wheel-zoom / ctrl+wheel-scrub raw-panel scroll rework, sizing the green ROI box from the actual fit radius (<a href="https://github.com/HohlbeinLab/webSMLM/pull/4" target="_blank">PR #4</a>, v0.9.1), the <b>gain and offset estimate</b> (the PCFO photon-conversion-factor method), and the Simulation module's physically-motivated emitter-lifetime and camera forward models (<a href="https://github.com/HohlbeinLab/webSMLM/pull/5" target="_blank">PR #5</a>, v0.10.2)., and the 0.13.0 simulator &mdash; the Zernike-aberrated PSF and 3D simulation, worker-pool frame rendering, the nuclear-pore-complex model and the microtubule cell field from his <a href="https://github.com/kjamartens/inSiliScope" target="_blank">inSiliScope</a> world model (<a href="https://github.com/HohlbeinLab/webSMLM/pull/10" target="_blank">PR #10</a>, v0.13.0).</li>
       <li><b>Carlas Smith</b> contributed, on the same pull request, the simulator's photophysics (three-state blinking, brightness spread), structured background, illumination profile and EMCCD camera model, its test-structure library and engineered-PSF presets, and the ground-truth scoring behind <b>Compare to GT</b> (<a href="https://github.com/HohlbeinLab/webSMLM/pull/10" target="_blank">PR #10</a>, v0.13.0).</li>
       <li><b>Aun Al Atiat</b> contributed the Read the Docs manual build (Sphinx + MyST, splitting <code>docs/DOCUMENTATION.md</code> into a multi-page reference site) (<a href="https://github.com/HohlbeinLab/webSMLM/pull/6" target="_blank">PR #6</a>, v0.11.4), the cross-browser fallbacks (direct downloads without the file picker, the compatibility notice) and the PCFO GPU path chosen by measured readback latency (<a href="https://github.com/HohlbeinLab/webSMLM/pull/14" target="_blank">PR #14</a>, v0.13.5), the WebGPU limits documentation (<a href="https://github.com/HohlbeinLab/webSMLM/pull/15" target="_blank">PR #15</a>, v0.13.5), and learned cell segmentation &mdash; the model format and its interpreter (CPU workers and WebGPU), live masks on the shown or streamed frame, the bundled bacteria model, the training kit and the simulated-microscope test harness (<a href="https://github.com/HohlbeinLab/webSMLM/pull/18" target="_blank">PR #18</a>, v0.13.7), and drag-and-drop loading onto the Load buttons (<a href="https://github.com/HohlbeinLab/webSMLM/pull/19" target="_blank">PR #19</a>, v0.13.7), and the segmentation CPU-fallback warning, busy panel and bundled-model Download button (<a href="https://github.com/HohlbeinLab/webSMLM/pull/20" target="_blank">PR #20</a>, v0.13.8).</li>
       <li><b>Hazen Babcock</b> contributed a separable-Fisher-build fast path for the spherical and axis-aligned-elliptical Gaussian MLE fitters — hoisting per-axis erf/exp terms instead of recomputing them per pixel, ~1.7&ndash;1.9&times; faster fitting with bit-identical output (<a href="https://github.com/HohlbeinLab/webSMLM/pull/7" target="_blank">PR #7</a>, v0.11.10) — and identified and diagnosed a real bug in AIM drift correction's second refinement round, which compared each segment against a reference that included the segment itself, silently reducing it to a no-op — with a proposed leave-one-out fix (<a href="https://github.com/HohlbeinLab/webSMLM/issues/9" target="_blank">issue #9</a>, v0.12.1-dev).</li>

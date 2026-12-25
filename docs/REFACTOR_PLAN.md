@@ -482,7 +482,7 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
   sCMOS-aware fitting before the bigger acquisition workflow is worth building.
 
   **Proposed integration** (per discussion, for whichever route actually gets built): stays inside
-  the existing **Gain & offset estimation** module (`pcfoBox`), not a new sidebar section — a
+  the existing **Gain, offset & 3D calibration** section (`calibBox`), not a new sidebar section — a
   camera-model select, **EMCCD** (today's scalar path, unchanged, stays the default) vs. **sCMOS**
   (per-pixel), reveals sCMOS-specific inputs: at minimum a "Load calibration map" file picker (the
   cheap route above); if the in-app acquisition workflow is ever built too, also a dark-movie loader

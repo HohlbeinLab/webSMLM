@@ -81,7 +81,7 @@ below for what it does.
 **Keyboard hotkeys**: hold **Alt** (the same physical key macOS labels
 Option/⌥) to show numbered hints over these 10 buttons, in on-screen order —
 tap the matching digit to click one. Add **Shift** and the same 10 digits
-plus **-** instead toggle one of the 11 collapsible module sections below open/closed,
+instead toggle one of the 10 collapsible module sections below open/closed,
 scrolling to and focusing its header so the next Tab press lands on that
 section's first field. A hint only appears for a button that's currently
 enabled or a section currently on screen; the digit each one maps to never
@@ -152,15 +152,14 @@ says.
   consumed by **render**/**locprecision**'s own FRC — physically placed
   here, not under any one of those three, since it's genuinely shared).
   See [§3](#in-out-params)/[§2](#in-out).
-- **Gain & offset estimation** (`pcfoBox`) — **Estimate**/**Transfer
-  estimates**. Placed here, before **3D calibration**, since both are
-  one-off "derive a number from data, then use it below" steps run before
-  the main Localize. See [§3](#pcfo-params)/[§2](#fit).
-- **3D calibration** (`calibBox`) — **Calibrate**/**Save calib.**. See
-  [§3](#3d-calibration-params)/[§7](#7-calibration-json-format)/[§2](#3d-calibration).
+- **Gain, offset & 3D calibration** (`calibBox`) — two calibrations done once per
+  setup, before the main Localize. The upper fields and **Estimate** read camera gain
+  and offset from the loaded recording; the lower ones, **Calibrate** and
+  **Save calib.** need a bead z-stack. See
+  [§3](#pcfo-params)/[§2](#fit)/[§2](#3d-calibration)/[§7](#7-calibration-json-format).
 - **(Advanced) Simulation** (`simBox`) — only relevant when using **Simulate
   movie**: structure, blinking, background, camera and a physical (vectorial Zernike) PSF, plus
-  **Compare to GT**. It sits right below **3D calibration**, which simulations use often (Calib. 3D
+  **Compare to GT**. It sits right below **Gain, offset & 3D calibration**, which simulations use often (Calib. 3D
   stack → Calibrate), so that module isn't buried under the Simulation sub-groups. "(Advanced)": a model
   with real assumptions, so its results hold for the simulated physics, not automatically for real data. Start with the [Simulation guide](#simulation-guide); reference in
   [§2](#simulation) and [§3](#simulation-params).
@@ -1074,7 +1073,7 @@ fall below −1 — while a second emitter of equal brightness 4.5 px away (just
 99 % of fits at 1000 photons. It therefore removes mostly windows with a neighbour in reach, not pairs closer
 than a fixed distance (a pair closer than ~2 px fits as one wide spot and is caught only about half the time);
 a larger window sees more neighbours. It also fires when the model does not describe the data: sCMOS read
-noise is allowed for by adding its variance (Readout noise σ, Gain &amp; offset estimation; none with an EMCCD,
+noise is allowed for by adding its variance (Readout noise σ, Gain, offset &amp; 3D calibration; none with an EMCCD,
 whose read noise sits behind the gain) to data and model alike (Huang et al. 2013) — without it 41 % of clean
 fits at 2.9 e⁻ fell below −1, with it none; a Gaussian fitted to an aberrated PSF (astigmatism, double helix)
 scores below −1 at high photon counts, so switch the test off there. The same quantity is computed identically
@@ -3268,7 +3267,7 @@ stack in the raw panel: its z-plane slider takes the place of the Frame slider, 
 stretches each plane to its own range (Auto) until you move a handle. A changed PSF setting updates it
 at the same z. Click it again (<b>Hide
 PSF</b>) to return to the movie; <b>Calib. 3D stack</b> renders a bead z-stack from the same kernel and fills in
-the 3D calibration settings. Both need the Zernike model. With <b>Use GPU acceleration</b> checked, the per-frame splat and camera noise
+the 3D calibration fields. Both need the Zernike model. With <b>Use GPU acceleration</b> checked, the per-frame splat and camera noise
 of both run on the GPU (4–17× faster than the CPU workers on an integrated laptop GPU), drawing
 exactly the same random numbers as the CPU. FFT phase-shift placement and the Gaussian PSF model
 always run on the CPU.</p>
@@ -3468,7 +3467,7 @@ here, then run the script, never edit the `.hint` div directly):
 
 <!-- HINT:detectfit -->
 <ul>
-  <li><b>Gain (photons/ADU)</b>/<b>Camera offset (ADU)</b> convert every pixel to true photon units before fitting — with gain 1 the exported “intensity [photon]” is really <b>ADU</b> (analog-to-digital unit, the camera's raw pixel count before any photon conversion), and the uncertainty column (∝ 1/√N) is not physically meaningful. A single scalar gain suits <b>EMCCD</b>; on <b>sCMOS</b> gain, offset and read noise vary per pixel, so a scalar is only an approximation — see <code>docs/REFACTOR_PLAN.md</code>. <b>Get estimate</b> fills both fields in from a PCFO estimate (Gain &amp; offset estimation, runs <b>Estimate</b> first if it hasn't been computed yet) — it never runs on its own, so these fields keep whatever you last set until you click it.</li>
+  <li><b>Gain (photons/ADU)</b>/<b>Camera offset (ADU)</b> convert every pixel to true photon units before fitting — with gain 1 the exported “intensity [photon]” is really <b>ADU</b> (analog-to-digital unit, the camera's raw pixel count before any photon conversion), and the uncertainty column (∝ 1/√N) is not physically meaningful. A single scalar gain suits <b>EMCCD</b>; on <b>sCMOS</b> gain, offset and read noise vary per pixel, so a scalar is only an approximation — see <code>docs/REFACTOR_PLAN.md</code>. <b>Get estimate</b> fills both fields in from a PCFO estimate (the same as <b>Estimate</b> under Gain, offset &amp; 3D calibration) — it never runs on its own, so these fields keep whatever you last set until you click it.</li>
   <li><b>Excess noise F²</b> — 1 for sCMOS/CCD, 2 for an EMCCD at high gain, whose gain register makes each pixel's variance F² times its mean. The fit then runs in F²-photon units: positions do not move, photon counts stay in real photons, and the reported precision widens by √F² to match the real spread.</li>
 </ul>
 <p><b>Fit method</b> — σ_noise below is the spread of the filtered image, not the PSF width.</p>
@@ -3480,7 +3479,7 @@ here, then run the script, never edit the `.hint` div directly):
 </ul>
 <p><b>3D localisation</b> (only shown for the two elliptical methods above) — <b>checked</b> (default): a free rotation angle recovered per emitter, plus z from a loaded calibration, same as <b>Gauss MLE elliptical</b>. <b>Unchecked</b>: a calibration-free fit with no z — for <b>Gauss MLE elliptical</b> this is a plain 2D elliptical fit; for the rotated method the angle is instead fixed to the sSMLM pairing step's own dispersion bearing (Pairing for sSMLM or FRET → Primary angle).</p>
 <p><b>Fit radius 2D</b>/<b>Fit radius 3D</b> set the fit window half-width used for a 2D vs. a genuinely 3D fit respectively — whichever one is relevant switches in automatically as you change method/<b>3D localisation</b>, so there's no separate "current Fit radius" field to keep in sync by hand.</p>
-<p><b>Shape test</b> (MLE methods only, on by default) drops a fit whose shape does not match the Gaussian model: the mean log-likelihood ratio per pixel over the fit window (Smith et al. 2010, Stirling form) must be at least <b>Min. log-lik. ratio</b>. A correct single-emitter fit scores about −0.5 whatever its photons or background, so the default −1 leaves a wide margin; a second emitter reaching into the window, or a PSF the model does not describe, scores far lower. Mostly it removes windows with a neighbour in reach, not pairs closer than a fixed distance. sCMOS read noise (<b>Readout noise σ</b> under Gain &amp; offset estimation) is allowed for; for an aberrated PSF fitted with a Gaussian (astigmatism, double helix) switch it off. The score is kept as <code>llr</code> in the table and CSV. It assumes photon units: it is greyed out and not applied while Gain is 1 and Camera offset 0, and a camera that is set but wrong makes it skip itself and untick the box (the log says so) rather than dropping every fit.</p>
+<p><b>Shape test</b> (MLE methods only, on by default) drops a fit whose shape does not match the Gaussian model: the mean log-likelihood ratio per pixel over the fit window (Smith et al. 2010, Stirling form) must be at least <b>Min. log-lik. ratio</b>. A correct single-emitter fit scores about −0.5 whatever its photons or background, so the default −1 leaves a wide margin; a second emitter reaching into the window, or a PSF the model does not describe, scores far lower. Mostly it removes windows with a neighbour in reach, not pairs closer than a fixed distance. sCMOS read noise (<b>Readout noise σ</b> under Gain, offset &amp; 3D calibration) is allowed for; for an aberrated PSF fitted with a Gaussian (astigmatism, double helix) switch it off. The score is kept as <code>llr</code> in the table and CSV. It assumes photon units: it is greyed out and not applied while Gain is 1 and Camera offset 0, and a camera that is set but wrong makes it skip itself and untick the box (the log says so) rather than dropping every fit.</p>
 <p><b>Detection filter</b> — Wavelet and DoG both band-pass the frame (suppress smooth background, enhance PSF-sized spots); candidates are strict local maxima above <b>k·σ_noise</b>. The three filters respond very differently, so <b>re-tune the threshold</b> when switching between them.</p>
 <ul>
   <li><b>Wavelet (B-spline)</b> (default) — the à trous cubic-B-spline wavelet used by ThunderSTORM: no σ (scale is fixed by the wavelet levels), roughly 2× faster to filter, and the recommended choice.</li>
@@ -3688,24 +3687,33 @@ denominator excludes the separately barrier-phased FTM stage, which is
 reported on its own line instead) — folding the two together would make a
 run with substantial FTM time look artificially starved.
 
-### Gain & offset estimation (PCFO) (`fit`) {#pcfo-params}
+### Gain, offset & 3D calibration (`fit`, `3D calibration`) {#pcfo-params}
 
-*Module:* **fit** — see [§2](#fit).
+*Modules:* **fit** ([§2](#fit)) and **3D calibration** ([§2](#3d-calibration)).
 
-Sidebar section label: **Gain & offset estimation**.
+Gain and offset estimation (PCFO), from the recording to be analysed:
 
 | id | Label | Type | Min | Max | Step | Default |
 |---|---|---|---|---|---|---|
-| `pcfoFrames` | Frames sampled | number (int) | 1 | 5000 | 10 | 200 |
+| `pcfoFrames` | Frames sampled (loc. data) | number (int) | 1 | 5000 | 10 | 200 |
 | `pcfoK` | k_thresh (spatial freq.) | number | 0.1 | 1 | 0.05 | 0.9 |
 | `pcfoRnstd` | Readout noise σ (e⁻) | number | 0 | 200 | 0.01 | 2.89 |
 
-**In-app "more info…" popup** (`hint-pcfo` in `webSMLM.html`; synced by
+3D calibration, from a bead z-stack; **First frame calibration file** and **Last frame calibration file**
+(`calFirst`/`calLast`) are not `PARAMS` entries, as they belong to the loaded stack:
+
+| id | Label | Type | Min | Max | Step | Default |
+|---|---|---|---|---|---|---|
+| `calStep` | Calibration z-step (nm) | number | 0.1 | — | 1 | 10 |
+| `calRef` | Calibration z = 0 reference frame (0 = auto) | number (int) | 0 | — | 1 | 0 |
+| `calFixedXY` | Fix bead x,y | bool | — | — | — | false |
+
+**In-app "more info…" popup** (`hint-calibration` in `webSMLM.html`; synced by
 `tools/sync_hints.mjs` — edit here, then run the script, never edit the
 `.hint` div directly):
 
-<!-- HINT:pcfo -->
-<p>Estimates camera gain (photons/ADU) and offset (ADU) directly from the loaded stack via the
+<!-- HINT:calibration -->
+<p><b>Gain and offset</b> (upper fields, <b>Estimate</b>): estimates camera gain (photons/ADU) and offset (ADU) directly from the loaded stack via the
 Rieger–Heintzman photon-conversion-factor method (PCFO; Heintzmann, Relich, Nieuwenhuizen, Lidke &amp;
 Rieger, <a href="https://arxiv.org/abs/1611.05654" target="_blank" rel="noopener">arXiv:1611.05654</a>) —
 no separate calibration acquisition needed. Tiles a sample of frames, measures mean signal vs.
@@ -3717,7 +3725,7 @@ two fields, does exactly the same. The replaced values are written to the log. F
 <b>Excess noise F²</b> under Localisation (to 2) first: the movie alone gives the gain divided by F², and
 Estimate multiplies it back.</p>
 <ul>
-  <li><b>Frames sampled</b> — how many seeded-random frames to average over.</li>
+  <li><b>Frames sampled (loc. data)</b> — how many seeded-random frames to average over.</li>
   <li><b>k_thresh</b> — spatial-frequency cutoff (fraction of Nyquist) above which content is assumed
   noise-only; 0.9 follows the Rieger–Heintzman default.</li>
   <li><b>Readout noise σ</b> — camera dark-frame std, in electrons; set to 0 if unknown/negligible. Must
@@ -3737,9 +3745,21 @@ uses the CPU instead when the readbacks would cost more than the job takes on th
 Firefox, whose readbacks are slow). Results match to f32 precision; the Log reports which path ran and
 how long it took. If a job is slower with GPU enabled on your device, turn off <b>Use GPU
 acceleration</b> or sample fewer frames (50 can give the same gain on clean data).</p>
-<!-- /HINT:pcfo -->
+<p><b>3D calibration</b> (lower fields, <b>Calibrate</b>): needs a different movie, a bead z-stack (stage scanned through focus), loaded with <b>Load data</b>. Uses the detection settings under Localisation. Crop the range (<b>First/Last frame calibration file</b>) to ~±500 nm around focus for a good fit.</p>
+<ul>
+  <li>Detects every spot per frame.</li>
+  <li>Fits an elliptical Gaussian → σ_x / σ_y vs z.</li>
+  <li>Fits σ = a(z−c)² + b to each axis.</li>
+</ul>
+<p><b>Fix bead x,y</b> — at large defocus the PSF can flatten, ring or split into two maxima, so per-frame detection can jitter or mis-pick the centre and corrupt the width curve. Ticking this:</p>
+<ul>
+  <li>Averages every frame in the range into one composite (shown in the raw panel).</li>
+  <li>Runs detection once on that stable image, fixing each bead's x,y from it — re-run automatically whenever the range, threshold, σ_PSF, fit radius or filter changes.</li>
+  <li>Calibrate then only fits amplitude/σx/σy/background per frame at those fixed positions, so x,y — the two most failure-prone degrees of freedom — never move.</li>
+</ul>
+<!-- /HINT:calibration -->
 
-Implementation detail beyond the popup above: tiles are pooled and robustly
+Implementation detail of the gain and offset estimate beyond the popup above: tiles are pooled and robustly
 outlier-clipped (Tukey fences on `noisevar`, `pcfoClipPoints()` — a single
 dead/saturated/masked tile can otherwise dominate an ordinary least-squares
 fit) before a plain OLS linear regression (`pcfoRegress()`): the slope gives
@@ -3974,35 +3994,6 @@ same collapsed section — see that section's own marker for the current text.
 Applied inside every fit function itself — `(raw−camoffset)×gain` — before
 the pixel is used, so `photons`/`bg`/`bgstd` downstream (table, CSV, MLE's
 CRLB) are already true photon units. See the **fit** module.
-
-### 3D calibration (`3D calibration`) {#3d-calibration-params}
-
-*Module:* **3D calibration** — see [§2](#3d-calibration).
-
-| id | Label | Type | Min | Max | Step | Default |
-|---|---|---|---|---|---|---|
-| `calStep` | Calibration z-step (nm) | number | 0.1 | — | 1 | 10 |
-| `calRef` | Calibration z = 0 reference frame (0 = auto) | number (int) | 0 | — | 1 | 0 |
-| `calFixedXY` | Fix bead x,y | bool | — | — | — | false |
-
-**In-app "more info…" popup** (`hint-calibration` in `webSMLM.html`; synced
-by `tools/sync_hints.mjs` — edit here, then run the script, never edit the
-`.hint` div directly):
-
-<!-- HINT:calibration -->
-<p>Load a bead z-stack (stage scanned through focus). Uses the detection settings above. Crop the range to ~±500 nm around focus for a good fit.</p>
-<ul>
-  <li>Detects every spot per frame.</li>
-  <li>Fits an elliptical Gaussian → σ_x / σ_y vs z.</li>
-  <li>Fits σ = a(z−c)² + b to each axis.</li>
-</ul>
-<p><b>Fix bead x,y</b> — at large defocus the PSF can flatten, ring or split into two maxima, so per-frame detection can jitter or mis-pick the centre and corrupt the width curve. Ticking this:</p>
-<ul>
-  <li>Averages every frame in the range into one composite (shown in the raw panel).</li>
-  <li>Runs detection once on that stable image, fixing each bead's x,y from it — re-run automatically whenever the range, threshold, σ_PSF, fit radius or filter changes.</li>
-  <li>Calibrate then only fits amplitude/σx/σy/background per frame at those fixed positions, so x,y — the two most failure-prone degrees of freedom — never move.</li>
-</ul>
-<!-- /HINT:calibration -->
 
 ### Drift correction & precision (NeNA & FRC) (`drift`) {#drift-params}
 

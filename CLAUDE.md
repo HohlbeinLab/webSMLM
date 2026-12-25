@@ -654,8 +654,8 @@ what makes GUI and command-line use interchangeable.
     `result.segmentation` and feeds per-cell tracking; the CLI's `--segmentationModel`/`--segmentationSource`
     upload through two hidden inputs, and `segmentation.tif` (uint16, ≤ 65,535 cells) streams through
     `onRecord` as the binary record kind `segtif` (`onRecordBlob()`).
-  - Hotkeys (`wireHotkeys()`, matched by `e.code`): Alt+1..0 action buttons, Alt+Shift+1..0 and Alt+Shift+-
-    module sections in sidebar order (`HOTKEY_SECTIONS`: Localisation, Rendering, Drift, Memory, PCFO, 3D
+  - Hotkeys (`wireHotkeys()`, matched by `e.code`): Alt+1..0 action buttons, Alt+Shift+1..0
+    module sections in sidebar order (`HOTKEY_SECTIONS`: Localisation, Rendering, Drift, Memory, Gain/offset/3D
     calibration, Simulation, sSMLM, smFRET, Segmentation, SPT — reorder it with any section move), Alt+T terminal,
     Alt+P/F/S pixel size, frame time, panel layout (any Shift state).
   - `makeNavigator()` handles pan/zoom; click tools check `wasDrag()` so a pan doesn't plant points.
@@ -1066,8 +1066,8 @@ gitignored; distribute jars via a GitHub Release asset (`npm --prefix tools run 
   drift check). The `module: X` pill is fixed markup. The 16 hints: `hint-memory` (incl. live
   streaming), `hint-simulation` (top-level rows + overview) + five sub-group hints (`-type` = Sample
   incl. the NPC model, `-fluorophore`, `-background`, `-camera`, `-psf`; each covers the rows below its
-  sub-group's divider too), `hint-pcfo`, `hint-calibration`, `hint-detectfit` (incl. gain/offset),
+  sub-group's divider too), `hint-calibration` (gain/offset estimate + 3D calibration), `hint-detectfit` (incl. gain/offset),
   `hint-render`, `hint-drift` (incl. NeNA/FRC), `hint-validation`, `hint-sSMLM`, `hint-smfret`,
-  `hint-spt`. A popup's paragraph order follows its sidebar's field order.
+  `hint-segmentation`, `hint-spt`. A popup's paragraph order follows its sidebar's field order.
 - **Quick guide** (`helpBtn`) is thin, hand-authored UI copy: intro, the 5-step Guided workflow,
   Acknowledgements, Licence & author. `README.md`'s Guided workflow is a copy; update both together.

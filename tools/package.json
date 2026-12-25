@@ -57,6 +57,7 @@
     "cpu:test:seg-post-worker": "node ../tests/cpu/test-seg-post-worker.mjs",
     "cpu:test:seg-model-invert": "node ../tests/cpu/test-seg-model-invert.mjs",
     "cpu:test:seg-source-rule": "node ../tests/cpu/test-seg-source-rule.mjs",
+    "cpu:test:hotkeys": "node ../tests/cpu/test-hotkeys.mjs",
     "cpu:test:seg-crop": "node ../tests/cpu/test-seg-crop.mjs",
     "cpu:test:seg-keep-view": "node ../tests/cpu/test-seg-keep-view.mjs",
     "cpu:test:seg-texts": "node ../tests/cpu/test-seg-texts.mjs",
