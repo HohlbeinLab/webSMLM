@@ -18,7 +18,12 @@
     }
   },
   "plugin": {
-    "available": false,
-    "note": "No release asset has been published yet. The maintainer who makes a release runs `npm --prefix tools run plugin:release -- --tag vX.Y.Z`, which builds the jar, uploads it to that release and fills this block in; commit the result."
+    "available": true,
+    "version": "0.1.0",
+    "tag": "v0.14.0",
+    "url": "https://github.com/HohlbeinLab/webSMLM/releases/download/v0.14.0/webSMLM_Streaming.jar",
+    "bytes": 180601,
+    "sha256": "a71a209e43b9dfece579fc6a9e1856b8b5d0686049c80e25d8f0c6e95e8c712f",
+    "builtAgainst": "Micro-Manager 2.0.3-20260828"
   }
 }
