@@ -50,6 +50,16 @@ try {
   const head = await page.evaluate(async t => { const f = new File([t], 'd.csv'), n = async dcolor => { const r = await window.webSMLM.analyze({ file: f, pxnm: 100, dcolor, zcolor: false, lut: 'turbo', useGpu: false, onLog: () => {} }), bm = await createImageBitmap(await (await fetch(r.reconstructionPng)).blob()), cv = new OffscreenCanvas(bm.width, bm.height); cv.getContext('2d').drawImage(bm, 0, 0);
       return [10, 50].map(x => Math.max(...cv.getContext('2d').getImageData(Math.round(x * 10), 100, 1, 1).data.slice(0, 3)) > 20); }; return [await n(false), await n(true)]; }, csv.toString());
   check('analyze({dcolor:true}): only localizations with a D are drawn', JSON.stringify(head) === '[[true,true],[true,false]]', head);
+  // The D histogram: axis labelled in µm²/s at the decades; bars in the image's colours while it is coloured by D.
+  const hist = await page.evaluate(async () => { const keep = lastSpt; _set('sptDPlotMin', 0.004); _set('sptDPlotMax', 10);
+    lastSpt = { diffCoeffs: Array.from({ length: 400 }, (_, i) => 0.005 * 1.018 ** i), trackLengths: [] };
+    const plot = () => { const doc = new DOMParser().parseFromString(renderPlotBothFormats(drawSptDHist).svgText, 'image/svg+xml');
+      return { text: [...doc.querySelectorAll('text')].map(t => t.textContent), fills: new Set([...doc.querySelectorAll('rect')].map(q => q.getAttribute('fill')).filter(f => /^rgb\(/.test(f))).size }; };
+    const on = plot(); drawSptDHist(); const title = $('rawTitle').textContent; _set('dcolor', false); const off = plot(); histView = { x0: -1, x1: 0 }; const zoom = renderPlotBothFormats(drawHistogram).svgText; _set('dcolor', true); lastSpt = keep;
+    return { on, off, title, zoom: ['>0.2<', '>0.5<'].every(t => zoom.includes(t)) }; });
+  check('D histogram: labels 0.01, 0.1, 1, 10 and the unit µm²/s', ['0.01', '0.1', '1', '10', 'D (µm²/s)'].every(t => hist.on.text.includes(t)) && !hist.on.text.some(t => /log10|^-/.test(t)), hist.on.text);
+  check('D histogram: bars in the image colours only while coloured by D', hist.on.fills > 10 && hist.off.fills === 0, [hist.on.fills, hist.off.fills]);
+  check('D histogram: 2 and 5 labelled when zoomed in', hist.zoom, hist.title);
   const off = await page.evaluate(async () => { _set('dcolor', false); await _t(); return [$('lut').value, $('zcolor').checked]; });
   check('switching it off brings back the colour map and depth setting', JSON.stringify(off) === JSON.stringify(before), { off, before });
   const swap = await page.evaluate(async () => { _set('dcolor', true); _set('zcolor', true); await _t(); return [$('dcolor').checked, $('zrangeRow').style.display]; });

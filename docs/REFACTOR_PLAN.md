@@ -8,8 +8,6 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
 
 Each is contained and has its building blocks in place.
 
-- **Log axis of the D histogram**: the ticks are still plain log10 numbers; `logAxisTicks()` (used by the FRC and
-  MSD plots) draws real decades.
 - **Colour the reconstruction by track or cell**, as **Colour by mean D** does: another colour field in `srColorGetter()`, with a
   colour map that keeps neighbouring numbers apart.
 - **sSMLM neighbour filter**: drop a pair with too few confirmed pairs around it, as `sSMLMAnalyzer` does.
