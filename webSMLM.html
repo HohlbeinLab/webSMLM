@@ -85,27 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2825  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3876  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4106  synthetic stack generator ("Simulate movie")
-    validation       6915  ground-truth scoring for simulated data ("Compare to GT")
-    detect           7853  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8089  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           8767  super-resolution accumulation, view, colour maps, plots
-    workers         11788  frame-parallel detect/fit worker pool
-    gpu             12521  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
-    export          15152  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15658  astigmatic width-vs-z bead calibration
-    drift           16071  AIM and cross-correlation drift correction
-    locprecision    18020  NeNA and FRC
-    sSMLM           19167  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19778  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        21858  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             22995  single-particle tracking and diffusion coefficients
-    pipeline        25614  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26613  Micro-Manager/pycromanager bridge (experimental)
-    table           30112  localizations table, filters, histograms, clustering
-    headless API    30766  window.webSMLM.analyze()/analyzeBatch()
+    params           2832  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3882  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4112  synthetic stack generator ("Simulate movie")
+    validation       6921  ground-truth scoring for simulated data ("Compare to GT")
+    detect           7859  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8095  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           8773  super-resolution accumulation, view, colour maps, plots
+    workers         11730  frame-parallel detect/fit worker pool
+    gpu             12463  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
+    export          15094  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15600  astigmatic width-vs-z bead calibration
+    drift           16013  AIM and cross-correlation drift correction
+    locprecision    17962  NeNA and FRC
+    sSMLM           19109  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          19720  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        21800  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             22937  single-particle tracking and diffusion coefficients
+    pipeline        25576  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26575  Micro-Manager/pycromanager bridge (experimental)
+    table           30073  localizations table, filters, histograms, clustering
+    headless API    30717  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1769,7 +1769,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.1-dev · build 2026-12-26d</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.1-dev · build 2026-12-26e</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -1961,7 +1961,6 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <label class="row" title="Lower end of the colour range (blank = automatic)"><span id="zminLabel">z min (nm)</span> <input type="number" id="zmin" step="10" class="num" placeholder="auto"></label>
           <label class="row" title="Upper end of the colour range (blank = automatic)"><span id="zmaxLabel">z max (nm)</span> <input type="number" id="zmax" step="10" class="num" placeholder="auto"></label>
         </div>
-        <label class="row" id="dcolorRow" style="display:none" title="Colour each localization by the mean D of its track (log scale over D plot min/max under Single-particle tracking); localizations without a D are not drawn">Colour image by mean D <input type="checkbox" id="dcolor"></label>
         <button type="button" class="infobtn">more info…</button>
         <div class="hint" hidden id="hint-render"><span class="pill">module: render</span>
           <ul>
@@ -1971,7 +1970,6 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <li><b>Colour map</b> — Inferno/Viridis are perceptually uniform; Fire is the classic SMLM look.</li>
           <li><b>Display max</b> clips the brightest pixels so a single hot spot can't dim the rest.</li>
           <li><b>Colour by depth (z)</b> (3D results) sets each pixel's hue from the mean z and its brightness from density; <b>z min / z max</b> set the colour range and render anything outside it black — narrow the window to optically section through the volume. After clicking <b>Pair &amp; plot sSMLM</b>, this same toggle reads "Colour by distance (sSMLM)" and colours by inter-order spectral distance instead of real z.</li>
-          <li><b>Colour image by mean D</b> (after <b>Track</b>, or a loaded file with <code>D_coeff</code>) colours each localization by the diffusion coefficient of its track, on a log scale over <b>D plot min/max</b> (under <b>Single-particle tracking</b>; a D outside the range, or ≤ 0, takes the colour of the nearest end). Localizations without a D (no track, or one shorter than <b>Min track length</b>) are not drawn. It takes the place of the colour by depth or distance, and switches the colour map to Turbo; both come back when you untick it.</li>
           </ul>
           <p>All render settings apply instantly — no refit. Scroll/pinch to zoom, drag to pan, double-click/tap to reset.</p>
           <p><b>Tilt/rotate view</b> (3D results, button under the reconstruction) freezes the field of view on screen and turns it into a turntable: <b>Tilt</b> 0–180° (0° top view, 90° side view, 180° from below) and <b>Rotate</b> 0–360°; Shift-drag to orbit. Zoom to the region first — only localizations inside the frozen field are shown.</p>
@@ -2649,10 +2647,19 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <button id="sptLocErrorFromNenaBtn" disabled style="grid-column:2" title="Fill Localization error in from the NeNA precision (runs NeNA first if it hasn't been computed yet)">Get from NeNA</button>
         </div>
         <label class="row" title="Tracks shorter than this (localizations) get no D and aren&#x27;t shown">Min track length (locs) <input type="number" id="sptTrackLenMin" value="5" min="2" max="1000" step="1" class="num"></label>
-        <label class="row" title="Left end of the D histogram axis and of the D colour scales (display only)">D plot min (µm²/s) <input type="number" id="sptDPlotMin" value="0.004" min="0.0001" max="1000" step="0.001" class="num"></label>
-        <label class="row" title="Right end of the D histogram axis and of the D colour scales (display only)">D plot max (µm²/s) <input type="number" id="sptDPlotMax" value="10" min="0.0001" max="1000" step="0.1" class="num"></label>
+        <label class="row" title="Left end of the D histogram axis and of the D colour scale (display only)">D plot min (µm²/s) <input type="number" id="sptDPlotMin" value="0.004" min="0.0001" max="1000" step="0.001" class="num"></label>
+        <label class="row" title="Right end of the D histogram axis and of the D colour scale (display only)">D plot max (µm²/s) <input type="number" id="sptDPlotMax" value="10" min="0.0001" max="1000" step="0.1" class="num"></label>
         <label class="row">Show tracks (%) <input type="number" id="sptShowTracksPct" value="10" min="0.1" max="100" step="1" class="num" title="Only tracks meeting Min track length are eligible; this then samples a fixed, reproducible percentage of those — the same track identities every time for this dataset"></label>
-        <label class="row" title="Colour each track by its mean D (fire colours, log scale over D plot min/max) instead of plain magenta">Colour tracks by mean D <input type="checkbox" id="sptTracksColorByD"></label>
+        <label class="row" title="Colour the shown tracks, the bars of the D histogram and the dots of the MSD plot by the mean D of the track, on a log scale over D plot min/max">Colour tracks/graphs by mean D <input type="checkbox" id="sptTracksColorByD"></label>
+        <label class="row" id="sptLutRow" title="Colour map of the tracks and graphs coloured by mean D, from D plot min to D plot max; the reconstruction has its own under Rendering of localisations">Colour map (tracking)
+          <select id="sptLut" class="sel">
+            <option value="fire">Fire (hot)</option>
+            <option value="inferno">Inferno</option>
+            <option value="viridis">Viridis</option>
+            <option value="turbo">Blue–Green–Red (Turbo)</option>
+            <option value="hsvBlue">HSV (blue loop)</option>
+            <option value="grey">Grey</option>
+          </select></label>
         <div class="btnrow" style="margin-top:6px">
           <button id="sptTrackBtn" disabled title="Link localizations into trajectories and compute a diffusion coefficient per track">Track</button>
           <button id="sptHistBtn" disabled title="Show the diffusion-coefficient / track-length / MSD-vs-lag plots (Diffusion shown first; toggle next to the raw panel title cycles between the three)">Show histograms</button>
@@ -2671,8 +2678,8 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <p>Links each frame's localizations onto the previous frames' active tracks — a trackpy-<b>inspired</b> variant (same <code>search_range</code>/<code>memory</code> terminology and linking philosophy as the Python <code>trackpy</code> package), not a literal port of its source, since there's no way to call real Python trackpy from a static HTML page. Frame-to-frame candidates within <b>Search range</b> are grouped into small connected clusters and each solved via an optimal (minimum total squared displacement) assignment, which keeps crossing trajectories from swapping identity in the common case. <b>Memory</b> lets a track skip up to that many frames with no detection and still be relinked when it reappears.</p>
           <p>Every localization gets a <code>track_id</code> (even length-1 tracks); track-length filtering happens only at the diffusion-coefficient step. <b>Track</b> is safe to re-run any time — it only sets/overwrites <code>track_id</code>/<code>D_coeff</code>, never drops or replaces rows, so there's no separate "original vs. tracked" state to manage the way sSMLM's Pair/Unpair needs.</p>
           <p>One diffusion coefficient (D, µm²/s) is computed per track with at least <b>Min track length</b> localizations, from the gap-corrected mean of ALL of that track's own single-frame squared displacements (an average, not a linear MSD-vs-lag-time fit) — corrected for <b>Localization error</b>: D = MSD/(4·frame time) − error²/frame time. Changing <b>Frame time</b> (pinned in the sidebar next to <b>Pixel size (nm)</b>, not inside this section) or <b>Localization error</b> after <b>Track</b> has run instantly rescales every already-computed D (and the shown histogram) from cached per-track MSDs, no re-tracking needed — only <b>Search range</b>/<b>Memory</b>/<b>Min track length</b> require a fresh <b>Track</b> click, since those change which tracks/steps exist in the first place.</p>
-          <p><b>Track</b> immediately plots a histogram of D (on a log axis in µm²/s — D commonly spans orders of magnitude between bound/slow and free/fast populations) in the raw panel; a track whose corrected D comes out non-positive (near-immobile/very-short tracks, where MSD can end up below the subtracted error term) is excluded from that histogram rather than pooled into a fake spike, with the excluded count logged. <b>D plot min/max</b> set the histogram's own display range (tracks outside it are likewise excluded from the plot only — the logged mean/median D always reflect every qualifying track, not just the plotted window); defaults match the reference pipeline's own histogram range. While <b>Colour image by mean D</b> (under <b>Rendering of localisations</b>) is ticked, the bars have the colours of the reconstruction; while tracks are shown with <b>Colour tracks by mean D</b>, those of the tracks. <b>Show histograms</b> redraws it later without re-tracking. A toggle next to the raw panel's own title (labelled <b>Diffusion</b> or <b>Track length</b>, whichever it would switch to) swaps to the underlying track-length distribution instead (every linked track, log-scaled count axis since it usually falls off steeply) with an overlaid exponential fit (count ~ e<sup>−L/τ</sup>, a photobleaching-limited survival model) — τ is logged in both locs and seconds (via <b>Frame time</b>); a marker shows the current <b>Min track length</b> and moves live as that field is edited (no re-Track needed — only the marker moves, the bars themselves don't depend on it), so use the histogram to judge whether it's set sensibly for this data. If a fresh <b>Track</b> run has no track meeting <b>Min track length</b> for a D estimate, <b>Show histograms</b> opens on the track-length view instead of an empty D plot.</p>
-          <p><b>Show tracks</b> plots a subset of tracks as lines directly on the <b>SMLM reconstruction</b> (thickness = one reconstruction pixel's own on-screen size at the current zoom, capped so zooming in a long way can't blow a track up into an oversized shape), a filled circle marking each track's own start point (diameter = 2x the line thickness, same colour as the line), and its track number in white on a semi-transparent grey backing box (matching the scale bar's own) for legibility — growing larger the further you zoom in — legible tracks require zooming in, since real data is usually dense. Only tracks meeting <b>Min track length</b> are eligible (the same threshold Track's own D estimate uses); <b>Show tracks (%)</b> (default 10%) then samples a fixed, reproducible percentage of those, so a dense dataset stays plottable — raising it never reshuffles the tracks already shown, it only reveals more, and the exact same track identities come up every time for a given dataset. <b>Colour tracks by mean D</b> (checked by default) colours each track by its own mean diffusion coefficient (the same colour ramp as <b>Fire (hot)</b>, on a log scale over <b>D plot min/max</b>, with a colour-scale legend centred along the panel's right edge while it's checked — a track with no qualifying D estimate, e.g. too short, is drawn a neutral grey instead); uncheck it for plain magenta tracks instead. Click a track (anywhere along its own line) to select it — it highlights magenta in colour-by-D mode, or the same green the raw panel's own ROI boxes use otherwise; click it again, or a different track, to change the selection. Turning the overlay on also switches the reconstruction to the <b>Grey</b> colour map, so the tracks' own colouring doesn't compete with a coloured density map — except while <b>Colour image by mean D</b> (under <b>Rendering of localisations</b>) is ticked, when tracks and image share its colours and its one scale. A toggle next to the <b>SMLM reconstruction</b> title (<b>Show tracks</b>/<b>Hide tracks</b>) switches the overlay on and off without re-plotting.</p>
+          <p><b>Track</b> immediately plots a histogram of D (on a log axis in µm²/s — D commonly spans orders of magnitude between bound/slow and free/fast populations) in the raw panel; a track whose corrected D comes out non-positive (near-immobile/very-short tracks, where MSD can end up below the subtracted error term) is excluded from that histogram rather than pooled into a fake spike, with the excluded count logged. <b>D plot min/max</b> set the histogram's own display range (tracks outside it are likewise excluded from the plot only — the logged mean/median D always reflect every qualifying track, not just the plotted window); defaults match the reference pipeline's own histogram range. <b>Show histograms</b> redraws it later without re-tracking. A toggle next to the raw panel's own title (labelled <b>Diffusion</b> or <b>Track length</b>, whichever it would switch to) swaps to the underlying track-length distribution instead (every linked track, log-scaled count axis since it usually falls off steeply) with an overlaid exponential fit (count ~ e<sup>−L/τ</sup>, a photobleaching-limited survival model) — τ is logged in both locs and seconds (via <b>Frame time</b>); a marker shows the current <b>Min track length</b> and moves live as that field is edited (no re-Track needed — only the marker moves, the bars themselves don't depend on it), so use the histogram to judge whether it's set sensibly for this data. If a fresh <b>Track</b> run has no track meeting <b>Min track length</b> for a D estimate, <b>Show histograms</b> opens on the track-length view instead of an empty D plot.</p>
+          <p><b>Show tracks</b> plots a subset of tracks as lines directly on the <b>SMLM reconstruction</b> (thickness = one reconstruction pixel's own on-screen size at the current zoom, capped so zooming in a long way can't blow a track up into an oversized shape), a filled circle marking each track's own start point (diameter = 2x the line thickness, same colour as the line), and its track number in white on a semi-transparent grey backing box (matching the scale bar's own) for legibility — growing larger the further you zoom in — legible tracks require zooming in, since real data is usually dense. Only tracks meeting <b>Min track length</b> are eligible (the same threshold Track's own D estimate uses); <b>Show tracks (%)</b> (default 10%) then samples a fixed, reproducible percentage of those, so a dense dataset stays plottable — raising it never reshuffles the tracks already shown, it only reveals more, and the exact same track identities come up every time for a given dataset. <b>Colour tracks/graphs by mean D</b> (checked by default) colours each shown track by its own mean diffusion coefficient, and with it the bars of the D histogram and the dots of the MSD plot, all with <b>Colour map (tracking)</b> on one log scale over <b>D plot min/max</b> (a D outside the range, or ≤ 0, takes the colour of the nearest end; a colour-scale legend is centred along the panel's right edge — a track with no qualifying D estimate, e.g. too short, is drawn a neutral grey instead); uncheck it for plain magenta tracks and single-coloured graphs instead. Click a track (anywhere along its own line) to select it — it highlights magenta in colour-by-D mode, or the same green the raw panel's own ROI boxes use otherwise; click it again, or a different track, to change the selection. Turning the overlay on also switches the reconstruction to the <b>Grey</b> colour map, so the tracks' own colouring doesn't compete with a coloured density map. A toggle next to the <b>SMLM reconstruction</b> title (<b>Show tracks</b>/<b>Hide tracks</b>) switches the overlay on and off without re-plotting.</p>
           <p><b>Show track data</b> opens a sortable, filterable table of the per-track summary — one row per track (<code>track_id</code>, <code>n_locs</code>, <code>D_coeff</code>, mean x/y, first/last frame), the same rows <b>Save track data</b> writes to CSV, not one row per localization (see <b>View data/filtering</b> for that). Click a column header to sort by it; type a filter (e.g. <code>n_locs &gt; 10</code>, joinable with <code>and</code>/<code>or</code>) and press Enter to apply it — cumulative, removable filter chips, same grammar as the main table. A v1 kept deliberately simple for now (no histogram-of-column, no link back to the reconstruction yet).</p>
           <p>Ported from the user's own <code>sptPALM-Python</code> pipeline (L. lactis sptPALM) — see <a href="https://websmlm.readthedocs.io/en/latest/content/09-references-further-reading.html" target="_blank" rel="noopener">References &amp; further reading</a>. No length-resolved D histogram yet — see <code>docs/REFACTOR_PLAN.md</code>.</p>
         </div>
@@ -2928,7 +2935,6 @@ const PARAMS = {
   lutpct: { type:'enum', id:'lutpct', label:'Display max percentile', options:['99.9','99.5','99','100'], default:'99.9' },
   // zcolor = render 3D results with hue = z (depth-coded) instead of a flat colour map
   zcolor: { type:'bool', id:'zcolor', label:'Colour by depth (z)', default:false },
-  dcolor: { type:'bool', id:'dcolor', label:'Colour image by mean D', default:false },   // after Track; replaces zcolor while on, see srDColor()
 
   // ---- export: ADU -> photons, applied inside every fitter
   // ((raw − camoffset)·gain), so photons/bg/bgstd/CRLB are true photon units
@@ -3068,9 +3074,9 @@ const PARAMS = {
   // D histogram axis window (display only; mean/median D use every track).
   sptDPlotMin: { type:'number', id:'sptDPlotMin', label:'SPT D plot min (µm²/s)', min:0.0001, max:1000, step:0.001, default:0.004, int:false },
   sptDPlotMax: { type:'number', id:'sptDPlotMax', label:'SPT D plot max (µm²/s)', min:0.0001, max:1000, step:0.1, default:10, int:false },
-  // Tracks overlay colour: magenta, or 'fire' by mean D over sptDPlotMin/Max
-  // (as sptPALM-Python).
-  sptTracksColorByD: { type:'bool', id:'sptTracksColorByD', label:'Colour tracks by mean D', default:true },
+  // Tracks, D histogram bars and MSD dots coloured by the mean D of the track (sptDColors()); off: magenta tracks, plain graphs.
+  sptTracksColorByD: { type:'bool', id:'sptTracksColorByD', label:'Colour tracks/graphs by mean D', default:true },
+  sptLut: { type:'enum', id:'sptLut', label:'Colour map (tracking)', options:['fire','inferno','viridis','turbo','hsvBlue','grey'], default:'fire' },
   // Percentage of tracks (after Min track length) drawn in the overlay, via a
   // fixed-seed draw per track id, so the same tracks show every time.
   sptShowTracksPct: { type:'number', id:'sptShowTracksPct', label:'Show tracks (%)', min:0.1, max:100, step:1, default:10, int:false },
@@ -8988,27 +8994,12 @@ function srLocShift(mag,renderMode){
   if(!(mag>0)) throw new Error('srLocShift(): magnification required');
   return renderMode==='precision' ? LOC_PX_EDGE : LOC_PX_EDGE-0.5/mag;
 }
-// Colouring by the mean D of the track (`dcolor`): the colour field is a name that carries its range, `logD:min:max` (µm²/s), so every
-// cache keyed on the field name is renewed when the range changes. Its value is log10(D), held inside the range: D
-// spans decades, and a D ≤ 0 (immobile, after the error correction) belongs at the low end. A localization without a D
-// gets a value far below the range, which every renderer skips. lo/hi are the range as the renderers get it, a hair wider
-// so that single precision cannot push the ends out.
-function srDColor(dMin,dMax){
-  if(!(dMin>0 && dMax>dMin)){ dMin=PARAMS.sptDPlotMin.default; dMax=PARAMS.sptDPlotMax.default; }
-  return {field:`logD:${dMin}:${dMax}`, lo:Math.log10(dMin)-1e-6, hi:Math.log10(dMax)+1e-6};
-}
-// The function that reads a colour field ('z', 'dist' or srDColor().field) of a localization.
-function srColorGetter(field){
-  if(!String(field).startsWith('logD:')) return L=>L[field];
-  const [,a,b]=field.split(':'), lo=Math.log10(+a), hi=Math.log10(+b);
-  return L=>{ const D=L.D_coeff; return D===undefined||D!==D ? lo-1000 : D<=0 ? lo : Math.min(hi,Math.max(lo,Math.log10(D))); };
-}
 function packSrLocs(locs,colorField,zColor,renderMode,mag){
   const n=locs.length, x=new Float64Array(n), y=new Float64Array(n), sh=srLocShift(mag,renderMode);
-  const c=zColor?new Float64Array(n):null, col=srColorGetter(colorField), withLp=renderMode!=='fixed';
+  const c=zColor?new Float64Array(n):null, withLp=renderMode!=='fixed';
   const lpx=withLp?new Float64Array(n):null, lpy=withLp?new Float64Array(n):null;
   for(let i=0;i<n;i++){ const L=locs[i]; x[i]=L.x+sh; y[i]=L.y+sh;
-    if(c) c[i]=col(L);
+    if(c) c[i]=L[colorField];
     if(withLp){ lpx[i]=L.lpx; lpy[i]=L.lpy; } }
   return {n,x,y,c,lpx,lpy};
 }
@@ -9722,12 +9713,12 @@ function pcRank(x,y,frame){
 function pcPackLocs(locs,w,h,colorField,from=0,to=locs.length){
   const cell=pcCellSize(w,h), inv=1/cell, GW=Math.ceil(w/cell), GH=Math.ceil(h/cell), n=Math.max(0,to-from);
   const x=new Float64Array(n), y=new Float64Array(n), c=colorField?new Float64Array(n):null;
-  const lpx=new Float32Array(n), lpy=new Float32Array(n), rank=new Uint32Array(n), cellOf=new Uint32Array(n), col=srColorGetter(colorField);
+  const lpx=new Float32Array(n), lpy=new Float32Array(n), rank=new Uint32Array(n), cellOf=new Uint32Array(n);
   let m=0, lpMax=0;
   for(let i=from;i<to;i++){
     const L=locs[i], u=L.x+LOC_PX_EDGE, v=L.y+LOC_PX_EDGE;
     if(!(u>=0 && u<w && v>=0 && v<h)) continue;
-    x[m]=u; y[m]=v; if(c) c[m]=col(L);
+    x[m]=u; y[m]=v; if(c) c[m]=L[colorField];
     const a=L.lpx, b=L.lpy; lpx[m]=a; lpy[m]=b;
     if(a>lpMax && isFinite(a)) lpMax=a;
     if(b>lpMax && isFinite(b)) lpMax=b;
@@ -10816,10 +10807,10 @@ function drawView(){
   drawScaleBar(ctx,DW,DH, srFull ? srNmPerPx()/view.zoom : 0);
   // Store the drawn depth-bar rect for the drag hit test (only this call site
   // sets it; exports ignore it).
-  _depthBarRect = srFull._zColor ? drawDepthBar(ctx,DW,DH,srFull._zlo,srFull._zhi,srFull._byD) : null;
+  _depthBarRect = srFull._zColor ? drawDepthBar(ctx,DW,DH,srFull._zlo,srFull._zhi) : null;
   if(view3d.on) drawView3dGizmo(ctx,DH);
   if(srTracksOverlayOn && srIsRecon && lastResult && !view3d.on){ drawTracksOverlay(ctx,DW,DH);
-    if(paramValue('sptTracksColorByD') && !srFull._byD) drawTracksColorBar(ctx,DW,DH); }
+    if(paramValue('sptTracksColorByD')) drawTracksColorBar(ctx,DW,DH); }
   if(!view3d.on && (measureLine||measurePt0||cropPt0||cropRect)) drawMeasureOverlay(ctx,DW,DH);
 }
 // The line-profile line (3-srFull-px band + endpoints), the crop tool's
@@ -10953,9 +10944,9 @@ function depthBarRect(bw,bh,DW,DH){
   }
   return { x:DW-16-bw, y:(DH-bh)/2 };
 }
-// Colour bar of the reconstruction (LUT ramp): depth or distance with ticks at zlo/0/zhi, or byD log10(D) with ticks at
-// the decades; returns the drawn rect for drawView() to cache.
-function drawDepthBar(ctx,DW,DH,zlo,zhi,byD){
+// Depth/distance colour bar (LUT ramp, zlo/0/zhi ticks); returns the drawn rect
+// for drawView() to cache.
+function drawDepthBar(ctx,DW,DH,zlo,zhi){
   const lut=getLUT(paramValue('lut')), bw=12, bh=140;
   const {x,y}=depthBarRect(bw,bh,DW,DH);
   for(let i=0;i<bh;i++){ const t=1-i/(bh-1), j=(t*255)|0;
@@ -10964,19 +10955,11 @@ function drawDepthBar(ctx,DW,DH,zlo,zhi,byD){
   ctx.strokeStyle='rgba(255,255,255,.55)'; ctx.strokeRect(x-.5,y-.5,bw+1,bh+1);
   const fmt=v=>(v>0?'+':'')+v.toFixed(0)+' nm';
   ctx.fillStyle='#fff'; ctx.strokeStyle='#fff'; ctx.lineWidth=1; ctx.font='11px sans-serif'; ctx.textAlign='right'; ctx.textBaseline='middle';
-  if(byD){ drawLogDTicks(ctx,x,yOf,zlo,zhi); ctx.textBaseline='bottom'; ctx.fillText('D (µm²/s)', x+bw, y-8); }
-  else for(const v of [zhi, 0, zlo]){ if(v>zhi+1e-6||v<zlo-1e-6) continue;   // skip 0 if outside the range
+  for(const v of [zhi, 0, zlo]){ if(v>zhi+1e-6||v<zlo-1e-6) continue;   // skip 0 if outside the range
     const yy=Math.max(y,Math.min(y+bh,yOf(v)));
     ctx.beginPath(); ctx.moveTo(x-4, yy); ctx.lineTo(x, yy); ctx.stroke();   // tick on the bar
     ctx.fillText(fmt(v), x-7, yy); }
   return {x,y,bw,bh};
-}
-// Ticks and labels left of a D colour bar at x: the values logAxisTicks() labels between l0 and l1 (log10 of µm²/s).
-function drawLogDTicks(ctx,x,yOf,l0,l1){
-  ctx.textAlign='right'; ctx.textBaseline='middle';
-  for(const v of logAxisTicks(l0,l1).major){ const yy=yOf(v);
-    ctx.beginPath(); ctx.moveTo(x-4,yy); ctx.lineTo(x,yy); ctx.stroke();
-    ctx.fillText(String(+Math.pow(10,v).toPrecision(2)), x-7, yy); }
 }
 // nmPerDisp = physical nanometres per displayed pixel; caller supplies it so the
 // same bar serves the reconstruction (px/mag/zoom) and the raw frame (px/zoom).
@@ -11027,13 +11010,13 @@ function packSrLocs3d(locs,colorField,zColor,renderMode,xf,mag){
   const step=xf.maxN&&cnt>xf.maxN?Math.ceil(cnt/xf.maxN):1, m=Math.ceil(cnt/step);
   const x=new Float64Array(m), y=new Float64Array(m), c=zColor?new Float64Array(m):null;
   const lpx=withLp?new Float64Array(m):null, lpy=withLp?new Float64Array(m):null;
-  const col=srColorGetter(colorField); let k=0, seen=0;
+  let k=0, seen=0;
   for(let i=0,n=locs.length;i<n;i++){ const L=locs[i];
     if(!(L.x>=bx0&&L.x<bx1&&L.y>=by0&&L.y<by1&&isFinite(L.z))) continue;
     if(seen++%step) continue;
     const Xp=L.x-X0, Yp=L.y-Y0, Zp=(L.z-Z0)/px, u=Xp*cr+Yp*sr, v=-Xp*sr+Yp*cr;
     x[k]=X0-ox+u+srLocShift(mag,renderMode); y[k]=Y0-oy+v*ct-Zp*st+srLocShift(mag,renderMode);
-    if(c) c[k]=col(L);
+    if(c) c[k]=L[colorField];
     if(withLp){ const sx2=L.lpx*L.lpx, sy2=L.lpy*L.lpy, sz=isFinite(L.lpz)?L.lpz/px:2.5*L.lpx;
       lpx[k]=Math.sqrt(sx2*cr*cr+sy2*sr*sr);
       lpy[k]=Math.sqrt((sx2*sr*sr+sy2*cr*cr)*ct*ct+sz*sz*st*st); }
@@ -11041,18 +11024,16 @@ function packSrLocs3d(locs,colorField,zColor,renderMode,xf,mag){
   xf.nIn=cnt; xf.nKept=k;
   return {n:k,x:x.subarray(0,k),y:y.subarray(0,k),c:c&&c.subarray(0,k),lpx:lpx&&lpx.subarray(0,k),lpy:lpy&&lpy.subarray(0,k)};
 }
-// Colour field and range of the current colouring: mean D, or z (z min/max fields, else the cached 1–99 % range).
+// Colour range of the current depth colouring (z min/max fields, else the cached 1–99 % range).
 function view3dColorRange(){
-  if(paramValue('dcolor') && lastResult){ srScanColorFields(lastResult);
-    if(lastResult._hasD){ const d=srDColor(paramValue('sptDPlotMin'),paramValue('sptDPlotMax')); return {zColor:true,zlo:d.lo,zhi:d.hi,field:d.field,byD:true}; } }
   const zColor=paramValue('zcolor')&&!!(lastResult&&lastResult._hasZ);
-  if(!zColor) return {zColor:false,zlo:0,zhi:1,field:'z'};
+  if(!zColor) return {zColor:false,zlo:0,zhi:1};
   if(!lastResult.zr) lastResult.zr={};
   if(!lastResult.zr.z) lastResult.zr.z=zRange(lastResult.locs,'z');
   const auto=lastResult.zr.z||{lo:0,hi:1};
   let zlo=$('zmin').value!==''?+$('zmin').value:auto.lo, zhi=$('zmax').value!==''?+$('zmax').value:auto.hi;
   if(!(zhi>zlo)){ zlo=auto.lo; zhi=auto.hi; }
-  return {zColor,zlo,zhi,field:'z'};
+  return {zColor,zlo,zhi};
 }
 // Box, pivot and depth extent from a camera-px rectangle; false when it holds no localization with z.
 function view3dSetField(x0,y0,x1,y1){
@@ -11099,14 +11080,14 @@ async function renderView3d(drag){
   const th=v.tilt*Math.PI/180, ph=v.rot*Math.PI/180;
   const xf={bx0:v.box.x0,by0:v.box.y0,bx1:v.box.x1,by1:v.box.y1,X0:v.X0,Y0:v.Y0,Z0:v.Z0,ox:Ox/mag,oy:Oy/mag,px,
             ct:Math.cos(th),st:Math.sin(th),cr:Math.cos(ph),sr:Math.sin(ph),maxN:drag?VIEW3D_DRAG_MAX_LOCS:0};
-  const {zColor,zlo,zhi,field,byD}=view3dColorRange(), rlocs=renderLocs||r.locs, mySeq=++v.seq;
+  const {zColor,zlo,zhi}=view3dColorRange(), rlocs=renderLocs||r.locs, mySeq=++v.seq;
   r.mag=mag;
   const reserve=rlocs.length*LOC_ROW_BYTES+(stack?(stack.residentBytes||0):0);
-  const vp=await renderSuperResViewport(rlocs,W,W,mag,rblur,paramValue('lut'),+paramValue('lutpct'),zColor,zlo,zhi,null,field,log,rMode,reserve,xf);
+  const vp=await renderSuperResViewport(rlocs,W,W,mag,rblur,paramValue('lut'),+paramValue('lutpct'),zColor,zlo,zhi,null,'z',log,rMode,reserve,xf);
   if(!v.on||v.result!==lastResult||mySeq!==v.seq){ srDisposeViewport(vp); return; }
   const pw=srFull&&srFull.width, oldMag=v.mag, oldOx=v.Ox, oldOy=v.Oy;
   if(srFull!==vp) srDisposeViewport(srFull);
-  srFull=vp; v.vp=vp; vp._zColor=zColor; vp._zlo=zlo; vp._zhi=zhi; vp._byD=!!byD;
+  srFull=vp; v.vp=vp; vp._zColor=zColor; vp._zlo=zlo; vp._zhi=zhi;
   setSrRecon(true); srIsPlot=false; srSpots=null; srLocs=null;
   // The view keeps its camera-px centre and on-screen scale across a re-render; a new magnification or a new field re-maps it.
   if(v.next){ view.zoom=v.next.zoom; view.cx=v.next.cx*mag-Ox; view.cy=v.next.cy*mag-Oy; view.atFit=false; v.next=null; }
@@ -11227,49 +11208,6 @@ async function drainRerenders(){
     }
   }finally{ _rerenderRunning=false; }
 }
-// Which colour fields the localizations of a result have (r._hasZ/_hasDist/_hasD). Cached on the array and its length; a grown
-// array (a Run's previews) scans only its new locs. Set r._fieldsLocs=null after removing a field in place.
-function srScanColorFields(r){
-  const A=r.locs; if(r._fieldsLocs===A && r._fieldsN===A.length) return;
-  const grown=r._fieldsLocs===A && r._fieldsN<A.length, from=grown?r._fieldsN:0;
-  const any=f=>{ for(let i=from;i<A.length;i++) if(isFinite(A[i][f])) return true; return false; };
-  r._hasZ = (grown && r._hasZ) || any('z');
-  r._hasDist = (grown && r._hasDist) || any('dist');
-  r._hasD = (grown && r._hasD) || any('D_coeff');
-  r._fieldsN = A.length; r._fieldsLocs = A;
-}
-// Shows Colour image by mean D while the localizations have a D (after Track, or from a loaded file).
-function syncDColorRow(){
-  if(lastResult) srScanColorFields(lastResult);
-  $('dcolorRow').style.display = lastResult && lastResult._hasD ? 'flex' : 'none';
-}
-// Colour image by mean D switched on or off. It takes the place of the colour by depth or distance, and of a colour map whose low end is
-// dark (brightness already shows the density); both come back when it is switched off, unless changed meanwhile.
-let _dcolorPrev=null;
-function toggleColorByD(){
-  if($('dcolor').checked){
-    _dcolorPrev={z:$('zcolor').checked, lut:$('lut').value};
-    $('zcolor').checked=false; if($('lut').value!=='hsvBlue') $('lut').value='turbo';
-    if(lastResult){ let n=0; for(const L of lastResult.locs) if(isFinite(L.D_coeff)) n++;
-      log(`Colour image by mean D: ${n.toLocaleString()} of ${lastResult.locs.length.toLocaleString()} localizations belong to a track with a D and are drawn; the scale is D plot min to max under Single-particle tracking.`); }
-  }else if(_dcolorPrev){
-    if(_dcolorPrev.z) $('zcolor').checked=true;
-    if($('lut').value==='turbo') $('lut').value=_dcolorPrev.lut;
-    _dcolorPrev=null;
-  }
-  refreshDHistColors();
-  if(lastResult) requestRerender(true);
-}
-// Colour by depth (z) or distance switched on or off; on ends the colour by mean D.
-function toggleColorByZ(){
-  if($('zcolor').checked && $('dcolor').checked){ $('dcolor').checked=false; _dcolorPrev=null; refreshDHistColors(); }
-  if(lastResult) requestRerender(true);
-}
-// Redraws what is coloured by D after a change of its scale or of the D values.
-function refreshDColors(){
-  if(lastResult && srIsRecon && lastResult._hasD && paramValue('dcolor')) requestRerender(true);
-  else if(srTracksOverlayOn) drawView();
-}
 async function rerenderNow(keepView,isPreview,mySeq,pcLive){
   if(!lastResult) return;
   $('srTitle').textContent='SMLM reconstruction';
@@ -11277,9 +11215,17 @@ async function rerenderNow(keepView,isPreview,mySeq,pcLive){
   lastResult.mag=mag;
   // z (3D fit) and dist (sSMLM pairing) are separate fields; colorField is
   // whichever exists. driftZ is gated on hasZ only (distance isn't depth).
-  srScanColorFields(lastResult);
-  const hasZ=lastResult._hasZ, hasDist=lastResult._hasDist, rlocs=renderLocs||lastResult.locs;   // table filter can restrict the rendered subset
-  let colorField = hasZ ? 'z' : (hasDist ? 'dist' : null);
+  // Cached per result, updated when the loc count changes (a later loc can
+  // add a field); a grown array (a Run's previews) scans only its new locs.
+  if(lastResult._fieldsN !== lastResult.locs.length){
+    const A=lastResult.locs, grown=lastResult._fieldsLocs===A && lastResult._fieldsN<A.length, from=grown?lastResult._fieldsN:0;
+    const any=f=>{ for(let i=from;i<A.length;i++) if(isFinite(A[i][f])) return true; return false; };
+    lastResult._hasZ = (grown && lastResult._hasZ) || any('z');
+    lastResult._hasDist = (grown && lastResult._hasDist) || any('dist');
+    lastResult._fieldsN = A.length; lastResult._fieldsLocs = A;
+  }
+  const hasZ=lastResult._hasZ, hasDist=lastResult._hasDist;
+  const colorField = hasZ ? 'z' : (hasDist ? 'dist' : null);
   // First time a result turns out colourable (e.g. a CSV reload of a 3D or
   // paired result), tick "Colour by" and pick the field's default LUT. Flag on
   // lastResult: once per result, so a later LUT choice isn't overridden.
@@ -11300,18 +11246,13 @@ async function rerenderNow(keepView,isPreview,mySeq,pcLive){
   }
   $('zcolorRow').style.display = colorField ? 'flex' : 'none';
   refreshDriftMethodUI(hasZ);
-  syncDColorRow();
-  let byD = lastResult._hasD && paramValue('dcolor');
-  if(byD && renderLocs && !rlocs.some(L=>isFinite(L.D_coeff))){ byD=false;   // merged events have no D
-    if(!isPreview) log('!!! Colour image by mean D: none of the localizations left by the table filters has a D (merged events never do), so they are drawn without it.'); }
-  const zColor = byD || (!!colorField && paramValue('zcolor'));
-  $('zrangeRow').style.display = zColor && !byD ? 'block' : 'none';
+  const zColor = !!colorField && paramValue('zcolor');
+  $('zrangeRow').style.display = zColor ? 'block' : 'none';
   // z range only matters (and is only computed) in depth mode. Doing it
   // unconditionally sorted the whole loc list on every live-preview render —
   // O(n log n) growing per preview, which crawled to a halt on big 3D stacks.
   let zlo=0, zhi=1;
-  if(byD) ({field:colorField,lo:zlo,hi:zhi}=srDColor(paramValue('sptDPlotMin'),paramValue('sptDPlotMax')));
-  else if(zColor){
+  if(zColor){
     // Cached PER FIELD (not one shared slot) — switching between a real-z
     // and an sSMLM dist view (e.g. the "Show standard"/"Show spectral"
     // toggle) must not read a stale range computed for the other field.
@@ -11335,6 +11276,7 @@ async function rerenderNow(keepView,isPreview,mySeq,pcLive){
     if(!(zhi>zlo)){ zlo=auto.lo; zhi=auto.hi; }
   }
   const pw=srFull&&srFull.width, ph=srFull&&srFull.height;
+  const rlocs = renderLocs || lastResult.locs;   // table filter can restrict the rendered subset
   // Render as = Point cloud: a Run's previews (and live streaming's cadence) update only the point cloud,
   // no bitmap (rerenderPcLive()); false when that is not possible, then the bitmap is rendered as usual.
   if((isPreview || pcLive) && paramValue('renderAs')==='pointCloud' && rlocs===lastResult.locs && _pcLiveOff!==rlocs
@@ -11396,7 +11338,7 @@ async function rerenderNow(keepView,isPreview,mySeq,pcLive){
   if(srFull && srFull!==newSrFull){ prevPc=srFull._pc; srFull._pc=null; srDisposeViewport(srFull); }
   srFull=newSrFull;
   setSrRecon(true);   // real per-localization reconstruction — crop is meaningful here
-  srFull._byD=byD; srFull._zColor=zColor; srFull._zlo=zlo; srFull._zhi=zhi; srIsPlot=false; srSpots=null; srLocs=null;
+  srFull._zColor=zColor; srFull._zlo=zlo; srFull._zhi=zhi; srIsPlot=false; srSpots=null; srLocs=null;
   if(srFull.width!==pw || srFull.height!==ph){ measureLine=null; measurePt0=null; cropPt0=null; cropRect=null; }  // srFull coords changed
   // Render as = Point cloud: the display layer over this bitmap (not on a bitmap preview: the live path above
   // declined). Attached before the first draw, so a settings change doesn't flash the enlarged bitmap.
@@ -11411,7 +11353,7 @@ async function rerenderNow(keepView,isPreview,mySeq,pcLive){
   clampView(); drawView();
   // reconstruction pixel = camera pixel / magnification (e.g. 160 nm / 10× = 16 nm)
   $('srInfo').textContent=`${rlocs.length.toLocaleString()}${renderLocs?' / '+lastResult.locs.length.toLocaleString()+' (filtered)':''} locs · ${(lastResult.px/mag).toFixed(1)} nm/px`+
-    (byD?' · coloured by mean D':zColor?` · z ${zlo.toFixed(0)}…${zhi.toFixed(0)} nm`:'')+(srFull._viewport&&!srFull._pcOnly?` · ${srFull.width}×${srFull.height} px, drawn per view`:'')+
+    (zColor?` · z ${zlo.toFixed(0)}…${zhi.toFixed(0)} nm`:'')+(srFull._viewport&&!srFull._pcOnly?` · ${srFull.width}×${srFull.height} px, drawn per view`:'')+
     (srFull._pc?' · point cloud':'')+` · scroll to zoom, drag to pan`;
   { const fn=$('srFilterNote'); if(fn){ if(renderLocs){ fn.style.display='block';
       fn.textContent=`▸ Table filter active — showing ${rlocs.length.toLocaleString()} of ${lastResult.locs.length.toLocaleString()} localizations (Reset filter in View data/filtering to clear).`; }
@@ -11436,12 +11378,12 @@ async function rerenderPcLive(keepView,mySeq,rlocs,mag,rblur,zColor,zlo,zhi,colo
   if(mySeq!==_srRenderSeq || !lastResult){ if(!reuse) srDisposeViewport(f); return true; }
   if(!reuse){ if(old) srDisposeViewport(old); srFull=f; }
   setSrRecon(true);
-  srFull._byD=String(colorField).startsWith('logD:'); srFull._zColor=zColor; srFull._zlo=zlo; srFull._zhi=zhi; srIsPlot=false; srSpots=null; srLocs=null;
+  srFull._zColor=zColor; srFull._zlo=zlo; srFull._zhi=zhi; srIsPlot=false; srSpots=null; srLocs=null;
   if(W!==pw || H!==ph){ measureLine=null; measurePt0=null; cropPt0=null; cropRect=null; }
   if(!keepView || W!==pw || H!==ph) fitView();
   clampView(); drawView();
   $('srInfo').textContent=`${rlocs.length.toLocaleString()} locs · ${(lastResult.px/mag).toFixed(1)} nm/px`+
-    (srFull._byD?' · coloured by mean D':zColor?` · z ${zlo.toFixed(0)}…${zhi.toFixed(0)} nm`:'')+' · point cloud (live) · scroll to zoom, drag to pan';
+    (zColor?` · z ${zlo.toFixed(0)}…${zhi.toFixed(0)} nm`:'')+' · point cloud (live) · scroll to zoom, drag to pan';
   { const fn=$('srFilterNote'); if(fn) fn.style.display='none'; }
   return true;
 }
@@ -13366,9 +13308,9 @@ async function renderSuperResGpuNow(engine, locs, w, h, mag, blurPx, lutName, pc
   const dispatchAccumulateChunk=async(from, cnt, rawL)=>{
     const [accBufL,zaccBufL,accHiL,zHiL]=rawL;
     const locData=new Float32Array(cnt*4);
-    const sh=srLocShift(mag,renderMode), col=srColorGetter(colorField);
+    const sh=srLocShift(mag,renderMode);
     for(let i=0;i<cnt;i++){ const L=locs[from+i];
-      locData[i*4]=L.x+sh; locData[i*4+1]=L.y+sh; locData[i*4+2]=zColor?col(L):0; locData[i*4+3]=0; }
+      locData[i*4]=L.x+sh; locData[i*4+1]=L.y+sh; locData[i*4+2]=zColor?L[colorField]:0; locData[i*4+3]=0; }
     const locsBuf=engine.mkBuf(locData.byteLength, U.STORAGE|U.COPY_DST, 'render:chunk-locs'); device.queue.writeBuffer(locsBuf,0,locData);
     const accParamsBuf=engine.mkBuf(48, U.UNIFORM|U.COPY_DST, 'render:chunk-params');
     const accEntries=[{binding:0,resource:{buffer:accParamsBuf}},{binding:1,resource:{buffer:locsBuf}}];
@@ -13469,9 +13411,9 @@ async function renderSuperResGpuNow(engine, locs, w, h, mag, blurPx, lutName, pc
       do{
         const cnt=Math.min(maxLocsPerChunk, nLocsNorm-nDone);
         if(cnt>0){
-          const normLocData=new Float32Array(cnt*4), col=srColorGetter(colorField);
+          const normLocData=new Float32Array(cnt*4);
           for(let i=0;i<cnt;i++){ const L=normLocs[nDone+i];
-            normLocData[i*4]=L.x; normLocData[i*4+1]=L.y; normLocData[i*4+2]=zColor?col(L):0; normLocData[i*4+3]=0; }
+            normLocData[i*4]=L.x; normLocData[i*4+1]=L.y; normLocData[i*4+2]=zColor?L[colorField]:0; normLocData[i*4+3]=0; }
           const nAccParamsBuf=engine.mkBuf(32, U.UNIFORM|U.COPY_DST, 'render:norm-chunk-params');
           device.queue.writeBuffer(nAccParamsBuf,0,new Float32Array([W,H,mag,zColor?1:0, zlo,zhi,GPU_Z_FIXED_SCALE, cnt]));
           const nLocsBuf=engine.mkBuf(normLocData.byteLength, U.STORAGE|U.COPY_DST, 'render:norm-chunk-locs'); device.queue.writeBuffer(nLocsBuf,0,normLocData);
@@ -15576,7 +15518,7 @@ async function exportPanel(which, format='png'){
     if(img.close) img.close();
   } else ctx.drawImage(full, sx,sy,sw,sh, 0,0,outW,outH);
   ctx.save(); ctx.scale(s,s);                           // draw fixed-px overlays scaled to the export
-  if(isSR){ if(srSpots||srLocs) drawSpotOverlays(ctx,view,srSpots,srLocs,DW,DH, srLocs===smfretSOI, srLocs===smfretSOI?smfretPairedSoiKeys:null); if(srLocs===smfretSOI) drawSmfretTraceSelectionOverlay(ctx,view,DW,DH); drawScaleBar(ctx,DW,DH, srNmPerPx()/view.zoom); if(srFull._zColor) drawDepthBar(ctx,DW,DH,srFull._zlo,srFull._zhi,srFull._byD); if(measureLine) drawMeasureOverlay(ctx,DW,DH); }
+  if(isSR){ if(srSpots||srLocs) drawSpotOverlays(ctx,view,srSpots,srLocs,DW,DH, srLocs===smfretSOI, srLocs===smfretSOI?smfretPairedSoiKeys:null); if(srLocs===smfretSOI) drawSmfretTraceSelectionOverlay(ctx,view,DW,DH); drawScaleBar(ctx,DW,DH, srNmPerPx()/view.zoom); if(srFull._zColor) drawDepthBar(ctx,DW,DH,srFull._zlo,srFull._zhi); if(measureLine) drawMeasureOverlay(ctx,DW,DH); }
   else drawRawOverlays(ctx,DW,DH);
   ctx.restore();
   const note = kExp>1 ? ` — every ${kExp}th reconstruction px (the full view exceeds one image)`
@@ -23278,7 +23220,7 @@ function computeEnsembleMsd(trackedLocs, px, sptTrackLenMin){
     let a=byTrack.get(L.track_id); if(!a){a=[]; byTrack.set(L.track_id,a);}
     a.push(L);
   }
-  const perLag=new Map();   // lag(frames) -> per-track TAMSD values (µm²)
+  const perLag=new Map(), dPerLag=new Map();   // lag(frames) -> per-track TAMSD values (µm²), and the D of those tracks
   // Per-track curves, kept for exportTrackData.
   const perTrackMsd=new Map();
   let nTracksUsed=0;
@@ -23300,8 +23242,8 @@ function computeEnsembleMsd(trackedLocs, px, sptTrackLenMin){
       }
       if(n<1) continue;
       const tamsd=sumSq/n;   // this track's own TAMSD at this lag
-      let a=perLag.get(lag); if(!a){a=[]; perLag.set(lag,a);}
-      a.push(tamsd);
+      let a=perLag.get(lag); if(!a){a=[]; perLag.set(lag,a); dPerLag.set(lag,[]);}
+      a.push(tamsd); dPerLag.get(lag).push(locs[0].D_coeff);
       own.push({lag,tamsd});
     }
     perTrackMsd.set(tid,own);
@@ -23311,7 +23253,7 @@ function computeEnsembleMsd(trackedLocs, px, sptTrackLenMin){
     const vals=perLag.get(lag), n=vals.length;
     const mean=vals.reduce((s,v)=>s+v,0)/n;
     const std=n>1 ? Math.sqrt(vals.reduce((s,v)=>s+(v-mean)**2,0)/(n-1)) : 0;
-    return {lag, n, mean, std, vals};
+    return {lag, n, mean, std, vals, Ds:dPerLag.get(lag)};
   });
   return {points, nTracksUsed, perTrackMsd};
 }
@@ -23423,7 +23365,8 @@ async function runSptTrack(){
       if(sptHistMode!=='msd' && !r.diffCoeffs.length) log('no tracks met the minimum length for a D estimate — widen Min track length or Search range.');
       drawSptHist();
     }
-    syncDColorRow(); refreshDColors();   // a new locs array rebuilds the overlay cache
+    // A new locs array rebuilds the overlay cache; redraw if it's showing.
+    if(srTracksOverlayOn) drawView();
   }catch(err){ log(`!!! SPT tracking failed: ${err.name}: ${err.message}`); }
   finally{ busyEnd(busy); setProg(null); }
 }
@@ -23546,7 +23489,7 @@ function recomputeSptD(){
   // Logged (on 'change' only).
   const cmdCfg={frametime, sptLocError:paramValue('sptLocError')};
   logCmd(cmdCfg, overrideWithFields(cmdCfg, 'recomputeSptD()'));
-  refreshSptDHistIfShown(); syncDColorRow(); refreshDColors();
+  refreshSptDHistIfShown();
 }
 // D histogram on a log axis (populations span decades): binned in log10(D), labelled in µm²/s. D <= 0 (a
 // localization-error-correction artifact) and D outside sptDPlotMin/Max are
@@ -23670,16 +23613,18 @@ function drawSptMsdPlot(){
     ctx.strokeStyle=C.text; ctx.beginPath(); ctx.moveTo(x,mT+ph); ctx.lineTo(x,mT+ph+5); ctx.stroke(); ctx.strokeStyle=C.grid;
     ctx.fillText(v.toFixed(decX),x,mT+ph+9); }
   ctx.save(); ctx.beginPath(); ctx.rect(mL,mT,pw,ph); ctx.clip();       // points/line clipped to the plot rect (for zoom/pan)
-  // Per-track TAMSD dots (semi-transparent red) with deterministic jitter per
-  // lag.
+  // Per-track TAMSD dots with deterministic jitter per lag: semi-transparent red, or coloured by the D of the track on
+  // a rim that keeps them visible where a colour map matches the background.
+  const DC=paramValue('sptTracksColorByD') ? sptDColors() : null;
   ctx.fillStyle='rgba(214,58,58,0.5)';
   const jitterW=Math.min(14, pw/Math.max(1,points.length)*0.28);
   for(const p of points){
     const rng=mulberry32(0xC0FFEE ^ (p.lag*2654435761>>>0));
-    for(const v of p.vals){
-      const jx=(rng()-0.5)*2*jitterW;
-      ctx.beginPath(); ctx.arc(X(p.lag*frametime)+jx, Y(Math.min(v,ymaxFull)), 2, 0, 2*Math.PI); ctx.fill();
-    }
+    p.vals.forEach((v,i)=>{
+      const x=X(p.lag*frametime)+(rng()-0.5)*2*jitterW, y=Y(Math.min(v,ymaxFull));
+      if(DC){ ctx.fillStyle=C.axis; ctx.beginPath(); ctx.arc(x,y,2.6,0,2*Math.PI); ctx.fill(); ctx.fillStyle=isFinite(p.Ds[i])?DC.color(p.Ds[i]):'#666'; }
+      ctx.beginPath(); ctx.arc(x,y,2,0,2*Math.PI); ctx.fill();
+    });
   }
   // Ensemble mean ± std per lag (green, matching the drift/NeNA/track-length-
   // fit green-primary convention already used across this app) plus the
@@ -23706,8 +23651,14 @@ function drawSptMsdPlot(){
   ctx.textAlign='right'; ctx.textBaseline='alphabetic'; ctx.font='12px '+PLOT_FONT; ctx.fillStyle=C.axis;
   const dTxt = fit ? `D = ${(fit.slope/4).toFixed(4)} µm²/s` : 'fit failed';
   ctx.fillText(`${dTxt} · ${nTracksUsed.toLocaleString()} track(s), ${points.length} lag(s)`, mL+pw, mT-8);
+  if(DC && pw>=420){   // the D scale, above the plot on the left
+    const x=mL+44, y=mT-18, w=100, L=DC.lut;
+    for(let i=0;i<w;i++){ const j=((i/(w-1)*255)|0)*3; ctx.fillStyle=`rgb(${L[j]},${L[j+1]},${L[j+2]})`; ctx.fillRect(x+i,y,1.5,9); }
+    ctx.fillStyle=C.axis; ctx.font='11px '+PLOT_FONT; const f=v=>String(+Math.pow(10,v).toPrecision(2));
+    ctx.textAlign='right'; ctx.fillText('D '+f(DC.lo), x-5, mT-9); ctx.textAlign='left'; ctx.fillText(f(DC.hi)+' µm²/s', x+w+6, mT-9);
+  }
   const zoomed = xmin>1e-9 || xmax<sptMsdData.xmaxFull-1e-9;
-  $('rawInfo').textContent=`— SPT: ensemble MSD vs. lag time · red = per-track TAMSD, green = mean ± std, line = weighted fit (D from slope/4)${zoomed?' · scroll/pinch zoom x · drag pan · dbl-click reset':' · scroll/pinch to zoom x'}`;
+  $('rawInfo').textContent=`— SPT: ensemble MSD vs. lag time · ${DC?'dots':'red'} = per-track TAMSD${DC?' (colour = D of the track)':''}, green = mean ± std, line = weighted fit (D from slope/4)${zoomed?' · scroll/pinch zoom x · drag pan · dbl-click reset':' · scroll/pinch to zoom x'}`;
   registerPlotHover('raw',{mL,mT,pw,ph,xA:xmin,xB:xmax,yTop:ymaxFull,yBot:0, fmt:(vx,vy)=>`Δt=${vx.toFixed(3)} s · MSD=${vy.toFixed(yDec)} µm²`});
   _replotRaw=drawSptMsdPlot;
   syncSaveImg();
@@ -23736,27 +23687,32 @@ $('sptHistModeBtn').addEventListener('click', ()=>{ sptHistMode = nextSptHistMod
 $('sptSaveBtn').addEventListener('click', exportSptSummary);
 // "Show tracks" turns the overlay on and reveals srTracksOverlayBtn (the
 // on/off toggle in the SR title). Switches the LUT to Grey (tracks over a
-// grayscale background, as sptPALM-Python plots them), except while the
-// reconstruction is coloured by D.
-function switchLutToGreyForTracks(){ if(paramValue('dcolor') && lastResult && lastResult._hasD) return; $('lut').value='grey'; if(srFull) rerender(true); }
+// grayscale background, as sptPALM-Python plots them).
+function switchLutToGreyForTracks(){ $('lut').value='grey'; if(srFull) rerender(true); }
 $('sptShowTracksBtn').addEventListener('click', ()=>{
   if(!lastSpt || !lastSpt.nTracks){ log('!!! Show tracks: no tracks — run Track first.'); return; }
   srTracksOverlayOn=true;
   const b=$('srTracksOverlayBtn'); if(b){ b.style.display=''; b.textContent='Hide tracks'; }
   switchLutToGreyForTracks();
-  drawView(); refreshDHistColors();
+  drawView();
 });
 $('srTracksOverlayBtn').addEventListener('click', ()=>{
   srTracksOverlayOn=!srTracksOverlayOn;
   $('srTracksOverlayBtn').textContent = srTracksOverlayOn ? 'Hide tracks' : 'Show tracks';
   if(srTracksOverlayOn) switchLutToGreyForTracks();
-  drawView(); refreshDHistColors();
+  drawView();
 });
 // Settings that only change which tracks are drawn: redraw the overlay if
 // shown (getVisibleTracksForOverlay() caches on their values).
 function refreshTracksOverlayIfShown(){ if(srTracksOverlayOn) drawView(); }
-$('sptTracksColorByD').addEventListener('change', refreshTracksOverlayIfShown);
-$('sptTracksColorByD').addEventListener('change', refreshDHistColors);
+// Colour tracks/graphs by mean D, its colour map or its range changed: repaints what shows D as a colour.
+function refreshTrackColors(){
+  $('sptLutRow').style.display=$('sptTracksColorByD').checked?'flex':'none';
+  refreshTracksOverlayIfShown();
+  if(rawIsPlot && rawPlotName==='sptMsd') drawSptMsdPlot();
+  else if(rawIsPlot && rawPlotName==='histogram' && histData && histData.logX) drawHistogram();
+}
+for(const id of ['sptTracksColorByD','sptLut']) $(id).addEventListener('change', refreshTrackColors);
 $('sptShowTracksPct').addEventListener('change', refreshTracksOverlayIfShown);
 // Frame time/localization error only rescale an existing D (see
 // recomputeSptD() above) — Search range/Memory/Min track length change
@@ -23767,17 +23723,17 @@ $('frametime').addEventListener('change', refreshSptMsdIfShown);   // rescales t
 // Frame time also rescales the smFRET trace's time axis.
 $('frametime').addEventListener('change', ()=>{ if(smfretOwnsRawPanel()) drawSmfretTrace(smfretTraceIdx); });
 $('sptLocError').addEventListener('change', recomputeSptD);
+$('sptLocError').addEventListener('change', refreshSptMsdIfShown);   // the dots' colours
 // Min track length: moves the histogram marker and filters the overlay (no
 // re-Track).
 $('sptTrackLenMin').addEventListener('change', refreshSptTrackLenHistIfShown);
 $('sptTrackLenMin').addEventListener('change', refreshTracksOverlayIfShown);
 $('sptTrackLenMin').addEventListener('change', refreshSptMsdIfShown);   // changes which tracks qualify to contribute per lag
-// D plot min/max are display ranges (histogram axis, D colour scales): redraw
+// D plot min/max are display ranges (histogram axis, D colour scale): redraw
 // what shows them without touching lastSpt itself.
 $('sptDPlotMin').addEventListener('change', refreshSptDHistIfShown);
 $('sptDPlotMax').addEventListener('change', refreshSptDHistIfShown);
-$('sptDPlotMin').addEventListener('change', refreshDColors);   // the D colour scales
-$('sptDPlotMax').addEventListener('change', refreshDColors);
+for(const id of ['sptDPlotMin','sptDPlotMax']) $(id).addEventListener('change', refreshTrackColors);
 // Runs NeNA first if it hasn't run yet, then copies its value.
 $('sptLocErrorFromNenaBtn').addEventListener('click', async ()=>{
   if(!lastNena) await computeNeNA();
@@ -24161,8 +24117,6 @@ function clearDerivedSptState(){
   clearTrackState(); sptMsdData=null; sptMsdView=null;
   _tracksOverlayForLocs=null; _visTracksForLocs=null;
   clearTableState();
-  // The callers removed D_coeff in place: look for it again, and drop a colour by D.
-  if(lastResult && lastResult._hasD){ lastResult._fieldsLocs=null; syncDColorRow(); if(!lastResult._hasD && paramValue('dcolor') && srIsRecon) requestRerender(true); }
 }
 function updateCsvSegmentationField(){
   if(!lastResult?.fromCsv || !segmentedImageLabels) return false;
@@ -25199,9 +25153,17 @@ function buildTransparentReconCanvas(img=srFull){
   _transReconCache.set(img,cv);
   return cv;
 }
+// The colours of a mean D (tracks, D histogram, MSD plot): the colour map sptLut over log10 of sptDPlotMin/Max, since D spans
+// decades. color(D) holds a D at the ends of the range; D ≤ 0 (immobile, after the error correction) is the low end.
+function sptDColors(){
+  let a=paramValue('sptDPlotMin'), b=paramValue('sptDPlotMax');
+  if(!(a>0 && b>a)){ a=PARAMS.sptDPlotMin.default; b=PARAMS.sptDPlotMax.default; }
+  const lo=Math.log10(a), hi=Math.log10(b), lut=getLUT(paramValue('sptLut'));
+  return {lo, hi, lut, color:D=>{ const i=D>0 ? Math.round(255*Math.max(0,Math.min(1,(Math.log10(D)-lo)/(hi-lo))))*3 : 0; return `rgb(${lut[i]},${lut[i+1]},${lut[i+2]})`; }};
+}
 // Tracks overlay (srTracksOverlayBtn): each track as a thin polyline with its
 // id at the first point; magenta (as sptPALM-Python), or coloured by mean D
-// via 'fire', log scale over sptDPlotMin/Max.
+// (sptDColors()).
 let srTracksOverlayOn=false, _tracksOverlayData=null, _tracksOverlayForLocs=null;
 // The currently-selected track (click a track to select it, click it again or
 // empty space to deselect, click a different track to switch) — see the SR
@@ -25273,7 +25235,7 @@ function drawTracksOverlay(ctx,DW,DH){
   const mag=lastResult.mag||1;
   const toD=(fx,fy)=>({x:(fx-view.cx)*view.zoom+DW/2, y:(fy-view.cy)*view.zoom+DH/2});
   const colorByD=paramValue('sptTracksColorByD');
-  const D=srDColor(paramValue('sptDPlotMin'),paramValue('sptDPlotMax')), logD=srColorGetter(D.field), lut=colorByD?getLUT(srFull._byD?paramValue('lut'):'fire'):null;   // one D scale and bar when the image is coloured by D too
+  const DC=colorByD?sptDColors():null;
   // Line width = one srFull pixel on screen: view.zoom (not mag·view.zoom,
   // which is a camera pixel and grows without bound), clamped to [0.5, 6] px;
   // round joins so sharp turns don't spike.
@@ -25293,9 +25255,7 @@ function drawTracksOverlay(ctx,DW,DH){
     const isSel = t.id===selectedTrackId;
     let col=isSel ? selectCol : '#ff3bff';   // magenta default line colour — see this function's own header comment for why
     if(colorByD && !isSel){
-      if(isFinite(t.D)){ const i=Math.round((logD({D_coeff:t.D})-D.lo)/(D.hi-D.lo)*255)*3;
-        col=`rgb(${lut[i]},${lut[i+1]},${lut[i+2]})`; }
-      else col='#666';   // no D estimate (too short): grey
+      col=isFinite(t.D) ? DC.color(t.D) : '#666';   // no D estimate (too short): grey
     }
     ctx.strokeStyle=col; ctx.beginPath();
     const E=LOC_PX_EDGE;
@@ -25318,9 +25278,9 @@ function drawTracksOverlay(ctx,DW,DH){
   }
 }
 // D colour bar for tracks coloured by D: anchored to the panel's right margin,
-// log scale over sptDPlotMin/Max with the 'fire' LUT (as the overlay).
+// log scale over sptDPlotMin/Max with the overlay's colours.
 function drawTracksColorBar(ctx,DW,DH){
-  const lut=getLUT('fire'), bw=16, bh=180;
+  const {lo,hi,lut}=sptDColors(), bw=16, bh=180;
   let x=DW-28-bw, y=(DH-bh)/2;
   // Move left of the depth bar when both are shown.
   if(srFull && srFull._zColor) x-=bw+24;
@@ -25328,9 +25288,11 @@ function drawTracksColorBar(ctx,DW,DH){
     ctx.fillStyle=`rgb(${lut[j*3]},${lut[j*3+1]},${lut[j*3+2]})`; ctx.fillRect(x,y+i,bw,1); }
   // Set lineWidth explicitly (canvas state would carry the tracks' width).
   ctx.strokeStyle='rgba(255,255,255,.55)'; ctx.lineWidth=1; ctx.strokeRect(x-.5,y-.5,bw+1,bh+1);
-  const D=srDColor(paramValue('sptDPlotMin'),paramValue('sptDPlotMax'));
-  ctx.fillStyle='#fff'; ctx.strokeStyle='#fff'; ctx.lineWidth=1; ctx.font='11px sans-serif';
-  drawLogDTicks(ctx,x,v=>y+bh*(D.hi-v)/(D.hi-D.lo),D.lo,D.hi);
+  // Ticks and labels left of the bar at the decades (logAxisTicks()).
+  ctx.fillStyle='#fff'; ctx.strokeStyle='#fff'; ctx.lineWidth=1; ctx.font='11px sans-serif'; ctx.textAlign='right'; ctx.textBaseline='middle';
+  for(const v of logAxisTicks(lo,hi).major){ const yy=y+bh*(hi-v)/(hi-lo);
+    ctx.beginPath(); ctx.moveTo(x-4,yy); ctx.lineTo(x,yy); ctx.stroke();
+    ctx.fillText(String(+Math.pow(10,v).toPrecision(2)), x-7, yy); }
   // Unit label above the bar.
   ctx.textAlign='left'; ctx.textBaseline='bottom'; ctx.fillText('µm²/s', x, y-8);
 }
@@ -27371,7 +27333,7 @@ async function toggleGtLocalizations(){
         log('!!! View ground truth: the ground truth has depth (z), but Colour by depth (z) is off — tick it (and pick a Colour map) to see the depth.');
       $('zcolorLabel').textContent='Colour by depth (z)';
       $('zminLabel').textContent='z min (nm)'; $('zmaxLabel').textContent='z max (nm)';
-      $('zcolorRow').style.display = hasZ ? 'flex' : 'none'; $('dcolorRow').style.display='none';
+      $('zcolorRow').style.display = hasZ ? 'flex' : 'none';
       const zColor = hasZ && paramValue('zcolor');
       $('zrangeRow').style.display = zColor ? 'block' : 'none';
       let zlo=0, zhi=1;
@@ -29191,7 +29153,7 @@ function updateMemReadout(){
   const locsN = (lastResult && lastResult.locs) ? lastResult.locs.length : 0;
   const locsBytes = locsN*LOC_ROW_BYTES;
   // Prospective cost of the next render with the current settings.
-  const renderBytes = lastResult ? estimateReconBytes(lastResult.w*paramValue('mag'), lastResult.h*paramValue('mag'), paramValue('zcolor')||paramValue('dcolor'), paramValue('rblur'), paramValue('renderMode'), locsN, paramValue('renderAs')) : 0;
+  const renderBytes = lastResult ? estimateReconBytes(lastResult.w*paramValue('mag'), lastResult.h*paramValue('mag'), paramValue('zcolor'), paramValue('rblur'), paramValue('renderMode'), locsN, paramValue('renderAs')) : 0;
   const kernelBytes = psfKernelBytes();
   const segBytes = segModelsResidentBytes(), liveBytes = segLive.cache.bytes;
   const estBytes = stackBytes+locsBytes+renderBytes+kernelBytes+segBytes+liveBytes;
@@ -29307,10 +29269,9 @@ $('rblur').addEventListener('change',()=>{ if(lastResult) requestRerender(true);
 $('renderAs').addEventListener('change',()=>{ syncRenderAsRows(); if(lastResult) requestRerender(true); });
 syncRenderAsRows();
 $('pcMaxPoints').addEventListener('change',()=>pcRedraw());
-$('lut').addEventListener('change',()=>{ refreshDHistColors(); if(lastResult) requestRerender(true); });
+$('lut').addEventListener('change',()=>{ if(lastResult) requestRerender(true); });
 $('lutpct').addEventListener('change',()=>{ if(lastResult) requestRerender(true); });
-$('zcolor').addEventListener('change',toggleColorByZ);
-$('dcolor').addEventListener('change',toggleColorByD);
+$('zcolor').addEventListener('change',()=>{ if(lastResult) requestRerender(true); });
 // 'change' (blur / Enter / spinner), not 'input' — a full rerender per keystroke while
 // typing a z bound is expensive on large data; commit like mag/rblur/lut do.
 $('zmin').addEventListener('change',()=>{ if(lastResult) requestRerender(true); });
@@ -30000,7 +29961,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.1-dev · build 2026-12-26d — development version after v0.14.0.`);
+log(`webSMLM v0.14.1-dev · build 2026-12-26e — development version after v0.14.0.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -30463,19 +30424,9 @@ function computeHist(col, vals, unit, markers, logY, reach=-Infinity){
   let ymax=0; for(const c of hist) if(c>ymax)ymax=c; ymax*=1.08;
   histData={col,unit,n:vals.length,lo,hi,nb,bw,hist,ymax,markers:markers||[],logY:!!logY,curve:null}; histView={x0:lo,x1:hi};
 }
-// Fills of the D histogram's bars while the right panel shows D as a colour: that colour of a log10(D), of the image (Colour by
-// mean D) or else of the tracks drawn over it (Colour tracks by mean D); else null.
-function histDColors(){
-  if(!histData.logX || !lastResult || !lastResult._hasD) return null;
-  const image=paramValue('dcolor'); if(!image && !(srTracksOverlayOn && paramValue('sptTracksColorByD'))) return null;
-  const {lo,hi}=srDColor(paramValue('sptDPlotMin'),paramValue('sptDPlotMax')), lut=getLUT(image?paramValue('lut'):'fire');
-  return v=>{ const i=Math.round(255*Math.max(0,Math.min(1,(v-lo)/(hi-lo))))*3; return `rgb(${lut[i]},${lut[i+1]},${lut[i+2]})`; };
-}
-// Repaints a D histogram on screen after a change of those colours.
-function refreshDHistColors(){ if(rawIsPlot && rawPlotName==='histogram' && histData && histData.logX) drawHistogram(); }
 // Draws the shared column-histogram plot from histData/histView — reused
 // by table-column, sSMLM distance/angle, and spt D/track-length histograms.
-// logX: x is log10 of the value; ticks, labels and the readout give the value itself.
+// logX (D): x is log10 of the value; ticks, labels and the readout give the value itself, and the bars may be coloured by it.
 function drawHistogram(){
   if(!histData||!histView) return;
   const {col,unit,lo,hi,nb,bw,hist,ymax,n,markers,logY,logX,curve}=histData, {x0,x1}=histView;
@@ -30516,9 +30467,9 @@ function drawHistogram(){
   const kept=histData.kept;   // optional: per-bin counts drawn at full colour, the rest of each bar dimmed (cell-area limits)
   ctx.fillStyle=C.bar;
   if(kept) ctx.globalAlpha=0.3;
-  const dCol=histDColors();
+  const D=logX && paramValue('sptTracksColorByD') ? sptDColors() : null;
   for(let i=0;i<nb;i++){ if(hist[i]<=0) continue; const bx0=X(lo+i*bw), bx1=X(lo+(i+1)*bw), y=Y(hist[i]), bwPx=Math.max(1,bx1-bx0-1);
-    if(dCol){ ctx.fillStyle=C.axis; ctx.fillRect(bx0-1,y-1,bwPx+2,(mT+ph)-y+1); ctx.fillStyle=dCol(lo+(i+0.5)*bw); }   // a rim: the ends of a colour map can match the background
+    if(D){ ctx.fillStyle=C.axis; ctx.fillRect(bx0-1,y-1,bwPx+2,(mT+ph)-y+1); ctx.fillStyle=D.color(Math.pow(10,lo+(i+0.5)*bw)); }   // a rim: the ends of a colour map can match the background
     ctx.fillRect(bx0,y,bwPx,(mT+ph)-y); }
   ctx.globalAlpha=1;
   if(kept) for(let i=0;i<nb;i++){ if(kept[i]<=0) continue; const bx0=X(lo+i*bw), bx1=X(lo+(i+1)*bw), y=Y(kept[i]); ctx.fillRect(bx0,y,Math.max(1,bx1-bx0-1),(mT+ph)-y); }
@@ -31165,10 +31116,9 @@ async function analyze(config){
   // one is ever reachable today, so picking whichever is present is
   // unambiguous; colorField says which one renderSuperRes/zRange read.
   const hasZ = locs.some(L=>isFinite(L.z)), hasDist = locs.some(L=>isFinite(L.dist));
-  const dc = cfg.dcolor && locs.some(L=>isFinite(L.D_coeff)) ? srDColor(cfg.sptDPlotMin,cfg.sptDPlotMax) : null;
-  const colorField = dc ? dc.field : hasZ ? 'z' : (hasDist ? 'dist' : 'z');
-  const zc = !!dc || (cfg.zcolor && (hasZ || hasDist));
-  const zr = dc ? dc : zc ? (zRange(locs, colorField)||{lo:0,hi:1}) : {lo:0,hi:1};
+  const colorField = hasZ ? 'z' : (hasDist ? 'dist' : 'z');
+  const zc = cfg.zcolor && (hasZ || hasDist);
+  const zr = zc ? (zRange(locs, colorField)||{lo:0,hi:1}) : {lo:0,hi:1};
   // GPU render as rerender() (GPU_RENDER_MODES), CPU fallback.
   const cfgRenderMode=cfg.renderMode||'fixed', renderT0=performance.now();
   const cfgStackResidentBytes = stack ? (stack.residentBytes||0) : 0;
