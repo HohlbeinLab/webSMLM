@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Stray-pair filter of sSMLM pairing (Min. neighbour pairs / Neighbour distance, pairNeighbourFilter()). Known answer:
+// Stray-pair filter of sSMLM pairing (Remove stray pairs / Neighbour distance, pairNeighbourFilter()). Known answer:
 // emitters on lines, blinking many times, each with its 1st order ~2500 nm to the right, among localizations spread at
 // random, which make chance pairs. The filter equals a brute-force count, keeps nearly all pairs on the lines and drops
 // nearly all chance pairs; 0 changes nothing; smFRET's pairing never uses it.
