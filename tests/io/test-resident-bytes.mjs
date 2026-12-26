@@ -16,8 +16,8 @@ try {
   const r = await page.evaluate(async ({ multiA, multiB, single }) => {
     const file = (b, name) => new File([Uint8Array.from(atob(b), c => c.charCodeAt(0))], name);
     const a = await loadTiffFile(file(multiA, 'a.tif'), () => {}), b = await loadTiffFile(file(multiB, 'b.tif'), () => {});
-    const cat = await loadTiffFilesAuto([file(multiA, 'a.tif'), file(multiB, 'b.tif')], () => {});
-    const seq = await loadTiffFilesAuto(single.map((s, i) => file(s, `f${i}.tif`)), () => {});
+    const cat = await loadMovieFilesAuto([file(multiA, 'a.tif'), file(multiB, 'b.tif')], () => {});
+    const seq = await loadMovieFilesAuto(single.map((s, i) => file(s, `f${i}.tif`)), () => {});
     return { a: a.residentBytes, b: b.residentBytes, catN: cat.n, cat: cat.residentBytes, seqN: seq.n, seq: seq.residentBytes || 0 };
   }, { multiA, multiB, single });
   assert.ok(r.a > 0 && r.b > 0, JSON.stringify(r));

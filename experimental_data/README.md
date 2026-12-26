@@ -171,7 +171,7 @@ Supplementary Figures 1–2, plus processed CSVs, 19.3 GB total — is on Zenodo
 
 Localize run across **4
 combined, cropped movies loaded together** via the multi-file "combine
-several multi-frame TIFFs" path (`loadTiffFilesAuto()`/`makeConcatStack()`,
+several multi-frame TIFFs" path (`loadMovieFilesAuto()`/`makeConcatStack()`,
 see **in/out** in `CLAUDE.md`), then **Pair**. 100,000 frames total, z holds
 the inter-order distance (~2,994–3,110 nm here), same trick as always.
 

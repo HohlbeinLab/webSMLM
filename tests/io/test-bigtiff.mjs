@@ -32,7 +32,7 @@ try {
   // Multi-file selection of single-frame BigTIFFs -> one stack.
   const multi = await page.evaluate(async ({ list }) => {
     const files = list.map((d, i) => new File([Uint8Array.from(atob(d), ch => ch.charCodeAt(0))], `f${i}.tif`));
-    const st = await loadTiffFilesAuto(files, () => {});
+    const st = await loadMovieFilesAuto(files, () => {});
     return { n: st.n, frames: (await st.getFrames(0, st.n)).map(g => Array.from(g)) };
   }, { list: frames.map(f => b64(encodeBigTiff16([f], W, H))) });
   assert.equal(multi.n, NF); assert.deepEqual(multi.frames, expect, 'multi-file pixels');

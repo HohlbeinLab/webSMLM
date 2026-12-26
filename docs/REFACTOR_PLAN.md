@@ -9,9 +9,6 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
 Each is contained and has its building blocks in place.
 
 - **sSMLM neighbour filter**: drop a pair with too few confirmed pairs around it, as `sSMLMAnalyzer` does.
-- **Position donor without ALEX**: the row (**Via distances and angles**) shows only while ALEX is ticked, although the
-  direction donor → acceptor matters without it too.
-- **Several ND2 files at once**: `loadTiffFilesAuto()` joins TIFF files only.
 - **Segmentation workers**: a message that drops the previous model and the tile arena (up to 192 MiB per worker), which the memory
   figures do not count.
 - **Automatic checks on GitHub**: the test suite (`tests/run-suite.mjs`) runs only by hand. A workflow running the `cpu` and

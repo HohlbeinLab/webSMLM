@@ -100,9 +100,9 @@ what makes GUI and command-line use interchangeable.
     and clears all results (`clearAnalysisOutputs()`, then `presentStack()`, both shared with
     `loadMovieFiles()`). `analyze()` rotates before its crop. Live-streamed chunks aren't rotated.
     Test: `tests/io/test-rotate-movie.mjs`.
-  - Multi-file selection (`loadTiffFilesAuto()`): first file has 1 frame → `loadTiffSequence()`
-    (file per frame, natural-sorted); more → `makeConcatStack()` (one recording split by size). Files
-    are filtered by magic bytes, not extension. The same path serves the file input, calibration and
+  - Multi-file selection (`loadMovieFilesAuto()`; all TIFF, all ND2 or all FITS, a mix is refused): TIFFs with 1 frame
+    each → `loadTiffSequence()` (natural-sorted); otherwise → `makeConcatStack()` (one recording split over files). Files
+    are filtered by magic bytes (`movieFileKind()`), not extension; test `tests/io/test-multi-file-formats.mjs`. The same path serves the file input, calibration and
     headless `files`/`calibrationFiles`.
   - **Segmentation model files** are safetensors: `stSniff()` (u64 header length + a JSON header starting
     with `{`; disjoint from the TIFF/BigTIFF/ND2/FITS/JSON/CSV magics), `parseSafetensors()` and
@@ -500,7 +500,9 @@ what makes GUI and command-line use interchangeable.
   - Pairing methods: **Via distances and angles** (`getSmfretPairingFromDonor()`, sSMLM Preview +
     Pair on the donor-excitation composite, reading that section's Distance/Angle fields — the note
     `smfretDistAngleNote` under Pairing method links there, `openSSmlmSection()`; **Position donor**
-    picks which of the two bearings points D→A) and **Via channel matching** (`alignSmfretChannels()`: x-gap split, displacement search,
+    (`applySmfretDonorAngle()`, needs no ALEX) picks which of the two bearings points D→A; every such re-pairing ends in
+    `smfretFinishDistAnglePairing()`, since AA widths and PSF estimate belong to the pairs; test
+    `tests/cpu/test-smfret-position-donor.mjs`) and **Via channel matching** (`alignSmfretChannels()`: x-gap split, displacement search,
     affine ICP; its matches are the pairing; shows a green/magenta alignment overlay). Paired sites are
     marked (never hidden) dark orange, AA-sourced matches gold. `smfretEnrichPairedWithAA()` adds
     AA widths (`sxAA/syAA`).
