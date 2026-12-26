@@ -572,11 +572,11 @@ what makes GUI and command-line use interchangeable.
   `HUNGARIAN_MAX`=120), D per track `= MSD/(4·frametime) − locError²/frametime` from 1-step
   displacements (as the authors' sptPALM-Python pipeline), MSD cached so frametime/locError rescale
   without re-linking; ensemble MSD-vs-lag plot.
-  - **Colour by mean D** (`dcolor`, in Rendering; `toggleColorByD()`): the renderers' colour field `logD:min:max` from `srDColor()`,
+  - **Colour image by mean D** (`dcolor`, in Rendering; `toggleColorByD()`): the renderers' colour field `logD:min:max` from `srDColor()`,
     read per loc by `srColorGetter()`. The range is part of the name so that every cache keyed on it is renewed; values are
     clamped to it, locs without a D fall below it and are skipped. It wins over z/dist (`srFull._byD`, `srScanColorFields()`;
     set `r._fieldsLocs=null` after removing a field in place). Overlay, image and D histogram
-    use the same log scale (`histData.logX`: x is log10, labels the value; bars in the image's colours, `histDColors()`). Test:
+    use the same log scale (`histData.logX`: x is log10, labels the value; bars in the colours of the image, else of the shown tracks, `histDColors()`). Test:
     `tests/cpu/test-color-by-d.mjs`.
   - Tracks overlay: line width = `view.zoom` (one srFull pixel, never `mag·view.zoom`), clamped;
     the % sample draws once per track id over the full list (stable subsets).

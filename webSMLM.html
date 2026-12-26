@@ -102,10 +102,10 @@
     smFRET          19778  sites of interest, time traces, pairing, E(S) (experimental)
     segmodel        21858  learned cell-segmentation models: file contract, graph, CPU/GPU inference
     spt             22995  single-particle tracking and diffusion coefficients
-    pipeline        25613  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26612  Micro-Manager/pycromanager bridge (experimental)
-    table           30111  localizations table, filters, histograms, clustering
-    headless API    30763  window.webSMLM.analyze()/analyzeBatch()
+    pipeline        25614  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26613  Micro-Manager/pycromanager bridge (experimental)
+    table           30112  localizations table, filters, histograms, clustering
+    headless API    30766  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1769,7 +1769,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.1-dev · build 2026-12-26c</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.1-dev · build 2026-12-26d</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -1961,7 +1961,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <label class="row" title="Lower end of the colour range (blank = automatic)"><span id="zminLabel">z min (nm)</span> <input type="number" id="zmin" step="10" class="num" placeholder="auto"></label>
           <label class="row" title="Upper end of the colour range (blank = automatic)"><span id="zmaxLabel">z max (nm)</span> <input type="number" id="zmax" step="10" class="num" placeholder="auto"></label>
         </div>
-        <label class="row" id="dcolorRow" style="display:none" title="Colour each localization by the mean D of its track (log scale over D plot min/max under Single-particle tracking); localizations without a D are not drawn">Colour by mean D <input type="checkbox" id="dcolor"></label>
+        <label class="row" id="dcolorRow" style="display:none" title="Colour each localization by the mean D of its track (log scale over D plot min/max under Single-particle tracking); localizations without a D are not drawn">Colour image by mean D <input type="checkbox" id="dcolor"></label>
         <button type="button" class="infobtn">more info…</button>
         <div class="hint" hidden id="hint-render"><span class="pill">module: render</span>
           <ul>
@@ -1971,7 +1971,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <li><b>Colour map</b> — Inferno/Viridis are perceptually uniform; Fire is the classic SMLM look.</li>
           <li><b>Display max</b> clips the brightest pixels so a single hot spot can't dim the rest.</li>
           <li><b>Colour by depth (z)</b> (3D results) sets each pixel's hue from the mean z and its brightness from density; <b>z min / z max</b> set the colour range and render anything outside it black — narrow the window to optically section through the volume. After clicking <b>Pair &amp; plot sSMLM</b>, this same toggle reads "Colour by distance (sSMLM)" and colours by inter-order spectral distance instead of real z.</li>
-          <li><b>Colour by mean D</b> (after <b>Track</b>, or a loaded file with <code>D_coeff</code>) colours each localization by the diffusion coefficient of its track, on a log scale over <b>D plot min/max</b> (under <b>Single-particle tracking</b>; a D outside the range, or ≤ 0, takes the colour of the nearest end). Localizations without a D (no track, or one shorter than <b>Min track length</b>) are not drawn. It takes the place of the colour by depth or distance, and switches the colour map to Turbo; both come back when you untick it.</li>
+          <li><b>Colour image by mean D</b> (after <b>Track</b>, or a loaded file with <code>D_coeff</code>) colours each localization by the diffusion coefficient of its track, on a log scale over <b>D plot min/max</b> (under <b>Single-particle tracking</b>; a D outside the range, or ≤ 0, takes the colour of the nearest end). Localizations without a D (no track, or one shorter than <b>Min track length</b>) are not drawn. It takes the place of the colour by depth or distance, and switches the colour map to Turbo; both come back when you untick it.</li>
           </ul>
           <p>All render settings apply instantly — no refit. Scroll/pinch to zoom, drag to pan, double-click/tap to reset.</p>
           <p><b>Tilt/rotate view</b> (3D results, button under the reconstruction) freezes the field of view on screen and turns it into a turntable: <b>Tilt</b> 0–180° (0° top view, 90° side view, 180° from below) and <b>Rotate</b> 0–360°; Shift-drag to orbit. Zoom to the region first — only localizations inside the frozen field are shown.</p>
@@ -2671,8 +2671,8 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <p>Links each frame's localizations onto the previous frames' active tracks — a trackpy-<b>inspired</b> variant (same <code>search_range</code>/<code>memory</code> terminology and linking philosophy as the Python <code>trackpy</code> package), not a literal port of its source, since there's no way to call real Python trackpy from a static HTML page. Frame-to-frame candidates within <b>Search range</b> are grouped into small connected clusters and each solved via an optimal (minimum total squared displacement) assignment, which keeps crossing trajectories from swapping identity in the common case. <b>Memory</b> lets a track skip up to that many frames with no detection and still be relinked when it reappears.</p>
           <p>Every localization gets a <code>track_id</code> (even length-1 tracks); track-length filtering happens only at the diffusion-coefficient step. <b>Track</b> is safe to re-run any time — it only sets/overwrites <code>track_id</code>/<code>D_coeff</code>, never drops or replaces rows, so there's no separate "original vs. tracked" state to manage the way sSMLM's Pair/Unpair needs.</p>
           <p>One diffusion coefficient (D, µm²/s) is computed per track with at least <b>Min track length</b> localizations, from the gap-corrected mean of ALL of that track's own single-frame squared displacements (an average, not a linear MSD-vs-lag-time fit) — corrected for <b>Localization error</b>: D = MSD/(4·frame time) − error²/frame time. Changing <b>Frame time</b> (pinned in the sidebar next to <b>Pixel size (nm)</b>, not inside this section) or <b>Localization error</b> after <b>Track</b> has run instantly rescales every already-computed D (and the shown histogram) from cached per-track MSDs, no re-tracking needed — only <b>Search range</b>/<b>Memory</b>/<b>Min track length</b> require a fresh <b>Track</b> click, since those change which tracks/steps exist in the first place.</p>
-          <p><b>Track</b> immediately plots a histogram of D (on a log axis in µm²/s — D commonly spans orders of magnitude between bound/slow and free/fast populations) in the raw panel; a track whose corrected D comes out non-positive (near-immobile/very-short tracks, where MSD can end up below the subtracted error term) is excluded from that histogram rather than pooled into a fake spike, with the excluded count logged. <b>D plot min/max</b> set the histogram's own display range (tracks outside it are likewise excluded from the plot only — the logged mean/median D always reflect every qualifying track, not just the plotted window); defaults match the reference pipeline's own histogram range. While <b>Colour by mean D</b> (under <b>Rendering of localisations</b>) is ticked, the bars have the colours of the reconstruction. <b>Show histograms</b> redraws it later without re-tracking. A toggle next to the raw panel's own title (labelled <b>Diffusion</b> or <b>Track length</b>, whichever it would switch to) swaps to the underlying track-length distribution instead (every linked track, log-scaled count axis since it usually falls off steeply) with an overlaid exponential fit (count ~ e<sup>−L/τ</sup>, a photobleaching-limited survival model) — τ is logged in both locs and seconds (via <b>Frame time</b>); a marker shows the current <b>Min track length</b> and moves live as that field is edited (no re-Track needed — only the marker moves, the bars themselves don't depend on it), so use the histogram to judge whether it's set sensibly for this data. If a fresh <b>Track</b> run has no track meeting <b>Min track length</b> for a D estimate, <b>Show histograms</b> opens on the track-length view instead of an empty D plot.</p>
-          <p><b>Show tracks</b> plots a subset of tracks as lines directly on the <b>SMLM reconstruction</b> (thickness = one reconstruction pixel's own on-screen size at the current zoom, capped so zooming in a long way can't blow a track up into an oversized shape), a filled circle marking each track's own start point (diameter = 2x the line thickness, same colour as the line), and its track number in white on a semi-transparent grey backing box (matching the scale bar's own) for legibility — growing larger the further you zoom in — legible tracks require zooming in, since real data is usually dense. Only tracks meeting <b>Min track length</b> are eligible (the same threshold Track's own D estimate uses); <b>Show tracks (%)</b> (default 10%) then samples a fixed, reproducible percentage of those, so a dense dataset stays plottable — raising it never reshuffles the tracks already shown, it only reveals more, and the exact same track identities come up every time for a given dataset. <b>Colour tracks by mean D</b> (checked by default) colours each track by its own mean diffusion coefficient (the same colour ramp as <b>Fire (hot)</b>, on a log scale over <b>D plot min/max</b>, with a colour-scale legend centred along the panel's right edge while it's checked — a track with no qualifying D estimate, e.g. too short, is drawn a neutral grey instead); uncheck it for plain magenta tracks instead. Click a track (anywhere along its own line) to select it — it highlights magenta in colour-by-D mode, or the same green the raw panel's own ROI boxes use otherwise; click it again, or a different track, to change the selection. Turning the overlay on also switches the reconstruction to the <b>Grey</b> colour map, so the tracks' own colouring doesn't compete with a coloured density map — except while <b>Colour by mean D</b> (under <b>Rendering of localisations</b>) is ticked, when tracks and image share its colours and its one scale. A toggle next to the <b>SMLM reconstruction</b> title (<b>Show tracks</b>/<b>Hide tracks</b>) switches the overlay on and off without re-plotting.</p>
+          <p><b>Track</b> immediately plots a histogram of D (on a log axis in µm²/s — D commonly spans orders of magnitude between bound/slow and free/fast populations) in the raw panel; a track whose corrected D comes out non-positive (near-immobile/very-short tracks, where MSD can end up below the subtracted error term) is excluded from that histogram rather than pooled into a fake spike, with the excluded count logged. <b>D plot min/max</b> set the histogram's own display range (tracks outside it are likewise excluded from the plot only — the logged mean/median D always reflect every qualifying track, not just the plotted window); defaults match the reference pipeline's own histogram range. While <b>Colour image by mean D</b> (under <b>Rendering of localisations</b>) is ticked, the bars have the colours of the reconstruction; while tracks are shown with <b>Colour tracks by mean D</b>, those of the tracks. <b>Show histograms</b> redraws it later without re-tracking. A toggle next to the raw panel's own title (labelled <b>Diffusion</b> or <b>Track length</b>, whichever it would switch to) swaps to the underlying track-length distribution instead (every linked track, log-scaled count axis since it usually falls off steeply) with an overlaid exponential fit (count ~ e<sup>−L/τ</sup>, a photobleaching-limited survival model) — τ is logged in both locs and seconds (via <b>Frame time</b>); a marker shows the current <b>Min track length</b> and moves live as that field is edited (no re-Track needed — only the marker moves, the bars themselves don't depend on it), so use the histogram to judge whether it's set sensibly for this data. If a fresh <b>Track</b> run has no track meeting <b>Min track length</b> for a D estimate, <b>Show histograms</b> opens on the track-length view instead of an empty D plot.</p>
+          <p><b>Show tracks</b> plots a subset of tracks as lines directly on the <b>SMLM reconstruction</b> (thickness = one reconstruction pixel's own on-screen size at the current zoom, capped so zooming in a long way can't blow a track up into an oversized shape), a filled circle marking each track's own start point (diameter = 2x the line thickness, same colour as the line), and its track number in white on a semi-transparent grey backing box (matching the scale bar's own) for legibility — growing larger the further you zoom in — legible tracks require zooming in, since real data is usually dense. Only tracks meeting <b>Min track length</b> are eligible (the same threshold Track's own D estimate uses); <b>Show tracks (%)</b> (default 10%) then samples a fixed, reproducible percentage of those, so a dense dataset stays plottable — raising it never reshuffles the tracks already shown, it only reveals more, and the exact same track identities come up every time for a given dataset. <b>Colour tracks by mean D</b> (checked by default) colours each track by its own mean diffusion coefficient (the same colour ramp as <b>Fire (hot)</b>, on a log scale over <b>D plot min/max</b>, with a colour-scale legend centred along the panel's right edge while it's checked — a track with no qualifying D estimate, e.g. too short, is drawn a neutral grey instead); uncheck it for plain magenta tracks instead. Click a track (anywhere along its own line) to select it — it highlights magenta in colour-by-D mode, or the same green the raw panel's own ROI boxes use otherwise; click it again, or a different track, to change the selection. Turning the overlay on also switches the reconstruction to the <b>Grey</b> colour map, so the tracks' own colouring doesn't compete with a coloured density map — except while <b>Colour image by mean D</b> (under <b>Rendering of localisations</b>) is ticked, when tracks and image share its colours and its one scale. A toggle next to the <b>SMLM reconstruction</b> title (<b>Show tracks</b>/<b>Hide tracks</b>) switches the overlay on and off without re-plotting.</p>
           <p><b>Show track data</b> opens a sortable, filterable table of the per-track summary — one row per track (<code>track_id</code>, <code>n_locs</code>, <code>D_coeff</code>, mean x/y, first/last frame), the same rows <b>Save track data</b> writes to CSV, not one row per localization (see <b>View data/filtering</b> for that). Click a column header to sort by it; type a filter (e.g. <code>n_locs &gt; 10</code>, joinable with <code>and</code>/<code>or</code>) and press Enter to apply it — cumulative, removable filter chips, same grammar as the main table. A v1 kept deliberately simple for now (no histogram-of-column, no link back to the reconstruction yet).</p>
           <p>Ported from the user's own <code>sptPALM-Python</code> pipeline (L. lactis sptPALM) — see <a href="https://websmlm.readthedocs.io/en/latest/content/09-references-further-reading.html" target="_blank" rel="noopener">References &amp; further reading</a>. No length-resolved D histogram yet — see <code>docs/REFACTOR_PLAN.md</code>.</p>
         </div>
@@ -2928,7 +2928,7 @@ const PARAMS = {
   lutpct: { type:'enum', id:'lutpct', label:'Display max percentile', options:['99.9','99.5','99','100'], default:'99.9' },
   // zcolor = render 3D results with hue = z (depth-coded) instead of a flat colour map
   zcolor: { type:'bool', id:'zcolor', label:'Colour by depth (z)', default:false },
-  dcolor: { type:'bool', id:'dcolor', label:'Colour by mean D', default:false },   // after Track; replaces zcolor while on, see srDColor()
+  dcolor: { type:'bool', id:'dcolor', label:'Colour image by mean D', default:false },   // after Track; replaces zcolor while on, see srDColor()
 
   // ---- export: ADU -> photons, applied inside every fitter
   // ((raw − camoffset)·gain), so photons/bg/bgstd/CRLB are true photon units
@@ -11238,12 +11238,12 @@ function srScanColorFields(r){
   r._hasD = (grown && r._hasD) || any('D_coeff');
   r._fieldsN = A.length; r._fieldsLocs = A;
 }
-// Shows Colour by mean D while the localizations have a D (after Track, or from a loaded file).
+// Shows Colour image by mean D while the localizations have a D (after Track, or from a loaded file).
 function syncDColorRow(){
   if(lastResult) srScanColorFields(lastResult);
   $('dcolorRow').style.display = lastResult && lastResult._hasD ? 'flex' : 'none';
 }
-// Colour by mean D switched on or off. It takes the place of the colour by depth or distance, and of a colour map whose low end is
+// Colour image by mean D switched on or off. It takes the place of the colour by depth or distance, and of a colour map whose low end is
 // dark (brightness already shows the density); both come back when it is switched off, unless changed meanwhile.
 let _dcolorPrev=null;
 function toggleColorByD(){
@@ -11251,7 +11251,7 @@ function toggleColorByD(){
     _dcolorPrev={z:$('zcolor').checked, lut:$('lut').value};
     $('zcolor').checked=false; if($('lut').value!=='hsvBlue') $('lut').value='turbo';
     if(lastResult){ let n=0; for(const L of lastResult.locs) if(isFinite(L.D_coeff)) n++;
-      log(`Colour by mean D: ${n.toLocaleString()} of ${lastResult.locs.length.toLocaleString()} localizations belong to a track with a D and are drawn; the scale is D plot min to max under Single-particle tracking.`); }
+      log(`Colour image by mean D: ${n.toLocaleString()} of ${lastResult.locs.length.toLocaleString()} localizations belong to a track with a D and are drawn; the scale is D plot min to max under Single-particle tracking.`); }
   }else if(_dcolorPrev){
     if(_dcolorPrev.z) $('zcolor').checked=true;
     if($('lut').value==='turbo') $('lut').value=_dcolorPrev.lut;
@@ -11303,7 +11303,7 @@ async function rerenderNow(keepView,isPreview,mySeq,pcLive){
   syncDColorRow();
   let byD = lastResult._hasD && paramValue('dcolor');
   if(byD && renderLocs && !rlocs.some(L=>isFinite(L.D_coeff))){ byD=false;   // merged events have no D
-    if(!isPreview) log('!!! Colour by mean D: none of the localizations left by the table filters has a D (merged events never do), so they are drawn without it.'); }
+    if(!isPreview) log('!!! Colour image by mean D: none of the localizations left by the table filters has a D (merged events never do), so they are drawn without it.'); }
   const zColor = byD || (!!colorField && paramValue('zcolor'));
   $('zrangeRow').style.display = zColor && !byD ? 'block' : 'none';
   // z range only matters (and is only computed) in depth mode. Doing it
@@ -23744,18 +23744,19 @@ $('sptShowTracksBtn').addEventListener('click', ()=>{
   srTracksOverlayOn=true;
   const b=$('srTracksOverlayBtn'); if(b){ b.style.display=''; b.textContent='Hide tracks'; }
   switchLutToGreyForTracks();
-  drawView();
+  drawView(); refreshDHistColors();
 });
 $('srTracksOverlayBtn').addEventListener('click', ()=>{
   srTracksOverlayOn=!srTracksOverlayOn;
   $('srTracksOverlayBtn').textContent = srTracksOverlayOn ? 'Hide tracks' : 'Show tracks';
   if(srTracksOverlayOn) switchLutToGreyForTracks();
-  drawView();
+  drawView(); refreshDHistColors();
 });
 // Settings that only change which tracks are drawn: redraw the overlay if
 // shown (getVisibleTracksForOverlay() caches on their values).
 function refreshTracksOverlayIfShown(){ if(srTracksOverlayOn) drawView(); }
 $('sptTracksColorByD').addEventListener('change', refreshTracksOverlayIfShown);
+$('sptTracksColorByD').addEventListener('change', refreshDHistColors);
 $('sptShowTracksPct').addEventListener('change', refreshTracksOverlayIfShown);
 // Frame time/localization error only rescale an existing D (see
 // recomputeSptD() above) — Search range/Memory/Min track length change
@@ -29999,7 +30000,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.1-dev · build 2026-12-26c — development version after v0.14.0.`);
+log(`webSMLM v0.14.1-dev · build 2026-12-26d — development version after v0.14.0.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -30462,10 +30463,12 @@ function computeHist(col, vals, unit, markers, logY, reach=-Infinity){
   let ymax=0; for(const c of hist) if(c>ymax)ymax=c; ymax*=1.08;
   histData={col,unit,n:vals.length,lo,hi,nb,bw,hist,ymax,markers:markers||[],logY:!!logY,curve:null}; histView={x0:lo,x1:hi};
 }
-// Fills of the D histogram's bars while the reconstruction is coloured by mean D: the colour of a log10(D) in the image; else null.
+// Fills of the D histogram's bars while the right panel shows D as a colour: that colour of a log10(D), of the image (Colour by
+// mean D) or else of the tracks drawn over it (Colour tracks by mean D); else null.
 function histDColors(){
-  if(!histData.logX || !lastResult || !lastResult._hasD || !paramValue('dcolor')) return null;
-  const {lo,hi}=srDColor(paramValue('sptDPlotMin'),paramValue('sptDPlotMax')), lut=getLUT(paramValue('lut'));
+  if(!histData.logX || !lastResult || !lastResult._hasD) return null;
+  const image=paramValue('dcolor'); if(!image && !(srTracksOverlayOn && paramValue('sptTracksColorByD'))) return null;
+  const {lo,hi}=srDColor(paramValue('sptDPlotMin'),paramValue('sptDPlotMax')), lut=getLUT(image?paramValue('lut'):'fire');
   return v=>{ const i=Math.round(255*Math.max(0,Math.min(1,(v-lo)/(hi-lo))))*3; return `rgb(${lut[i]},${lut[i+1]},${lut[i+2]})`; };
 }
 // Repaints a D histogram on screen after a change of those colours.

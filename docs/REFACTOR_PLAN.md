@@ -8,7 +8,7 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
 
 Each is contained and has its building blocks in place.
 
-- **Colour the reconstruction by track or cell**, as **Colour by mean D** does: another colour field in `srColorGetter()`, with a
+- **Colour the reconstruction by track or cell**, as **Colour image by mean D** does: another colour field in `srColorGetter()`, with a
   colour map that keeps neighbouring numbers apart.
 - **sSMLM neighbour filter**: drop a pair with too few confirmed pairs around it, as `sSMLMAnalyzer` does.
 - **Position donor without ALEX**: the row (**Via distances and angles**) shows only while ALEX is ticked, although the

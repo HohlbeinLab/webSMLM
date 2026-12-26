@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Colour by mean D (webSMLM.html, srDColor()/toggleColorByD()): localizations coloured by log10(D) of their track over D plot
+// Colour image by mean D (webSMLM.html, srDColor()/toggleColorByD()): localizations coloured by log10(D) of their track over D plot
 // min/max, D ≤ 0 at the low end, D above the range at the high end, localizations without a D not drawn; the same in the
 // bitmap, the point cloud and the tilted view, and on the GPU where there is one. Switching it off brings back what was there.
 import { launchPage } from '../lib/launch.mjs';
@@ -57,6 +57,11 @@ try {
       return { text: [...doc.querySelectorAll('text')].map(t => t.textContent), fills: new Set([...doc.querySelectorAll('rect')].map(q => q.getAttribute('fill')).filter(f => /^rgb\(/.test(f))).size }; };
     const on = plot(); drawSptDHist(); const title = $('rawTitle').textContent; _set('dcolor', false); const off = plot(); histView = { x0: -1, x1: 0 }; const zoom = renderPlotBothFormats(drawHistogram).svgText; _set('dcolor', true); lastSpt = keep;
     return { on, off, title, zoom: ['>0.2<', '>0.5<'].every(t => zoom.includes(t)) }; });
+  const tr = await page.evaluate(() => { const keep = lastSpt; lastSpt = { diffCoeffs: Array.from({ length: 400 }, (_, i) => 0.005 * 1.018 ** i), trackLengths: [30, 30, 30, 30], nTracks: 4 }; $('dcolor').checked = false; drawSptDHist(); syncButtons(); const lut = $('lut').value;
+    const at = () => { const d = $('raw').getContext('2d').getImageData(0, 0, $('raw').width, $('raw').height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 150 && d[i + 2] < 60) n++; return n; };   // red to yellow
+    const plain = at(); $('sptShowTracksBtn').click(); const on = at(); _set('sptTracksColorByD', false); const magenta = at(); _set('sptTracksColorByD', true); $('srTracksOverlayBtn').click(); const hidden = at();
+    $('dcolor').checked = true; $('lut').value = lut; lastSpt = keep; syncButtons(); return { plain, on, magenta, hidden }; });
+  check('D histogram: bars in the track colours while tracks are shown by D', tr.on > 1000 && !tr.plain && !tr.magenta && !tr.hidden, tr);
   check('D histogram: labels 0.01, 0.1, 1, 10 and the unit µm²/s', ['0.01', '0.1', '1', '10', 'D (µm²/s)'].every(t => hist.on.text.includes(t)) && !hist.on.text.some(t => /log10|^-/.test(t)), hist.on.text);
   check('D histogram: bars in the image colours only while coloured by D', hist.on.fills > 10 && hist.off.fills === 0, [hist.on.fills, hist.off.fills]);
   check('D histogram: 2 and 5 labelled when zoomed in', hist.zoom, hist.title);
@@ -69,5 +74,5 @@ try {
 } catch (err) { check('the checks ran', false, String(err?.stack || err)); } finally { await browser.close(); }
 
 writeResults('test-color-by-d', { results });
-if (failures.length) { console.error(`Colour by mean D: ${failures.length} FAILED`); process.exit(1); }
-console.log('Colour by mean D: PASS');
+if (failures.length) { console.error(`Colour image by mean D: ${failures.length} FAILED`); process.exit(1); }
+console.log('Colour image by mean D: PASS');
