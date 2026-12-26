@@ -1769,7 +1769,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.1-dev · build 2026-12-26e</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.1-dev · build 2026-12-26f</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -6698,7 +6698,7 @@ async function loadMultiIfdStreaming(file, fileSize, onLog=log){
   // at byte 8, an 8-byte entry count, 20-byte entries with 8-byte count/value
   // fields (LONG8 = type 16) and an 8-byte next-IFD offset.
   const magic=u16(hd,2), big=magic===43;
-  if(magic!==42 && !big) throw new Error('not a TIFF file');
+  if(magic!==42 && !big) throw new Error('not a TIFF, ND2 or FITS file, or the file is damaged (no TIFF header found)');
   if(big && u16(hd,4)!==8) throw new Error('unsupported BigTIFF offset size');
   const CNT=big?8:2, ENT=big?20:12, INL=big?8:4, NXT=big?8:4;
   const count=(dv,o)=>big?u64(dv,o):u16(dv,o);
@@ -6782,7 +6782,7 @@ async function loadTiff(fileBuf, fileSize, onLog=log){
   const ifds=UTIF.decode(fileBuf);
   // Non-TIFF bytes decode to one empty IFD: check t256/t257 for a clean error.
   if(!ifds.length || !ifds[0].t256 || !(ifds[0].t256[0]>0) || !ifds[0].t257 || !(ifds[0].t257[0]>0))
-    throw new Error('not a readable TIFF file (no valid image dimensions found — native Nikon ND2 binaries are not supported yet)');
+    throw new Error('not a TIFF, ND2 or FITS file, or the file is damaged (no valid image dimensions found)');
   UTIF.decodeImage(fileBuf, ifds[0]);                 // decode first -> dimensions
   const w=ifds[0].width, h=ifds[0].height, n=ifds.length, px=paramValue('pxnm');
   const frameBytes=w*h*4, need=n*frameBytes, budget=readBudget();
@@ -29961,7 +29961,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.1-dev · build 2026-12-26e — development version after v0.14.0.`);
+log(`webSMLM v0.14.1-dev · build 2026-12-26f — development version after v0.14.0.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
