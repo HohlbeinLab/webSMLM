@@ -15,7 +15,7 @@ Each is contained and has its building blocks in place.
 
 ## Multicolour
 
-`channel_id` is the start (0.14.1-dev): it is read from and written to localization files, shown and filtered in the table, and
+`channel_id` is the start (0.14.1): it is read from and written to localization files, shown and filtered in the table, and
 localizations of different channels are never merged or linked. webSMLM does not yet *assign* channels, and does
 not show them. Next, in this order:
 
@@ -40,7 +40,7 @@ the dyes, a bead movie seen in all channels, one sample per dye alone (it gives 
 
 ## Ideas from Picasso 1.0
 
-Reviewed 2026-12-25 (its files, with lengths in nm, load since 0.14.1-dev). Worth considering here:
+Reviewed 2026-12-25 (its files, with lengths in nm, load since 0.14.1). Worth considering here:
 
 - **Decorrelation analysis** (Descloux et al., *Nat. Methods* 2019): a resolution from one image, without halves or a threshold;
   a useful second opinion beside FRC, and the FFTs exist.
