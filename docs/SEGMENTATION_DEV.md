@@ -83,8 +83,11 @@ the code changes.
   this family share `makeSeqChannel()` (a seq-keyed promise map, one persistent `onmessage`, per-worker
   errors). `segForwardTiled()` cuts at most `maxLive` (8) tiles ahead of the finished ones. A worker reuses its
   arena for any tile no larger than it and frees it after every run (`{segFree}` from `segForwardCpu()` and the
-  load's worker self-test, `segWorkerSelfTest()`); it keeps only the weights of the model it last ran, counted
-  while that model is selected. One more worker of the family, outside the pool, runs the post-processing
+  load's worker self-test, `segWorkerSelfTest()`); the buffers are detached (`transfer(0)`), since an idle
+  worker's garbage collection takes ~10 s to give them back. It keeps only the weights of the model it last ran, and
+  `segWorkersRelease()` (another method chosen, a model unloaded, the end of a headless run) makes it drop those too unless
+  that model is selected. `segModelsResidentBytes()` counts the workers' copies, the Mem readout also the arenas of a run
+  going on (`_segArenasNow`). One more worker of the family, outside the pool, runs the post-processing
   (`segPostRun(kind, p, tag)`, `getSegPostWorker()`): `segPost` = the model's distance-watershed (+ the label
   areas), `segWs` = the one-shot Watershed (`hWatershedLabels()`); both stringified into `segWorkerSource()` with
   `SEG_DW_SCALE`, so the labels are those of the main-thread functions bit for bit, and the startup self-test runs

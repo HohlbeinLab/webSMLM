@@ -1644,6 +1644,14 @@ imperfect ~65–70% correlation with role (consistent with the 1st order's
 spectral smearing broadening its PSF relative to the undispersed 0th) —
 too unreliable to gate on, so it isn't used as a filter at all, only
 reported (`sigma1st`, below).
+**Stray-pair filter** (`pairNeighbourFilter()`, `sSmlmMinNeighbours`/`sSmlmNeighbourDist`,
+off at 0): after pairing, a pair is kept only if at least that many other
+pairs, all frames together, lie within the distance of its 0th order; the
+result's `nStray` counts the dropped ones. It is `sSMLMAnalyzer`'s "Remove
+Lone Points" (default there 7 within 100 nm; its code asks for one neighbour
+more than its manual says, webSMLM follows the manual). With simulated lines and
+random background, 3 within 100 nm keeps 99.6 % of the true pairs and 1.5 % of the
+chance pairs.
 **2-point pairs only for now**
 (0th+1st) — multi-order chaining, and FFT-based automatic angle/distance
 detection (`sSMLMAnalyzer`'s `AngleAnalyzer.java` renders localizations to
@@ -4083,6 +4091,8 @@ Spectrally resolved SMLM, diffraction-grating pair finding.
 | `sSmlmBgProfile` | Background profile | enum (`rect`, `circle`) | — | — | — | `rect` |
 | `sSmlmAngleCenter` | sSMLM pair primary angle (deg) | number | -180 | 180 | 1 | 0 |
 | `sSmlmAngleTol` | sSMLM pair angle tolerance (± deg) | number | 0 | 90 | 1 | 5 |
+| `sSmlmMinNeighbours` | Min. neighbour pairs (0 = off) | number | 0 | 1000 | 1 | 0 |
+| `sSmlmNeighbourDist` | Neighbour distance (nm) | number | 1 | 10000 | 10 | 100 |
 
 **In-app "more info…" popup** (`hint-sSMLM` in `webSMLM.html`; synced by
 `tools/sync_hints.mjs` — edit here, then run the script, never edit the
@@ -4092,6 +4102,7 @@ Spectrally resolved SMLM, diffraction-grating pair finding.
 <p>Pairs 0th/1st-order localizations from a diffraction grating placed in the emission path — each emitter appears twice per frame, offset by a wavelength-dependent distance at a <b>fixed, known bearing</b> (not just orientation — <b>Primary angle</b> is a genuine direction, e.g. 0° always means the 1st order sits to the same side of every 0th order in the image). A point qualifies as a 0th order only if it has a candidate on that bearing AND no candidate on the opposite bearing (which would mean it's more likely someone else's 1st order) — this needs no brightness signal, since real data shows brightness alone doesn't reliably tell 0th from 1st order here. The paired position is the <b>0th order's own</b> — undispersed, so its centroid is the true emitter position — not the midpoint between the two (that would blur position by up to half the per-emitter spectral offset). The inter-order distance is stored in its own <b>dist</b> field (never <b>z</b> — kept independent so a future 3D-fit result could carry real depth and spectral distance at once), so the depth-coding render option (Rendering → Colour by depth/distance) shows it directly as a wavelength proxy with no other change needed. The 1st order's own raw position and the pair's own directed bearing are also kept, as <b>x2</b>/<b>y2</b>/<b>pairAngle</b> — a pair's full geometry, not just distance and the 0th order's own position. Localizations that don't find an unambiguous pair within the window are dropped from the result entirely.</p>
 <p>Localizing with <b>Gauss MLE rotated elliptical</b> first (Fit method, above — <b>3D localisation</b> unchecked fixes its angle to Primary angle below, exactly this section's own bearing) gives BOTH orders a genuine per-axis σx/σy after <b>Pair &amp; plot sSMLM</b>, instead of the single symmetric-σ proxy (<code>sigma1st</code>) every other method reports for the spectrally-smeared 1st order.</p>
 <p><b>Background profile</b> (Rectangle/Circle, default Rectangle) is the shape Preview pairs' own automatic distance fit assumes for the region the localizations occupy, when modelling the "random unpaired pairs" background — a rectangular camera FOV and a circular field-stop/aperture are both real optical setups, and which one applies isn't reliably guessable from the point cloud alone, so it's a plain choice rather than auto-detected. Changing it re-fits automatically once a fit already exists, rather than just clearing the old one. See <a href="https://websmlm.readthedocs.io/en/latest/content/09-references-further-reading.html" target="_blank" rel="noopener">References &amp; further reading</a> for the two background formulas' own citations.</p>
+<p><b>Min. neighbour pairs</b> and <b>Neighbour distance (nm)</b> remove stray pairs: two unrelated localizations that happen to lie at the right distance and angle. Such pairs are spread at random, while real ones pile up on the structure. A pair stays only if at least that many other pairs, from all frames together, lie within the distance. <b>0</b> (default) switches the filter off; 3 to 7 pairs within 100 nm is a good start. The log says how many pairs were kept. If real, sparse parts of the structure disappear, lower the number or raise the distance. Two limits: a chance pair on top of the structure stays, and a molecule that blinks many times in one place counts as its own neighbour. Correct the drift before pairing, because drift spreads the pairs out. Pairing for smFRET does not use the filter.</p>
 <p><b>Preview pairs</b> computes the candidate pool AND immediately fits it (no separate button needed — Distance min/max/Primary angle/Angle tolerance below are filled in automatically, so they already reflect this dataset's own real peak instead of generic defaults): Distance min/max from a fitted background-plus-Gaussian-signal model (<b>Background profile</b> picks whether the background assumes a rectangular or circular region), Primary angle/Angle tolerance from the angle histogram's own peak (its half-max width) — all four are starting points you can still widen by hand; changing <b>Background profile</b> re-fits automatically too. <b>Show histograms</b> draws the underlying data: a distance histogram (every candidate pair in range, any angle) by default, or a polar (rose) angle histogram restricted to the current distance window via the toggle next to the raw panel's own title (labelled <b>Distances</b>/<b>Angles</b>, whichever it would switch to). Both histograms are accumulated across ALL frames (only same-frame localizations are ever compared to each other — the accumulation just pools every frame's own candidates into one plot); both also overlay their own fitted curve. Narrow the fields further by typing, or by dragging the marker lines directly on either plot (two vertical lines on <b>Distances</b>; a magenta Primary-angle line plus two red tolerance lines, rotating around the origin, on <b>Angles</b>) — then click <b>Pair &amp; plot sSMLM</b> to commit.</p>
 <p><b>Pair &amp; plot sSMLM</b> replaces the current localizations with one row per accepted pair (refuses if the current result already has real 3D <b>z</b> from an astigmatic fit method, or is already-paired output) and switches the reconstruction's own Colour map to the HSV (blue loop) scheme automatically. <b>Unpair</b> restores the original, unpaired localizations, AND restores whichever Colour map was selected before Pair switched it — not left on HSV (blue loop) regardless of what it replaced.</p>
 <p><i>2-point pairs only (0th+1st) for now — multi-order chaining is not yet implemented, see <code>docs/REFACTOR_PLAN.md</code>.</i> Ported from <a href="https://github.com/HohlbeinLab/sSMLMAnalyzer" target="_blank" rel="noopener">HohlbeinLab/sSMLMAnalyzer</a> — see <a href="https://websmlm.readthedocs.io/en/latest/content/09-references-further-reading.html" target="_blank" rel="noopener">References &amp; further reading</a>.</p>
@@ -4942,12 +4953,12 @@ const result = await window.webSMLM.analyze({
   `pairCore()` (spectral SMLM pairing, see **sSMLM** in `CLAUDE.md`) right
   after Localize, before drift/NeNA/FRC — the headless equivalent of
   clicking **Pair & plot sSMLM**. `config.sSmlmDistMin`/`sSmlmDistMax`/`sSmlmAngleCenter`/
-  `sSmlmAngleTol` (ordinary `PARAMS` fields) configure
+  `sSmlmAngleTol`/`sSmlmMinNeighbours`/`sSmlmNeighbourDist` (ordinary `PARAMS` fields) configure
   the window. `pairCore()` itself throws — propagating as a rejected
   `analyze()` promise, same "throws immediately" precedent as this API's
   other preconditions — if the localizations already have real 3D `z` (a 3D
   fit method) or already have a `dist` field (already-paired output).
-  `result.sSmlmPair` records `{nPairs, nInput, meanDistance, stdDistance}`
+  `result.sSmlmPair` records `{nPairs, nStray, nInput, meanDistance, stdDistance}`
   (`null` if `sSmlmPair` wasn't requested); on success `result.locs` (and
   therefore `result.csvText`/`result.reconstructionPng`) reflect the
   *paired* set, same as an interactive Pair replacing `lastResult.locs`.
@@ -5212,7 +5223,7 @@ const result = await window.webSMLM.analyze({
   positions (drift correction mutates in place), so `csvText`/the
   reconstruction/NeNA/FRC all see corrected coordinates automatically, same
   as the interactive pipeline.
-- `sSmlmPair` is `{nPairs, nInput, meanDistance, stdDistance}` when
+- `sSmlmPair` is `{nPairs, nStray, nInput, meanDistance, stdDistance}` when
   `sSmlmPair` was requested, else `null` — `locs` already reflects the
   *paired* set (fewer rows, each carrying `dist` instead of the raw pair's
   two separate rows), so `csvText`/`reconstructionPng`/any subsequent
@@ -5611,7 +5622,7 @@ redundant with the log's own summary line and can run into the thousands);
 Localize (`--sSmlmDistMin`/`--sSmlmDistMax`/`--sSmlmAngleCenter`/
 `--sSmlmAngleTol`, ordinary `PARAMS` overrides,
 configure the window; `summary.json`'s `sSmlmPair` field records
-`nPairs`/`nInput`/`meanDistance`/`stdDistance`) — see
+`nPairs`/`nStray`/`nInput`/`meanDistance`/`stdDistance`) — see
 [§8](#8-headless-api-window-websmlm)'s `config.sSmlmPair`. `--sptTrack`
 links localizations into trajectories and computes a per-track diffusion
 coefficient, AFTER `--correctDrift`/`--computeNeNA`/`--computeFRC` (the

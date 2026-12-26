@@ -480,7 +480,9 @@ what makes GUI and command-line use interchangeable.
   al., Nano Lett. 2022; port of HohlbeinLab/sSMLMAnalyzer). Roles by **direction**, not brightness:
   `sSmlmAngleCenter` is a signed bearing; a 0th-order candidate has an outgoing match on that bearing
   and none on the opposite one. Position = the 0th order's own; distance in `dist` (colour-by-
-  distance). 2-point pairs only.
+  distance). 2-point pairs only. `pairNeighbourFilter()` (`sSmlmMinNeighbours`, 0 = off; within `sSmlmNeighbourDist`)
+  drops stray pairs at the end of `pairCore()`; smFRET's configs leave it out (single sites have no neighbours). Test:
+  `tests/cpu/test-ssmlm-stray-pairs.mjs`.
   - **Preview pairs** scans wide (0 to max(6000 nm, Distance max), angle 0±90°) and auto-fits:
     distance first (background PDF of random points in the locs' bounding box — rectangle, Philip
     2007 TRITA-MAT-07-MA-10 §4, often mis-cited as 1991; or disk, Solomon 1978 — plus a Gaussian,
@@ -689,7 +691,7 @@ what makes GUI and command-line use interchangeable.
     Alt+P/F/S pixel size, frame time, panel layout (any Shift state).
   - `makeNavigator()` handles pan/zoom; click tools check `wasDrag()` so a pan doesn't plant points.
   - Mem readout (`updateMemReadout()`, polled): webSMLM's estimate (movie cache, locs, render, PSF kernel,
-    loaded segmentation models, live segmentation cache), plus real heap/device RAM where
+    loaded segmentation models with the workers' copies, the tile arenas of a segmentation going on, live segmentation cache), plus real heap/device RAM where
     the browser exposes them (not Safari). `maybeShowMemWarning()`: one pop-up per page load on
     constrained devices.
   - Open issue: a zoomed crop view sometimes reverts, cause unknown; `refitCanvases()` logs a temporary

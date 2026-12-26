@@ -85,27 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2832  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3882  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4112  synthetic stack generator ("Simulate movie")
-    validation       6926  ground-truth scoring for simulated data ("Compare to GT")
-    detect           7864  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8100  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           8778  super-resolution accumulation, view, colour maps, plots
-    workers         11735  frame-parallel detect/fit worker pool
-    gpu             12468  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
-    export          15099  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15605  astigmatic width-vs-z bead calibration
-    drift           16018  AIM and cross-correlation drift correction
-    locprecision    17967  NeNA and FRC
-    sSMLM           19114  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19725  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        21816  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             22953  single-particle tracking and diffusion coefficients
-    pipeline        25592  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26591  Micro-Manager/pycromanager bridge (experimental)
-    table           30089  localizations table, filters, histograms, clustering
-    headless API    30733  window.webSMLM.analyze()/analyzeBatch()
+    params           2835  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3889  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4119  synthetic stack generator ("Simulate movie")
+    validation       6933  ground-truth scoring for simulated data ("Compare to GT")
+    detect           7871  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8107  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           8785  super-resolution accumulation, view, colour maps, plots
+    workers         11742  frame-parallel detect/fit worker pool
+    gpu             12487  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
+    export          15118  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15624  astigmatic width-vs-z bead calibration
+    drift           16037  AIM and cross-correlation drift correction
+    locprecision    17986  NeNA and FRC
+    sSMLM           19133  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          19780  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        21871  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23012  single-particle tracking and diffusion coefficients
+    pipeline        25653  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26652  Micro-Manager/pycromanager bridge (experimental)
+    table           30150  localizations table, filters, histograms, clustering
+    headless API    30794  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1769,7 +1769,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.1-dev · build 2026-12-26g</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.1-dev · build 2026-12-26h</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2510,6 +2510,8 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           </select></label>
         <label class="row" title="Direction from 0th to 1st order (0° = right, counter-clockwise; Preview pairs fits it)">Primary angle (deg) <input type="number" id="sSmlmAngleCenter" value="0" min="-180" max="180" step="1" class="num"></label>
         <label class="row" title="Accepted deviation from the primary angle (±)">Angle tolerance (± deg) <input type="number" id="sSmlmAngleTol" value="5" min="0" max="90" step="1" class="num"></label>
+        <label class="row" title="Stray-pair filter of Pair &amp; plot sSMLM: keep a pair only if at least this many other pairs (all frames together) lie within Neighbour distance. 0 = off; 3 to 7 is a good start. Not used for smFRET.">Min. neighbour pairs <input type="number" id="sSmlmMinNeighbours" value="0" min="0" max="1000" step="1" class="num"></label>
+        <label class="row" title="Radius around a pair&#x27;s 0th order in which Min. neighbour pairs counts the other pairs">Neighbour distance (nm) <input type="number" id="sSmlmNeighbourDist" value="100" min="1" max="10000" step="10" class="num"></label>
         <div class="btnrow" style="margin-top:6px">
           <button id="sSmlmPreviewBtn" disabled title="Preview candidate pairs as distance/angle histograms, without committing">Preview pairs</button>
           <button id="sSmlmHistBtn" disabled title="Show the candidate distance/angle histograms (Distances shown first; toggle next to the raw panel title switches between the two)">Show histograms</button>
@@ -2523,6 +2525,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <p>Pairs 0th/1st-order localizations from a diffraction grating placed in the emission path — each emitter appears twice per frame, offset by a wavelength-dependent distance at a <b>fixed, known bearing</b> (not just orientation — <b>Primary angle</b> is a genuine direction, e.g. 0° always means the 1st order sits to the same side of every 0th order in the image). A point qualifies as a 0th order only if it has a candidate on that bearing AND no candidate on the opposite bearing (which would mean it's more likely someone else's 1st order) — this needs no brightness signal, since real data shows brightness alone doesn't reliably tell 0th from 1st order here. The paired position is the <b>0th order's own</b> — undispersed, so its centroid is the true emitter position — not the midpoint between the two (that would blur position by up to half the per-emitter spectral offset). The inter-order distance is stored in its own <b>dist</b> field (never <b>z</b> — kept independent so a future 3D-fit result could carry real depth and spectral distance at once), so the depth-coding render option (Rendering → Colour by depth/distance) shows it directly as a wavelength proxy with no other change needed. The 1st order's own raw position and the pair's own directed bearing are also kept, as <b>x2</b>/<b>y2</b>/<b>pairAngle</b> — a pair's full geometry, not just distance and the 0th order's own position. Localizations that don't find an unambiguous pair within the window are dropped from the result entirely.</p>
           <p>Localizing with <b>Gauss MLE rotated elliptical</b> first (Fit method, above — <b>3D localisation</b> unchecked fixes its angle to Primary angle below, exactly this section's own bearing) gives BOTH orders a genuine per-axis σx/σy after <b>Pair &amp; plot sSMLM</b>, instead of the single symmetric-σ proxy (<code>sigma1st</code>) every other method reports for the spectrally-smeared 1st order.</p>
           <p><b>Background profile</b> (Rectangle/Circle, default Rectangle) is the shape Preview pairs' own automatic distance fit assumes for the region the localizations occupy, when modelling the "random unpaired pairs" background — a rectangular camera FOV and a circular field-stop/aperture are both real optical setups, and which one applies isn't reliably guessable from the point cloud alone, so it's a plain choice rather than auto-detected. Changing it re-fits automatically once a fit already exists, rather than just clearing the old one. See <a href="https://websmlm.readthedocs.io/en/latest/content/09-references-further-reading.html" target="_blank" rel="noopener">References &amp; further reading</a> for the two background formulas' own citations.</p>
+          <p><b>Min. neighbour pairs</b> and <b>Neighbour distance (nm)</b> remove stray pairs: two unrelated localizations that happen to lie at the right distance and angle. Such pairs are spread at random, while real ones pile up on the structure. A pair stays only if at least that many other pairs, from all frames together, lie within the distance. <b>0</b> (default) switches the filter off; 3 to 7 pairs within 100 nm is a good start. The log says how many pairs were kept. If real, sparse parts of the structure disappear, lower the number or raise the distance. Two limits: a chance pair on top of the structure stays, and a molecule that blinks many times in one place counts as its own neighbour. Correct the drift before pairing, because drift spreads the pairs out. Pairing for smFRET does not use the filter.</p>
           <p><b>Preview pairs</b> computes the candidate pool AND immediately fits it (no separate button needed — Distance min/max/Primary angle/Angle tolerance below are filled in automatically, so they already reflect this dataset's own real peak instead of generic defaults): Distance min/max from a fitted background-plus-Gaussian-signal model (<b>Background profile</b> picks whether the background assumes a rectangular or circular region), Primary angle/Angle tolerance from the angle histogram's own peak (its half-max width) — all four are starting points you can still widen by hand; changing <b>Background profile</b> re-fits automatically too. <b>Show histograms</b> draws the underlying data: a distance histogram (every candidate pair in range, any angle) by default, or a polar (rose) angle histogram restricted to the current distance window via the toggle next to the raw panel's own title (labelled <b>Distances</b>/<b>Angles</b>, whichever it would switch to). Both histograms are accumulated across ALL frames (only same-frame localizations are ever compared to each other — the accumulation just pools every frame's own candidates into one plot); both also overlay their own fitted curve. Narrow the fields further by typing, or by dragging the marker lines directly on either plot (two vertical lines on <b>Distances</b>; a magenta Primary-angle line plus two red tolerance lines, rotating around the origin, on <b>Angles</b>) — then click <b>Pair &amp; plot sSMLM</b> to commit.</p>
           <p><b>Pair &amp; plot sSMLM</b> replaces the current localizations with one row per accepted pair (refuses if the current result already has real 3D <b>z</b> from an astigmatic fit method, or is already-paired output) and switches the reconstruction's own Colour map to the HSV (blue loop) scheme automatically. <b>Unpair</b> restores the original, unpaired localizations, AND restores whichever Colour map was selected before Pair switched it — not left on HSV (blue loop) regardless of what it replaced.</p>
           <p><i>2-point pairs only (0th+1st) for now — multi-order chaining is not yet implemented, see <code>docs/REFACTOR_PLAN.md</code>.</i> Ported from <a href="https://github.com/HohlbeinLab/sSMLMAnalyzer" target="_blank" rel="noopener">HohlbeinLab/sSMLMAnalyzer</a> — see <a href="https://websmlm.readthedocs.io/en/latest/content/09-references-further-reading.html" target="_blank" rel="noopener">References &amp; further reading</a>.</p>
@@ -3017,6 +3020,10 @@ const PARAMS = {
   // assigns the roles) ± tolerance (default ±5°, from the reference data).
   sSmlmAngleCenter: { type:'number', id:'sSmlmAngleCenter', label:'sSMLM pair primary angle (deg)', min:-180, max:180, step:1, default:0, int:false },
   sSmlmAngleTol: { type:'number', id:'sSmlmAngleTol', label:'sSMLM pair angle tolerance (± deg)', min:0, max:90, step:1, default:5, int:false },
+  // Stray-pair filter (pairNeighbourFilter()): pairs with fewer other pairs
+  // than this within the distance are dropped; 0 = off.
+  sSmlmMinNeighbours: { type:'number', id:'sSmlmMinNeighbours', label:'Min. neighbour pairs', min:0, max:1000, step:1, default:0, int:true },
+  sSmlmNeighbourDist: { type:'number', id:'sSmlmNeighbourDist', label:'Neighbour distance (nm)', min:1, max:10000, step:10, default:100, int:false },
 
   // ---- smFRET (experimental) ----
   // smfretAvgFrames: frames (from frame 1) averaged into the SOI composite,
@@ -12117,7 +12124,7 @@ function fftWorkerSource(){
 // only the selected model. Messages: {ping} -> {pong}; {segInit, key, compiled, wts} replaces the held model;
 // {segTile, seq, key, tile, EW, EH} -> {seq, out, feat} (both transferred) or {seq, err}; another key than
 // the held one -> {seq, err:'model not loaded'}. The tile arena is reused for any tile no larger than it;
-// {segFree} drops it (the weights stay), {segStat, seq} -> {seq, key, arena:[EW, EH] or null}. Post-processing
+// {segFree} frees it (the weights stay), {segDrop} frees the model too, {segStat, seq} -> {seq, key, arena:[EW, EH] or null}. Post-processing
 // (segPostRun()): {segPost, seq, fg, dist, w, h, fgThreshold, hMin, minAreaPx} -> {seq, labels, areas, ms} and
 // {segWs, seq, img, w, h, hMin, threshold, peakFlooding, invert} -> {seq, labels, ms} (the buffers are transferred).
 const SEG_WORKER_PRELUDE="let _segNet=null;";
@@ -12160,7 +12167,13 @@ function segWorkerSource(){
         return;
       }
       if(d.segInit){ _segNet={key:d.key, c:d.compiled, wts:d.wts, arena:null}; return; }
-      if(d.segFree){ if(_segNet) _segNet.arena=null; return; }
+      if(d.segFree||d.segDrop){
+        // Detached, not just dropped: an idle worker's garbage collection can take ten seconds to give it back.
+        if(_segNet && _segNet.arena && ArrayBuffer.prototype.transfer) for(const b of [..._segNet.arena.bufs, _segNet.arena.scr.pad]) b.buffer.transfer(0);
+        if(_segNet) _segNet.arena=null;
+        if(d.segDrop) _segNet=null;
+        return;
+      }
       if(d.segStat){ postMessage({seq:d.seq, key:_segNet?_segNet.key:null, arena:_segNet&&_segNet.arena?[_segNet.arena.EW,_segNet.arena.EH]:null}); return; }
       if(d.segTile){
         if(!_segNet || _segNet.key!==d.key){ postMessage({seq:d.seq, err:'model not loaded'}); return; }
@@ -12194,12 +12207,18 @@ async function getSegWorkerPool(){
 function segWorkerRunners(workers, model){
   return workers.map(wk=>async (tile, EW, EH)=>{
     for(let attempt=0;;attempt++){
-      if(wk._segKey!==model.key){ wk.postMessage({segInit:1, key:model.key, compiled:model.compiled, wts:model.wts}); wk._segKey=model.key; }
+      if(wk._segKey!==model.key){ wk.postMessage({segInit:1, key:model.key, compiled:model.compiled, wts:model.wts}); wk._segKey=model.key; wk._segBytes=model.bytes; }
       const t=tile.slice();
       try{ const r=await dispatchSegWorker(wk, {segTile:1, key:model.key, tile:t, EW, EH}, [t.buffer]); return {out:r.out, feat:r.feat}; }
       catch(err){ if(attempt===0 && err.message==='model not loaded'){ wk._segKey=null; continue; } throw err; }
     }
   });
+}
+// Frees the workers' copies of every model but the selected one: called when another method is chosen, a model is
+// unloaded or a headless run ends. A run still using such a copy gets it back (segWorkerRunners()).
+function segWorkersRelease(){
+  const sel=segSelectedModel();
+  for(const wk of _segPool||[]) if(wk._segKey && wk._segKey!==(sel && sel.key)){ wk.postMessage({segDrop:1}); wk._segKey=null; }
 }
 // Post-processing off the main thread (MODULE: segmodel): a model's distance-watershed (kind 'post', p = {fg, dist, w,
 // h, fgThreshold, hMin, minAreaPx}) and the one-shot Watershed (kind 'ws', p = {img, w, h, hMin, threshold,
@@ -19162,9 +19181,37 @@ async function sSmlmCandidates(locs, px, distMin, distMax, angleCenter, angleTol
 // a candidate's forward bearing (i->j) from its backward one (j->i, exactly
 // 180° from the forward one), and to score how close either is to acNorm.
 function angleDiff360(a,b){ let d=Math.abs(a-b)%360; if(d>180) d=360-d; return d; }
+// Stray-pair filter (sSMLMAnalyzer's "Remove Lone Points"): the pairs with at least minN other pairs within distNm
+// of their position, all frames together. A grid no finer than ~4M cells; counting stops at minN.
+function pairNeighbourFilter(pairs, px, minN, distNm){
+  const n=pairs.length, R=distNm/px, R2=R*R;
+  let x0=Infinity, y0=Infinity, x1=-Infinity, y1=-Infinity;
+  for(const L of pairs){ if(L.x<x0) x0=L.x; if(L.x>x1) x1=L.x; if(L.y<y0) y0=L.y; if(L.y>y1) y1=L.y; }
+  const cell=Math.max(R, Math.sqrt((x1-x0+R)*(y1-y0+R)/4e6)), nx=Math.floor((x1-x0)/cell)+1, ny=Math.floor((y1-y0)/cell)+1;
+  const cellOf=L=>Math.floor((L.y-y0)/cell)*nx+Math.floor((L.x-x0)/cell);
+  // Counting sort: positions in cell order, start[c]..start[c+1] = cell c.
+  const start=new Uint32Array(nx*ny+1), X=new Float64Array(n), Y=new Float64Array(n);
+  for(const L of pairs) start[cellOf(L)+1]++;
+  for(let c=0;c<nx*ny;c++) start[c+1]+=start[c];
+  const at=start.slice();
+  for(const L of pairs){ const k=at[cellOf(L)]++; X[k]=L.x; Y[k]=L.y; }
+  return pairs.filter(L=>{
+    const c=cellOf(L), cx=c%nx, cy=(c-cx)/nx, xa=Math.max(0,cx-1), xb=Math.min(nx-1,cx+1);
+    let left=minN+1;                                      // the pair finds itself, too
+    for(let y=Math.max(0,cy-1);y<=Math.min(ny-1,cy+1);y++)
+      for(let k=start[y*nx+xa], e=start[y*nx+xb+1];k<e;k++){
+        const dx=X[k]-L.x, dy=Y[k]-L.y;
+        if(dx*dx+dy*dy<=R2 && --left===0) return true;
+      }
+    return false;
+  });
+}
 // Pairs locs into 0th/1st-order matches by direction (see the banner).
 // Returns a new, smaller array (one row per pair); locs untouched. config =
-// {sSmlmDistMin/Max, sSmlmAngleCenter/Tol}.
+// {sSmlmDistMin/Max, sSmlmAngleCenter/Tol} and, for the stray-pair filter,
+// {sSmlmMinNeighbours, sSmlmNeighbourDist} (left out by smFRET: its pairs are
+// single sites of one composite, which have no neighbours). nStray = pairs
+// the filter dropped.
 async function pairCore(locs, px, config, hooks={}){
   const { onLog=log, onProgress=setProg, onRecord=null } = hooks;
   // Throw (so every caller is protected) on real z (3D input) or an already
@@ -19209,8 +19256,7 @@ async function pairCore(locs, px, config, hooks={}){
   }
   qualifying.sort((a,b)=>a.dAng-b.dAng);   // closest-to-expected-bearing wins any shared-target conflicts
   const claimed=new Uint8Array(locs.length);
-  const paired=[];
-  let sumDist=0, sumDistSq=0;
+  let paired=[];
   for(let k=0;k<qualifying.length;k++){
     const q=qualifying[k];
     if(claimed[q.up]||claimed[q.down]) continue;   // a downstream point can still be shared by >1 qualifying upstream candidate — first (closest) wins
@@ -19225,19 +19271,27 @@ async function pairCore(locs, px, config, hooks={}){
       photons:L.photons, bg:L.bg, bgstd:L.bgstd, lpx:L.lpx, lpy:L.lpy, sigma:L.sigma,
       sigma1st:locs[q.down].sigma,
       sx0th:L.sx, sy0th:L.sy, sx1st:locs[q.down].sx, sy1st:locs[q.down].sy, ...(L.channel_id===undefined?{}:{channel_id:L.channel_id}) });
-    sumDist+=q.dist; sumDistSq+=q.dist*q.dist;
     if((k&8191)===0){ onProgress(50+50*k/qualifying.length); await tick(); }
   }
   onProgress(100);
-  const n=paired.length, meanDistance=n?sumDist/n:NaN;
-  const stdDistance=n?Math.sqrt(Math.max(0,sumDistSq/n-meanDistance*meanDistance)):NaN;
-  const nDropped=locs.length-2*n;
-  onLog(`${n.toLocaleString()} pair(s) from ${locs.length.toLocaleString()} localizations (${locs.length?(100*2*n/locs.length).toFixed(1):'0.0'}% paired)`
-    + (n?` — mean distance ${meanDistance.toFixed(0)} ± ${stdDistance.toFixed(0)} nm.`:'.'));
+  const distStats=()=>{ let s1=0, s2=0; for(const L of paired){ s1+=L.dist; s2+=L.dist*L.dist; } const m=paired.length, mean=m?s1/m:NaN;
+    return [mean, m?Math.sqrt(Math.max(0,s2/m-mean*mean)):NaN]; };
+  const distText=()=>paired.length ? ` — mean distance ${meanDistance.toFixed(0)} ± ${stdDistance.toFixed(0)} nm.` : '.';
+  let [meanDistance, stdDistance]=distStats();
+  const nFound=paired.length;
+  onLog(`${nFound.toLocaleString()} pair(s) from ${locs.length.toLocaleString()} localizations (${locs.length?(100*2*nFound/locs.length).toFixed(1):'0.0'}% paired)`+distText());
+  const minN=config.sSmlmMinNeighbours||0;
+  if(minN>0 && nFound){
+    paired=pairNeighbourFilter(paired, px, minN, config.sSmlmNeighbourDist);
+    [meanDistance, stdDistance]=distStats();
+    onLog(paired.length ? `Stray-pair filter: ${paired.length.toLocaleString()} pair(s) kept (${(100*paired.length/nFound).toFixed(1)}%), each with at least ${minN} other pair(s) within ${config.sSmlmNeighbourDist} nm`+distText()
+      : `!!! Stray-pair filter: none of the ${nFound.toLocaleString()} pairs has ${minN} other pair(s) within ${config.sSmlmNeighbourDist} nm — lower Min. neighbour pairs (0 = off) or raise Neighbour distance (nm).`);
+  }
+  const n=paired.length, nStray=nFound-n, nDropped=locs.length-2*nFound;
   // This result holds only the paired points (the smFRET composite still shows
   // every site, but that's the caller's business).
-  onLog(`→ this result now holds only these ${n.toLocaleString()} paired points; ${nDropped.toLocaleString()} localizations with no unambiguous partner are dropped from it (a site may still be visible elsewhere — e.g. smFRET's own SOI composite always shows every site, colour-marking a paired one rather than removing it).`);
-  return { locs:paired, nPairs:n, nInput:locs.length, meanDistance, stdDistance };
+  if(n) onLog(`→ this result now holds only these ${n.toLocaleString()} paired points; ${nDropped.toLocaleString()} localizations with no unambiguous partner are dropped from it (a site may still be visible elsewhere — e.g. smFRET's own SOI composite always shows every site, colour-marking a paired one rather than removing it).`);
+  return { locs:paired, nPairs:n, nStray, nInput:locs.length, meanDistance, stdDistance };
 }
 // Interactive layer around pairCore()/sSmlmCandidates().
 //   sSmlmOriginalLocs — the raw, unpaired locs, captured at the first Pair and
@@ -19627,14 +19681,15 @@ async function runSSmlmPair(){
   const busy=busyStart('Pair & plot sSMLM');
   try{
     const cfg={ sSmlmDistMin:paramValue('sSmlmDistMin'), sSmlmDistMax:paramValue('sSmlmDistMax'),
-      sSmlmAngleCenter:paramValue('sSmlmAngleCenter'), sSmlmAngleTol:paramValue('sSmlmAngleTol') };
+      sSmlmAngleCenter:paramValue('sSmlmAngleCenter'), sSmlmAngleTol:paramValue('sSmlmAngleTol'),
+      sSmlmMinNeighbours:paramValue('sSmlmMinNeighbours'), sSmlmNeighbourDist:paramValue('sSmlmNeighbourDist') };
     // Logged before pairing, as runSSmlmPair() (pairs the existing result).
     const cmdCfg={sSmlmPair:true, ...cfg};
     logCmd(cmdCfg, overrideWithFields(cmdCfg, 'runSSmlmPair()'));
     sSmlmPairContext='sSmlm';   // see its own declaration for what this decides later
     const r=await pairSSmlm(cfg, myEpoch);
     if(!r) return;   // superseded while pairCore() was running, see pairSSmlm()'s own comment
-    if(!r.nPairs){ log('no pairs found — widen the distance/angle window (see Preview pairs) and try again.'); return; }
+    if(!r.nPairs){ if(!r.nStray) log('no pairs found — widen the distance/angle window (see Preview pairs) and try again.'); return; }
     // Colour range = the distance window (every pair lies inside it).
     $('zmin').value=cfg.sSmlmDistMin; $('zmax').value=cfg.sSmlmDistMax;
     // Turn on colour by distance: it is the point of pairing, and without it the reconstruction looks
@@ -22702,16 +22757,19 @@ async function segForwardTiled(c, input, Wp, Hp, E, runTile, shouldStop=()=>fals
 const SEG_PATH_NAMES={gpu:'GPU', 'cpu-workers':'CPU workers', 'cpu-main':'main thread'};
 // The network's path for a status line: the GPU path names the adapter ("GPU (intel xe-lpg)"), so a slow integrated chip is visible.
 function segPathText(path, adapter){ return path==='gpu' && adapter ? `GPU (${adapter})` : SEG_PATH_NAMES[path]; }
+let _segArenasNow=0;                           // bytes of the tile arenas of the CPU runs going on now, for the Mem readout
 let _segForwardCount=0;                        // test hook: network runs (a map-cache hit adds none)
 // Loaded models, key -> model (§7.2): session-only, at most SEG_MAX_MODELS (Load model evicts the least
 // recently selected); survives data loads, rotation and cropping.
 const segModels=new Map();
-// Resident bytes of the registry: every model's weights and self-test feature map once, plus the selected
-// model's copy in each worker (a worker's tile arena is freed after every run).
+// Resident bytes of the registry: every model's weights and self-test feature map once, plus each worker's copy:
+// the selected model's (made at the latest by its next run), or the one the worker still holds if that is larger. The
+// tile arenas of a run are not in it (_segArenasNow; freed after every run).
 function segModelsResidentBytes(){
   let s=0; for(const m of segModels.values()) s+=m.bytes+(m.selftest.feat ? m.selftest.feat.byteLength : 0);
   const sel=segSelectedModel();
-  return s+(sel && _segPool ? sel.bytes*_segPool.length : 0);
+  for(const wk of _segPool||[]) s+=Math.max(sel ? sel.bytes : 0, wk._segKey ? wk._segBytes||0 : 0);
+  return s;
 }
 // Per-worker CPU arena budget (§4.5): min(cap, (B − R)/workers). R = residentBytes is the caller's: its
 // movie's decoded cache plus segModelsResidentBytes(). analyze() runs on a stack of its own, so this reads
@@ -22789,11 +22847,12 @@ async function segForwardCpu(model, input, Wp, Hp, {shouldStop=()=>false, onLog=
     }];
     path='cpu-main';
   }
-  const run=segChainRunner(runners, shouldStop, ()=>onProgress(100*(++done)/nTiles));
+  const run=segChainRunner(runners, shouldStop, ()=>onProgress(100*(++done)/nTiles)), arenas=runners.length*segArenaBytes(c, pick.E, pick.E, true);
+  _segArenasNow+=arenas;
   try{
     const r=await segForwardTiled(c, input, Wp, Hp, pick.E, run, shouldStop);
     return r.cancelled ? r : {...r, path};
-  } finally { if(pool) for(const wk of pool) wk.postMessage({segFree:1}); }   // queued after any tile still in flight
+  } finally { _segArenasNow-=arenas; if(pool) for(const wk of pool) wk.postMessage({segFree:1}); }   // queued after any tile still in flight
 }
 // The network as runStage's segModel stage (§7.6): on the GPU when useGpu is on, the model passed its GPU
 // self-test and a tile fits the limits; otherwise, or when the GPU path throws (a lost device), segForwardCpu().
@@ -24354,6 +24413,7 @@ function changeSegMethod(){
   _segMethodShown=v;
   if(v.startsWith('saved:')){ loadSavedSegModel(v.slice(6)).then(m=>{ if(!m) selectSegMethod('watershed'); }); return; }
   const m=segSelectedModel(); if(m) m.lastUsed=++_segUseClock;
+  segWorkersRelease();
   syncSegRows(); syncSegModelInfo(); refreshSegSourceDisplay();
   if($('applySegmentation').checked) runAutoSegmentation();
 }
@@ -24366,6 +24426,7 @@ function segEvictModels(){
     segLiveCacheDrop(segLive.cache, e=>e.modelKey===old.key);
     // after any GPU work in flight (a run may still be using the cache); the key is checked again then
     const key=old.key; runGpuExclusive(()=>{ if(_segGpuCache && _segGpuCache.key===key) destroySegGpuCache(); });
+    segWorkersRelease();
     log(`Segmentation model ${old.name} ${old.version} (${old.key}) unloaded — at most ${SEG_MAX_MODELS} models stay loaded; Load model… adds it again.`);
   }
 }
@@ -29171,13 +29232,13 @@ function updateMemReadout(){
   // Prospective cost of the next render with the current settings.
   const renderBytes = lastResult ? estimateReconBytes(lastResult.w*paramValue('mag'), lastResult.h*paramValue('mag'), paramValue('zcolor'), paramValue('rblur'), paramValue('renderMode'), locsN, paramValue('renderAs')) : 0;
   const kernelBytes = psfKernelBytes();
-  const segBytes = segModelsResidentBytes(), liveBytes = segLive.cache.bytes;
-  const estBytes = stackBytes+locsBytes+renderBytes+kernelBytes+segBytes+liveBytes;
+  const segBytes = segModelsResidentBytes(), arenaBytes = _segArenasNow, liveBytes = segLive.cache.bytes;
+  const estBytes = stackBytes+locsBytes+renderBytes+kernelBytes+segBytes+arenaBytes+liveBytes;
   const pct = budgetSet ? Math.round(100*estBytes/budget) : null;
   let text, title =
     `Estimated memory in use: ~${fmtBytes(stackBytes)} (the loaded or simulated movie, if cached) + `+
     `~${fmtBytes(locsBytes)} (${locsN.toLocaleString()} localizations) + `+
-    `~${fmtBytes(renderBytes)} (reconstruction at the current Magnification`+(paramValue('renderAs')==='pointCloud'?', with the point-cloud index':'')+`)`+(kernelBytes?` + ~${fmtBytes(kernelBytes)} (cached simulation PSF kernel)`:'')+(segBytes?` + ~${fmtBytes(segBytes)} (segmentation models)`:'')+(liveBytes?` + ~${fmtBytes(liveBytes)} (live segmentation cache)`:'')+` ≈ ${fmtBytes(estBytes)}`+
+    `~${fmtBytes(renderBytes)} (reconstruction at the current Magnification`+(paramValue('renderAs')==='pointCloud'?', with the point-cloud index':'')+`)`+(kernelBytes?` + ~${fmtBytes(kernelBytes)} (cached simulation PSF kernel)`:'')+(segBytes?` + ~${fmtBytes(segBytes)} (segmentation models)`:'')+(arenaBytes?` + ~${fmtBytes(arenaBytes)} (the segmentation running now)`:'')+(liveBytes?` + ~${fmtBytes(liveBytes)} (live segmentation cache)`:'')+` ≈ ${fmtBytes(estBytes)}`+
     (budgetSet ? `, ${pct}% of the ${fmtBytes(budget)} Total memory budget (Memory, rotation, GPU & streaming).\n`
                 : ` (no Total memory budget set — see Memory, rotation, GPU & streaming to set one).\n`)+
     `This is webSMLM's own ESTIMATE, not a real measurement`;
@@ -29977,7 +30038,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.1-dev · build 2026-12-26g — development version after v0.14.0.`);
+log(`webSMLM v0.14.1-dev · build 2026-12-26h — development version after v0.14.0.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -30964,9 +31025,9 @@ async function analyze(config){
   let sSmlmPair=null;
   if(cfg.sSmlmPair && locs.length){
     sSmlmPair = await runStage('ssmlm', stageCtx,
-      () => pairCore(locs, cfg.pxnm, cfg, {onLog, onProgress, onRecord:cfg.onRecord}), null);
+      () => pairCore(locs, cfg.pxnm, cfg.smfretLocateSOI ? {...cfg, sSmlmMinNeighbours:0} : cfg, {onLog, onProgress, onRecord:cfg.onRecord}), null);
     if(sSmlmPair.nPairs) locs = sSmlmPair.locs;
-    else onLog('no pairs found — widen sSmlmDistMin/Max/sSmlmAngleTol and try again.');
+    else if(!sSmlmPair.nStray) onLog('no pairs found — widen sSmlmDistMin/Max/sSmlmAngleTol and try again.');
   }
   let drift=null;
   // The correlation drift method needs the raw movie: pass stack.
@@ -31039,6 +31100,7 @@ async function analyze(config){
       res=await segmentWithModelCore(model, img, sw, sh, {pxnm:cfg.pxnm, useGpu:cfg.useGpu, fgThreshold:cfg.segModelFgThreshold, hMin:cfg.segModelHMin, invert:cfg.segModelInvert,
         onLog, stageTimings:stageCtx.stageTimings, memBudgetGB:cfg.memBudgetGB, residentBytes:resident});
     }catch(e){ throw segErr(e); }
+    finally{ segWorkersRelease(); }   // this model is the call's own
     const info=res.info;
     segmentation={method:'model', model:{name:model.name, version:model.version, key:model.key, file:mf.name||null}, w:sw, h:sh, nCells:res.nCells, labels:res.labels,
       ood:{score:res.ood.score, threshold:res.ood.threshold, flagged:res.ood.flagged},

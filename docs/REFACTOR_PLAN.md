@@ -8,11 +8,10 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
 
 Each is contained and has its building blocks in place.
 
-- **sSMLM neighbour filter**: drop a pair with too few confirmed pairs around it, as `sSMLMAnalyzer` does.
-- **Segmentation workers**: a message that drops the previous model and the tile arena (up to 192 MiB per worker), which the memory
-  figures do not count.
-- **Automatic checks on GitHub**: the test suite (`tests/run-suite.mjs`) runs only by hand. A workflow running the `cpu` and
-  `io` tests on every push to `webSMLM_local` would catch a break early; the GPU tests stay local.
+- **Automatic checks on GitHub** (put off on purpose): a workflow running the `cpu` and `io` tests of
+  `tests/run-suite.mjs` on every push. Not needed while the related tests run for every build and the whole suite before a
+  release; it could not run the GPU tests, and would need upkeep. Worth setting up once outside contributions (pull requests)
+  become regular.
 
 ## Multicolour
 
