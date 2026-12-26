@@ -53,6 +53,7 @@ try {
       for (const h of at.values()) counts[h]++;
       out.halves = { block: b.block, mixed, counts, few: frcHalves(L.map(l => ({ ...l, frame: l.frame % 10 })), 'blocks').block };
       out.linked = {}; for (const s of ['blocks', 'random']) out.linked[s] = await run(L, 8, Math.hypot(10, 3 / Math.sqrt(5)), 10, s, true);
+      out.linked.gain1 = await run(L.map(l => ({ ...l, lpx: l.lpx / 8, lpy: l.lpy / 8 })), 8, Math.hypot(10, 3 / Math.sqrt(5)), 10, 'random', true);   // precision far too small, as with Gain 1
       const stuck = L.slice(); for (let i = 0; i < 12; i++) { const x = 10 + 60 * rnd(), y = 10 + 60 * rnd(); for (let f = 0; f < 5000; f++) stuck.push({ ...L[0], x: x + 0.03 * gauss(), y: y + 0.03 * gauss(), frame: 4000 + f }); }
       out.stuck = {}; for (const k of [false, true]) out.stuck[k] = await run(stuck, 8, Math.hypot(10, 3 / Math.sqrt(5)), 10, 'blocks', k);
       out.repeats = {}; for (const s of ['blocks', 'random']) out.repeats[s] = await run(L, 8, Math.hypot(10, 3 / Math.sqrt(5)), 10, s);
@@ -103,6 +104,7 @@ try {
   record('5 frames per visit, blocks', near(r.repeats.blocks, 0.06), show(r.repeats.blocks));
   record('5 frames per visit, random halves look better', r.repeats.random.res < 0.8 * r.repeats.blocks.res, show(r.repeats.random));
   for (const s of ['blocks', 'random']) record(`5 frames per visit, linked, ${s}`, near(r.linked[s], 0.06), show(r.linked[s]));
+  record('5 frames per visit, linked by NeNA when the precision is far too small', near(r.linked.gain1, 0.1), show(r.linked.gain1));
   record('molecules on for 5000 frames, linked', near(r.stuck.true, 0.06), show(r.stuck.true));
   record('molecules on for 5000 frames, not linked: looks better', r.stuck.false.res < 0.8 * r.stuck.false.expected, show(r.stuck.false));
   record('resolution coarse for the tile', near(r.coarse, 0.05) && r.coarse.passes > 1, show(r.coarse));

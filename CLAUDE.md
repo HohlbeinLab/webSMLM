@@ -211,7 +211,8 @@ what makes GUI and command-line use interchangeable.
     SIMD, no f32 sums), so a change to a filter goes into both. Source `tools/detect-wasm/detect.ts` (AssemblyScript);
     `node tools/detect-wasm/build.mjs` compiles it (compiler through `npx`, pinned) and writes the generated
     `detection WebAssembly block`: **never hand-edit the block**, `--check` verifies it. Keep the module under 4 KB
-    (older Chrome refuses to compile more synchronously on the main thread). A flat frame has no spots. Test:
+    (older Chrome refuses to compile more synchronously on the main thread). A flat frame has no spots; of equal neighbouring maxima (saturation) only the first in
+    reading order counts (`isLocalMax()`). Test:
     `tests/cpu/test-detect-wasm.mjs`.
 
 - **fit** — phasor (closed form), least-squares Gaussian, and Poisson-MLE spherical (default)/
@@ -467,7 +468,7 @@ what makes GUI and command-line use interchangeable.
     shorter below 10,000 frames, one of each neighbouring pair per half) or `'random'` localizations, which counts a
     molecule's repeats in consecutive frames as resolution.
   - `frcLink` (**Link repeats for FRC**, default on): `frcLinkEvents()` merges repeats with `clusterEvents()` before the
-    split (3 × median lpx/lpy, else NeNA; 3 dark frames), as Nieuwenhuizen et al. and Picasso do. Blocks alone don't
+    split (3 × median lpx/lpy, or NeNA when that is missing or over 2 × larger, as with Gain 1; 3 dark frames), as Nieuwenhuizen et al. and Picasso do. Blocks alone don't
     help against molecules that stay on: a few of them hold the curve above 1/7. As a function argument it is off.
   - `stagedProgress()` maps all stages and passes onto one progress that never goes back; a new stage needs a weight there.
   - Results with z (`frc3d`, default on, row shown with z): `frcResolution3D()` → `r.z3 = {axial, shell, zRangeNm}` or
@@ -571,6 +572,11 @@ what makes GUI and command-line use interchangeable.
   `HUNGARIAN_MAX`=120), D per track `= MSD/(4·frametime) − locError²/frametime` from 1-step
   displacements (as the authors' sptPALM-Python pipeline), MSD cached so frametime/locError rescale
   without re-linking; ensemble MSD-vs-lag plot.
+  - **Colour by mean D** (`dcolor`, in Rendering; `toggleColorByD()`): the renderers' colour field `logD:min:max` from `srDColor()`,
+    read per loc by `srColorGetter()`. The range is part of the name so that every cache keyed on it is renewed; values are
+    clamped to it, locs without a D fall below it and are skipped. It wins over z/dist (`srFull._byD`, `srScanColorFields()`;
+    set `r._fieldsLocs=null` after removing a field in place). Overlay and image use the same log scale. Test:
+    `tests/cpu/test-color-by-d.mjs`.
   - Tracks overlay: line width = `view.zoom` (one srFull pixel, never `mag·view.zoom`), clamped;
     the % sample draws once per track id over the full list (stable subsets).
   - **Cell number of every loc** (`cell_id` = the mask's label (> 0), −1 = none as in `track_id`, and `cell_area`; `syncCellIds()`/`markCells()`):

@@ -10,15 +10,8 @@ Each is contained and has its building blocks in place.
 
 - **Log axis of the D histogram**: the ticks are still plain log10 numbers; `logAxisTicks()` (used by the FRC and
   MSD plots) draws real decades.
-- **Colour the reconstruction by D** (and by track or cell): every localization of a qualifying track carries `D_coeff`, so the
-  renderer's `colorField` can take it as it takes `z` and `dist`. Needs a control, a colour range and a rule for the
-  localizations without a D.
-- **FRC linking radius with an uncalibrated camera**: `frcLinkEvents()` takes 3 × the median `lpx/lpy`, which is far too
-  small when Gain is still 1 (see "NeNA and FRC against Picasso" below). Use NeNA's precision when the two disagree grossly,
-  or say so in the log.
-- **Equal neighbours in the detection**: `isLocalMax()` keeps a pixel unless a neighbour is *greater*, so two equal
-  adjacent maxima (a saturated spot) give two localizations of one emitter. A tie-break by pixel order fixes it; it has to go
-  into the JavaScript and the WebAssembly kernel alike.
+- **Colour the reconstruction by track or cell**, as **Colour by mean D** does: another colour field in `srColorGetter()`, with a
+  colour map that keeps neighbouring numbers apart.
 - **sSMLM neighbour filter**: drop a pair with too few confirmed pairs around it, as `sSMLMAnalyzer` does.
 - **Position donor without ALEX**: the row (**Via distances and angles**) shows only while ALEX is ticked, although the
   direction donor → acceptor matters without it too.
@@ -271,7 +264,8 @@ Reviewed 2026-12-25 (its files, with lengths in nm, load since 0.14.1-dev). Wort
   2026-12-26): NeNA 2.8 nm (Picasso 2.9). FRC with the same way of splitting: random halves 13.4 nm (12.7), random halves
   after linking 14.3 (14.4), blocks 21.0 (21.1). Picasso always splits at random, so its own number for this file, 14.4 nm, is lower
   than webSMLM's 22.2. The two meet once repeats are linked far enough: with a radius of 8.5 nm (3 × NeNA) Picasso's
-  random halves give 20.5 nm. The automatic radius was only 1.3 nm here, because the camera's gain was not set. Open: a second
+  random halves give 20.5 nm. The automatic radius was only 1.3 nm here,
+  because the camera's gain was not set; since then NeNA's is used in that case. Open: a second
   dataset with a calibrated camera, and 3D (Picasso has no 3D FRC to compare with).
 - **Local resolution map** — FRC per region instead of one value for the field; the tiles of `frcTilePass()` are
   the starting point. A smaller first step is FRC in several drawn regions at once, as Picasso 1.0 has.
@@ -336,8 +330,7 @@ Reviewed 2026-12-25 (its files, with lengths in nm, load since 0.14.1-dev). Wort
   including signal, so at high blink density the threshold rises and dim localizations get
   silently dropped — detection sensitivity is density-dependent. Consider MAD or a low percentile
   of the filtered image instead. Also: threshold statistics currently include border pixels never
-  searched for maxima; and plateau handling needs a look — the local-maximum test uses strict `>`,
-  so two equal adjacent pixels can both survive as separate localizations from one emitter (see Small items).
+  searched for maxima.
 
   **Feasibility check (2026-09-13), real GATTA-PAINT data + a line-for-line port of Picasso's own
   `identify_in_image`/net-gradient detector for comparison:** a naive MAD (sort a copy of the frame,

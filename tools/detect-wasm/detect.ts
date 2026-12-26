@@ -132,7 +132,7 @@ export function sub(a: usize, b: usize, n: i32): void {
   for (let i: usize = 0, m = <usize>n << 2; i < m; i += 16) v128.store(a + i, f32x4.sub(v128.load(a + i), v128.load(b + i)));
 }
 
-// Local maxima of f, no sample within r greater, as pixel indices in list (at most w·h); returns their number.
+// Local maxima of f, no sample within r greater, nor equal and before it in reading order (isLocalMax()), as pixel indices in list (at most w·h); returns their number.
 // stat = 1: threshold mean + k·σ, samples ≥ it pass (findMaxima()); 0: k itself, samples > it pass (findMaximaUniform()).
 export function maxima(f: usize, w: i32, h: i32, k: f64, stat: i32, border: i32, r: i32, list: usize): i32 {
   const n = w * h, rs = <usize>w << 2;
@@ -170,7 +170,7 @@ function isMax(f: usize, rs: usize, w: i32, h: i32, x: i32, y: i32, r: i32): boo
   for (let d = 0; d <= r; d++) for (let s = d ? -1 : 1; s <= 1; s += 2) {
     const v = y + s * d; if (v < 0 || v >= h) continue;
     const p = f + <usize>v * rs;
-    for (let u = x0; u <= x1; u++) if (load<f32>(p + (<usize>u << 2)) > g) return false;
+    for (let u = x0; u <= x1; u++) { const q = load<f32>(p + (<usize>u << 2)); if (q > g || (q == g && (v < y || (v == y && u < x)))) return false; }
   }
   return true;
 }

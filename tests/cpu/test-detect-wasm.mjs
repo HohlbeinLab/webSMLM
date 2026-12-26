@@ -59,13 +59,20 @@ try {
       let m = 0, v = 0; for (const x of filt) m += x / filt.length; for (const x of filt) v += (x - m) ** 2 / filt.length;
       const t = mode === 'box' ? thr : m + thr * Math.sqrt(v);
       for (let y = 4; y < h - 4; y++) for (let x = 4; x < w - 4; x++) { const c = filt[y * w + x]; if (!(c > t)) continue; let top = -Infinity;
-        for (let j = Math.max(0, y - r); j <= Math.min(h - 1, y + r); j++) for (let i = Math.max(0, x - r); i <= Math.min(w - 1, x + r); i++) top = Math.max(top, filt[j * w + i]);
+        for (let j = Math.max(0, y - r); j <= Math.min(h - 1, y + r); j++) for (let i = Math.max(0, x - r); i <= Math.min(w - 1, x + r); i++) top = Math.max(top, filt[j * w + i] === c && j * w + i < y * w + x ? Infinity : filt[j * w + i]);
         if (c === top) want.push([x, y]); }
       out.push({ mode, n: maxima.length, same: want.length > 0 && JSON.stringify(want) === JSON.stringify(maxima) });
     }
     return out;
   });
   record('JavaScript maxima = their definition (brute force)', brute.every(b => b.same), JSON.stringify(brute));
+
+  // Saturated spots: 2×2 and 3×1 plateaus on a flat background give one maximum each.
+  const flatTop = await page.evaluate(() => { const w = 64, h = 48, img = new Float32Array(w * h).fill(100), out = {};
+    for (const [x, y] of [[15, 15], [16, 15], [15, 16], [16, 16], [40, 30], [41, 30], [42, 30]]) img[y * w + x] = 4095;
+    for (const [mode, thr] of [['wave', 4], ['dog', 4], ['box', 25]]) out[mode] = [wasmDetect(img, w, h, 1.3, false, mode, thr, 4), _js(img, w, h, 1.3, false, mode, thr, 4).maxima];
+    return out; });
+  record('a saturated spot (equal pixels) is one maximum', Object.values(flatTop).every(([a, b]) => a.length === 2 && JSON.stringify(a) === JSON.stringify(b)), JSON.stringify(flatTop));
 
   const edge = await page.evaluate(() => {
     const w = 64, h = 48, flat = new Float32Array(w * h).fill(137), nan = _frame(w, h, 9, true); nan[20 * w + 30] = NaN;
