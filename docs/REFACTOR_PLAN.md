@@ -4,6 +4,69 @@ Forward-looking notes only: things worth remembering and testing later, not a
 history. Shipped features — and the implementation detail behind them — live
 in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
 
+## Small items
+
+Each is contained and has its building blocks in place.
+
+- **Log axis of the D histogram**: the ticks are still plain log10 numbers; `logAxisTicks()` (used by the FRC and
+  MSD plots) draws real decades.
+- **Colour the reconstruction by D** (and by track or cell): every localization of a qualifying track carries `D_coeff`, so the
+  renderer's `colorField` can take it as it takes `z` and `dist`. Needs a control, a colour range and a rule for the
+  localizations without a D.
+- **FRC linking radius with an uncalibrated camera**: `frcLinkEvents()` takes 3 × the median `lpx/lpy`, which is far too
+  small when Gain is still 1 (see "NeNA and FRC against Picasso" below). Use NeNA's precision when the two disagree grossly,
+  or say so in the log.
+- **Equal neighbours in the detection**: `isLocalMax()` keeps a pixel unless a neighbour is *greater*, so two equal
+  adjacent maxima (a saturated spot) give two localizations of one emitter. A tie-break by pixel order fixes it; it has to go
+  into the JavaScript and the WebAssembly kernel alike.
+- **sSMLM neighbour filter**: drop a pair with too few confirmed pairs around it, as `sSMLMAnalyzer` does.
+- **Position donor without ALEX**: the row (**Via distances and angles**) shows only while ALEX is ticked, although the
+  direction donor → acceptor matters without it too.
+- **Several ND2 files at once**: `loadTiffFilesAuto()` joins TIFF files only.
+- **Segmentation workers**: a message that drops the previous model and the tile arena (up to 192 MiB per worker), which the memory
+  figures do not count.
+- **Automatic checks on GitHub**: the test suite (`tests/run-suite.mjs`) runs only by hand. A workflow running the `cpu` and
+  `io` tests on every push to `webSMLM_local` would catch a break early; the GPU tests stay local.
+
+## Multicolour
+
+`channel_id` is the start (0.14.1-dev): it is read from and written to localization files, shown and filtered in the table, and
+localizations of different channels are never merged or linked. webSMLM does not yet *assign* channels, and does
+not show them. Next, in this order:
+
+1. **Show channels**: one colour and contrast per channel in the reconstruction, on/off per channel, colour-blind-safe
+   defaults (green/magenta, as in the drift and alignment plots), same for the saved image.
+2. **Load several localization files as channels** (**Load data** takes only the first now), with an alignment computed from
+   the localizations: a shift or an affine transform. `smfretSearchDisplacement()`/`smfretFitAffine()` do
+   this for smFRET sites; Picasso 1.0's point-based alignment is a model for the uncertainty and for leaving out regions without overlap.
+3. **Assign channels from one movie**. Which method depends on the setup:
+   - *one movie per colour*: nothing to assign, step 2 is enough;
+   - *split view or two cameras, one laser* (spectral demixing): pair the two images and use the brightness ratio, with an
+     "unsure" class (−1) between the populations. Friedl et al.,
+     [*Cell Rep. Methods* (2023)](https://www.cell.com/cell-reports-methods/fulltext/S2667-2375(23)00215-1); probability-based
+     classification, [bioRxiv 2022.01.14.476290](https://doi.org/10.1101/2022.01.14.476290). Channel matching (smFRET) provides the pairing;
+   - *grating or prism* (sSMLM): ranges of the distance found by **Pair**, drawn on its histogram;
+   - *alternating lasers*: by frame number, with a period and a pattern. The same tag serves ALEX (see smFRET below).
+4. **Measure between channels**: nearest-neighbour distances and the cross-correlation function; coordinate-based
+   colocalisation (CBC, Malkusch et al. 2012).
+
+Waiting for raw data from a user who asked for this. Needed with it: the setup (split view, cameras, grating, lasers),
+the dyes, a bead movie seen in all channels, one sample per dye alone (it gives the crosstalk), pixel size, gain and offset.
+
+## Ideas from Picasso 1.0
+
+Reviewed 2026-12-25 (its files, with lengths in nm, load since 0.14.1-dev). Worth considering here:
+
+- **Decorrelation analysis** (Descloux et al., *Nat. Methods* 2019): a resolution from one image, without halves or a threshold;
+  a useful second opinion beside FRC, and the FFTs exist.
+- **FRC in several regions** in one go: see "Local resolution map" below.
+- **Overlapping emitters** (3D-DAOSTORM): see "Multi-emitter fitting" below.
+- **Automatic detection threshold**: see "Robust detection threshold" below.
+- **Magnification factor** in z (Loginov et al. 2024) for the refractive-index mismatch: would also serve
+  the tilt/rotate view's z stretch.
+- **Writing the 1.0 layout** (nm, `picasso_format`) instead of the older one: only once Picasso stops converting
+  old files; the present export opens in both.
+
 ## Next
 
 - **WebGPU workgroup headroom above the spec default** (build 2026-11-10a) — `initGpuEngine()`
@@ -18,26 +81,14 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
   a larger workgroup measurably wins. Until that measurement exists, defaults keep every device and
   browser on the same numbers.
 
-- **Ground-truth scoring findings** (v0.12.0-dev, build 2026-09-04e) — measured once **Score vs
-  truth** (MODULE: validation) made them measurable, and worth acting on:
-  - The default **Filaments + ring** test object overstates lateral error by roughly 50%, and not
-    through defocus: at the *same* depth band its lateral RMSE is 22.7 nm against 14.6 nm for a
-    uniform 3D volume at identical emitter density. The cause is self-crowding — emitters lie along
-    1-D curves, so 15.3% of them sit within 500 nm of another simultaneously-active emitter versus
-    ~7% for the scattered structures, and overlapping PSFs go through a single-emitter fitter.
-    Accuracy figures quoted from the default object are pessimistic; prefer **Uniform 3D volume**
-    (statistics) or **Tilted plane** (diagnostics). Worth revisiting whether the default should
-    change, which would alter every existing comparison.
-  - **Sub-plane z placement**: blending two PSF *intensities* is not interpolating the PSF's
-    *width*, and a mixture of two differently-wide PSFs is broader than the one halfway between
-    them. Measured: at a 25 nm kernel z step blending and nearest-plane are indistinguishable
-    (axial RMSE 82.4 vs 80.4 nm, uncertainty ~2.7 nm); at 100 nm blending is worse (84.7 vs
-    81.8 nm). Currently handled by warning above a 50 nm step. A width-aware interpolation (or a
-    spline through the z-stack, which the cubic-spline PSF item below would bring anyway) would
-    remove the trade-off rather than manage it.
-  - Done since (2026-09-04h): **Phasor 3D vs Gaussian MLE 3D** on one scored stack — axial medians
-    23.4 / 23.8 / 24.6 nm (phasor3d / mle3d / gaussmleEll), within 5% of each other; phasor better
-    near focus, MLE better at depth, phasor ~55% worse laterally.
+- **Ground-truth scoring findings** (v0.12.0-dev, build 2026-09-04e) — measured with **Compare to GT**:
+  - **Filaments + ring** overstates the lateral error by roughly 50%: its emitters lie along 1-D curves, so 15% of them
+    (against ~7% in the scattered structures) sit within 500 nm of another active emitter, and overlapping PSFs go through a
+    single-emitter fitter. Quote accuracy from **Uniform 3D volume** (statistics) or **Tilted plane** (diagnostics).
+    Not measured for the present default, **Microtubules**, which are 1-D curves too.
+  - **Sub-plane z placement**: an emitter takes the nearest kernel plane (±½ z step). Blending two planes is no
+    improvement, because a mixture of two widths is broader than the width halfway; only a width-aware interpolation (or a
+    spline through the z-stack, see cubic-spline PSF below) would allow coarser z steps.
 
 - **Simulator realism, after the 2026-09-19 photophysics/background/scoring work** — what it
   showed and what it leaves open:
@@ -88,14 +139,11 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
   branch) and costs recall. Worth trying: other modal lines, a wider waist, an
   amplitude-carrying mask, or fitting a published phase map.
 
-- **WebGPU follow-ups** — the shipped path is opt-in and CPU-fallback safe, but a few GPU-specific
-  limits remain worth revisiting:
-  - Candidate acceptance differs slightly near the CPU f64 / GPU f32 boundary; current tests guard
-    exact detection count and bounded accepted-set drift, not bit-identical accepted sets.
-  - Detection was tried on WebGPU and removed after measuring slower than the worker-pool CPU path;
-    only revisit with a different algorithm, not a straight port.
-  - GPU batch sizing (`gpuBatchMb`/`gpuInflight`/`gpuFlushMs`) is settings-JSON/headless tunable for
-    benchmarking, but intentionally has no sidebar UI until real users need it.
+- **WebGPU follow-ups**:
+  - Candidate acceptance differs slightly near the CPU f64 / GPU f32 boundary; the tests guard the detection count and
+    a bounded drift of the accepted set, not identical sets.
+  - Detection stays on the CPU (WebAssembly with SIMD); a WebGPU port was slower. Only a different algorithm would be worth
+    another try.
 
 - **Cubic-spline PSF fitting** (`picasso/fitting/splinefit.py`) for PSFs that deviate from
   Gaussian — meaningfully bigger scope than the rotated-elliptical MLE fitter (shipped): its own
@@ -123,17 +171,14 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
 - **Nikon ND2 loading** — deliberate scope limits, not oversights:
   - **Multi-channel and non-16-bit** files throw a clear unsupported-format error rather than
     attempting to misread them.
-  - **Multi-file ND2 concatenation** — TIFF's own `loadTiffFilesAuto()` can combine several
-    single-frame files into one stack; ND2 can't yet.
   - The trailing `ND2 FILEMAP SIGNATURE NAME 0001!` index chunk isn't used as a shortcut —
     `readNd2ChunkHeader()` still walks the whole chunk chain linearly. Fine at the sizes tested
     (indexing cost scales with frame count, not file size beyond that), but a genuinely huge ND2
     file could benefit from reading this index instead.
 
 - **FTM (fast temporal median filter)** — remaining gaps:
-  - Scrub-preview speed at large frame sizes (measured, 8 workers: ~23 ms at 128×128 up to ~510 ms
-    at 1024×1024 per scrubbed frame — fine smaller, laggy for rapid dragging on large ones). A
-    finer row-band split, or reusing detect/fit's frame-batch workers differently, are options.
+  - The scrub preview lags on large frames when dragging fast (the median was made faster since this was last measured; time it
+    again at 1024×1024 before changing anything).
   - The worker-parallel Localize path only reports progress at chunk boundaries (no intra-chunk
     granularity, unlike the serial path) — would need a new worker message type (periodic progress
     pings ahead of the final result); not attempted since the barrier structure (see CLAUDE.md's
@@ -155,98 +200,29 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
     `AngleAnalyzer.java` (render localizations to an image, 2D-FFT it, find the dominant periodic
     peak — not a drop-in for webSMLM's own inline FFT, a 1D radix-4 transform for FRC). **Preview
     pairs**' distance/angle histograms cover the same "find my window" need more simply for now.
-  - A minimum-neighbour-count spatial consistency filter (reject sparse false pairs with too few
-    nearby confirmed pairs) — `sSMLMAnalyzer` has one, webSMLM doesn't.
 
-- **smFRET/ALEX integration** — the sSMLM-style acquisition mode (one movie, a diffraction grating,
-  prism/polychroic splitter, or dual-view/image-splitter giving a donor/acceptor pair per emitter)
-  now has a complete, real-data-verified v1 pipeline: SOI detection (**Localize SOI**),
-  donor/acceptor pairing via either of two methods (**Pair DD + DA**, **Via distances and angles**
-  reusing **Pairing (sSMLM & FRET)**'s own distance+bearing-angle matching, or **Via channel
-  matching** for a spatially-separated dual-view setup — a from-scratch point-registration/affine-
-  transform approach with its own **Alignment overlay** visual QA), role disambiguation
-  (**Position donor?**), ALEX-aware DD/DA/AA time traces with a per-site E/S-vs-time subplot and
-  inset ROI thumbnails, and a pooled population-level **E(S) histogram** (1D or, with ALEX+AA, a 2D
-  E-vs-S density plot) — all under **Get traces & E/S**, whose own **Export traces & E/S**/**Load
-  traces & E/S** round-trip both the raw per-frame traces and the pooled E(S) histogram data. See
-  **Single-molecule FRET** in `CLAUDE.md` for the full implementation history — this file only
-  tracks what's still genuinely open. References: Kapanidis, Lee, Laurence, Doose, Margeat & Weiss,
-  "Fluorescence-aided molecule sorting: Analysis of structure and interactions by
-  alternating-laser excitation of single molecules," *PNAS* **101**(24), 8936–8941 (2004),
-  https://doi.org/10.1073/pnas.0401690101 (introduces ALEX); Hohlbein, Craggs & Cordes,
-  "Alternating-laser excitation: single-molecule FRET and beyond," *Chem. Soc. Rev.* **43**(4),
-  1156–1171 (2014), https://doi.org/10.1039/c3cs60233h (review).
-
-  **"Link DD/DA/AA"/"Filter SOIs" were built, then dropped entirely** (an independent
-  acceptor-channel verification pass and a DD+DA-vs-DD+DA+AA channel-selection setting) — direct
-  request, on the reasoning that **Pair DD + DA** already establishes the acceptor position, and
-  AA should simply always be sampled there once paired, no separate confirmation step or opt-in
-  needed. Not a gap; don't re-add without a fresh, specific reason.
-
-  **Still open**:
-  - **AIM drift correction's own reliability degrades over the course of a long acquisition as
-    emitters photobleach — raised directly, alongside the ALEX-pooling fix above** (see CLAUDE.md's
-    own smFRET paragraph on `smfretComputeDrift()`): AIM estimates each segment's own shift from
-    whatever real localizations exist within it, so a segment late in a long movie — after
-    substantial photobleaching has thinned out the population — has genuinely less/noisier evidence
-    to register against than an early one, making the per-segment shift estimate progressively less
-    reliable exactly when cumulative real sample drift is often largest. Not scoped further yet:
-    possible directions include a bleaching-aware/adaptive segment length (widening segments later in
-    the movie to maintain a comparable localization count per segment) or flagging segments whose own
-    localization count falls below some confidence floor rather than silently trusting a
-    poorly-supported estimate — needs real bleaching-affected data to characterize before choosing
-    an approach, not a change to make blind.
-  - **Accurate/corrected FRET.** RAW E (= DA/(DD+DA)) and S (= (DD+DA)/(AA+DD+DA)) are already
-    computed and shown — per-sample in the pooled **E(S) histogram**, per-site-per-time in the Time
-    trace plot's own E/S-vs-time subplot. (`pooled_E`/`pooled_S` are no longer saved in **Export
-    traces & E/S** — dropped as pure duplication, directly recomputable from the exported
-    `photonsDD`/`photonsDA`/`photonsAA` arrays.) What's still missing is the FULL correction on top of
-    these raw values — leakage/crosstalk, direct excitation, and a γ-factor derived from the
-    population structure on the 2D E–S histogram — a distinct, later step, deliberately deferred per
-    the references above.
-  - **A hybrid MLE-position/aperture-intensity extraction mode, raised directly after confirming a
-    real bias-variance trade-off between the two** (see CLAUDE.md's own smFRET paragraph on this):
-    `gaussianMLEspheric()`'s own reported photon count has real-world scatter matching its own
-    Cramér-Rao bound, which is genuinely, unavoidably worse than naive photon-counting statistics
-    because it jointly estimates 5 correlated parameters (x, y, N, bg, sigma) — confirmed directly via
-    `tests/cpu/test-mle-vs-aperture-variance.mjs` (CRLB ≈2x the naive floor, matching MLE's own
-    empirical std within a few percent). `apertureIntensity()` pays a much smaller version of the same
-    tax (no joint position/width fit, only a background percentile), so its own variance is closer to
-    the naive floor, at the cost of a real, known systematic undercount bias. Idea (not scoped, "think
-    later"): use MLE for sub-pixel POSITION (this correlation penalty doesn't apply nearly as strongly
-    there) and evaluate aperture photometry AT that refined position for the photon COUNT — aperture's
-    own lower variance without inheriting MLE's N-specific precision penalty. A related, also-deferred
-    idea from the same discussion: for a non-converging fit, fall back to aperture photometry instead
-    of reporting a flat rejected `0`, recovering partial signal rather than none. Needs real design
-    work before implementing: exactly how a "fixed position, aperture-for-intensity" mode would be
-    exposed (a new `smfretApertureMode`-adjacent toggle? Always-on once an MLE position exists?), and
-    whether it belongs in smFRET specifically or as a general fit-module option.
-    **Partly superseded (v0.12.9):** smFRET's "Background from annulus"
-    (`smfretAnchorBg`, `gaussianMLEsphericFixedBg()`) anchors bg to the annulus and fits x,y,N,σ —
-    it already brings MLE trace noise level with aperture photometry on real data. Remaining follow-ups:
-    - (Done, build 2026-09-23b: GPU kernels and the rotated elliptical fitter.) Least-squares still fits
-      bg freely.
-    - A general Localize option ("Background: fit / from local annulus") — the same σ↑/bg↓ degeneracy
-      inflates N there too (~9% of fits at 150 photons, ~50% at 800 photons with a PSF 1.5–2× σ_PSF);
-      touches the shared worker/GPU fit paths, so needs its own CPU/GPU parity testing.
-    - A soft Gaussian prior on bg (instead of fixing it) would keep the CRLB honest about background
-      uncertainty; worth trying if the few-% undercount or optimistic lpx matter in practice.
+- **smFRET/ALEX** — the pipeline (Localize SOI, Pair DD + DA, traces, E/S) is complete; open:
+  - **Accurate/corrected FRET.** E and S are raw values. Missing: leakage, direct excitation and the γ-factor from the
+    populations in the 2D E–S histogram. References: Kapanidis et al., *PNAS* **101**, 8936–8941 (2004),
+    https://doi.org/10.1073/pnas.0401690101; Hohlbein, Craggs & Cordes, *Chem. Soc. Rev.* **43**, 1156–1171 (2014),
+    https://doi.org/10.1039/c3cs60233h.
+  - **Background held at the local annulus**: done for the traces (`smfretAnchorBg`), which brought the noise of the MLE traces
+    down to that of aperture photometry. Follow-ups:
+    - A general Localize option ("Background: fit / from local annulus"): the same σ↑/bg↓ degeneracy inflates N there
+      too (~9% of fits at 150 photons, ~50% at 800 photons with a PSF 1.5–2× σ_PSF). It touches the shared worker and GPU
+      fit paths and needs its own CPU/GPU parity test.
+    - A soft Gaussian prior on bg instead of a fixed value would keep the CRLB honest about the background's uncertainty.
+    - Least squares still fits bg freely.
+    - For a fit that does not converge, report the aperture value instead of 0.
   - **Headless/NDJSON export for Get traces & E/S.** `config.smfretLocateSOI` covers SOI detection
     headlessly; the time-trace extraction itself (`getSmfretTimeTraces()`) has no headless path yet.
     The existing streaming-NDJSON precedent (`spt_tracks.ndjson` via `makeRecordEmitter()`) is the
     natural shape to reuse — many molecules × many frames is too large for `analyze()`'s own return
     value — one record per molecule with its own DD/DA/AA-vs-frame arrays (or one record per
     molecule-frame — TBD).
-  - **A "Donor vs acceptor" control** exposing `pairCore()`'s own existing directional 0th/1st-order
-    role classification under smFRET's own donor/acceptor terminology, rather than silently assuming
-    the convention `pairCore()` already uses (0th = donor-side) is the physically correct one for
-    every setup. Only applies to **Via distances and angles**; **Via channel matching** has its own,
-    separate **Position donor?** disambiguation already.
-  - **Per-localization ALEX frame-role tagging on a GENERAL, non-smFRET-SOI localization set.**
-    Today's DD/DA/AA sorting only ever applies to `smfretSOI` sites via **Get traces & E/S**; an
-    ordinary Localize run's own output has no per-loc frame-role tag at all. Also still open: a
-    genuine period/pattern control for ALEX cycles longer than a simple 1st-frame + period-2
-    alternation, or explicit frame-index lists.
+  - **ALEX tag per localization, and longer cycles.** Only `smfretSOI` sites are sorted into DD/DA/AA; an ordinary Localize result has
+    no such tag, and a cycle other than first frame + period 2 cannot be entered. `channel_id` by frame pattern (Multicolour,
+    step 3) covers both.
   - **Whether Localize SOI should gain a second averaging mode.** An ordinary Localize over the same
     frame range, then `tempClusteringXY < N` with `tempClusteringMemory <= inf` (table module,
     shipped), collapses every recurrence of the same physical site into one event with a real
@@ -255,47 +231,16 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
     code needed. Composite-averaging keeps a real, distinct advantage (it can find sites too faint to
     cross the per-frame detection threshold in any single frame), so this isn't a strict replacement;
     revisit once someone's actually compared the two on real smFRET data.
-  - **Embed the SOI composite image(s) in the "Export traces & E/S"/"Load traces & E/S" JSON.**
-    Right now the round trip carries fitted positions, raw per-frame intensities, and the pooled
-    E(S) histogram data, but no pixel data at all — a loaded-traces-only session (no movie loaded)
-    can show the Time trace/E(S) plots but never the SOI composite or real ROI-thumbnail pixel crops
-    (`loadSmfretTraces()`, MODULE: smFRET). Raised and considered when building Load traces —
-    deliberately NOT done then: a full composite is a w×h float array (over a million values on a
-    real 1024×1024 test file), and as plain JSON text that's easily 10+ MB per composite, doubled
-    for donor+acceptor — a 100×+ size jump over a traces-only file (~150 KB on the same real test)
-    for a feature that's a visual sanity check, not analysis data. If built, do it as an opt-in
-    checkbox at export time (default OFF) rather than baking it in unconditionally, and store it
-    base64-encoded binary (Float32Array bytes) rather than a raw JSON number array to keep the size
-    hit down.
-  - **Molecules that aren't perfectly immobilised** (tethered particle motion, or genuinely freely
-    diffusing molecules) could reuse **spt**'s own `linkTracks()` instead of a fixed-xy assumption —
-    a distinct, later option, not needed for a genuinely immobilised-molecule dataset. Reiterated
-    directly ("FRET calculation can and should be available for freely diffusing molecules, but that
-    is another can of worms") alongside the FRET?/module-rename round (v0.12.5-dev, see **Single-
-    molecule FRET** in `CLAUDE.md`) — still just a "keep in mind for later" note, not scoped further.
-  - **Dual-channel PIXEL input for an image-splitter or two-camera setup** — narrower than it used
-    to be: **Via channel matching** (`alignSmfretChannels()`) already solves the single-camera
-    dual-view/image-splitter PAIRING problem directly on the one already-loaded movie (splitting
-    sites of interest by their own x-position gap, then registering the two point sets with a fitted
-    affine transform) — no separate frame-region split or synchronised sub-stacks needed for that.
-    What's still genuinely open is lower-level: an actual PIXEL-level split of a dual-view frame into
-    two independent sub-stacks (so e.g. Localize itself, not just smFRET's own SOI/pairing path,
-    could run on either half separately) — structurally like the raw-panel crop tool's
-    `makeCroppedStack()`, but producing TWO frame-synchronised sub-stacks from one crop step instead
-    of one — and, separately, genuinely new frame-synchronised DUAL-STACK loading for a real
-    two-camera setup (no existing precedent to lean on there at all).
+  - **SOI composite in the saved traces.** A session that loads only the trace JSON shows the traces and E/S but no composite or
+    thumbnails. If built: opt-in (default off) and base64 binary, since a w×h float image as JSON numbers is 10+ MB against
+    ~150 KB for the traces.
+  - **Molecules that are not immobilised** (tethered or freely diffusing) could use `linkTracks()` instead of a fixed position.
+  - **Two pixel channels.** **Via channel matching** pairs sites in one dual-view movie. Open is a split of the frames themselves
+    into two synchronised stacks (like `makeCroppedStack()`, twice), so that Localize can run on either half, and loading two
+    movies of a two-camera setup. Multicolour's split-view case needs the same.
 
 - **Single particle tracking (spt)** — deliberately deferred, not forgotten:
-  - **Length-resolved D histogram** (the reference pipeline's `D_track_length_matrix`, one
-    histogram per track length rather than one pooled/ensemble one — distinct from the ensemble
-    MSD-vs-lag plot already shipped) and **colour-reconstruction-by-D** (the render module's
-    `colorField` mechanism sSMLM's `dist` already uses could extend to `D_coeff`, but D is
-    track-level, not per-loc like z/dist, so this needs its own design, not a drop-in — distinct
-    from the already-shipped tracks-overlay colour-by-D, which colours the polylines, not the
-    density reconstruction itself).
-  - **Real `10^x`-formatted tick labels** for the D histogram's log10(D) x-axis — still literal
-    log10 numbers (a deliberate v1 shortcut reusing `computeHist()`/`drawHistogram()` unchanged)
-    rather than a genuinely log-scale-aware axis.
+  - **Length-resolved D histogram** (the reference pipeline's `D_track_length_matrix`): one histogram per track length.
   - **Large-subnetwork exact assignment.** `linkTracks()`'s connected components above
     `HUNGARIAN_MAX` (120 points) fall back to greedy nearest-neighbor rather than trackpy's own
     recursive exact-subnetwork solver — real single-molecule (PALM-style, sparse) SPT data isn't
@@ -317,22 +262,19 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
   the new module's *code* come from in a single-file, no-build app? a `Function`-constructed
   snippet in the JSON? a second file?) — flagged as a direction, not scoped yet.
 
-- **Regression test suite via `analyze()`**: fixed-seed synthetic stack → assert localization count
-  and RMS error within bounds. Nothing automated exists yet (no test files, no CI). A building
-  block already exists for the drift half: the synthetic generator emits `simTrueDrift`, a known
-  ground-truth drift curve already used to print an interactive RMS score after **Correct drift**
-  — but nothing asserts against it automatically, and there's no equivalent known-Z ground truth
-  yet for 3D work. Falls out of the v0.10.0 headless pipeline API (`docs/DOCUMENTATION.md` §8) once
-  someone picks this up.
 - Cross-validate **MLE 3D vs Phasor 3D** on real bead data — only checked against synthetic ground
   truth and mutual self-consistency so far.
 - **3D detection beyond astigmatism** — Double Helix, Biplane, etc. could be added later as
   additional methods in the `3D calibration` module, alongside today's astigmatic σ_x/σ_y-vs-z
   approach.
-- Cross-validate **NeNA and FRC** against established tools (ThunderSTORM, Picasso, FRCbar) — both
-  still ship marked experimental.
+- **NeNA and FRC against Picasso** — done for Picasso 1.0 on one real movie (GATTA-PAINT 80R, 11,665 drift-corrected localizations,
+  2026-12-26): NeNA 2.8 nm (Picasso 2.9). FRC with the same way of splitting: random halves 13.4 nm (12.7), random halves
+  after linking 14.3 (14.4), blocks 21.0 (21.1). Picasso always splits at random, so its own number for this file, 14.4 nm, is lower
+  than webSMLM's 22.2. The two meet once repeats are linked far enough: with a radius of 8.5 nm (3 × NeNA) Picasso's
+  random halves give 20.5 nm. The automatic radius was only 1.3 nm here, because the camera's gain was not set. Open: a second
+  dataset with a calibrated camera, and 3D (Picasso has no 3D FRC to compare with).
 - **Local resolution map** — FRC per region instead of one value for the field; the tiles of `frcTilePass()` are
-  the starting point.
+  the starting point. A smaller first step is FRC in several drawn regions at once, as Picasso 1.0 has.
 - **Multi-emitter fitting** for dense/overlapping PSFs, as the follow-up to the MLE **shape test**
   (`shapeTest`, v0.13.0; Smith et al. 2010). Single-emitter fitting biases positions where PSFs
   overlap, and a faster single-emitter fit can't fix that — a better initial guess doesn't help when
@@ -395,7 +337,7 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
   silently dropped — detection sensitivity is density-dependent. Consider MAD or a low percentile
   of the filtered image instead. Also: threshold statistics currently include border pixels never
   searched for maxima; and plateau handling needs a look — the local-maximum test uses strict `>`,
-  so two equal adjacent pixels can both survive as separate localizations from one emitter.
+  so two equal adjacent pixels can both survive as separate localizations from one emitter (see Small items).
 
   **Feasibility check (2026-09-13), real GATTA-PAINT data + a line-for-line port of Picasso's own
   `identify_in_image`/net-gradient detector for comparison:** a naive MAD (sort a copy of the frame,
@@ -550,31 +492,17 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
   line, which lists the first batch by pass. Ideas if it matters: far fewer, larger batches (needs
   the adapter's real buffer limits via `requiredLimits`, see the GPU render limit note), or a
   Firefox fallback to the CPU path. Meanwhile time-critical measurements use Chrome.
-- **COMET drift, next steps** (CPU and WebGPU cost shipped in 0.13.3-dev): a benchmark on real data against
-  AIM (synthetic tests, 60k localizations, showed equal accuracy at the best AIM window and stability COMET alone keeps
-  below ~3 frames per window); a worker-pool path for browsers without WebGPU or where it is slow (Firefox 157:
-  fixed per-pass cost); optional temporal smoothing between length scales (the reference code's `boxcar_width`) and its
-  quality-control mode (flagging windows with a poor overlap); a time-ordered window layout for the GPU kernel when
-  windows hold fewer than 64 localizations.
-- **COMET status**: shipped as an experimental option (0.13.3-dev) beside AIM, which stays the default; its strength is fast
-  drift and, untested on real data, z drift where AIM's 1-D z pass returns flat lines. Compare on a real 3D dataset
-  before promoting it; it needs tight settings (Max drift, final length scale, window size, smoothing) where AIM
-  needs two.
+- **COMET drift, next steps**: compare it with AIM on a real 3D dataset before promoting it (AIM stays the default; COMET's
+  strength is fast drift, and it needs tight settings where AIM needs two); a worker-pool path for browsers without WebGPU or where it is slow
+  (Firefox: fixed cost per pass); optional temporal smoothing between length scales (the reference code's `boxcar_width`);
+  its quality-control mode (flagging windows with a poor overlap); a time-ordered window layout for the GPU
+  kernel when windows hold fewer than 64 localizations.
 - **Learned segmentation models, next steps** (the runtime and its documentation are in 0.13.7-dev; the binding
   design is `docs/design/live-segmentation.md`, the training kit's guide `tools/segmodel/README.md`):
-  - *The model itself.* webSMLM ships no model file. The training kit has every command (`segmodel.py all`, from
-    setup to report), and Phase 3 ran it on the reference workstation (2026-11-26 to 2026-11-27): the v1 model
-    `rod-bf-unet16-1.0.0` (recipe `p1-wgap0`, seed 1236) with its report, the ablation arms of §13.10 of the
-    design and the gates measured on it. The results are in §13.10 of the design; the model file stays under `temp/segmodel/` to be
-    uploaded as a release asset, and what is left are the decisions listed there and below. The CPU short run
-    (`tests.test_smoke`) passes in 63 s against its 10-minute limit (measured with a training run on the same PC),
-    and the whole kit's 561 tests pass (448 s on a quiet PC).
-  - *Memory and limits.* Idle segmentation workers keep the previous model and a tile arena (up to 192 MiB each)
-    that the memory figures do not count: a `segDrop` message on eviction or selection change, and freeing the
-    arena after a run, would make them hold only the selected model. The load-time self-test of a hostile model
-    is bounded by R13c (1 M multiply-accumulates per pixel, about 19× the v1 topology, one constant,
-    `SEG_MAX_MAC_PER_PX`); no model near the cap has been built or timed. The cached maps and the Data
-    projection they keep alive are not in the Mem readout.
+  - *The model itself.* The bundled model (`models/segmentation/rod-bf-unet16-2.0.0.safetensors`) is the current one; results and
+    the open decisions are in §13.10 of the design.
+  - *Limits.* The load-time self-test of a hostile model is bounded by R13c (`SEG_MAX_MAC_PER_PX`, about 19× the v1 topology); no
+    model near the cap has been built or timed.
   - *Other models and post-processing.* Omnipose-style flows: a `flow-euler` post-processing id and a 3-channel
     head, no new ops. Cell-TRACTR: contract 2 with matmul, softmax, layer norm, GELU and attention, plus a
     multi-frame input. DINOSim: contract 2 ViT ops, a patch embedding and a prompt-similarity post-processing.
@@ -598,7 +526,7 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
   - *Open decisions.* R6 refuses control characters U+0000–U+001F and U+007F only: U+0085, U+2028/2029 and
     bidirectional controls can reach a log line (a visual effect); widen the set or not (design §16.3). The final
     gate 5 and gate 6 targets, and the decisions Phase 3 raised (Open items of its checkpoint). The real out-of-range reference and the blind human annotations are under *Data*.
-  - *Delivery and persistence.* Brightfield images from the Micro-Manager plugin to `pushSourceImage()` (a
-    WebSocket protocol addition and Java work); persisting loaded models across reloads (IndexedDB).
+  - *Delivery.* Brightfield images from the Micro-Manager plugin to `pushSourceImage()` (a
+    WebSocket protocol addition and Java work).
   - *GPU.* The virtual-concat arena, int8 weights on the GPU, and `requiredLimits` above the WebGPU defaults
     (larger tiles).

@@ -111,10 +111,10 @@ print(json.dumps({'names': list(d.dtype.names), 'types': [str(d.dtype[n]) for n 
 import sys, json, numpy as np
 from picasso import io
 locs, info = io.load_locs(sys.argv[1]); io.export_thunderstorm(sys.argv[2], locs, info)
-print(json.dumps({'n': int(len(locs)), 'cols': list(locs.columns), 'x0': float(locs['x'].iloc[0]), 'px': info[0]['Pixelsize']}))`, h5Path, join(dir, `${k}_ts.csv`)));
+print(json.dumps({'n': int(len(locs)), 'nm': hasattr(io, 'FORMAT_VERSION'), 'cols': list(locs.columns), 'x0': float(locs['x'].iloc[0]), 'px': info[0]['Pixelsize']}))`, h5Path, join(dir, `${k}_ts.csv`)));
       const nNeg = r.locs.filter(L => L.x < 0 || L.y < 0).length;
       assert.equal(pc.n, r.locs.length - nNeg, `${k}: Picasso keeps every row but the negative positions`);
-      assert.equal(pc.px, PX); close(pc.x0, L0.x, 2e-6, `${k} Picasso x`);
+      assert.equal(pc.px, PX); close(pc.x0, pc.nm ? L0.x * PX : L0.x, 2e-6, `${k} Picasso x (nm from Picasso 1.0 on)`);
       console.log(`  ${k}: .hdf5 — h5py, Load data and Picasso io.load_locs() agree (${pc.n} rows kept${nNeg ? `, ${nNeg} negative dropped by Picasso` : ''}); columns ${pc.cols.join(', ')}`);
     } else console.log(`  ${k}: .hdf5 — h5py and Load data agree (Picasso not installed: set PICASSO_PYTHON to check with io.load_locs())`);
   }

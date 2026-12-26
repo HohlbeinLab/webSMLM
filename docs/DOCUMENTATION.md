@@ -1539,8 +1539,10 @@ rather than read it: the sphere reconstructs as a flattened ellipsoid.
 
 NeNA (nearest-neighbour precision, Endesfelder fit)
 and FRC (Fourier ring correlation image resolution, 1/7 threshold).
-Marked **experimental**, not yet cross-validated against established
-tools. FRC's sampling grid size is derived from a 3-tier fallback (NeNA
+Marked **experimental**. On one real 2D movie both agree with Picasso 1.0 when the data
+are split and linked in the same way (NeNA 2.8 against 2.9 nm, FRC 21.0 against 21.1 nm);
+Picasso always splits single localizations at random, so its own FRC value can be lower
+(see the two halves below). FRC's sampling grid size is derived from a 3-tier fallback (NeNA
 precision σ/2 → per-localization-precision histogram mode → reconstruction
 pixel size), with NeNA rejected if implausibly larger than the mode tier
 (a sign clustering has removed the genuine repeat-detection pairs NeNA
@@ -1571,7 +1573,9 @@ Nieuwenhuizen et al. (2013): of every two neighbouring blocks one goes to each
 half, chosen at random (three such splits give the ± value). Splitting single
 localizations at random (`frcSplit: 'random'`) puts the repeats of a molecule
 that is on for several frames into both halves, where they correlate whatever
-the structure; with linking the two splits give nearly the same value. Residual drift
+the structure; with linking the two splits give nearly the same value, provided the
+camera's gain and offset are set: with Gain 1 the localization precision, and with it the
+linking distance, comes out too small and most repeats stay unlinked. Residual drift
 between blocks worsens the blocks' value, as it blurs the image.
 
 For results with z, `frc3d` adds two numbers from the same halves, now as 3D
@@ -4466,7 +4470,9 @@ not available for Phasor 3D), `sigma1st` (sSMLM paired results only — the
 **Track** has run — every localization gets one, see §2 spt), `D_coeff`
 (µm²/s, only on localizations whose track met **SPT min track length**),
 `cell_id` and `cell_area` (once there is a segmentation mask: the cell the
-localization lies in, `-1` = none; e.g. `cell_id > 0`, see §2 segmentation).
+localization lies in, `-1` = none; e.g. `cell_id > 0`, see §2 segmentation),
+`channel_id` (multicolour data only: the channel or dye, as the loaded file has it;
+e.g. `channel_id = 1`, see [§6](#6-csv-export-format)).
 
 **Filter syntax:** `field op value`, chained with `and`/`or`
 (e.g. `intensity > 1000 and uncertainty < 20`); `op` ∈ `> < >= <= == = !=`.
@@ -4581,6 +4587,13 @@ Written by **Save localisations** (`exportCSV()`), ThunderSTORM-compatible:
   none (background, or a cell outside **Min./Max. cell area**), matching `sptPALM-Python`'s
   `apply_cell_segmentation_sptPALM.py`. Round-trips through **Load
   data**; loading a mask replaces a file's own numbers.
+- `channel_id` is present when the localizations carry a channel (or dye) number.
+  webSMLM does not assign channels itself yet; the number comes from the loaded file: a
+  `channel_id` or `channel` column (CSV, `.smlm`, Picasso, whose `join` numbers the joined
+  files from 0), or the position of its table in a `.smlm` with several tables (from 0; the log
+  names them). Numbers are kept as they are, `-1` means none. Localizations of different
+  channels are never merged (temporal clustering, the linking step of FRC) and never linked
+  into one track; the track table and **Save track data** have a `channel_id` too.
 - `dist [nm]` is sSMLM-**Pair**-specific: the inter-order distance
   (see §2 sSMLM) — an INDEPENDENT column from `z [nm]`, never a substitute
   for it; `pairCore()` never sets `z`, so a paired-only export has `dist`
@@ -4639,12 +4652,14 @@ Written by **Save localisations** (`exportCSV()`), ThunderSTORM-compatible:
   frame; a missing value is NaN. The table is deflate-compressed. The archive
   stays below 4 GB (no ZIP64).
 - **Picasso `.hdf5`** (`exportPicasso()`): Picasso's own layout, a compound
-  dataset `/locs` (`frame` as uint32, the rest float32) and the JSON metadata
+  dataset `/locs` (`frame` as uint32, `channel` as int32, the rest float32) and the JSON metadata
   embedded as `/metadata` (Picasso 0.11 and later open it without a `.yaml`;
   older versions also need one). Columns: `frame` (from 0), `x`, `y`, `sx`, `sy`,
   `lpx`, `lpy` in camera pixels with pixel centres at *i* (Picasso's convention,
-  so no half pixel is added), `photons`, `bg`, and `z`/`lpz` in nm for a 3D
-  result. Picasso discards any row with an empty cell when it opens a file, so a
+  so no half pixel is added), `photons`, `bg`, `z`/`lpz` in nm for a 3D
+  result, and `channel` when the localizations have a `channel_id`. Lengths in camera
+  pixels are the layout of Picasso before 1.0; Picasso 1.0 recognises it and converts to nm
+  when it opens the file. Picasso discards any row with an empty cell when it opens a file, so a
   column that is missing for some localizations is left out whole, and the log
   says so; localizations at a negative x or y are discarded by Picasso as well.
   Fields Picasso has no column for (angle, pairing, tracks, cells, `llr`, …) are
@@ -4653,7 +4668,7 @@ Written by **Save localisations** (`exportCSV()`), ThunderSTORM-compatible:
 
 Both load back through **Load data** (§1). The files are written by
 `buildSmlmBlob()` and `buildPicassoBlob()`; the HDF5 file is a minimal writer
-of the structure `h5py` produces, checked against `h5py` and Picasso 0.11.3
+of the structure `h5py` produces, checked against `h5py` and Picasso 0.11.3 and 1.0.0
 (`tests/io/test-save-loc-formats.mjs`).
 
 **Loading it back** — **Load data** (`parseCsvLocs()`) is the reverse: reads
@@ -4714,8 +4729,9 @@ no use for (`id`, `chi2`, …) are listed in the log and dropped.
 - Frame numbers are taken as 1-based and positions in ThunderSTORM's pixel
   convention (pixel centres at (*i* + 0.5)·pixel size), as for a CSV; ShareLoc's
   tables are mostly ThunderSTORM exports. The spec says neither.
-- Several tables (channels) are merged into one list with a `!!!` note: webSMLM
-  has no channel column yet. Image entries (widefield, masks) are ignored.
+- Several tables (channels) become one list with a `channel_id` column: the position of the
+  table in the manifest, from 0, unless the table has a channel column of its own; the log
+  names them. Image entries (widefield, masks) are ignored.
 - Before reading, the row count in `manifest.json` is checked against the
   memory budget (`LOC_ROW_BYTES` per localization).
 
@@ -4725,15 +4741,18 @@ Schnitzbauer et al., *Nat. Protoc.* **12**, 1198–1228 (2017); see
 own (`readHdf5Table()`), which covers the layout Picasso writes through h5py:
 HDF5 file-format version 0/1, a `/locs` table of named numeric columns stored in
 one block, and `/metadata`, a JSON string (Picasso 0.11 and later). It was
-checked value by value against h5py on files from Picasso 0.9.1 to 0.11.3.
+checked value by value against h5py on files from Picasso 0.9.1 to 1.0.0.
 Chunked or compressed tables, newer HDF5 file-format versions and files written
 by `pandas.to_hdf()` are refused with a message.
 
-- Units as in Picasso: `x`, `y`, `sx`, `sy`, `lpx`, `lpy` in camera pixels,
-  `z` and `lpz` in nm, frames from 0. Picasso puts pixel *i*'s centre at
-  x = *i*, as webSMLM's fitters do, so positions are taken as they are.
-  `sigma` is √(sx·sy). Other columns (`net_gradient`, `ellipticity`, `group`,
-  …) are listed in the log and dropped.
+- Units as in Picasso, which changed them in version 1.0. A file from 1.0 carries the
+  attribute `picasso_format` and has every length in nm: `x`, `y`, `sx`, `sy`, `lpx`, `lpy`
+  are divided by the file's `Pixelsize`. An older file has them in camera pixels. `z` and
+  `lpz` are in nm in both, frames count from 0. A file with a newer major format number than 1
+  is refused with a message, since its units are unknown. Picasso puts pixel *i*'s centre at
+  x = *i*, as webSMLM's fitters do, so no half pixel is added or removed.
+  `sigma` is √(sx·sy), and `channel` becomes `channel_id`. Other columns (`net_gradient`,
+  `ellipticity`, `group`, …) are listed in the log and dropped.
 - Metadata: the embedded `/metadata`, else a `.yaml` selected together with the
   `.hdf5` in **Load data** (matched by file name; older Picasso writes only the
   `.yaml`). As in Picasso, a key is taken from the last document that has it.
@@ -4742,7 +4761,7 @@ by `pandas.to_hdf()` are refused with a message.
   says how to add it.
 - Positions stay in camera pixels: changing **Pixel size** later rescales the
   nm values (scale bar, export), not where the localizations are, unlike a CSV
-  whose positions are in nm.
+  whose positions are in nm. Only a 1.0 file without a `Pixelsize` behaves like a CSV.
 
 ---
 
@@ -5421,7 +5440,7 @@ CLI never buffers a large array to hand back over CDP:
 
 | `kind` | Requires | One record per | Fields |
 |---|---|---|---|
-| `spt_tracks` | `sptTrack` | qualifying track | `track_id`, `n_locs`, `D_coeff` (`null` if under `sptTrackLenMin`), `mean_x`, `mean_y` (nm), `first_frame`, `last_frame` (1-indexed), `cell_id` (with a segmentation), `msd_per_lag` (`[{lag, tamsd}]`, µm² — that track's own MSD-vs-lag curve, otherwise only ever visible pooled into the interactive MSD-vs-lag plot's ensemble mean, see **spt** in `CLAUDE.md`) |
+| `spt_tracks` | `sptTrack` | qualifying track | `track_id`, `n_locs`, `D_coeff` (`null` if under `sptTrackLenMin`), `mean_x`, `mean_y` (nm), `first_frame`, `last_frame` (1-indexed), `cell_id` (with a segmentation), `channel_id` (multicolour data), `msd_per_lag` (`[{lag, tamsd}]`, µm² — that track's own MSD-vs-lag curve, otherwise only ever visible pooled into the interactive MSD-vs-lag plot's ensemble mean, see **spt** in `CLAUDE.md`) |
 | `sSmlm_candidates` | `sSmlmPair` | candidate pair in the configured distance/angle window | `dist` (nm), `angle` (folded 0–180°), `rawAngle` (directed −180–180°) — the WIDER candidate pool `pairCore()`'s directional accept/reject pass filters down to real pairs, not the paired result itself (that's already in `csvText`'s own `dist [nm]` column) |
 | `calibration_beads` | a fresh calibration build (`calibrationFile`/`Files`, or `calibrationOnly`) | detected bead per calibration frame | `fi` (0-indexed frame), `x`, `y` (px), `sx`, `sy` (elliptical-fit widths, px), `pr` (phasor magnitude ratio), `mx`, `my` (phasor magnitudes), `rrel` (fit relative residual) |
 | `pcfo_tiles` | `estimateGainOffset` | image tile per sampled frame | `imsig` (mean tile signal, ADU), `noisevar` (high-frequency noise variance, ADU²) — the same points PCFO's own gain/offset regression fits |

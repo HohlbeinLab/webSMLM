@@ -102,10 +102,10 @@
     smFRET          19706  sites of interest, time traces, pairing, E(S) (experimental)
     segmodel        21786  learned cell-segmentation models: file contract, graph, CPU/GPU inference
     spt             22923  single-particle tracking and diffusion coefficients
-    pipeline        25539  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26538  Micro-Manager/pycromanager bridge (experimental)
-    table           30014  localizations table, filters, histograms, clustering
-    headless API    30650  window.webSMLM.analyze()/analyzeBatch()
+    pipeline        25542  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26541  Micro-Manager/pycromanager bridge (experimental)
+    table           30039  localizations table, filters, histograms, clustering
+    headless API    30676  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1769,7 +1769,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.1-dev · build 2026-12-25p</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.1-dev · build 2026-12-26a</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -15313,11 +15313,11 @@ function picassoTableColumns(locs, px, sigPSF){
     col('bg',L=>Math.max(0,L.bg||0)),
     col('lpx',L=>lp(L,L.lpx)), col('lpy',L=>lp(L,L.lpy))];
   const dropped=[];
-  for(const c of [col('z',L=>L.z), col('lpz',L=>L.lpz)]){
+  for(const c of [col('z',L=>L.z), col('lpz',L=>L.lpz), col('channel',L=>L.channel_id,'int32')]){
     if(!locs.some(L=>isFinite(c.get(L)))) continue;
     if(whole(c.get)) cols.push(c); else dropped.push(c.name);
   }
-  const known=['z','sigma_z','sigma_x'];
+  const known=['z','sigma_z','sigma_x','channel_id'];
   const unused=LOC_OUT_GROUPS.filter(g=>!g.always && !known.includes(g.cols[0].name) && countLocsWith(g,locs,px,sigPSF,true))
     .map(g=>g.cols.map(c=>c.name).join('/'));
   return {cols, dropped, unused};
@@ -15330,7 +15330,7 @@ function packTableRows(cols, locs, from, to){
     const L=locs[i];
     for(let j=0;j<cols.length;j++){
       const c=cols[j], v=c.get(L), o=b+4*j;
-      if(c.dtype==='uint32') dv.setUint32(o,v,true); else dv.setFloat32(o,v,true);
+      if(c.dtype==='uint32') dv.setUint32(o,v,true); else if(c.dtype==='int32') dv.setInt32(o,v,true); else dv.setFloat32(o,v,true);
     }
   }
   return new Uint8Array(buf);
@@ -15419,9 +15419,9 @@ function hdf5LocsHead(cols, n, metaText){
   const header=msgs=>{ const body=msgs.reduce((s,m)=>s+m.length,0), w=W().u8(1,0).u16(msgs.length).u32(1).u32(body).pad(16); for(const m of msgs) for(const b of m) w.u8(b); return w.bytes(); };
   // datatypes
   const f32=W().u8(0x11,0x20,31,0).u32(4).u16(0).u16(32).u8(23,8,0,23).u32(127).bytes();
-  const u32t=W().u8(0x10,0,0,0).u32(4).u16(0).u16(32).bytes();
+  const u32t=W().u8(0x10,0,0,0).u32(4).u16(0).u16(32).bytes(), i32t=W().u8(0x10,8,0,0).u32(4).u16(0).u16(32).bytes();
   const cmp=W().u8(0x16).u8(cols.length&255,cols.length>>8,0).u32(rowLen);
-  cols.forEach((c,j)=>{ const nb=enc.encode(c.name); cmp.str(c.name).u8(0).pad(cmp.length+a8(nb.length+1)-nb.length-1).u32(4*j).pad(cmp.length+28); for(const b of (c.dtype==='uint32'?u32t:f32)) cmp.u8(b); });
+  cols.forEach((c,j)=>{ const nb=enc.encode(c.name); cmp.str(c.name).u8(0).pad(cmp.length+a8(nb.length+1)-nb.length-1).u32(4*j).pad(cmp.length+28); for(const b of (c.dtype==='uint32'?u32t:c.dtype==='int32'?i32t:f32)) cmp.u8(b); });
   // fixed layout up to the two dataset headers
   const ROOT=96, HEAP=ROOT+40, TREE=HEAP+32+32, SNOD=TREE+544, LOCS=SNOD+328;
   const space1=[1,1,0,0,0,0,0,0, ...W().u64(n).bytes()], spaceScalar=[1,0,0,0,0,0,0,0];
@@ -19205,7 +19205,7 @@ async function pairCore(locs, px, config, hooks={}){
       x2:locs[q.down].x, y2:locs[q.down].y,
       photons:L.photons, bg:L.bg, bgstd:L.bgstd, lpx:L.lpx, lpy:L.lpy, sigma:L.sigma,
       sigma1st:locs[q.down].sigma,
-      sx0th:L.sx, sy0th:L.sy, sx1st:locs[q.down].sx, sy1st:locs[q.down].sy });
+      sx0th:L.sx, sy0th:L.sy, sx1st:locs[q.down].sx, sy1st:locs[q.down].sy, ...(L.channel_id===undefined?{}:{channel_id:L.channel_id}) });
     sumDist+=q.dist; sumDistSq+=q.dist*q.dist;
     if((k&8191)===0){ onProgress(50+50*k/qualifying.length); await tick(); }
   }
@@ -22989,13 +22989,14 @@ async function linkTracks(locs, px, config, onProgress=()=>{}){
   for(let i=0;i<locs.length;i++){ const f=locs[i].frame; let a=byFrame.get(f); if(!a){a=[]; byFrame.set(f,a);} a.push(i); }
   const frames=Array.from(byFrame.keys()).sort((a,b)=>a-b);
   const trackId=new Int32Array(locs.length).fill(-1);
-  let nextTrackId=0, active=[];   // active: {trackId, x, y (nm), lastFrame}
+  let nextTrackId=0, active=[];   // active: {trackId, x, y (nm), lastFrame, ch}
   let lastYield=performance.now();
   for(let fi=0; fi<frames.length; fi++){
     const f=frames[fi], idxs=byFrame.get(f), nT=active.length, nC=idxs.length;
     const edgeOK=(ti,ci)=>{
       const a=active[ti]; if(f-a.lastFrame>memory+1) return false;
       const L=locs[idxs[ci]], dx=L.x*px-a.x, dy=L.y*px-a.y;
+      if(L.channel_id!==a.ch) return false;
       return dx*dx+dy*dy<=searchNm2;
     };
     const uf=ufMake(nT+nC);
@@ -23028,7 +23029,7 @@ async function linkTracks(locs, px, config, onProgress=()=>{}){
         if(b>=0 && b<cs.length && cost[a][b]<SENTINEL/2){
           const ti=ts[a], ci=cs[b], L=locs[idxs[ci]];
           trackId[idxs[ci]]=active[ti].trackId;
-          active[ti]={trackId:active[ti].trackId, x:L.x*px, y:L.y*px, lastFrame:f};
+          active[ti]={trackId:active[ti].trackId, x:L.x*px, y:L.y*px, lastFrame:f, ch:L.channel_id};
           matchedTrack[ti]=1; matchedCand[ci]=1;
         }
       }
@@ -23038,7 +23039,7 @@ async function linkTracks(locs, px, config, onProgress=()=>{}){
     for(let ci=0;ci<nC;ci++) if(!matchedCand[ci]){
       const L=locs[idxs[ci]], id=nextTrackId++;
       trackId[idxs[ci]]=id;
-      newActive.push({trackId:id, x:L.x*px, y:L.y*px, lastFrame:f});
+      newActive.push({trackId:id, x:L.x*px, y:L.y*px, lastFrame:f, ch:L.channel_id});
     }
     for(let ti=0;ti<nT;ti++) if(!matchedTrack[ti] && f-active[ti].lastFrame<=memory) newActive.push(active[ti]);
     active=newActive;
@@ -23362,7 +23363,7 @@ function sptTrackSummary(locs, px){
   for(const L of locs){
     if(L.track_id===undefined || L.track_id<0) continue;
     let a=byTrack.get(L.track_id);
-    if(!a){ a={n:0,sumX:0,sumY:0,minF:Infinity,maxF:-Infinity,D:NaN,cell:L.cell_id}; byTrack.set(L.track_id,a); }
+    if(!a){ a={n:0,sumX:0,sumY:0,minF:Infinity,maxF:-Infinity,D:NaN,cell:L.cell_id,ch:L.channel_id}; byTrack.set(L.track_id,a); }
     if(L.cell_id!==a.cell) a.cell=-1;   // a track of the whole field that crosses a cell's border is in none
     a.n++; a.sumX+=L.x; a.sumY+=L.y;
     if(L.frame<a.minF) a.minF=L.frame;
@@ -23372,14 +23373,16 @@ function sptTrackSummary(locs, px){
   return [...byTrack.entries()].sort((a,b)=>a[0]-b[0]).map(([track_id,a])=>({
     track_id, n_locs:a.n, D_coeff:a.D, mean_x:(a.sumX/a.n+LOC_PX_EDGE)*px, mean_y:(a.sumY/a.n+LOC_PX_EDGE)*px,
     first_frame:a.minF+1, last_frame:a.maxF+1,   // 1-indexed, same convention buildCsvText() uses for the per-loc "frame" column
-    ...(a.cell===undefined?{}:{cell_id:a.cell}),
+    ...(a.ch===undefined?{}:{channel_id:a.ch}), ...(a.cell===undefined?{}:{cell_id:a.cell}),
   }));
 }
+// The optional columns these rows have.
+const trackExtraCols=rows=>['channel_id','cell_id'].filter(k=>rows.some(r=>r[k]!==undefined));
 // CSV text for sptTrackSummary()'s own per-track rows — "Save track data"'s
 // output shape.
 function buildSptSummaryCsvText(rows){
-  const lines=['"track_id","n_locs","D_coeff [um^2/s]","mean_x [nm]","mean_y [nm]","first_frame","last_frame"'+(rows[0]?.cell_id===undefined?'':',"cell_id"')];
-  for(const r of rows) lines.push(`${r.track_id},${r.n_locs},${isFinite(r.D_coeff)?r.D_coeff.toFixed(4):''},${r.mean_x.toFixed(1)},${r.mean_y.toFixed(1)},${r.first_frame},${r.last_frame}${r.cell_id===undefined?'':','+r.cell_id}`);
+  const lines=['"track_id","n_locs","D_coeff [um^2/s]","mean_x [nm]","mean_y [nm]","first_frame","last_frame"'+trackExtraCols(rows).map(k=>`,"${k}"`).join('')], extra=trackExtraCols(rows);
+  for(const r of rows) lines.push(`${r.track_id},${r.n_locs},${isFinite(r.D_coeff)?r.D_coeff.toFixed(4):''},${r.mean_x.toFixed(1)},${r.mean_y.toFixed(1)},${r.first_frame},${r.last_frame}${extra.map(k=>','+(r[k]??'')).join('')}`);
   return lines.join('\n')+'\n';
 }
 // "Save track data" button handler: one row per track (not per loc).
@@ -23407,8 +23410,8 @@ function openTrackTable(){
   const rows=sptTrackSummary(lastResult.locs, lastResult.px);
   if(!rows.length){ log('!!! Show track data: no tracked localisations — run Track first.'); return; }
   _trackTableData={
-    cols:['track_id','n_locs','D_coeff','mean_x','mean_y','first_frame','last_frame',...(rows[0].cell_id===undefined?[]:['cell_id'])],
-    dec:{track_id:0,n_locs:0,D_coeff:4,mean_x:1,mean_y:1,first_frame:0,last_frame:0,cell_id:0},
+    cols:['track_id','n_locs','D_coeff','mean_x','mean_y','first_frame','last_frame',...trackExtraCols(rows)],
+    dec:{track_id:0,n_locs:0,D_coeff:4,mean_x:1,mean_y:1,first_frame:0,last_frame:0,channel_id:0,cell_id:0},
     unit:{D_coeff:'µm²/s',mean_x:'nm',mean_y:'nm'},
     rows,
   };
@@ -28196,6 +28199,7 @@ const LOC_COLUMNS=[
   {key:'nMerged', names:['n_merged'], kind:'', unit:'frames', emptyZero:true, table:{name:'nmerged'}, get:L=>L.nMerged===undefined?NaN:L.nMerged||1},
   {key:'track_id', names:['track_id'], kind:''},
   {key:'D_coeff', names:['d_coeff'], kind:'', out:'D_coeff', unit:'um^2/s', dec:4, table:{unit:'µm²/s'}},   // only tracks past the length filter have one
+  {key:'channel_id', names:['channel_id','channel'], kind:''},   // colour channel, numbered as the file does (Picasso: from 0); locs of different channels are never merged or linked
   {key:'cell_id', names:['cell_id'], kind:'', group:'c'}, {key:'cell_area', names:['cell_area'], kind:'', unit:'px', group:'c'},   // syncCellIds(): −1 = in no cell; area in mask px
   {key:'llr', names:['llr'], kind:'', dec:3, table:{unit:'/px', dec:2}},   // the MLE shape test's statistic
 ];
@@ -28402,7 +28406,7 @@ async function parseSmlmLocs(file, {onLog=()=>{}, onProgress=()=>{}, memBudgetGB
     throw new Error(`${totalRows.toLocaleString()} localizations need about ${(totalRows*LOC_ROW_BYTES/1073741824).toFixed(1)} GB, above the memory budget of ${(budget.bytes/1073741824).toFixed(1)} GB — raise Total memory budget or use a smaller file`);
   const locs=[];
   let done=0, lastTick=performance.now();
-  for(const fi of tables){
+  for(const [ti,fi] of tables.entries()){
     const fmt=(man.formats||{})[fi.format];
     if(!fmt || fmt.mode!=='binary'){ onLog(`!!! .smlm: table ${fi.name} is in "${fmt?fmt.mode:fi.format}" mode, not binary — skipped.`); continue; }
     const e=zip.get(String(fi.name).replace(/^\.\//,''));
@@ -28423,6 +28427,8 @@ async function parseSmlmLocs(file, {onLog=()=>{}, onProgress=()=>{}, memBudgetGB
     const m=makeLocColumnMapper(keep, {px, frameBase:1, units, required:['x','y'], what:'.smlm localization table'});
     if(m.ignored.length) onLog(`.smlm: column(s) not used by webSMLM: ${m.ignored.join(', ')}.`);
     if(!m.has('frame')) onLog('!!! .smlm: no frame column — all localizations are put in frame 1.');
+    // One table per channel: its position is the channel number, unless the table carries its own.
+    const chan=tables.length>1 && !m.has('channel_id') ? ti : null;
     const vals=new Float64Array(cols.length), rows=+fi.rows||0;
     const reader=(await zipEntryStream(file, e)).getReader();
     let carry=new Uint8Array(0), got=0;
@@ -28435,7 +28441,8 @@ async function parseSmlmLocs(file, {onLog=()=>{}, onProgress=()=>{}, memBudgetGB
       for(let r=0;r<nr;r++){
         const b=r*rowLen;
         for(let k=0;k<cols.length;k++){ const c=cols[k]; vals[k]=dv[c.get](b+c.off, true)+c.add; }
-        locs.push(m.row(vals));
+        const L=m.row(vals); if(chan!==null) L.channel_id=chan;
+        locs.push(L);
       }
       got+=nr; carry=buf.slice(nr*rowLen);
       if(performance.now()-lastTick>200){ onProgress(totalRows ? 100*(done+got)/totalRows : null); await tick(); lastTick=performance.now(); }
@@ -28444,14 +28451,14 @@ async function parseSmlmLocs(file, {onLog=()=>{}, onProgress=()=>{}, memBudgetGB
     if(rows && got!==rows) onLog(`!!! .smlm: table ${fi.name} holds ${got.toLocaleString()} rows, but manifest.json says ${rows.toLocaleString()}.`);
     done+=got;
   }
-  if(tables.length>1) onLog(`!!! .smlm: ${tables.length} tables (channels ${tables.map(fi=>fi.channel||'?').join(', ')}) were merged into one localization list; webSMLM has no channel column yet.`);
+  if(tables.length>1) onLog(`.smlm: ${tables.length} tables loaded as one localization list; the column channel_id tells them apart (${tables.map((fi,i)=>`${i} = ${fi.channel||fi.name}`).join(', ')}).`);
   return {locs, ...locTableBounds(locs), px};
 }
 // Minimal HDF5 reader for Picasso localization files: superblock v0/v1,
 // symbol-table groups (v1 B-tree, local heap), v1 object headers, contiguous
 // datasets of compound, numeric or variable-length string type. That is the
 // layout h5py writes by default and Picasso uses (checked on files from
-// Picasso 0.9.1-0.11.3); chunked/compressed data, newer file-format versions
+// Picasso 0.9.1-1.0.0); chunked/compressed data, newer file-format versions
 // and pandas.to_hdf() files are refused with a message. Structure is read
 // through 64 KiB pages fetched on demand: parsing throws a page request,
 // which is fetched and the parse retried, so only the table itself is large.
@@ -28553,6 +28560,17 @@ async function readHdf5Table(file, tableName){
       }
       throw new Error('HDF5 string not found');
     };
+    // A root attribute that is a string (h5py writes variable-length ones), or null. Only version 1 pads its parts.
+    const rootAttr=name=>{
+      for(const m of messages(rootOH)) if(m.type===0xC){
+        const v=byte(m.off), nl=U16(m.off+2), tl=U16(m.off+4), sl=U16(m.off+6), pad=n=>v===1 ? Math.ceil(n/8)*8 : n;
+        const at=m.off+(v===3?9:8);
+        if(cstr(at)!==name) continue;
+        const type=datatype(at+pad(nl)), o=at+pad(nl)+pad(tl)+pad(sl);
+        return type.kind==='vlen' ? vlenString(o) : type.kind==='string' ? str(o,type.size).replace(/\0+$/,'') : null;
+      }
+      return null;
+    };
     const links=groupLinks(rootOH);
     if(!(tableName in links)) throw new Error(`no /${tableName} dataset in this HDF5 file`);
     let table;
@@ -28564,7 +28582,7 @@ async function readHdf5Table(file, tableName){
       const md=dataset(links.metadata);
       if(md.addr!=null) metadata = md.type.kind==='vlen' ? vlenString(md.addr) : md.type.kind==='string' ? str(md.addr,md.type.size).replace(/\0+$/,'') : null;
     }
-    return {table, metadata};
+    return {table, metadata, format:rootAttr('picasso_format')};
   };
   let parsed;
   for(let tries=0;;tries++){
@@ -28596,12 +28614,17 @@ function picassoMeta(docs, key){
   for(let i=(docs||[]).length-1;i>=0;i--){ const v=docs[i]?.[key]; if(v) return v; }
   return null;
 }
-// Picasso localizations (.hdf5): x, y, sx, sy, lpx, lpy in camera px; z and
-// lpz in nm; frames 0-based (Picasso's fit grid puts pixel i's centre at
-// x = i, as webSMLM's fitters do, so no shift). Metadata: the /metadata JSON
-// (Picasso >= 0.11), else a .yaml picked together with the file.
-async function parsePicassoLocs(file, {onLog=()=>{}, onProgress=()=>{}, memBudgetGB=Infinity, yamlFile=null}={}){
-  const {table, metadata}=await readHdf5Table(file, 'locs');
+// Picasso localizations (.hdf5): z and lpz in nm; x, y, sx, sy, lpx, lpy in nm
+// from Picasso 1.0 on, which marks its files with the root attribute
+// picasso_format, and in camera px in files without it. Both give camera px
+// here (nm / the file's Pixelsize, as Picasso converts). Frames are 0-based;
+// Picasso's fit grid puts pixel i's centre at x = i, as webSMLM's fitters do,
+// so no shift. Metadata: the /metadata JSON (Picasso >= 0.11), else a .yaml
+// picked together with the file.
+async function parsePicassoLocs(file, {onLog=()=>{}, onProgress=()=>{}, memBudgetGB=Infinity, yamlFile=null, px=paramValue('pxnm')}={}){
+  const {table, metadata, format}=await readHdf5Table(file, 'locs');
+  if(format!=null && !(parseInt(format,10)<=1)) throw new Error(`the file has Picasso format ${format}, which is newer than webSMLM can read (1.x)`);
+  const inNm=format!=null;
   let docs=null, metaSrc='';
   if(metadata){ try{ docs=JSON.parse(metadata); metaSrc='embedded metadata'; }catch(e){ onLog('!!! Picasso file: its embedded metadata is not valid JSON — ignored.'); } }
   if(!docs && yamlFile){ docs=parsePicassoYaml(await yamlFile.text()); metaSrc=yamlFile.name; }
@@ -28610,7 +28633,9 @@ async function parsePicassoLocs(file, {onLog=()=>{}, onProgress=()=>{}, memBudge
   if(n*LOC_ROW_BYTES>budget.bytes)
     throw new Error(`${n.toLocaleString()} localizations need about ${(n*LOC_ROW_BYTES/1073741824).toFixed(1)} GB, above the memory budget of ${(budget.bytes/1073741824).toFixed(1)} GB — raise Total memory budget or use a smaller file`);
   const cols=table.type.members.filter(m=>m.type.kind.startsWith('get') || m.type.kind==='int64');
-  const m=makeLocColumnMapper(cols.map(c=>c.name), {px:1, frameBase:0, defaultLenUnit:k=>(k==='z'||k==='lpz')?'nm':'px', required:['frame','x','y'], what:'Picasso localization file', pixelEdge:false});
+  const filePx=+picassoMeta(docs,'Pixelsize')||null;
+  if(inNm && docs && !filePx) onLog(`!!! Picasso file: its metadata has no Pixelsize — its positions (nm) are divided by the current Pixel size (${px} nm).`);
+  const m=makeLocColumnMapper(cols.map(c=>c.name), {px:inNm ? filePx||px : 1, frameBase:0, defaultLenUnit:k=>(inNm||k==='z'||k==='lpz')?'nm':'px', required:['frame','x','y'], what:'Picasso localization file', pixelEdge:false});
   const skipped=[...m.ignored, ...table.type.members.filter(c=>!cols.includes(c)).map(c=>c.name)];
   if(skipped.length) onLog(`Picasso file: column(s) not used by webSMLM: ${skipped.join(', ')}.`);
   const rowLen=table.type.size, vals=new Float64Array(cols.length), locs=new Array(n);
@@ -28630,11 +28655,11 @@ async function parsePicassoLocs(file, {onLog=()=>{}, onProgress=()=>{}, memBudge
     }
     if(performance.now()-lastTick>200){ onProgress(100*r1/n); await tick(); lastTick=performance.now(); }
   }
-  const meta={pixelsize:+picassoMeta(docs,'Pixelsize')||null, width:+picassoMeta(docs,'Width')||null,
+  const meta={pixelsize:filePx, width:+picassoMeta(docs,'Width')||null,
               height:+picassoMeta(docs,'Height')||null, frames:+picassoMeta(docs,'Frames')||null, source:metaSrc};
   if(!docs) onLog('!!! Picasso file: no metadata (the file has none embedded and no .yaml was selected with it) — the current Pixel size is used and the field size is taken from the data. Select the .yaml together with the .hdf5 to use the file\'s own values.');
   const b=locTableBounds(locs);
-  return {locs, w:meta.width||b.w, h:meta.height||b.h, px:meta.pixelsize, coordsInPx:true, picassoMeta:meta};
+  return {locs, w:meta.width||b.w, h:meta.height||b.h, px:meta.pixelsize, coordsInPx:!inNm||!!filePx, picassoMeta:meta};   // nm without a Pixelsize: positions follow Pixel size like a CSV's
 }
 // One entry point for every localization-table format Load data accepts.
 const LOC_TABLE_RE=/\.(csv|smlm|hdf5|h5)$/i;
@@ -29902,7 +29927,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.1-dev · build 2026-12-25p — development version after v0.14.0.`);
+log(`webSMLM v0.14.1-dev · build 2026-12-26a — development version after v0.14.0.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -30060,7 +30085,7 @@ function* clusterEventSteps(locs, xyNm, zNm, px, memoryFrames=0){
     return { x:L.x*w, y:L.y*w, z:isFinite(L.z)?L.z*w:0, wZ:isFinite(L.z)?w:0, sumW:w,
       photons:Math.max(0,L.photons||0), sumBg:Math.max(0,L.bg||0), sumBgstd:Math.max(0,L.bgstd||0),
       sumSigma:L.sigma||0, n:1, invVarX:hasLp?1/(L.lpx*L.lpx):0, invVarY:hasLp?1/(L.lpy*L.lpy):0,
-      invVarZ:hasLpz?1/(L.lpz*L.lpz):0, haveLp:hasLp, haveLpz:hasLpz, lastFrame:L.frame|0, firstFrame:L.frame|0, zClamped:!!L.zClamped }; };
+      invVarZ:hasLpz?1/(L.lpz*L.lpz):0, haveLp:hasLp, haveLpz:hasLpz, lastFrame:L.frame|0, firstFrame:L.frame|0, zClamped:!!L.zClamped, ch:L.channel_id }; };
   const extend=(c,L)=>{ const w=Math.max(1e-6,L.photons||1);
     c.x+=L.x*w; c.y+=L.y*w; c.sumW+=w;
     if(isFinite(L.z)){ c.z+=L.z*w; c.wZ+=w; }
@@ -30076,7 +30101,7 @@ function* clusterEventSteps(locs, xyNm, zNm, px, memoryFrames=0){
     const lpx=c.haveLp?1/Math.sqrt(c.invVarX):NaN, lpy=c.haveLp?1/Math.sqrt(c.invVarY):NaN;
     const lpz=c.haveLpz?1/Math.sqrt(c.invVarZ):NaN;
     events.push({ x,y,z, photons:c.photons, bg:c.sumBg/c.n, bgstd:c.sumBgstd/c.n, sigma:c.sumSigma/c.n,
-      lpx, lpy, lpz, frame:c.firstFrame, nMerged:c.n, zClamped:c.zClamped }); };
+      lpx, lpy, lpz, frame:c.firstFrame, nMerged:c.n, zClamped:c.zClamped, ...(c.ch===undefined?{}:{channel_id:c.ch}) }); };
   let open=[], nDone=0;
   for(const f of frames){
     yield nDone++/frames.length;
@@ -30091,6 +30116,7 @@ function* clusterEventSteps(locs, xyNm, zNm, px, memoryFrames=0){
     for(let ci=0; ci<open.length; ci++){ const c=open[ci];
       const cx=c.x/c.sumW, cy=c.y/c.sumW, cz=c.wZ>0?c.z/c.wZ:NaN;
       const test=list=>{ for(const li of list){ const L=cur[li];
+        if(L.channel_id!==c.ch) continue;
         const d=Math.hypot(L.x-cx, L.y-cy);
         if(xyPx>0 && d>xyPx) continue;
         if(useZ){ if(!isFinite(cz)||!isFinite(L.z)||Math.abs(L.z-cz)>zNm) continue; }
@@ -30157,7 +30183,7 @@ function checkTableSize(n){
 // for the ≤ TABLE_CAP rows shown. px defaults to lastResult.px (the override
 // serves tableFiltersCore() headlessly).
 const TABLE_COLUMN_ORDER=['frame','x','y','z','dist','x2','y2','pairAngle','sigma_xy','sigma_x','sigma_y','angle','sigma_z','sigma1st','sx0th','sy0th','sx1st','sy1st',
-  'sx_AA','sy_AA','intensity','offset','bkgstd','uncertainty','llr','nmerged','track_id','D_coeff','cell_id','cell_area'];
+  'sx_AA','sy_AA','intensity','offset','bkgstd','uncertainty','llr','nmerged','track_id','D_coeff','channel_id','cell_id','cell_area'];
 function tableColumnInfo(baseLocs, isClustered, px){
   const locs=baseLocs||lastResult.locs, sigPSF=paramValue('psf'); px=px??lastResult.px;
   checkTableSize(locs.length);
@@ -30197,7 +30223,7 @@ function parseFilter(str,cols,valueOf){
   for(let i=0;i<parts.length;i++){ if(i%2===1){ ops.push(parts[i].toLowerCase()); continue; }
     const m=parts[i].match(/^\s*([a-zA-Z_]\w*)\s*(>=|<=|!=|==|=|>|<)\s*(-?[0-9.eE+]+)\s*$/);
     if(!m) return {ok:false, err:`can't parse "${parts[i].trim()}"`};
-    const f=cols.find(c=>c.toLowerCase()===m[1].toLowerCase()); if(!f) return {ok:false, err:`no column "${m[1]}"${/^cell_/i.test(m[1])?' — it needs a segmentation mask':''}`};
+    const f=cols.find(c=>c.toLowerCase()===m[1].toLowerCase()); if(!f) return {ok:false, err:`no column "${m[1]}"${/^cell_/i.test(m[1])?' — it needs a segmentation mask':/^channel/i.test(m[1])?' — these localizations carry no channel number':''}`};
     conds.push({f, op:m[2]==='='?'==':m[2], v:parseFloat(m[3])}); }
   const test=(c,item,i)=>{ const v=valueOf(item,i,c.f); if(!isFinite(v)) return false;
     return c.op==='>'?v>c.v:c.op==='<'?v<c.v:c.op==='>='?v>=c.v:c.op==='<='?v<=c.v:c.op==='=='?v===c.v:v!==c.v; };

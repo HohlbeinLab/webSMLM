@@ -78,6 +78,7 @@
     "io:test:load-clears": "node ../tests/io/test-load-clears-state.mjs",
     "cpu:test:button-states": "node ../tests/cpu/test-button-states.mjs",
     "cpu:test:cell-column": "node ../tests/cpu/test-cell-column.mjs",
+    "cpu:test:channel-column": "node ../tests/cpu/test-channel-column.mjs",
     "io:test:drag-drop": "node ../tests/io/test-drag-drop.mjs",
     "io:test:loc-formats": "node ../tests/io/test-loc-formats.mjs",
     "io:test:picasso": "node ../tests/io/test-picasso-hdf5.mjs",

@@ -129,11 +129,17 @@ what makes GUI and command-line use interchangeable.
     list of localization columns, for reading, the CSV, the `.smlm`, the Picasso names and the table: a new loc field
     or format alias is one entry there (plus its place in `TABLE_COLUMN_ORDER`/`SMLM_COLUMN_ORDER`). Picasso `.hdf5` (`parsePicassoLocs()`): `readHdf5Table()`
     is a minimal HDF5 reader (superblock v0/v1, symbol-table groups, v1 object headers, contiguous
-    compound table, `/metadata` JSON string); structure is read through 64 KiB pages fetched on demand
+    compound table, `/metadata` JSON string, root attribute); structure is read through 64 KiB pages fetched on demand
     (the parse throws `{hdf5Page}`, the page is read and the parse retried), the table in 32 MB slices.
-    Positions stay in camera px (`lastResult.coordsInPx`: `rescaleLoadedCsv()` only records the new
+    **Units**: with the root attribute `picasso_format` (Picasso ≥ 1.0; major > 1 is refused) every length is in nm
+    and divided by the file's `Pixelsize`, without it x/y/sx/sy/lpx/lpy are camera px; webSMLM writes the latter,
+    which both open. Positions stay in camera px (`lastResult.coordsInPx`: `rescaleLoadedCsv()` only records the new
     Pixel size); `Pixelsize` from `/metadata` or a `.yaml` picked with the file (`parsePicassoYaml()`)
-    sets Pixel size. Tests: `tests/io/test-picasso-hdf5.mjs`,
+    sets Pixel size.
+  - **`channel_id`** (multicolour): only loaded files set it so far (columns `channel_id`/`channel`, or the table's
+    index in a multi-table `.smlm`), numbers as in the file, −1 = none. Localizations of different channels are never
+    merged (`clusterEventSteps()`, hence FRC linking) nor linked (`linkTracks()`); pairing carries it through. Test:
+    `tests/cpu/test-channel-column.mjs`. Reader tests: `tests/io/test-picasso-hdf5.mjs`,
     `tests/io/test-loc-formats.mjs`.
   - `makeCroppedStack()` (raw-panel crop) replaces `stack` with a sliced wrapper (original kept in
     `originalStack`), so nothing downstream needs offsets; crop bounds ride on the stack for logged
@@ -389,7 +395,7 @@ what makes GUI and command-line use interchangeable.
   `.smlm` (`buildSmlmBlob()`: ZIP via `zipEntryWriter()`/`zipBlob()`, pako raw deflate, CRC-32, no ZIP64;
   columns from `smlmTableColumns()`, the CSV's set in nm with `LOC_PX_EDGE`, names `LOC_COLUMNS` reads
   back) and Picasso `.hdf5` (`buildPicassoBlob()`: `hdf5LocsHead()` writes a minimal h5py-style file,
-  superblock v0 + v1 object headers + symbol-table group, `/locs` compound of 4-byte columns, `/metadata`
+  superblock v0 + v1 object headers + symbol-table group, `/locs` compound of 4-byte columns (`channel` int32), `/metadata`
   a fixed-length JSON string; `picassoTableColumns()`: Picasso's names, px, frames from 0, no pixel-edge
   shift, a column missing for some locs is left out because Picasso drops rows with NaN). The columns of all three
   come from `LOC_COLUMNS` (MODULE: pipeline) through `locOutColumns()`, with compiled per-column accessors (a generic
@@ -400,7 +406,7 @@ what makes GUI and command-line use interchangeable.
   picker where it exists, else `downloadBlob()` (Firefox/Safari); a file type is
   therefore always asked in the page, one click = one file (**Save plot/image**: `saveImageClicked()`, `#saveImgModal`, a row per
   window, `exportPanel(which, 'png'|'svg')`); one hint, `logNoPickerHint()`. Test: `tests/io/test-browser-fallbacks.mjs`. Optional columns appear only when a loc carries the field (`sigma_x/y`, `angle`, `x2/y2/
-  pairAngle`, `sx0th…`, `sx_AA/sy_AA`, `cell_id/cell_area`, `track_id/D_coeff`, `llr`). `analyze()` returns
+  pairAngle`, `sx0th…`, `sx_AA/sy_AA`, `channel_id`, `cell_id/cell_area`, `track_id/D_coeff`, `llr`). `analyze()` returns
   `csvParts` always and `csvText` only below `CSV_TEXT_MAX_CHARS`; `config.exportCsvRows` streams
   chunks via `onRecord('csv', …)` (the CLI always sets it). **A new per-loc field from the
   workers goes into `packFit()`, `unpackFit()` and `FIT_RECORD`** (MODULE: fit; the candidate audit appends one more
