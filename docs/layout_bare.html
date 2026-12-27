@@ -37,13 +37,19 @@
   SWITCH (three icon buttons, applyTheme() — localStorage-persisted with a
   try/catch fail-safe back to dark if storage is blocked; each theme also
   sets color-scheme so native form controls — checkboxes, scrollbars, any
-  re-enabled spinner — render theme-appropriate for free), a small
+  re-enabled spinner — render theme-appropriate for free), greyed-out
+  buttons that say why (BUTTON_RULES/syncButtons(), and busyStart()/
+  busyEnd() around a long action, with a Stop button), "more info…"
+  pop-ups (.infobtn + the hidden .hint after it), indented sub-groups with
+  dividers (details.subsim, .simsec), canvases capped to the visible window
+  (updatePanelMaxHeight()), a dismissible notice under the header for a
+  feature that failed (showCapabilityNotice()), a small
   version-change notice logged on load (parses "vX.Y.Z" out of the .pill
   and compares against the last version this browser saw, so a returning
   visitor gets a signal that something shipped since their last visit —
   rename the localStorage key if you copy this file into a real project,
   and point the logged link at your own changelog), and a working Log
-  panel (clear / export as .txt). All font sizes, colours and CSS custom
+  panel (clear / export as .txt; "!!!" marks a warning in red). All font sizes, colours and CSS custom
   properties are unchanged from webSMLM. No detect/fit/render/TIFF logic
   is included — this is chrome only.
 
@@ -69,6 +75,16 @@
   (.scrubslider) and dual-handle range (.dualrange + syncDualRange(), with
   .numflat value boxes), and the 320px minimum canvas height. Dummies:
   checkbox1–3 in module 1, slider1 and range1 under the left window.
+
+  Re-synced 2026-12-27 (webSMLM v0.14.2-dev): the pieces from "greyed-out
+  buttons" to "dismissible notice" above, 12px slider thumbs, borders
+  matched to their background on the log, pill and pop-ups, steppers with an
+  optional coarse step (data-step), and one-sentence tooltips. "more info…"
+  replaces the fold-out "…further info…". Dummies: button3 is a long action
+  that Stop can end, button2 needs its result. Left out on purpose, as they
+  depend on webSMLM's own data: the log terminal, data table and filters,
+  drag-and-drop loading, the choice of file format when saving, the
+  crop/measure tools and the settings registry (PARAMS).
 -->
 <html lang="en">
 <head>
@@ -82,15 +98,15 @@
      suspenders; applyTheme() always sets data-theme before first paint, so
      this is never actually load-bearing in practice). Only the tokens this
      bare template actually uses are here — webSMLM.html's own copy has a
-     few more (--row-stripe, --scrollbar-thumb/-hover, --danger-hover) for
-     rules (a striped table, a styled scrollbar, a danger-button hover)
+     few more (--row-stripe, --scrollbar-thumb/-hover) for
+     rules (a striped table, a styled scrollbar)
      this stripped-down shell doesn't have; add them if your project needs
      them, following the same three-palette pattern. */
   :root, [data-theme="dark"]{
     color-scheme:dark;
     --bg:#0d1117; --panel:#161b22; --line:#30363d; --fg:#e6edf3;
     --muted:#8b949e; --accent:#58a6ff; --accent2:#3fb950; --warn:#d29922;
-    --danger:#da3633; --surface:#21262d; --surface-hover:#1c2128;
+    --danger:#da3633; --danger-hover:#f85149; --surface:#21262d; --surface-hover:#1c2128;
     --deep:#010409; --shadow:rgba(0,0,0,.55); --scrim:rgba(1,4,9,.72);
     --accent-tint:#1b2430;
   }
@@ -98,7 +114,7 @@
     color-scheme:light;
     --bg:#ffffff; --panel:#f6f8fa; --line:#d0d7de; --fg:#1f2328;
     --muted:#57606a; --accent:#0969da; --accent2:#1a7f37; --warn:#9a6700;
-    --danger:#cf222e; --surface:#eaeef2; --surface-hover:#dde3ea;
+    --danger:#cf222e; --danger-hover:#a40e26; --surface:#eaeef2; --surface-hover:#dde3ea;
     --deep:#eaeef2; --shadow:rgba(140,149,159,.30); --scrim:rgba(140,149,159,.50);
     --accent-tint:rgba(9,105,218,.12);
   }
@@ -112,7 +128,7 @@
     color-scheme:dark;
     --bg:#000000; --panel:#000000; --line:#ffffff; --fg:#ffffff;
     --muted:#e0e0e0; --accent:#3399ff; --accent2:#33ff33; --warn:#ffcc00;
-    --danger:#ff3333; --surface:#1a1a1a; --surface-hover:#333333;
+    --danger:#ff3333; --danger-hover:#ff6666; --surface:#1a1a1a; --surface-hover:#333333;
     --deep:#000000; --shadow:rgba(255,255,255,.30); --scrim:rgba(0,0,0,.85);
     --accent-tint:rgba(51,153,255,.25);
   }
@@ -251,7 +267,7 @@
        sidebar would, not a guessed pixel value that can drift from real font
        metrics and end up too high (or overlap the toggle/pin buttons if too low). */
     body.side-float .sidebar{display:block;position:fixed;top:var(--header-h,56px);left:0;height:calc(100dvh - var(--header-h,56px));width:min(320px,86vw);
-      z-index:40;overflow:auto;background:var(--bg);border-right:1px solid var(--line);
+      z-index:40;overflow:auto;background:var(--bg);
       box-shadow:2px 0 22px var(--shadow)}
     body.side-float #scrim{display:block;position:fixed;inset:0;background:transparent;z-index:35}
     body.side-float #sidePin{display:flex}
@@ -268,9 +284,9 @@
   .scrubslider{-webkit-appearance:none;appearance:none;background:transparent;height:20px}
   .scrubslider::-webkit-slider-runnable-track{background:var(--line);height:4px;border-radius:2px}
   .scrubslider::-moz-range-track{background:var(--line);height:4px;border-radius:2px}
-  /* 10px thumb, centred on the 4px track: margin-top (4−10)/2 = −3px. */
-  .scrubslider::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:10px;border-radius:50%;background:var(--accent);border:2px solid var(--bg);cursor:pointer;margin-top:-3px}
-  .scrubslider::-moz-range-thumb{width:10px;height:10px;border-radius:50%;background:var(--accent);border:2px solid var(--bg);cursor:pointer}
+  /* 12px thumb, centred on the 4px track: margin-top (4−12)/2 = −4px. */
+  .scrubslider::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:12px;border-radius:50%;background:var(--accent);border:2px solid var(--bg);cursor:pointer;margin-top:-4px}
+  .scrubslider::-moz-range-thumb{width:12px;height:12px;border-radius:50%;background:var(--accent);border:2px solid var(--bg);cursor:pointer}
   /* Label of the slider rows: a shared min-width, so every row's slider
      starts at the same x. */
   .scrublabel{display:inline-block;min-width:54px}
@@ -284,10 +300,10 @@
   .dualrange input[type=range]{position:absolute;left:0;top:0;width:100%;height:20px;margin:0;-webkit-appearance:none;appearance:none;background:transparent;pointer-events:none}
   .dualrange input[type=range]::-webkit-slider-runnable-track{background:transparent;height:20px}
   .dualrange input[type=range]::-moz-range-track{background:transparent;height:20px}
-  /* 10px thumb centred in the 20px box. Keep DUALRANGE_THUMB_PX (JS) in sync
+  /* 12px thumb centred in the 20px box. Keep DUALRANGE_THUMB_PX (JS) in sync
      with this width. */
-  .dualrange input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;pointer-events:auto;width:10px;height:10px;border-radius:50%;background:var(--accent);border:2px solid var(--bg);cursor:pointer;margin-top:5px}
-  .dualrange input[type=range]::-moz-range-thumb{pointer-events:auto;width:10px;height:10px;border-radius:50%;background:var(--accent);border:2px solid var(--bg);cursor:pointer}
+  .dualrange input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;pointer-events:auto;width:12px;height:12px;border-radius:50%;background:var(--accent);border:2px solid var(--bg);cursor:pointer;margin-top:4px}
+  .dualrange input[type=range]::-moz-range-thumb{pointer-events:auto;width:12px;height:12px;border-radius:50%;background:var(--accent);border:2px solid var(--bg);cursor:pointer}
   /* .numflat: plain number boxes next to a dual-range slider, styled like
      input.num but without steppers. flex-shrink:0 keeps both boxes the same
      width whatever their digit count. */
@@ -323,7 +339,13 @@
     background:var(--surface);color:var(--fg);border-radius:7px;cursor:pointer;font-size:12px}
   button:hover{border-color:var(--accent)}
   button.primary{background:var(--accent);color:var(--bg);border-color:var(--accent);font-weight:600}
-  button:disabled{opacity:.45;cursor:not-allowed}
+  button.danger{background:var(--danger);border-color:var(--danger);color:#fff;font-weight:600}
+  button.danger:hover:not(:disabled){background:var(--danger-hover);border-color:var(--danger-hover)}
+  /* Disabled primary/danger buttons take the neutral look, so they don't read
+     as active. */
+  button.primary:disabled, button.danger:disabled{background:var(--surface);color:var(--fg);border-color:var(--surface);font-weight:400}
+  /* The delay keeps the sidebar from flickering when a short calculation locks it. */
+  button:disabled{opacity:.45;cursor:not-allowed;transition:opacity .1s .15s}
   button:disabled:hover{border-color:var(--surface)}
   /* Single shared progress bar (#bar/#prog) — one permanently-visible indicator
      for every long-running operation, not a bar per operation. Width is set via
@@ -411,13 +433,37 @@
      only ever pads its children on the LEFT; a row's own value control
      (numstep input, select, checkbox) needs no special-casing at all to
      land flush with buttons around it. */
-  details.info{margin:6px 0 2px}
-  /* right-aligned so it reads as a secondary info toggle, not an expandable panel */
-  details.info>summary{cursor:pointer;list-style:none;color:var(--muted);font-size:11px;
-    padding:3px 0;user-select:none;opacity:.8;text-align:right}
-  details.info>summary::-webkit-details-marker{display:none}
-  details.info>summary:hover{color:var(--accent);opacity:1}
-  details.info .hint{margin-top:2px;text-align:left}
+  details.subsim{margin:6px 0 0}
+  /* Upper case in the label colour (as the .simsec dividers) with an accent-blue triangle, so the
+     sub-headers stand apart from the field labels without bold; underline on hover. */
+  details.subsim>summary{display:flex;align-items:center;gap:6px;cursor:pointer;padding:3px 0;
+    font-size:11px;font-weight:400;letter-spacing:.04em;text-transform:uppercase;color:var(--fg);list-style:none}
+  details.subsim>summary::-webkit-details-marker{display:none}
+  details.subsim>summary::before{content:'▸';font-size:15px;line-height:.8;color:var(--accent);
+    transition:transform .15s}
+  details.subsim[open]>summary::before{transform:rotate(90deg)}
+  details.subsim>summary:hover{text-decoration:underline}
+  details.subsim>*:not(summary){padding-left:14px}
+  /* .simsec: a divider inside a sub-group, separating
+     the standard from the advanced settings; not a collapsible */
+  details.subsim>.simsec:empty{margin:8px 0 6px 14px;padding:0}
+  details.subsim>.simsec{margin:10px 0 4px 14px;padding:0 0 2px;border-bottom:1px solid var(--line);
+    font-size:11px;font-weight:400;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);text-align:right}
+  /* "more info…" trigger: a plain button styled as a muted, small, right-aligned text (display:table +
+     margin-left:auto, since a block <button> shrinks to its text). Opens #infoModal with the paired hidden .hint. */
+  .infobtn{all:unset;cursor:pointer;display:table;color:var(--muted);font-size:11px;
+    margin:6px 0 2px auto;padding:3px 0;text-align:right;opacity:.8}
+  .infobtn:hover{color:var(--accent);opacity:1}
+  .infobtn:focus-visible{outline:1px solid var(--accent);outline-offset:2px}
+  /* readable at modal scale: normal-contrast text, a bit more line-height and
+     breathing room than the sidebar's own dense .hint, plus real list styling
+     (the sidebar hints rarely used <ul> — bullets read much better at this size). */
+  #infoModalBody{color:var(--fg);font-size:13px;line-height:1.6}
+  #infoModalBody .pill{margin-bottom:10px}
+  #infoModalBody ul{margin:8px 0;padding-left:22px}
+  #infoModalBody li{margin:4px 0}
+  #infoModalBody b{color:var(--fg)}
+  #infoModalBody code{background:var(--bg);border:1px solid var(--bg);border-radius:4px;padding:1px 5px;font-size:12px}
   /* A fixed PIXEL width (not a % of the row) — 127px matches a lone
      half-width button in a 2-col .btnrow inside a details.sim section (see
      .btnrow below) — a row-relative % basis renders WIDER than any button
@@ -495,8 +541,9 @@
      real project (both panels share it → equal, no letterbox); square here since
      this bare layout never loads data. */
   /* min-height keeps plots drawn on a panel readable at an extreme frame
-     aspect ratio (a very wide or tall camera frame). */
-  canvas#left,canvas#right{touch-action:none;cursor:grab;aspect-ratio:var(--frame-ar,1);height:auto;min-width:0;min-height:320px}
+     aspect ratio (a very wide or tall camera frame); max-height keeps a tall
+     one within the visible window (updatePanelMaxHeight()). */
+  canvas#left,canvas#right{touch-action:none;cursor:grab;aspect-ratio:var(--frame-ar,1);height:auto;min-width:0;min-height:320px;max-height:var(--panel-max-h,none)}
   canvas#left:active,canvas#right:active{cursor:grabbing}
   /* height fixed at 12 text lines, not viewport-relative: 12 * 18px
      line-height (12px font * 1.5) + 20px padding (10px top+bottom,
@@ -505,7 +552,7 @@
      history rather than what just happened; #log's own overflow:auto
      still scrolls to whatever's beyond the fixed 12. */
   .log{font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);
-    background:var(--deep);border:1px solid var(--line);border-radius:8px;padding:10px;height:236px;overflow:auto;white-space:pre-wrap}
+    background:var(--deep);border:1px solid var(--deep);border-radius:8px;padding:10px;height:236px;overflow:auto;white-space:pre-wrap}
   /* #log/#logText split: #log is the outer box (border/background/scroll,
      no width cap — its own border should reach as wide as the panel
      does); #logText (a plain child div) holds the actual text, capped to
@@ -518,17 +565,22 @@
      CLAUDE.md "<noscript> + .textContent +=" gotcha if you add one here;
      a write blows away raw <noscript> markup as literal visible text. */
   .log #logText{max-width:80ch}
-  .pill{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px;background:var(--surface);border:1px solid var(--line);color:var(--muted)}
+  .log .logwarn{color:var(--danger);font-weight:700}   /* the !!! marker (appendLogText()) */
+  .pill{display:inline-block;vertical-align:middle;padding:2px 8px;border-radius:20px;font-size:11px;background:var(--surface);border:1px solid var(--surface);color:var(--muted)}
   a{color:var(--accent)}
-  .helpbtn{background:var(--surface);border:1px solid var(--accent);color:var(--accent)}
-  .logbtn{width:auto;padding:2px 8px;margin:0;font-size:11px;font-weight:400;background:var(--surface);border:1px solid var(--line);border-radius:5px;color:var(--muted);cursor:pointer}
+  .helpbtn{background:var(--surface);border:1px solid var(--surface);color:var(--accent)}
+  .logbtn{width:auto;padding:2px 8px;margin:0;font-size:11px;font-weight:400;background:var(--surface);border:1px solid var(--surface);border-radius:5px;color:var(--muted);cursor:pointer}
   .modal-bg{position:fixed;inset:0;background:var(--scrim);display:none;align-items:center;justify-content:center;z-index:50;padding:20px}
   .modal-bg.open{display:flex}
-  .modal{background:var(--panel);border:1px solid var(--line);border-radius:12px;max-width:780px;max-height:86vh;overflow:auto;padding:22px 26px}
+  .modal{background:var(--panel);border:1px solid var(--panel);border-radius:12px;max-width:780px;max-height:86vh;overflow:auto;padding:22px 26px}
   .modal h2{margin:0 0 6px;font-size:19px}
   .modal p{margin:5px 0;font-size:13px;line-height:1.6;color:var(--fg)}
   .modal .close{float:right;cursor:pointer;color:var(--muted);font-size:24px;line-height:1;border:none;background:none;width:auto;padding:0;margin:-4px -6px 0 0}
   .modal .close:hover{color:var(--fg)}
+
+  #compatNotice:not([hidden]){display:flex;align-items:center;gap:8px;margin:8px 16px;padding:7px 10px;border:1px solid var(--accent);border-radius:6px;background:var(--surface);color:var(--fg);font-size:12px}
+  #compatNotice span{flex:1}
+  #compatNotice button{width:auto;margin:0;padding:0 6px;font-size:16px;line-height:1.2}
 
   /* ---- small screens / mobile ---------------------------------------- */
   @media (max-width:860px){
@@ -539,7 +591,7 @@
        this reads the real measured header height instead of a guessed value. */
     .sidebar{position:fixed;top:var(--header-h,56px);left:0;height:calc(100dvh - var(--header-h,56px));width:min(86vw,320px);z-index:40;overflow:auto;
       background:var(--bg);   /* opaque drawer — nothing behind it bleeds through, so no screen dimming needed */
-      border-right:1px solid var(--line);border-bottom:none;transform:translateX(0);
+      transform:translateX(0);
       transition:transform .22s ease;box-shadow:2px 0 22px var(--shadow)}
     body.side-hidden .sidebar{display:block;transform:translateX(-100%)}   /* slid off-screen (still animatable) */
     /* invisible full-screen catcher: a tap outside the open drawer closes it,
@@ -597,45 +649,56 @@ try{ var _t0=localStorage.getItem('layout_bare_theme'); if(_t0==='light'||_t0===
     <button id="layoutToggleBtn" class="logbtn" title="Switch to stacked panels (full-width, one above the other)">Stack panels</button>
   </div>
 </header>
+<!-- A feature that failed and degraded; one that is merely absent in a browser goes to the Log only. -->
+<div id="compatNotice" role="status" aria-live="polite" hidden><span id="compatNoticeText"></span><button type="button" id="compatNoticeClose" title="Dismiss this notice" aria-label="Dismiss this notice">×</button></div>
 
 <div class="wrap">
   <aside class="sidebar">
     <!-- actions -->
     <div class="group">
       <div class="btnrow">
-        <button id="button1">button1</button>
-        <button id="button2">button2</button>
+        <button id="button1" title="A button that can always be used.">button1</button>
+        <button id="button2" title="Shows what button3 made.">button2</button>
       </div>
       <div class="btnrow">
-        <button class="primary" id="button3">button3</button>
-        <button id="helpBtn" class="helpbtn">Help &amp; guide</button>
+        <button class="primary" id="button3" title="Runs a dummy calculation of a few seconds.">button3</button>
+        <button class="danger" id="stopBtn" title="Ends the calculation that is running.">Stop</button>
+      </div>
+      <div class="btnrow">
+        <button id="helpBtn" class="helpbtn" title="Opens the guide.">Help &amp; guide</button>
       </div>
       <div class="bar" id="bar"><i id="prog"></i></div>
 
       <!-- module 1: first collapsible "module" section -->
       <details class="sim" id="module1">
-        <summary>module 1</summary>
-        <label class="row">input1 <input type="number" id="input1" value="1" class="num"></label>
-        <label class="row">input2 <input type="number" id="input2" value="1" class="num"></label>
-        <label class="row">checkbox1 <input type="checkbox" id="checkbox1" checked></label>
-        <label class="row">checkbox2 <input type="checkbox" id="checkbox2"></label>
-        <label class="row">checkbox3 (disabled) <input type="checkbox" id="checkbox3" disabled></label>
-        <details class="info"><summary>…further info…</summary>
-          <div class="hint">here will be further infos</div></details>
+        <summary title="What this section is for, in one sentence.">module 1</summary>
+        <label class="row" title="What it does, in which unit, and the main trade-off.">input1 <input type="number" id="input1" value="1" class="num"></label>
+        <label class="row" title="What it does, in which unit, and the main trade-off.">input2 <input type="number" id="input2" value="10" min="0" max="100" data-step="5" class="num"></label>
+        <label class="row" title="What it does, in which unit, and the main trade-off.">checkbox1 <input type="checkbox" id="checkbox1" checked></label>
+        <label class="row" title="What it does, in which unit, and the main trade-off.">checkbox2 <input type="checkbox" id="checkbox2"></label>
+        <label class="row" title="What it does, in which unit, and the main trade-off.">checkbox3 (disabled) <input type="checkbox" id="checkbox3" disabled></label>
+        <details class="subsim">
+          <summary title="A group of related settings.">sub-group</summary>
+          <label class="row" title="What it does, in which unit, and the main trade-off.">input3 <input type="number" id="input3" value="0.5" min="0" max="1" step="0.1" class="num"></label>
+          <div class="simsec">advanced</div>
+          <label class="row" title="What it does, in which unit, and the main trade-off.">input4 <input type="number" id="input4" placeholder="3" min="0" class="num"></label>
+        </details>
+        <button type="button" class="infobtn">more info…</button>
+        <div class="hint" hidden><span class="pill">module 1</span>
+          <p>Here will be further information.</p></div>
       </details>
     </div>
 
-    <hr class="sep">
-
     <!-- first input selector -->
     <div class="group">
-      <label class="row">inputselector1
+      <label class="row" title="What it does, in which unit, and the main trade-off.">inputselector1
         <select id="inputselector1" class="sel">
           <option value="opt1">defaultoption1</option>
           <option value="opt2">defaultoption2</option>
         </select></label>
-      <details class="info"><summary>…further info…</summary>
-        <div class="hint">here will be further infos</div></details>
+      <button type="button" class="infobtn">more info…</button>
+      <div class="hint" hidden><span class="pill">inputselector1</span>
+        <p>Here will be further information.</p></div>
     </div>
   </aside>
 
@@ -692,24 +755,101 @@ try{ var _t0=localStorage.getItem('layout_bare_theme'); if(_t0==='light'||_t0===
   </div>
 </div>
 
+<!-- shared by every "more info…" button (wireInfoButtons()) -->
+<div class="modal-bg" id="infoModal">
+  <div class="modal" style="max-width:620px">
+    <button class="close" id="infoClose" title="close">×</button>
+    <div id="infoModalBody"></div>
+  </div>
+</div>
+
 <script>
 const $ = id => document.getElementById(id);
 // Writes to #logText (the width-capped inner text div), not #log itself
 // (the outer box) — see the .log/#logText CSS comment above for why the
 // two are split; #log.scrollTop is still what actually autoscrolls, since
 // #logText itself has no scrollbar of its own.
-const log = m => { const t=$('logText'); t.textContent += '\n'+m; $('log').scrollTop=$('log').scrollHeight; };
+// Scrolls along only when the log was already at the bottom, so reading back isn't interrupted.
+const log = m => {
+  const l=$('log'), atBottom=l.scrollHeight-l.scrollTop-l.clientHeight<24;
+  appendLogText('\n'+m);
+  if(atBottom) l.scrollTop=l.scrollHeight;
+  syncButtons();   // Export log
+};
+// Every !!! (refused, failed or a caveat) in a bold red .logwarn span. Convention:
+//   "!!! <Button>: <what's missing> — <how to fix it>" and "!!! <Button> failed: <reason>".
+// textContent stays the plain text.
+function appendLogText(str){
+  const frag=document.createDocumentFragment(), parts=str.split('!!!');
+  parts.forEach((p,i)=>{
+    if(i){ const sp=document.createElement('span'); sp.className='logwarn'; sp.textContent='!!!'; frag.appendChild(sp); }
+    if(p) frag.appendChild(document.createTextNode(p));
+  });
+  $('logText').appendChild(frag);
+}
+// Dismissible banner for a feature that failed and degraded. An absent
+// optional API (no save picker) is expected on some browsers and only goes to the Log.
+function showCapabilityNotice(feature, reason, nextStep){
+  $('compatNoticeText').textContent=`${feature}: ${reason} ${nextStep}`;
+  $('compatNotice').hidden=false;
+}
+function dismissCapabilityNotice(){ $('compatNotice').hidden=true; }
+$('compatNoticeClose').addEventListener('click',dismissCapabilityNotice);
+
+// ---- which buttons can be used -----------------------------------------
+// BUTTON_RULES (button id → why it can't be used now, '' when it can) is the one place that decides it:
+// syncButtons() writes .disabled and puts the reason in front of the tooltip. Nothing else sets .disabled on
+// these buttons; code that changes what a rule reads calls syncButtons() afterwards. A new action button is one
+// entry here. The rules only read state, so the functions themselves still check.
+let dummyResult=null, stopRequested=false;
+const BUTTON_RULES={
+  button1:()=>'',
+  button2:()=>dummyResult ? '' : 'Needs a result: press button3',
+  button3:()=>'',
+  exportLogBtn:()=>$('logText').textContent.trim() ? '' : 'The log is empty',
+};
+// Usable during a calculation too: they only read what is there.
+const BTN_ALWAYS=new Set(['exportLogBtn']);
+// Running actions. busyStart(label) locks every other ruled button until busyEnd(token); call that in a finally.
+// {stop:true}: Stop can end it (the action checks stopRequested).
+let _busy=[];
+function busyStart(label, {stop=false}={}){
+  if(!_busy.length) stopRequested=false;
+  const t={label, stop}; _busy.push(t); syncButtons();
+  return t;
+}
+function busyEnd(t){ _busy=_busy.filter(b=>b!==t); syncButtons(); }
+// Why the buttons are locked ('' when idle).
+function busyReason(id){
+  const b=_busy[_busy.length-1];
+  if(!b || BTN_ALWAYS.has(id)) return '';
+  return `Wait until ${b.label} has finished${_busy.some(x=>x.stop) ? ', or press Stop' : ''}`;
+}
+function stopReason(){
+  if(!_busy.length) return 'Nothing is running';
+  if(!_busy.some(b=>b.stop)) return `${_busy[_busy.length-1].label} can't be stopped`;
+  return stopRequested ? 'Stopping' : '';
+}
+// Writes only what changed. The tooltip is "<reason>.", a blank line and the button's own title; a title other code
+// writes later becomes the new own title.
+const _btnTitles=new Map();                   // button → {own, shown}
+function syncButton(el, why){
+  if(el.disabled!==!!why) el.disabled=!!why;
+  let t=_btnTitles.get(el);
+  if(!t || el.title!==t.shown) _btnTitles.set(el, t={own:el.title, shown:el.title});
+  const title=why ? `${why}.${t.own ? `\n\n${t.own}` : ''}` : t.own;
+  if(title!==t.shown) el.title=t.shown=title;
+}
+function syncButtons(){
+  for(const id in BUTTON_RULES) syncButton($(id), busyReason(id) || BUTTON_RULES[id]());
+  syncButton($('stopBtn'), stopReason());
+}
 
 // ---- number-input steppers (+/-) ---------------------------------------
-// Wraps every input.num in a small, always-visible −/+ pair instead of
-// relying on the browser's own native number-input spinner (hover-reveal
-// only — unreachable on a touchscreen with no hover state — and its look
-// varies a lot across engines/themes). Reads each input's own already-set
-// min/max/step, so a new .num field anywhere in the page gets steppers for
-// free with no per-input wiring. Runs once, right after the DOM's static
-// inputs exist (this script tag sits at the end of <body>) — call it again
-// (it's idempotent, guarded by data-stepped) after dynamically adding any
-// new .num input in a real project.
+// Wraps every input.num with always-visible −/+ buttons (the native spinner only shows on hover, which a
+// touchscreen doesn't have), reading each field's own min/max/step. An optional data-step is a coarser step for
+// the buttons and the arrow keys, landing on its multiples (12 -> 15 -> 20); any value can still be typed. A blank
+// field starts from its numeric placeholder. Call it again after adding fields: it skips the ones already done.
 function addNumberSteppers(){
   document.querySelectorAll('input.num[type="number"]').forEach(inp=>{
     if(inp.dataset.stepped) return;   // idempotent — safe if ever called twice
@@ -718,37 +858,34 @@ function addNumberSteppers(){
     inp.parentNode.insertBefore(wrap, inp);
     wrap.appendChild(inp);
     const btns=document.createElement('span'); btns.className='numstep-btns';
-    const step=()=> parseFloat(inp.step)||1;
+    const coarse=()=> parseFloat(inp.dataset.step)||0, step=()=> coarse()||parseFloat(inp.step)||1;
     const bump=dir=>{
       const min = inp.min!=='' ? parseFloat(inp.min) : -Infinity;
       const max = inp.max!=='' ? parseFloat(inp.max) :  Infinity;
-      const cur = parseFloat(inp.value);
-      let v = (isFinite(cur)?cur:0) + dir*step();
+      const typed = parseFloat(inp.value), cur = isFinite(typed) ? typed : parseFloat(inp.placeholder)||0, st = step();
+      let v = !coarse() ? cur+dir*st : dir>0 ? (Math.floor(cur/st+1e-6)+1)*st : (Math.ceil(cur/st-1e-6)-1)*st;
       v = Math.min(max, Math.max(min, v));
       // avoid float garbage (0.1+0.2-style) by rounding to the step's own decimal precision
       const dec = (String(step()).split('.')[1]||'').length;
       inp.value = dec ? v.toFixed(dec) : String(v);
-      // real input+change events — every existing listener (live preview,
-      // Save/Load settings, etc.) reacts exactly as it would to typing.
+      // real input+change events, so listeners react exactly as to typing
       inp.dispatchEvent(new Event('input',{bubbles:true}));
       inp.dispatchEvent(new Event('change',{bubbles:true}));
     };
-    // Drawn as SVG lines, not text glyphs — "−"/"+" have different optical
-    // centres per font/engine (the minus sign in particular rarely sits
-    // where align-items:center puts its own line box), so text glyphs
-    // looked subtly off-centre and inconsistent with each other; geometry
-    // in a fixed viewBox centres identically everywhere, every time.
+    // SVG lines, not "−"/"+" glyphs, which centre differently per font.
     const HBAR='<line x1="2" y1="5" x2="8" y2="5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>';
     const VBAR='<line x1="5" y1="2" x2="5" y2="8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>';
     for(const [svgInner,dir] of [[HBAR,-1],[HBAR+VBAR,1]]){
       const b=document.createElement('button');
       b.type='button'; b.tabIndex=-1;
       b.innerHTML=`<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">${svgInner}</svg>`;
-      b.title=(dir<0?'Decrease':'Increase')+' by '+step();
+      const tip=()=>{ b.title=(dir<0?'Decrease':'Increase')+' by '+step(); }; tip();
+      b.addEventListener('pointerenter',tip);   // data-step can change
       b.addEventListener('click',()=>bump(dir));
       btns.appendChild(b);
     }
     wrap.appendChild(btns);
+    inp.addEventListener('keydown',e=>{ const d=e.key==='ArrowUp'?1:e.key==='ArrowDown'?-1:0; if(d&&coarse()){ e.preventDefault(); bump(d); } });
   });
 }
 addNumberSteppers();
@@ -762,7 +899,7 @@ $('slider1Num').addEventListener('change',e=>{ $('slider1').value=e.target.value
 // Dual-handle range: a thumb's centre travels within [thumbW/2, trackW −
 // thumbW/2], so the fill uses the same calc() inset to stay on the thumbs at
 // any width. Keep DUALRANGE_THUMB_PX in sync with the CSS thumb size.
-const DUALRANGE_THUMB_PX=10;
+const DUALRANGE_THUMB_PX=12;
 let range1Lo=40, range1Hi=200;
 function syncDualRange(){
   const max=+$('range1Hi').max||1, f=v=>v/max;
@@ -782,8 +919,55 @@ syncDualRange();
 // this one bar — see the .bar CSS rule for why.
 const setProg = pct => { $('prog').style.width = pct==null ? '0%' : Math.max(0,Math.min(100,pct)).toFixed(1)+'%'; };
 
-// Save a Blob to disk: native "Save As" dialog when available (https/localhost),
-// falls back to a plain download otherwise (e.g. a local file:// page).
+// ---- dummy actions ------------------------------------------------------
+// Every button calls one plain top-level function, so it can be called from the console as well.
+function sayHello(){ log('button1 pressed.'); }
+function showResult(){
+  if(!dummyResult){ log('!!! button2: no result yet — press button3 first.'); return; }
+  log(`Result: ${dummyResult}.`);
+}
+// The pattern for a long action: busyStart(), check stopRequested, give the page time to repaint, busyEnd() in a finally.
+async function runDummy(){
+  if(_busy.length) return;
+  const busy=busyStart('button3',{stop:true});
+  try{
+    dummyResult=null;
+    for(let i=1;i<=60;i++){
+      if(stopRequested){ log('Stopped, no result.'); return; }
+      setProg(100*i/60);
+      await new Promise(r=>setTimeout(r,50));
+    }
+    dummyResult=paramNumber('input1')*paramNumber('input2');
+    log('Finished. button2 shows the result.');
+  }catch(err){ log(`!!! button3 failed: ${err&&err.message||err}`); }
+  finally{ setProg(null); busyEnd(busy); }
+}
+function requestStop(){ stopRequested=true; syncButtons(); }
+// A field's value; a blank or invalid one falls back to its placeholder, else 0.
+function paramNumber(id){ const v=parseFloat($(id).value); return isFinite(v) ? v : parseFloat($(id).placeholder)||0; }
+$('button1').addEventListener('click',sayHello);
+$('button2').addEventListener('click',showResult);
+$('button3').addEventListener('click',runDummy);
+$('stopBtn').addEventListener('click',requestStop);
+
+let _dlHintShown=false;
+function logNoPickerHint(what){
+  if(_dlHintShown) return;
+  _dlHintShown=true;
+  log(`(This browser has no Save-As dialog (File System Access API), so ${what} download directly.`);
+  log('Enable “Ask where to save each file” in the browser settings to be prompted for a location.)');
+}
+// Resolves 300 ms after the click: WebKit drops a download started in the same tick as another, so callers
+// that save several files in a row (await each) keep all of them.
+async function downloadBlob(blob,name){
+  const url=URL.createObjectURL(blob), a=document.createElement('a');
+  a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+  await new Promise(r=>setTimeout(r,300));
+}
+// Save a Blob with a "Save As" dialog where the File System Access API is
+// available (not in Firefox/Safari or some page contexts: they download
+// directly). Returns the saved name or null if cancelled.
 async function saveBlob(blob,name,desc,mime,ext){
   if(window.showSaveFilePicker){
     try{
@@ -792,11 +976,9 @@ async function saveBlob(blob,name,desc,mime,ext){
       const ws=await h.createWritable(); await ws.write(blob); await ws.close();
       return h.name;
     }catch(err){ if(err&&err.name==='AbortError') return null;   // cancelled
-      log(`  (save dialog unavailable: ${err&&err.message||err})`); }
-  }
-  const url=URL.createObjectURL(blob), a=document.createElement('a');
-  a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(()=>URL.revokeObjectURL(url),1000);
+      log(`(save dialog unavailable: ${err&&err.message||err}; downloading instead)`); }
+  } else logNoPickerHint('files');
+  await downloadBlob(blob,name);
   return name;
 }
 
@@ -861,7 +1043,22 @@ function wireHelp(){
   // full text on hover so nothing is lost.
   for(const id of ['leftInfo','rightInfo']){ const el=$(id); if(el) el.addEventListener('mouseenter',()=>{ el.title=el.textContent; }); }
 }
-if(document.readyState==='loading') window.addEventListener('DOMContentLoaded',wireHelp); else wireHelp();
+wireHelp();
+// "more info…" buttons open the following .hint div's HTML in #infoModal.
+function wireInfoButtons(){
+  const m=$('infoModal'), body=$('infoModalBody'), close=$('infoClose');
+  if(!m||!body||!close) return;
+  const hide=()=>m.classList.remove('open');
+  document.querySelectorAll('.infobtn').forEach(btn=>{
+    const hint=btn.nextElementSibling;
+    if(!hint||!hint.classList.contains('hint')) return;
+    btn.addEventListener('click',()=>{ body.innerHTML=hint.innerHTML; m.classList.add('open'); });
+  });
+  close.addEventListener('click',hide);
+  m.addEventListener('click',e=>{ if(e.target===m) hide(); });
+  window.addEventListener('keydown',e=>{ if(e.key==='Escape') hide(); });
+}
+wireInfoButtons();
 
 // ---- UI colour theme: dark / light / high-contrast ---------------------
 // Purely display/layout, not app state — deliberately kept separate from
@@ -933,13 +1130,28 @@ $('themeContrastBtn').addEventListener('click', ()=>applyTheme('contrast'));
 // across further loads this session instead of the next dataset silently
 // resetting the user's own choice.
 let layoutOverride=null;
+// The two windows never grow taller than the visible page: --panel-max-h is the viewport height minus what sits
+// above the canvases in the page and the title row below them (both measured here, so they follow the header and the
+// theme), at least 320 px. The cap depends on nothing the canvas height changes, so the refit it causes
+// cannot loop; min-height still wins over it.
+function updatePanelMaxHeight(){
+  const cv=$('left'); if(!cv) return;
+  const r=cv.getBoundingClientRect(), h4=cv.parentElement && cv.parentElement.querySelector('h4');
+  const below=h4 ? Math.max(0, h4.getBoundingClientRect().bottom-r.bottom) : 40;
+  const cap=Math.max(320, Math.floor(window.innerHeight-(r.top+window.scrollY)-below-8));
+  document.documentElement.style.setProperty('--panel-max-h', cap+'px');
+}
 function applyLayout(){
   const stacked = layoutOverride!==null ? layoutOverride : false;   // no loaded-data aspect ratio in this bare shell
   $('canvases').classList.toggle('stacked', stacked);
+  updatePanelMaxHeight();
   const btn=$('layoutToggleBtn');
   if(btn){ btn.textContent = stacked ? 'Side by side' : 'Stack panels';
     btn.title = stacked ? 'Switch to side-by-side panels' : 'Switch to stacked panels (full-width, one above the other)'; }
 }
+applyLayout();
+window.addEventListener('resize', updatePanelMaxHeight);
+if(document.fonts && document.fonts.ready) document.fonts.ready.then(updatePanelMaxHeight);
 $('layoutToggleBtn').addEventListener('click', ()=>{
   layoutOverride = !$('canvases').classList.contains('stacked');
   applyLayout();
@@ -947,13 +1159,14 @@ $('layoutToggleBtn').addEventListener('click', ()=>{
 });
 
 // ---- log panel --------------------------------------------------------
-$('clearLogBtn').addEventListener('click',()=>{ $('logText').textContent=''; });
+$('clearLogBtn').addEventListener('click',()=>{ $('logText').textContent=''; syncButtons(); });
 $('exportLogBtn').addEventListener('click',async()=>{
   const txt=$('logText').textContent.replace(/^\n+/,'');
-  if(!txt){ log('Log is empty.'); return; }
+  if(!txt) return;
   const saved=await saveBlob(new Blob([txt+'\n'],{type:'text/plain;charset=utf-8'}), 'log.txt', 'Log (text)', 'text/plain', '.txt');
   if(saved) log(`Exported log as ${saved}.`);
 });
+syncButtons();
 </script>
 </body>
 </html>
