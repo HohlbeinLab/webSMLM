@@ -95,17 +95,17 @@
     workers         11827  frame-parallel detect/fit worker pool
     gpu             12601  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
     export          15238  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15754  astigmatic width-vs-z bead calibration
-    drift           16183  AIM and cross-correlation drift correction
-    locprecision    18132  NeNA and FRC
-    sSMLM           19313  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19960  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22055  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23196  single-particle tracking and diffusion coefficients
-    pipeline        25843  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26800  Micro-Manager/pycromanager bridge (experimental)
-    table           30353  localizations table, filters, histograms, clustering
-    headless API    30997  window.webSMLM.analyze()/analyzeBatch()
+    3D calibration  15755  astigmatic width-vs-z bead calibration
+    drift           16184  AIM and cross-correlation drift correction
+    locprecision    18133  NeNA and FRC
+    sSMLM           19314  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          19961  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22056  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23197  single-particle tracking and diffusion coefficients
+    pipeline        25844  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26813  Micro-Manager/pycromanager bridge (experimental)
+    table           30366  localizations table, filters, histograms, clustering
+    headless API    31010  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1769,7 +1769,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.3-dev · build 2026-12-28d</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.3-dev · build 2026-12-28e</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -15386,6 +15386,7 @@ async function exportLocs(format){
   format=target.format;
   const T=LOC_SAVE_TYPES[format];
   if(!lastResult || !(renderLocs||lastResult.locs).length){ log('!!! Save localisations: the localisations were replaced or filtered away while the dialog was open — nothing was saved.'); return; }
+  if(lastResult.incomplete) log('!!! Save localisations: this result is incomplete, because its Run failed — run Localize again for the whole movie.');
   // Taken after the dialog. The table is written in chunks: nothing may move the positions meanwhile.
   syncCellIds();
   const {px,w,h}=lastResult, moves=_posMoves, nAll=lastResult.locs.length, filtered=!!renderLocs;
@@ -26042,10 +26043,13 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
   // which reads gpuFitEligible itself. The elliptical kernels have a 4th result buffer, 7 storage buffers in
   // all, so they need maxStorageBuffersPerShaderStage >= 7 on this device (gpuStorage7).
   const useGpuFit = gpuFitEligible && fetchStack===stack;
+  const gpuFitActive = useGpuFit || (gpuFitEligible && useWorkers);
   // Say why GPU fit isn't used when the GPU works but the run is below the
   // crossover (GPU unavailability is logged by getGpuEngine()).
   if(config.useGpu && !gpuFitLargeEnough && gpuMethodSupported){
     onLog(`(GPU fit below crossover for ${(n*w*h).toLocaleString()} input pixels; running fit on CPU. GPU render is selected independently.)`);
+  } else if(gpuFitEligible && !gpuFitActive){
+    onLog('(GPU fit not used: with temporal median filtering it needs Web Workers, and there are none here; running fit on CPU.)');
   } else if(config.useGpu && gpuEngine.available && !gpuFitEligible){
     const why = (method==='gaussmleEll'||method==='mle3d') ? `this GPU's storage-buffer limit (${gpuEngine.limits.maxStorageBuffersPerShaderStage}) is below the 7 the elliptical fit kernels need`
               : !GPU_FIT_METHODS.has(method) && method!=='gaussmleEll' ? `method '${method}' — only ${[...GPU_FIT_METHODS,'gaussmleEll'].join('/')} are GPU-accelerated`
@@ -26074,6 +26078,10 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
     });
   };
   let tGet=0, tDetect=0, tFit=0, nCand=0;        // timing/candidate-count instrumentation
+  const det={sigma,k,win,border,exactBP,mode};
+  // An error in the frame loop carries the localizations found so far, by frame: run() keeps them, analyze() fails.
+  const failWith=err=>{ locs.sort((p,q)=>p.frame-q.frame);
+    err.partial={locs,w,h,det,firstIdx,lastIdx,processed,nFrames:n}; throw err; };
   let ftmWorkMs=0;   // FTM barrier-phased worker path only (see useWorkers below); the serial path reports fetchStack.ftmMs instead
   // Per-stage timings for the GPU A/B table; separate from `timings`, whose
   // shape tools/webSMLM-cli.mjs and tests depend on.
@@ -26354,7 +26362,7 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
     }
     await acc.drain();   // drain any still-in-flight GPU dispatch(es)
     rawTimerDone=true;   // stop scheduleRawPreview's ticker — its own last setTimeout is a harmless no-op once it fires
-    if(err) throw err;
+    if(err) failWith(err);
     if(shouldStop()) stopped=true;
     if(latestImg) refreshRawPreview(latestFi,latestImg,latestFrom);   // the last frame with its fits; before the sort, which moves the locs
     // GPU batches (and, in the pool sub-branch, worker detection batches)
@@ -26489,7 +26497,7 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
         }})).catch(ex=>{ err=err||ex; });
     }
     rawTimerDone=true;   // stop scheduleRawPreview's ticker — its own last setTimeout is a harmless no-op once it fires
-    if(err) throw err;
+    if(err) failWith(err);
     if(shouldStop()) stopped=true;
     // Batches complete out of order; sort so results don't depend on
     // worker scheduling (stable sort keeps within-frame order).
@@ -26506,6 +26514,7 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
     // Fetch in blocks rather than per frame: sliced stacks read from disk, so
     // one request per block instead of one per frame.
     const BLK=32;
+    try{
     outer:
     for(let b=firstIdx; b<lastIdx; b+=BLK){
       const ta=performance.now();
@@ -26540,6 +26549,7 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
         }
       }
     }
+    }catch(err){ failWith(err); }
   }
   onProgress(stopped ? 100*processed/n : 100);
   const dt=performance.now()-t0;                 // localization wall; previews may overlap inside it
@@ -26558,7 +26568,6 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
   // Timing breakdown: every row in wall-equivalent seconds against one
   // denominator (dt), so percentages compare; raw values in brackets.
   // `timings` keeps the unconverted values (see analyze()).
-  const gpuFitActive = useGpuFit || (fetchStack!==stack && gpuFitEligible);
   const nWork = poolUsed ? pool.length : 1;
   // Dividing a worker-summed bucket by the pool size APPROXIMATES its wall
   // contribution — it assumes the workers were evenly fed. The bracketed raw
@@ -26567,13 +26576,8 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
   const gpuFitSpanMs = gpuFitActive && gpuEngine.stats && gpuEngine.stats.fitFirstSubmitAt && gpuEngine.stats.fitLastReadbackAt
     ? Math.max(0,gpuEngine.stats.fitLastReadbackAt-gpuEngine.stats.fitFirstSubmitAt) : 0;
   const fitWall = gpuFitActive ? (gpuAccInfo&&gpuAccInfo.fitSpanMs||gpuFitSpanMs) : (poolUsed ? tFit/nWork : tFit);
-  // In parallel mode detect/fit are worker CPU (summed across workers) while
-  // frame access is main-thread time spent inside an await that overlaps other
-  // dispatches — not CPU, and not comparable. Keep them apart.
-  const rawBase=useWorkers ? tDetect+tFit : dt;
-  const base=Math.max(rawBase,1e-9);
-  // No percentage when there is no detect/fit time to divide by.
-  const pc=v=>rawBase>1e-6 ? (100*v/base).toFixed(0).padStart(2)+'%' : 'n/a';
+  // Share of the localization wall; the rows overlap in parallel mode, so they need not add up to 100%.
+  const pc=v=>dt>1e-6 ? (100*v/dt).toFixed(0).padStart(2)+'%' : 'n/a';
   // Whole seconds.
   const sec=v=>Math.round(v/1000).toLocaleString().padStart(4);
   const secs=v=>Math.round(v/1000).toLocaleString();
@@ -26603,7 +26607,7 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
     recordStage(stageTimings, 'decode', poolUsed ? tGet/nWork : tGet, 'cpu');
     recordStage(stageTimings, 'detect', detWall, 'cpu');
     // The one stage in this loop that genuinely has a GPU path today.
-    recordStage(stageTimings, 'fit', fitWall, gpuFitActive ? 'gpu' : 'cpu', gpuAccInfo&&gpuAccInfo.gpuFailed?'failed':gpuFitReason);
+    recordStage(stageTimings, 'fit', fitWall, gpuFitActive ? 'gpu' : 'cpu', gpuAccInfo&&gpuAccInfo.gpuFailed?'failed':gpuFitEligible&&!gpuFitActive?'no-workers':gpuFitReason);
     if(gpuAccInfo&&gpuAccInfo.gpuFailed){
       recordStage(stageTimings,'fit',0,'cpu','failed');
       const e=stageTimings.fit;e.gpuFailed=true;e.fallbackCalls=gpuAccInfo.fallbackBatches;
@@ -26693,7 +26697,7 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
   const auditCandidatePixels=config.auditCandidates?Int32Array.from(locs,L=>L._candidatePixel):undefined;
   if(config.auditCandidates) for(const L of locs) L._candidatePixel=undefined;
 
-  return { locs, w, h, n, px, mag:config.mag, det:{sigma,k,win,border,exactBP,mode},
+  return { locs, w, h, n, px, mag:config.mag, det,
            method, label, processed, stopped, useWorkers,
            lastSpots, lastFrame, lastFrameIdx, firstIdx, lastIdx,
            // Per-stage cpu/gpu breakdown (runStage(), MODULE: gpu), beside `timings`, whose keys the CLI and
@@ -26709,8 +26713,15 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
 // UI wrapper around runCore(): config and calibration from the DOM/globals,
 // hooks for the live previews, then results applied to the page.
 async function run(){
-  if(stack) view3dForget();
+  // Refusals come first: they leave the current result as it is.
   if(!stack){ log('!!! Localize: no movie — load one with Load data or run Simulate movie.'); return; }
+  const method=paramValue('method'), localize3D=paramValue('localize3D');
+  // mle3d/gaussmleEll only need a calibration when "3D localisation" is
+  // checked (see PARAMS.localize3D) — unchecked, both just run their own
+  // elliptical fit with no z lookup, same as any other 2D method.
+  const needCal = (method==='mle3d'||method==='gaussmleEll') ? (localize3D?ALGO_CALIB_METHOD[method]:null) : ALGO_CALIB_METHOD[method];
+  if(needCal && !calMethods[needCal]){ log(`!!! Localize: this 3D method needs a "${CALIB_METHODS[needCal]}" calibration — run Calibrate or load a *_calib.json with Load data.`); return; }
+  view3dForget();
   const uiRunT0=performance.now();
   stopRequested=false;
   const myEpoch=newEpoch();   // see newEpoch()
@@ -26728,19 +26739,19 @@ async function run(){
   const busy=busyStart('Localize',{stop:true});
   lastDrift=null; calib=null; srIsPlot=false; setRawPlot(false); measureLine=null; measurePt0=null; cropPt0=null; cropRect=null; clearTableState(); $('zmin').value=''; $('zmax').value=''; gtShowing=false; srFullBeforeGT=null;
   clearPairingState(); clearTrackState(); $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false);
+  // Shows a Run's result, whole or partial. mag and Pixel size are read live: both can be changed during the Run.
+  const show=async(r,extra)=>{
+    // runCore() sorted the locs by frame in place, so the live previews' point-cloud index (and the live
+    // display maximum's count of locs seen) no longer matches the array's order: the final render starts anew.
+    pcForgetIndex();
+    lastResult={locs:r.locs,w:r.w,h:r.h,px:paramValue('pxnm'),mag:paramValue('mag'),det:r.det,firstIdx:r.firstIdx,lastIdx:r.lastIdx,...extra};
+    await rerender(true);
+  };
   try{
-    const method=paramValue('method');
-    const localize3D=paramValue('localize3D');
-    // mle3d/gaussmleEll only need a calibration when "3D localisation" is
-    // checked (see PARAMS.localize3D) — unchecked, both just run their own
-    // elliptical fit with no z lookup, same as any other 2D method.
-    const needCal = (method==='mle3d'||method==='gaussmleEll') ? (localize3D?ALGO_CALIB_METHOD[method]:null) : ALGO_CALIB_METHOD[method];
-    if(needCal && !calMethods[needCal]){ log(`!!! Localize: this 3D method needs a "${CALIB_METHODS[needCal]}" calibration — run Calibrate or load a *_calib.json with Load data.`); return; }
     // Reset a colour map left over from another result (e.g. sSMLM's hsvBlue)
     // before the run starts, using updateMethodUI()'s rule.
     if(!currentIs3d() && methodResetsLutToFire(method)) $('lut').value='fire';
     const config=buildConfigFromParams();
-    const px=config.pxnm;   // read live, not the load-time snapshot stack.px was captured with
     // Logged before the run (announce, then narrate). Only fields that
     // describe this run; only the active detection filter's threshold.
     const threshKey=`detection_${{wave:'wavelet',dog:'DoG',box:'box'}[config.detFilter]}_thr`;
@@ -26755,19 +26766,20 @@ async function run(){
     const zcal = method==='phasor3d' ? cal3d : null;   // z(ratio) model for Phasor 3D
     // wcal (z from widths) only when 3D localisation is ticked; its presence
     // is what makes runCore()/workers compute z. Pixel size from this run.
-    const wcal = widthModelFor(method,localize3D,px);
+    const wcal = widthModelFor(method,localize3D,config.pxnm);
     const r = await runCore(config, stack, {zcal,wcal}, {
       onLog: log,
       onProgress: setProg,
       shouldStop: () => stopRequested,
       onRawPreview: (img,w,h,maxima,frameLocs,fi,n) => { drawRaw(img,w,h,maxima,frameLocs); $('rawInfo').textContent=`frame ${fi+1}/${n} — ${maxima.length} spots`; },
-      // mag read live so a mid-Run change shows in the next preview. Returns
+      // mag and Pixel size read live so a mid-Run change shows in the next preview. Returns
       // rerender()'s promise for runCore()'s srPreviewBusy guard. Mutates
       // lastResult instead of replacing it, so lastResult.zr survives (no
       // re-sort of all z per preview); locs identity is kept for
       // _gpuAccumCache's append path.
       onSrPreview: (plocs,pw,ph,ppx,pdet) => {
         if(staleEpoch(myEpoch)) return;   // a newer action already took precedence — don't let this stale preview overwrite it
+        ppx=paramValue('pxnm');
         if(lastResult && lastResult.locs===plocs){
           lastResult.w=pw; lastResult.h=ph; lastResult.px=ppx;
           lastResult.mag=paramValue('mag'); lastResult.det=pdet;
@@ -26779,12 +26791,8 @@ async function run(){
     });
     // Superseded while runCore() ran: discard (see newEpoch()).
     if(staleEpoch(myEpoch)) return;
-    // runCore() sorted the locs by frame in place, so the live previews' point-cloud index (and the live
-    // display maximum's count of locs seen) no longer matches the array's order: the final render starts anew.
-    pcForgetIndex();
-    lastResult={locs:r.locs,w:r.w,h:r.h,px,mag:paramValue('mag'),det:r.det,firstIdx:r.firstIdx,lastIdx:r.lastIdx,stopped:r.stopped,shapeTest:r.shapeTest};
     if(r.shapeTest && r.shapeTest.skipped && r.shapeTest.skipped.reason==='probe') untickShapeTestUncalibrated();
-    await rerender(true);
+    await show(r,{stopped:r.stopped,shapeTest:r.shapeTest});
     log(`Ready in ${((performance.now()-uiRunT0)/1000).toFixed(1)} s including final reconstruction.`);
     // refresh the raw panel with the accepted localizations (magenta) overlaid,
     // now that lastResult exists so locsForFrame() can index them
@@ -26792,6 +26800,11 @@ async function run(){
     if(groundTruth) log(`Ground-truth emitters in structure: ${groundTruth.length}.`);
   }catch(err){
     log(`!!! Run failed: ${err.name}: ${err.message}`);
+    const r=err.partial;
+    if(r && !staleEpoch(myEpoch)){
+      if(r.locs.length) log(`!!! The result is incomplete: ${r.locs.length.toLocaleString()} localizations from ${r.processed.toLocaleString()} of ${r.nFrames.toLocaleString()} frames are kept, and frames may be missing in between — run Localize again for the whole movie.`);
+      try{ await show(r,{stopped:true,incomplete:true}); }catch(e){ log(`!!! Reconstruction failed: ${e.message}`); }
+    }
   }finally{ stopRequested=false; busyEnd(busy); setProg(null);
   }
 }
@@ -26911,7 +26924,7 @@ async function liveStreamPushChunkFile(file){
   for(const L of r.locs) liveStreamState.allLocs.push(L);
   liveStreamState.frameOffset+=chunkStack.n;
   liveStreamState.chunkCount++;
-  lastResult={locs:liveStreamState.allLocs, w:r.w, h:r.h, px:cfg.pxnm, mag:paramValue('mag'), det:r.det};
+  lastResult={locs:liveStreamState.allLocs, w:r.w, h:r.h, px:paramValue('pxnm'), mag:paramValue('mag'), det:r.det};
   // Drift/NeNA/FRC and the table only need lastResult.locs: their buttons come on with the first locs. Correct
   // drift is idempotent; locs arriving later need another click. A NEW table filter is refused while streaming
   // (commitFilter()'s guard).
@@ -30241,7 +30254,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.3-dev · build 2026-12-28d — scrubbing during a Localize with temporal median filtering no longer hangs it, and a failing worker message ends the Run with an error.`);
+log(`webSMLM v0.14.3-dev · build 2026-12-28e — a Pixel size changed during a Localize applies to its result, and a Run that fails keeps what it found, marked as incomplete.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));

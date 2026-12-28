@@ -652,6 +652,10 @@ what makes GUI and command-line use interchangeable.
     headlessly). Called wherever a Run reports progress and after each GPU fit batch.
   - A worker that fails during a Run ends it with the error (`runPoolBatches()`, `withPool()`), and the next Run starts a
     fresh pool.
+  - An error in the frame loop carries what was found (`err.partial`, sorted by frame): `run()` shows it with
+    `lastResult.incomplete` and says so (also when it is saved); `analyze()` fails. `run()` checks its refusals (no movie, no
+    calibration) before it clears anything, and Pixel size and Magnification are read live, so a change during a Run applies.
+    Test: `tests/gpu/test-run-guards.mjs`.
   - Never `delete` a property from hot, large loc arrays (V8 dictionary mode ~doubles memory); set
     `undefined`.
   - Raw preview during GPU-fit runs keeps a small ring of recent frames, each collecting its fits as they arrive,
