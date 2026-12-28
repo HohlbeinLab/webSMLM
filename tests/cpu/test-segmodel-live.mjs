@@ -205,9 +205,9 @@ try {
   // New data resets the segmentation (Apply unticked, no source image, empty cache); Apply then starts live mode again. A load keeps a
   // loaded source image (segLoadCarry()), so the helper clears the segmentation first, keeping the method.
   const reloadMovie = async () => {
-    await page.evaluate(() => { const m = $('segMethod').value; clearSegmentationForNewData(); selectSegMethod(m); });
+    await page.evaluate(() => { const m = $('segMethod').value; clearSegmentationForNewData(); selectSegMethod(m); window._oldStack = stack; });
     await page.setInputFiles('#file', { name: 'movie.tif', mimeType: 'image/tiff', buffer: movieBytes });
-    await page.waitForFunction(() => stack?.n === 24 && stack.w === 33 && !$('runBtn').disabled);
+    await page.waitForFunction(() => stack !== window._oldStack && stack?.n === 24 && stack.w === 33 && !$('runBtn').disabled);   // the previous movie looks the same
   };
   const freshLive = async () => { await reloadMovie(); await tickApply(true); await waitShown(0); await waitIdle(); };
   const fire = (id, value, ev = 'change') => page.evaluate(({ id, value, ev }) => { $(id).value = value; $(id).dispatchEvent(new Event(ev)); }, { id, value, ev });
