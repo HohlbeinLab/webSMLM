@@ -88,24 +88,24 @@
     params           2835  PARAMS registry, param controls, log/terminal helpers, memory defaults
     in/out           3889  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
     simulation       4120  synthetic stack generator ("Simulate movie")
-    validation       7009  ground-truth scoring for simulated data ("Compare to GT")
-    detect           7947  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8183  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           8861  super-resolution accumulation, view, colour maps, plots
-    workers         11820  frame-parallel detect/fit worker pool
-    gpu             12565  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
-    export          15196  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15712  astigmatic width-vs-z bead calibration
-    drift           16125  AIM and cross-correlation drift correction
-    locprecision    18074  NeNA and FRC
-    sSMLM           19255  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19902  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        21997  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23138  single-particle tracking and diffusion coefficients
-    pipeline        25785  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26784  Micro-Manager/pycromanager bridge (experimental)
-    table           30339  localizations table, filters, histograms, clustering
-    headless API    30983  window.webSMLM.analyze()/analyzeBatch()
+    validation       7021  ground-truth scoring for simulated data ("Compare to GT")
+    detect           7959  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8196  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           8885  super-resolution accumulation, view, colour maps, plots
+    workers         11844  frame-parallel detect/fit worker pool
+    gpu             12589  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
+    export          15225  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15741  astigmatic width-vs-z bead calibration
+    drift           16170  AIM and cross-correlation drift correction
+    locprecision    18119  NeNA and FRC
+    sSMLM           19300  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          19947  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22042  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23183  single-particle tracking and diffusion coefficients
+    pipeline        25830  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26834  Micro-Manager/pycromanager bridge (experimental)
+    table           30387  localizations table, filters, histograms, clustering
+    headless API    31031  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1769,7 +1769,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.2 · proof-of-concept</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.3-dev · build 2026-12-28c</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2150,7 +2150,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <p><b>3D calibration</b> (lower fields, <b>Calibrate</b>): needs a different movie, a bead z-stack (stage scanned through focus), loaded with <b>Load data</b>. Uses the detection settings under Localisation. Crop the range (<b>First/Last frame calibration file</b>) to ~±500 nm around focus for a good fit.</p>
           <ul>
           <li>Detects every spot per frame.</li>
-          <li>Fits an elliptical Gaussian → σ_x / σ_y vs z.</li>
+          <li>Fits an elliptical Gaussian → σ_x / σ_y vs z, with the same MLE fit the 3D methods use on the data: set <b>Camera gain</b> and <b>Camera offset</b> first. Files saved before version 0.14.3 hold least-squares widths, with which z from the MLE methods can be off by tens of nm; calibrate again to correct it.</li>
           <li>Fits σ = a(z−c)² + b to each axis.</li>
           </ul>
           <p><b>Fix bead x,y</b> — at large defocus the PSF can flatten, ring or split into two maxima, so per-frame detection can jitter or mis-pick the centre and corrupt the width curve. Ticking this:</p>
@@ -6109,7 +6109,23 @@ function checkTiffPageSize(i, pw, ph, w, h){
   if(pw!==w || ph!==h) throw new Error(`page ${i+1} is ${pw}×${ph} px, page 1 is ${w}×${h} px — all frames of a movie must have the same size`);
 }
 // Decoded UTIF IFD -> Float32 grayscale (the first sample of each pixel).
-function ifdToFloat(ifd,w,h){
+// Pixels without a value (NaN or infinite) get the median of their frame, in place: neutral for detection, whereas one NaN
+// makes the noise estimate, and with it the detection threshold, NaN. say: missingPixelNote() of this file.
+function fillMissingPixels(g, say){
+  let n=0; for(let i=0;i<g.length;i++) if(!(Math.abs(g[i])<Infinity)) n++;
+  if(n){ const ok=g.filter(Number.isFinite).sort(), med=ok.length ? ok[ok.length>>1] : 0;
+    for(let i=0;i<g.length;i++) if(!Number.isFinite(g[i])) g[i]=med;
+    say(n); }
+  return g;
+}
+// Says so once per file.
+function missingPixelNote(onLog){
+  let said=false;
+  return n=>{ if(said) return; said=true;
+    onLog(`!!! Pixels without a value (NaN, infinite or BLANK) are filled with the median of their frame (${n.toLocaleString()} in the first such frame).`); };
+}
+// say: missingPixelNote(), for 32-bit float pages.
+function ifdToFloat(ifd,w,h,say){
   const bps=tiffTag(ifd,258,1), fmt=tiffTag(ifd,339,1), n=w*h, g=new Float32Array(n);
   const step=tiffTag(ifd,284,1)===2 ? 1 : tiffTag(ifd,277,1);   // planar configuration 2: the samples lie one plane after another
   const b=ifd.data, dv=new DataView(b.buffer,b.byteOffset,b.byteLength);
@@ -6118,7 +6134,7 @@ function ifdToFloat(ifd,w,h){
   const le32 = ifd.isLE!==false;
   if(bps===16){ if(fmt===2) for(let i=0;i<n;i++) g[i]=dv.getInt16(i*2*step,true); else for(let i=0;i<n;i++) g[i]=dv.getUint16(i*2*step,true); }
   else if(bps===8){ if(fmt===2) for(let i=0;i<n;i++) g[i]=dv.getInt8(i*step); else for(let i=0;i<n;i++) g[i]=b[i*step]; }
-  else if(bps===32){ const get=fmt===3?'getFloat32':fmt===2?'getInt32':'getUint32'; for(let i=0;i<n;i++) g[i]=dv[get](i*4*step,le32); }
+  else if(bps===32){ const get=fmt===3?'getFloat32':fmt===2?'getInt32':'getUint32'; for(let i=0;i<n;i++) g[i]=dv[get](i*4*step,le32); if(fmt===3) fillMissingPixels(g,say); }
   else { const r=UTIF.toRGBA8(ifd); for(let i=0;i<n;i++) g[i]=r[i*4]; }
   return g;
 }
@@ -6352,25 +6368,17 @@ async function loadFitsFile(file, onLog=log){
   // FITS stores row 1 at the bottom (Pence et al. 2010, A&A 524, A42 §5.1),
   // so output row y comes from source row h−1−y. Consistent with the sample's
   // SUBRECT card, but not checked against an asymmetric real image.
-  // Pixels without a value (BLANK for integers, NaN for floats) get the frame's median: neutral for detection.
-  const blank = bitpix>0 && Number.isFinite(cards.BLANK) ? cards.BLANK : NaN;
-  let blankSaid=false;
+  const blank = bitpix>0 && Number.isFinite(cards.BLANK) ? cards.BLANK : NaN, say=missingPixelNote(onLog);
   const decodeOne=(buf)=>{
-    const dv=new DataView(buf), g=new Float32Array(w*h), holes=[];
+    const dv=new DataView(buf), g=new Float32Array(w*h);
     for(let row=0; row<h; row++){
       const srcRow=h-1-row, rowOff=srcRow*w*bp.bytes, outOff=row*w;
       for(let x=0;x<w;x++){
         const v=dv[bp.get](rowOff+x*bp.bytes,false);   // big-endian, per the FITS standard
-        if(v===blank || v!==v) holes.push(outOff+x);
-        g[outOff+x]=v*bscale+bzero;
+        g[outOff+x]=v===blank ? NaN : v*bscale+bzero;
       }
     }
-    if(holes.length){
-      const drop=new Set(holes), ok=g.filter((v,i)=>!drop.has(i)).sort(), med=ok.length ? ok[ok.length>>1] : 0;
-      for(const i of holes) g[i]=med;
-      if(!blankSaid){ blankSaid=true; onLog(`!!! FITS: pixels without a value (BLANK or NaN) are filled with the median of their frame (${holes.length.toLocaleString()} in the first such frame).`); }
-    }
-    return g;
+    return fillMissingPixels(g,say);
   };
   const getFrames=async(s,e)=>{
     e=Math.min(e,n); if(e<=s) return [];
@@ -6436,11 +6444,11 @@ function mmMetadataHint(ifds){
 }
 // Decoder for one uncompressed frame: its bytes at `off` of `buf` into the Float32Array g (8/16/32-bit integers
 // signed when fmt is 2, or 32-bit floats; the first of spp interleaved samples). A typed-array view with a bulk set() where the
-// layout allows (single sample, little-endian, aligned; ~45x faster), else a DataView loop.
-function makeFrameDecoder({w,h,bps,spp,fmt,isLE}){
+// layout allows (single sample, little-endian, aligned; ~45x faster), else a DataView loop. onLog: for floats without a value.
+function makeFrameDecoder({w,h,bps,spp,fmt,isLE,onLog}){
   const n=w*h, bytes=bps>>3, rawBytes=n*bytes*spp;
   const s=fmt===2, Fast = bps===8 ? (s?Int8Array:Uint8Array) : bps===16 ? (s?Int16Array:Uint16Array) : bps===32 ? (fmt===3?Float32Array:s?Int32Array:Uint32Array) : null;
-  return (buf,off,g)=>{
+  const read=(buf,off,g)=>{
     if(!Fast) throw new Error(`unsupported bit depth ${bps}`);
     if(spp===1 && (bps===8 || isLE && off%bytes===0)){ g.set(new Fast(buf,off,n)); return g; }
     if(bps===8){ const u=new Fast(buf,off,rawBytes); for(let i=0;i<n;i++) g[i]=u[i*spp]; return g; }
@@ -6449,6 +6457,9 @@ function makeFrameDecoder({w,h,bps,spp,fmt,isLE}){
     for(let i=0;i<n;i++) g[i]=d[get](i*step,isLE);
     return g;
   };
+  if(fmt!==3) return read;
+  const say=missingPixelNote(onLog);
+  return (buf,off,g)=>fillMissingPixels(read(buf,off,g),say);
 }
 // 6608 Reads a header slice first; a large contiguous ImageJ stack is then read on demand with File.slice() and
 // never held whole (engines cap ArrayBuffer size). onLog defaults to log() (callers like analyze() pass their
@@ -6494,7 +6505,7 @@ async function loadTiffFile(file, onLog=log){
       }
       const hint=tiffScaleHint(hifds[0], dv('t270')); if(hint) onLog(hint);
       const mmHint=mmMetadataHint([hifds[0]]); if(mmHint) onLog(mmHint);
-      const decodeInto=makeFrameDecoder({w,h,bps,spp,fmt,isLE});
+      const decodeInto=makeFrameDecoder({w,h,bps,spp,fmt,isLE,onLog});
       // One slice read per block: no shared slab, so concurrent worker
       // dispatches never race over the same buffer.
       const getFrames=async(s,e)=>{
@@ -6657,7 +6668,8 @@ async function loadTiffSequence(fileList, onLog=log){
   const descOf0=t=>{ const v=ifd0[t]; return !v?'' : (typeof v==='string'?v : (v.join?v.join(''):String(v))); };
   const seqHint=tiffScaleHint(ifd0, descOf0('t270')); if(seqHint) onLog(seqHint);
   const seqMmHint=mmMetadataHint([ifd0]); if(seqMmHint) onLog(seqMmHint);
-  let cached0=ifdToFloat(ifd0,w,h);            // avoid decoding frame 0 twice
+  const say=missingPixelNote(onLog);
+  let cached0=ifdToFloat(ifd0,w,h,say);            // avoid decoding frame 0 twice
   const getFrames=async(s,e)=>{
     e=Math.min(e,n); if(e<=s) return [];
     const out=new Array(e-s);
@@ -6666,7 +6678,7 @@ async function loadTiffSequence(fileList, onLog=log){
       const ifd=await decodeOne(files[i]);
       if(ifd.width!==w || ifd.height!==h)
         throw new Error(`${files[i].name}: ${ifd.width}×${ifd.height} doesn't match ${w}×${h} (${files[0].name}) — all frames in the folder must be the same size`);
-      out[i-s]=ifdToFloat(ifd,w,h);
+      out[i-s]=ifdToFloat(ifd,w,h,say);
     }
     return out;
   };
@@ -6838,7 +6850,7 @@ async function loadMultiIfdStreaming(file, fileSize, onLog=log){
   if(off>0) onLog('!!! The list of pages ends early (incomplete copy or download?) — only the pages found are used.');
   if(outside) onLog(`!!! ${outside.toLocaleString()} page(s) skipped: their pixels lie beyond the end of the file (incomplete copy or download?).`);
   onLog(`indexed ${n.toLocaleString()} frames · ${w}×${h} · ${bps}-bit (${isLE?'LE':'BE'}${big?', BigTIFF':''}).`);
-  const decodeInto=makeFrameDecoder({w,h,bps,spp,fmt,isLE});
+  const decodeInto=makeFrameDecoder({w,h,bps,spp,fmt,isLE,onLog});
   // Frame f from buf, which starts at file offset `base`.
   const decodeFrame=(buf,base,f)=>{
     const g=new Float32Array(w*h);
@@ -6868,7 +6880,7 @@ async function loadTiff(fileBuf, fileSize, onLog=log){
     throw new Error('not a TIFF, ND2 or FITS file, or the file is damaged (no valid image dimensions found)');
   ifds=tiffFramePages(ifds, onLog);
   decodeTiffPage(fileBuf, ifds[0]);                 // decode first -> dimensions
-  const w=ifds[0].width, h=ifds[0].height, n=ifds.length, px=paramValue('pxnm');
+  const w=ifds[0].width, h=ifds[0].height, n=ifds.length, px=paramValue('pxnm'), say=missingPixelNote(onLog);
   const frameBytes=w*h*4, need=n*frameBytes, budget=readBudget();
   onLog(`File: ${n} frames · ${w}×${h} · ${fmtBytes(fileSize)} on disk`);
   /* ImageJ writes large stacks with a SINGLE IFD and the frames laid out
@@ -6920,7 +6932,7 @@ async function loadTiff(fileBuf, fileSize, onLog=log){
       const isLE=new DataView(fileBuf,0,2).getUint16(0,true)===0x4949;
       const fmt=(ifds[0].t339&&ifds[0].t339[0])||1;
       onLog(`Indexing ${usable} frame(s) directly from offset ${base} (${bps}-bit, ${isLE?'LE':'BE'}).`);
-      const decodeInto=makeFrameDecoder({w,h,bps,spp,fmt,isLE});
+      const decodeInto=makeFrameDecoder({w,h,bps,spp,fmt,isLE,onLog});
       const readFrame=fi=>decodeInto(fileBuf, base+fi*rawBytes, new Float32Array(w*h));
       const needC=usable*frameBytes;
       onLog(`Decoded working set if fully cached: ~${fmtBytes(needC)} (budget ${fmtBytes(budget)}).`);
@@ -6964,7 +6976,7 @@ async function loadTiff(fileBuf, fileSize, onLog=log){
     let start=-1, heap=[];
     const build=s=>{ const end=Math.min(n,s+cf), out=[];
       for(let i=s;i<end;i++){ const ifd=ifds[i]; decodeTiffPage(fileBuf, ifd);
-        out.push(ifdToFloat(ifd,w,h)); ifd.data=null; } return out; };
+        out.push(ifdToFloat(ifd,w,h,say)); ifd.data=null; } return out; };
     const ensure=fi=>{ if(fi>=start && fi<start+heap.length) return;
       let s=Math.floor(fi/cf)*cf;
       while(true){
@@ -6986,7 +6998,7 @@ async function loadTiff(fileBuf, fileSize, onLog=log){
       const frames=new Array(n);
       for(let fi=0; fi<n; fi++){
         if(fi>0) decodeTiffPage(fileBuf, ifds[fi]);
-        frames[fi]=ifdToFloat(ifds[fi],w,h);
+        frames[fi]=ifdToFloat(ifds[fi],w,h,say);
         ifds[fi].data=null;                           // free raw bytes as we go
         if(fi%20===0){ setProg(100*fi/n);
           await tick(); }
@@ -7949,7 +7961,8 @@ async function computeTruthScore(){
 /* Separable Gaussian into a caller-supplied dst (tmp is scratch). Mirrored
    edge indices are precomputed per call and the interior is walked directly
    (a clamp closure per tap dominated runtime). */
-const _clMirror=(v,hi)=>v<0?-v:(v>=hi?2*hi-2-v:v);
+// Index v of a line of length hi mirrored at its ends, back and forth where the filter is wider than the line (small crops).
+const _clMirror=(v,hi)=>{ while(v<0||v>=hi) v = hi<2 ? 0 : v<0 ? -v : 2*hi-2-v; return v; };
 let _mapKey='', _mapX=null, _mapY=null;
 // Normalised Gaussian weights, 2·rad+1 of them, rad = 3σ rounded up.
 function gaussKernel(sigma){
@@ -8193,7 +8206,7 @@ const FIT_MAX_DRIFT_SIGMA_MULT=2;
 // also reject a result pinned at this floor: a spuriously narrow, tall peak
 // on a background-only window.
 const MLE_MIN_SIGMA=0.5;
-// σ ceiling (same [0.5, 6] as the LSQ fitters); a result pinned here is
+// σ ceiling (same [0.5, 6] as the elliptical LSQ fitters); a result pinned here is
 // rejected: a wide, diffuse "blob" on a background-only window integrates a
 // large spurious photon count.
 const MLE_MAX_SIGMA=6;
@@ -8267,6 +8280,7 @@ function lsqSse(A,x,y,s,bg){
 // the gradient needs a pass over the pixels. Positions and σ don't depend on gain and offset; photons/bg/bgstd are photons.
 function gaussianFit(img,w,h,cx,cy,win,sigma0,gain=1,camoffset=0){
   const F=fitWindow(img,w,cx,cy,win,gain,camoffset), {K,x0,y0,xP,yP,mu,M,g,A:aug}=F;
+  const sMax=Math.max(4,2*sigma0);                     // room above a wide seed
   let A=F.top-F.mn, x=cx, y=cy, s=sigma0, bg=F.mn, cur=lsqSse(A,x,y,s,bg);
   for(let it=0;it<20;it++){
     // a_i, b_i = Σ e²·d^i and p_i, q_i = Σ e·d^i along x and y (e: the profile, d: distance from the centre)
@@ -8291,7 +8305,7 @@ function gaussianFit(img,w,h,cx,cy,win,sigma0,gain=1,camoffset=0){
     const dA=aug[5], dx=aug[11], dy=aug[17], ds=aug[23], db=aug[29];
     let step=1, moved=false;
     for(let ls=0;ls<25;ls++){
-      const nA=A+step*dA, nx=x+step*dx, ny=y+step*dy, ns=Math.min(4,Math.max(0.6,s+step*ds)), nb=bg+step*db;
+      const nA=A+step*dA, nx=x+step*dx, ny=y+step*dy, ns=Math.min(sMax,Math.max(0.6,s+step*ds)), nb=bg+step*db;
       if(nA>0){ const sse=lsqSse(nA,nx,ny,ns,nb); if(sse<cur){ A=nA; x=nx; y=ny; s=ns; bg=nb; cur=sse; moved=true; break; } }
       step*=0.5;
     }
@@ -8428,11 +8442,17 @@ function mleFit(n, th, cx, cy, sigma0, eps, rnVar, fisher, fixed){
   const {K,M,g,A,sd,mu,dat}=_fit, W=n+1, maxN=Math.max(100,0.3*th[2]), maxBg=Math.max(2,th[3]);
   const evaluate=()=>{ fisher(th,n);
     if(fixed) for(const k of fixed){ for(let a=0;a<n;a++) M[k*n+a]=M[a*n+k]=0; M[k*n+k]=1; g[k]=0; } };
+  // The Newton step into A's last column, with parameter `held` (-1: none) kept where it is.
+  const newtonStep=held=>{
+    for(let a=0;a<n;a++){ for(let b=0;b<n;b++) A[a*W+b]=a===held||b===held ? +(a===b) : M[a*n+b]; A[a*W+n]=a===held ? 0 : g[a]; }
+    return solveInPlace(A,n,1); };
   let converged=false;
   for(let it=n===5?20:25; it>0 && !converged; it--){
     evaluate();
-    for(let a=0;a<n;a++){ for(let b=0;b<n;b++) A[a*W+b]=M[a*n+b]; A[a*W+n]=g[a]; }
-    if(!solveInPlace(A,n,1)) return null;
+    if(!newtonStep(-1)) return null;
+    // A background at 0 that wants to go lower stays there and the others are solved without it: the step it may not take
+    // would keep the decrement large, and the fit of a spot on a dark background would never count as converged.
+    if(th[3]===0 && A[3*W+n]<0 && !newtonStep(3)) return null;
     // Newton decrement from the unclamped step (see MLE_CONV_DECREMENT_TOL): a large remaining step keeps it large.
     const ox=th[0], oy=th[1]; let lambda2=0;
     for(let l=0;l<n;l++){ const d=A[l*W+n], m=l<2?1:l===2?maxN:l===3?maxBg:l===6?0.2:0.4;
@@ -8519,9 +8539,10 @@ function gaussianMLEsphericFixedBg(img,w,h,cx,cy,win,sigma0,bgPhotons,gain=1,cam
 }
 // -- astigmatic Poisson MLE: [x,y,N,bg,σx,σy]. Returns σx/σy (z from widths)
 // with their CRLB lpsx/lpsy (zFromWidths()'s z precision) and the lateral
-// CRLB. Unbiased, CRLB matches. gain, camoffset, eps as gaussianMLEspheric().
-function gaussianMLEelliptic(img,w,h,cx,cy,win,sigma0,gain=1,camoffset=0,eps=0.001,rnVar=0){
-  const th=[...mleSeed(fitWindow(img,w,cx,cy,win,gain,camoffset),cx,cy), sigma0, sigma0], f=mleFit(6,th,cx,cy,sigma0,eps,rnVar,mleFisherSeparable);
+// CRLB. Unbiased, CRLB matches. gain, camoffset, eps as gaussianMLEspheric(). at: {x,y} to hold the position there.
+function gaussianMLEelliptic(img,w,h,cx,cy,win,sigma0,gain=1,camoffset=0,eps=0.001,rnVar=0,at=null){
+  const th=[...mleSeed(fitWindow(img,w,cx,cy,win,gain,camoffset),cx,cy), sigma0, sigma0]; if(at){ th[0]=at.x; th[1]=at.y; }
+  const f=mleFit(6,th,cx,cy,sigma0,eps,rnVar,mleFisherSeparable,at?[0,1]:undefined);
   return f && {x:th[0], y:th[1], photons:th[2], bg:th[3], bgstd:f.bgstd, sx:th[4], sy:th[5], sigma:(th[4]+th[5])/2,
                lpx:f.sd[0], lpy:f.sd[1], lpsx:f.sd[4], lpsy:f.sd[5], llr:f.llr};
 }
@@ -8704,7 +8725,10 @@ function addFitZ(L,fc){
     const rc=Math.max(zcal.rmin,Math.min(zcal.rmax,L.pratio));
     L.zClamped=rc!==L.pratio; L.z=polyEval(zcal.coef, zcal.basis==='ln'?Math.log(rc):rc);
   } else if((method==='mle3d'||method==='gaussmleEll')&&wcal){
-    const zr=zFromWidths(L.sx,L.sy,wcal,L.lpsx,L.lpsy); L.z=zr.z; L.zClamped=zr.clamped; L.lpz=zr.lpz;
+    // The rotated fit samples its Gaussian at the pixel centres, so its variances are the pixel's own (1/12 px²) larger than
+    // those of the pixel-integrated fit the calibration was measured with.
+    const d=method==='gaussmleEll'&&wcal.mle ? 1/12 : 0, sx=Math.sqrt(Math.max(0.01,L.sx*L.sx-d)), sy=Math.sqrt(Math.max(0.01,L.sy*L.sy-d));
+    const zr=zFromWidths(sx,sy,wcal,L.lpsx*L.sx/sx,L.lpsy*L.sy/sy); L.z=zr.z; L.zClamped=zr.clamped; L.lpz=zr.lpz;
   }
   return L;
 }
@@ -13739,9 +13763,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     }
 ${fixBg?'    // FIX_BG: background pinned at its seed (smFRET "Background from annulus") — same row/column pin as mleFit()\'s `fixed` (MODULE: fit).\n    g[3]=0.0; for (var b=0;b<5;b=b+1) { M[3][b]=0.0; M[b][3]=0.0; } M[3][3]=1.0;\n':''}    fisher = M;
     if (finalFisher || it==i32(fp.maxIter)) { break; }
-    var aug: array<array<f32,6>,5>;
-    for (var a=0;a<5;a=a+1) { for (var b=0;b<5;b=b+1) { aug[a][b]=M[a][b]; } aug[a][5]=g[a]; }
-    if (!gaussJordan5(&aug)) { break; }
+${wgslNewtonStep(5)}
     // Newton decrement (g.d) from the raw, pre-clamp step, as the CPU
     // mleFit() (see MLE_CONV_DECREMENT_TOL).
     var lambda2 = 0.0;
@@ -13876,7 +13898,10 @@ async function runGpuFitBatch(engine, spec, seedsA, seedsB, windows, nMax, r, ep
   device.pushErrorScope('validation');
   // Allocations go through the engine so they're counted in the run log.
   const U=GPUBufferUsage, mk=(size,usage,label)=>engine.mkBuf(size,usage,label);
-  const pv=new Float32Array([r,spec.maxIter,eps,nMax,engine.fitRnVar||0,...(spec.extra||[])]);   // rn: read-noise variance of the shape-test statistic (the accumulator sets engine.fitRnVar)
+  // Positions are 32-bit absolute pixels here: a tolerance below their rounding step would never be met far from the origin.
+  let far=0; const c0=spec.results.length>=4 ? 2 : 1; for(let m=0;m<nMax;m++) far=Math.max(far,seedsB[m*4+c0],seedsB[m*4+c0+1]);
+  const epsGpu=Math.max(eps, 2*Math.pow(2,Math.ceil(Math.log2(Math.max(1,far)))-24));
+  const pv=new Float32Array([r,spec.maxIter,epsGpu,nMax,engine.fitRnVar||0,...(spec.extra||[])]);   // rn: read-noise variance of the shape-test statistic (the accumulator sets engine.fitRnVar)
   let paramsBuf,seedsABuf,seedsBBuf,windowsBuf,resBufs,staging,bind,owned=null;
   if(slot){
     ({paramsBuf,seedsABuf,seedsBBuf,windowsBuf,resBufs,staging}=slot);
@@ -14055,6 +14080,16 @@ function wgslGaussJordan(n){
   return true;
 }`;
 }
+// One Newton step of the MLE kernels into aug's last column, as mleFit(): a background (parameter 3) at 0 that wants to go
+// lower is held there and the others are solved without it. Leaves the iteration loop when the matrix is singular.
+function wgslNewtonStep(n){ return `    var aug: array<array<f32,${n+1}>,${n}>; var solved = false;
+    for (var held=0; held<2; held=held+1) {
+      for (var a=0;a<${n};a=a+1) { for (var b=0;b<${n};b=b+1) { aug[a][b]=M[a][b]; } aug[a][${n}]=g[a]; }
+      if (held==1) { for (var b=0;b<${n};b=b+1) { aug[3][b]=0.0; aug[b][3]=0.0; } aug[3][3]=1.0; aug[3][${n}]=0.0; }
+      solved = gaussJordan${n}(&aug);
+      if (!solved || bg0 > 0.0 || aug[3][${n}] >= 0.0) { break; }
+    }
+    if (!solved) { break; }`; }
 // Seed row for mle3d and gaussmleEll: centre of mass as buildFitSeedRow(), with
 // separate σx/σy seeds (equal for mle3d and fixed angle; 1.05/0.95·σ0 for free
 // angle, since σx == σy makes the angle Hessian singular).
@@ -14146,9 +14181,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     }
     fisher = M;
     if (finalFisher || it==i32(fp.maxIter)) { break; }
-    var aug: array<array<f32,7>,6>;
-    for (var a=0;a<6;a=a+1) { for (var b=0;b<6;b=b+1) { aug[a][b]=M[a][b]; } aug[a][6]=g[a]; }
-    if (!gaussJordan6(&aug)) { break; }
+${wgslNewtonStep(6)}
     // Newton decrement — see WGSL_FIT_SPHERICAL's own comment / MLE_CONV_DECREMENT_TOL (MODULE: fit, CPU) for the full rationale.
     var lambda2 = 0.0;
     for (var a=0;a<6;a=a+1) { lambda2 = lambda2 + g[a]*aug[a][6]; }
@@ -14270,9 +14303,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     }
     fisher = M;
     if (finalFisher || it==i32(fp.maxIter)) { break; }
-    var aug: array<array<f32,7>,6>;
-    for (var a=0;a<6;a=a+1) { for (var b=0;b<6;b=b+1) { aug[a][b]=M[a][b]; } aug[a][6]=g[a]; }
-    if (!gaussJordan6(&aug)) { break; }
+${wgslNewtonStep(6)}
     // Newton decrement — see WGSL_FIT_SPHERICAL's own comment / MLE_CONV_DECREMENT_TOL (MODULE: fit, CPU) for the full rationale.
     var lambda2 = 0.0;
     for (var a=0;a<6;a=a+1) { lambda2 = lambda2 + g[a]*aug[a][6]; }
@@ -14423,9 +14454,7 @@ ${pinAngle?`  angle0 = sB.y; sigmaY = sB.x;   // PIN_ANGLE: per-row fixed angle,
     }
 ${fixBg?'    // FIX_BG: background pinned at its seed — see wgslFitSpherical().\n    g[3]=0.0; for (var b=0;b<7;b=b+1) { M[3][b]=0.0; M[b][3]=0.0; } M[3][3]=1.0;\n':''}${pinAngle?'    // PIN_ANGLE: angle pinned at its per-row value.\n    g[6]=0.0; for (var b=0;b<7;b=b+1) { M[6][b]=0.0; M[b][6]=0.0; } M[6][6]=1.0;\n':''}    fisher = M;
     if (finalFisher || it==i32(fp.maxIter)) { break; }
-    var aug: array<array<f32,8>,7>;
-    for (var a=0;a<7;a=a+1) { for (var b=0;b<7;b=b+1) { aug[a][b]=M[a][b]; } aug[a][7]=g[a]; }
-    if (!gaussJordan7(&aug)) { break; }
+${wgslNewtonStep(7)}
     // Newton decrement, as WGSL_FIT_SPHERICAL / MLE_CONV_DECREMENT_TOL.
     var lambda2 = 0.0;
     for (var a=0;a<7;a=a+1) { lambda2 = lambda2 + g[a]*aug[a][7]; }
@@ -15716,7 +15745,10 @@ async function exportPlot(which, format='png'){
 let calib=null;                              // non-null ⇒ the SR panel shows the plot
 let calFixedPts=null;                        // [{x,y}, …] bead centres from the "Fix bead x,y" composite, or null
 let cal3d=null;                              // active z(ratio) model used by Phasor 3D (from Calibrate or a loaded JSON)
-let cal3dW=null;                             // active z(σx,σy) width model used by MLE 3D: {qx:{a,c,b},qy:{a,c,b},zmin,zmax,px}
+let cal3dW=null;                             // active z(σx,σy) width model used by MLE 3D: {qx:{a,c,b},qy:{a,c,b},zmin,zmax,px,mle}, mle: widths from the MLE fit
+// The width model for a Run at pixel size px, or null when the method or 3D localisation doesn't use one.
+const widthModelFor=(method,localize3D,px)=>(method==='mle3d'||method==='gaussmleEll') && localize3D && cal3dW ? {...cal3dW,px} : null;
+const OLD_WIDTHS_NOTE='The Gaussian widths in this calibration file come from a least-squares fit (webSMLM before 0.14.3): with the MLE methods, z can be off by tens of nm. Calibrate again on the bead stack to correct it.';
 // A calibration can carry two models: "Phasor magnitude based" (z from the
 // magY/magX ratio, Phasor 3D) and "Gaussian width based" (σx/σy(z), the MLE
 // 3D fitters). Each method needs its model; both are tagged in the file.
@@ -15841,11 +15873,19 @@ async function calibrationCore(config, stack, hooks={}){
   const {w,h}=stack, px=config.pxnm, sigma=config.psf, win=2*config.winr+1,
         exactBP=config.detection_DoG_exactbp, mode=config.detFilter, border=(win-1)/2+1;
   const k={ wave:config.detection_wavelet_thr, dog:config.detection_DoG_thr, box:config.detection_box_thr }[mode];
+  const gain=config.gain/Math.max(1,config.cameraExcessNoise||1);
+  // A bead's record: the least-squares fit L (quality filter, focus), the phasor magnitudes, and the widths from the MLE fit
+  // the 3D methods use on the data. A real PSF is no Gaussian, so the two fits give different widths, which would become an
+  // error in z. at: the bead's fixed position, or null.
+  const beadPoint=(img,fi,cx,cy,L,at)=>{
+    const P=phasorFit(img,w,h,cx,cy,win), E=gaussianMLEelliptic(img,w,h,cx,cy,win,sigma,gain,config.camoffset,config.mleEps,0,at);
+    return {fi,x:L.x,y:L.y,sx:L.sx,sy:L.sy,sx_mle:E?E.sx:null,sy_mle:E?E.sy:null,pr:P.pratio,mx:P.pmagX,my:P.pmagY,rrel:L.rrel};
+  };
   const fixedXY=config.calFixedXY, calFixedPts=config.calFixedPts||null;
   if(fixedXY && !(calFixedPts&&calFixedPts.length)) throw new Error('Fix bead x,y is on but no beads are located yet — check the range/threshold');
   onLog(`\nCalibration: frames ${first}–${last} · z-step ${step} nm · win ${win} · k ${k}`+
       (fixedXY?` · ${calFixedPts.length} fixed bead(s)`:''));
-  const pts=[]; let lastYield=performance.now();               // {fi, sx, sy, pr, rrel}
+  const pts=[]; let lastYield=performance.now();               // beadPoint()s
   for(let fi=first-1; fi<last; fi++){
     const img=(await stack.getFrames(fi,fi+1))[0];
     const maxima = fixedXY ? calFixedPts.map(p=>[Math.round(p.x),Math.round(p.y)]) : detectSpots(img,w,h,sigma,exactBP,mode,k,border).maxima;
@@ -15855,16 +15895,14 @@ async function calibrationCore(config, stack, hooks={}){
         const cx=Math.round(p.x), cy=Math.round(p.y);
         if(cx<border||cx>=w-border||cy<border||cy>=h-border) continue;   // bead too close to this frame's edge
         const L=gaussianFitEllipticalFixedXY(img,w,h,cx,cy,p.x,p.y,win,sigma); if(!L) continue;
-        const P=phasorFit(img,w,h,cx,cy,win);
-        const pt={fi,x:L.x,y:L.y,sx:L.sx,sy:L.sy,pr:P.pratio,mx:P.pmagX,my:P.pmagY,rrel:L.rrel};
+        const pt=beadPoint(img,fi,cx,cy,L,p);
         pts.push(pt); beadEmitter.push(pt);
         frameLocs.push({x:L.x,y:L.y});
       }
     } else {
       for(const [cx,cy] of maxima){
         const L=gaussianFitElliptical(img,w,h,cx,cy,win,sigma); if(!L) continue;
-        const P=phasorFit(img,w,h,cx,cy,win);
-        const pt={fi,x:L.x,y:L.y,sx:L.sx,sy:L.sy,pr:P.pratio,mx:P.pmagX,my:P.pmagY,rrel:L.rrel};
+        const pt=beadPoint(img,fi,cx,cy,L,null);
         pts.push(pt); beadEmitter.push(pt);
         frameLocs.push({x:L.x,y:L.y});             // for the raw-frame overlay
       }
@@ -15900,7 +15938,13 @@ async function calibrationCore(config, stack, hooks={}){
         zref=(r1>=zlo&&r1<=zhi)?r1:(r2>=zlo&&r2<=zhi)?r2:(Math.abs(r1-mid)<Math.abs(r2-mid)?r1:r2); } } }
   // re-fit in referenced z so the stored curves are in z-relative-to-focus
   const zr=good.map(p=>zAbs(p)-zref);
-  const qx=robustQuad(zr,sxN), qy=robustQuad(zr,syN), qpr=robustQuad(zr,good.map(p=>p.pr));
+  // The width model takes the MLE widths, or the least-squares ones when too few beads have them (hardly any photons).
+  const im=good.map((p,i)=>i).filter(i=>good[i].sx_mle!=null), mle=im.length>=Math.max(12,good.length/2), iw=mle ? im : good.map((p,i)=>i);
+  const wz=iw.map(i=>zr[i]), wx=iw.map(i=>mle?good[i].sx_mle*px:sxN[i]), wy=iw.map(i=>mle?good[i].sy_mle*px:syN[i]);
+  if(!mle) onLog('!!! Only '+im.length+' of '+good.length+' beads have an MLE fit, so the widths come from the least-squares fit and z from the MLE methods can be off by tens of nm — check Gain and Camera offset.');
+  const qx=robustQuad(wz,wx), qy=robustQuad(wz,wy), qpr=robustQuad(zr,good.map(p=>p.pr));
+  if(!qx||!qy) throw new Error('Quadratic fit failed');
+  const wzr=wz.reduce((a,z)=>[Math.min(a[0],z),Math.max(a[1],z)],[Infinity,-Infinity]);
   // Phasor 3D model: ratio r = |Fy|/|Fx| ≈ exp(k·z), so z is a low-order
   // polynomial of ln(r) (monotonic; a polynomial in r overshoots at the
   // defocused end). basis 'ln': z = Σ coefᵢ·(ln r)ⁱ.
@@ -15920,11 +15964,12 @@ async function calibrationCore(config, stack, hooks={}){
   for(const p of good){ let a=fitsByFrame.get(p.fi); if(!a){a=[];fitsByFrame.set(p.fi,a);} a.push({x:p.x,y:p.y}); }
   const calib={ first,last,step,px,zref, qx,qy,qpr, zcal, qmagX, qmagY, sourceFile:config.sourceFile, fixedXY,
           det:{sigma,k,win,border,exactBP,mode}, fitsByFrame,
-          pts:good.map((p,i)=>({z:zr[i],sx:sxN[i],sy:syN[i],pr:p.pr,mx:p.mx,my:p.my})),
+          pts:good.map((p,i)=>({z:zr[i],sx:mle?(p.sx_mle??NaN)*px:sxN[i],sy:mle?(p.sy_mle??NaN)*px:syN[i],pr:p.pr,mx:p.mx,my:p.my})),
+          mle, wzmin:wzr[0], wzmax:wzr[1],            // the width model's fit and z range
           zmin:zr.reduce((m,v)=>v<m?v:m,Infinity), zmax:zr.reduce((m,v)=>v>m?v:m,-Infinity) };
   const cal3d=zcal;                               // make it immediately usable by Phasor 3D
-  const cal3dW=(qx&&qy)?{qx:{a:qx.a,c:qx.c,b:qx.b},qy:{a:qy.a,c:qy.c,b:qy.b},zmin:calib.zmin,zmax:calib.zmax,px}:null;  // width model for MLE 3D
-  const calMethods={ phasor_magnitude:!!zcal, gaussian_width:!!(qx&&qy) };   // tag which models this calibration provides
+  const cal3dW={qx:{a:qx.a,c:qx.c,b:qx.b},qy:{a:qy.a,c:qy.c,b:qy.b},zmin:wzr[0],zmax:wzr[1],px,mle};   // width model for MLE 3D
+  const calMethods={ phasor_magnitude:!!zcal, gaussian_width:true };   // tag which models this calibration provides
   const f=q=>`a=${q.a.toExponential(2)} c=${q.c.toFixed(0)}nm b=${q.b.toFixed(1)}nm`;
   onLog(`σx(z) = a(z−c)²+b :  ${f(qx)}   (${qx.kept}/${qx.total} pts)`);
   onLog(`σy(z) = a(z−c)²+b :  ${f(qy)}   (${qy.kept}/${qy.total} pts)`);
@@ -16103,12 +16148,12 @@ function buildCalibJson(calib){
   return { format:'webSMLM-astig-calibration', version:2, created:new Date().toISOString(),
     source_file:c.sourceFile||stackName, fixed_xy:!!c.fixedXY,
     pixel_size_nm:c.px, z_step_nm:c.step, frames:{first:c.first,last:c.last}, z_ref_nm:c.zref,
-    z_range_nm:{min:c.zmin,max:c.zmax}, n_points:c.pts.length,
+    z_range_nm:{min:c.wzmin,max:c.wzmax}, n_points:c.pts.length, sigma_fit:c.mle?'mle':'ls',
     calibration_methods:methods,
     sigma_x_nm:pack(c.qx), sigma_y_nm:pack(c.qy), phasor_ratio:pack(c.qpr),
     phasor_z_from_ratio: c.zcal ? {coef:c.zcal.coef,basis:c.zcal.basis||'ratio',rmin:c.zcal.rmin,rmax:c.zcal.rmax,rms_nm:c.zcal.rms} : null,
     note:'calibration_methods lists the models present. '+
-         '"Gaussian width based": sigma(z)=a*(z-c)^2+b (sigma_x_nm/sigma_y_nm), sigma in nm, z in nm relative to focus (sigma_x=sigma_y crossing) — for LS/MLE 3D. '+
+         '"Gaussian width based": sigma(z)=a*(z-c)^2+b (sigma_x_nm/sigma_y_nm), sigma in nm from the fit named by sigma_fit, z in nm relative to focus (sigma_x=sigma_y crossing) — for MLE 3D. '+
          '"Phasor magnitude based": phasor_z_from_ratio, with r=magY/magX; z[nm] = Σ coef_i·(x)^i where x=ln(r) if basis=="ln" else r, valid for r in [rmin,rmax] — used by Phasor 3D.' };
 }
 // Saves the current 3D calibration as buildCalibJson()'s own JSON shape.
@@ -26669,6 +26714,11 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
     churnLines.push(`Traffic: ${fmtBytes(st.bytesUp)} uploaded, ${fmtBytes(st.bytesDown)} read back, ${fmtBytes(st.bytesAllocated)} allocated.`);
     onLog(churnLines.map((l,i)=>i===0?l:'  '+l).join('\n'));
   }
+  if(shapeMle && nCand>0 && locs.length<nCand/2){   // the MLE methods reject a spot of one photon or less
+    const f=firstIdx+(n>>1), img=(await stack.getFrames(f,f+1))[0]; let top=-Infinity; for(let i=0;i<img.length;i++) if(img[i]>top) top=img[i];
+    top=(top-camoffset)*config.gain;
+    if(top<=1) onLog(`!!! ${label} kept ${locs.length.toLocaleString()} of ${nCand.toLocaleString()} candidates: the brightest pixel of frame ${f+1} is ${top.toPrecision(2)} photons, and the MLE methods need photon counts — load the original movie instead of one scaled to 0–1, or check Gain and Camera offset.`);
+  }
   if(stopped) onLog('Partial result shown — press “Localize” to start over.');
 
   // Headless audit only: one detection-pixel index per loc, aligned with locs,
@@ -26739,7 +26789,7 @@ async function run(){
     const zcal = method==='phasor3d' ? cal3d : null;   // z(ratio) model for Phasor 3D
     // wcal (z from widths) only when 3D localisation is ticked; its presence
     // is what makes runCore()/workers compute z. Pixel size from this run.
-    const wcal = (method==='mle3d'||method==='gaussmleEll') && localize3D && cal3dW ? {qx:cal3dW.qx,qy:cal3dW.qy,zmin:cal3dW.zmin,zmax:cal3dW.zmax,px} : null;
+    const wcal = widthModelFor(method,localize3D,px);
     const r = await runCore(config, stack, {zcal,wcal}, {
       onLog: log,
       onProgress: setProg,
@@ -26850,7 +26900,7 @@ function startLiveStreamingSession(){
   const cfg=buildConfigFromParams();
   const px=cfg.pxnm;
   const zcal = method==='phasor3d' ? cal3d : null;
-  const wcal = (method==='mle3d'||method==='gaussmleEll') && localize3D && cal3dW ? {qx:cal3dW.qx,qy:cal3dW.qy,zmin:cal3dW.zmin,zmax:cal3dW.zmax,px} : null;
+  const wcal = widthModelFor(method,localize3D,px);
   lastResult=null; srFull=null; srIsPlot=false; setRawPlot(false); clearTableState();
   $('zmin').value=''; $('zmax').value=''; lastDrift=null; clearPairingState(); clearTrackState();
   // A fresh Start always begins a new session: a previous one's raw-frame history and scrub position are
@@ -27895,7 +27945,7 @@ async function showFrame(i){
       const rnVar=excessF2>1 ? 0 : Math.pow(Math.max(0,paramValue('pcfoRnstd')||0),2);
       const localize3D=paramValue('localize3D');
       const zcal = method==='phasor3d' ? cal3d : null;
-      const wcal = (method==='mle3d'||method==='gaussmleEll') && localize3D && cal3dW ? {qx:cal3dW.qx,qy:cal3dW.qy,zmin:cal3dW.zmin,zmax:cal3dW.zmax,px:paramValue('pxnm')} : null;
+      const wcal = widthModelFor(method,localize3D,paramValue('pxnm'));
       const sSmlmAngleRad = localize3D ? null : paramValue('sSmlmAngleCenter')*Math.PI/180;   // see runCore()'s own copy of this same line (MODULE: fit, gaussianMLEellipticangled)
       const fitCtx={method,win,sigma,gain,camoffset,eps,angleRad:sSmlmAngleRad,excessF2,rnVar,zcal,wcal};
       spots=detectSpots(img,stack.w,stack.h,sigma,exactBP,mode,k,border).maxima;
@@ -28379,17 +28429,15 @@ async function loadCalibrationJson(f){
   registerTerminalFile(f);
   logCmd({calibrationFile:f.name}, `loadCalibrationJson("${f.name}")`);
   try{
-    const o=JSON.parse(await f.text());
-    const z=o.phasor_z_from_ratio;
+    const o=JSON.parse(await f.text()), z=o.phasor_z_from_ratio, models=calibFromJson(o);
     // Derive which models the file actually carries (robust to older files with no
     // calibration_methods list — infer from the model blocks themselves).
-    calMethods={ phasor_magnitude:!!(z&&z.coef), gaussian_width:!!(o.sigma_x_nm&&o.sigma_y_nm) };
+    calMethods={ phasor_magnitude:!!models.zcal, gaussian_width:!!models.wcal };
     if(!calMethods.phasor_magnitude && !calMethods.gaussian_width) throw new Error('no recognised calibration model in file');
-    cal3d = calMethods.phasor_magnitude ? {coef:z.coef,basis:z.basis||'ratio',rmin:z.rmin,rmax:z.rmax,rms:z.rms_nm} : null;
-    const sxc=o.sigma_x_nm, syc=o.sigma_y_nm, zr=o.z_range_nm||{};
-    cal3dW = calMethods.gaussian_width ? {qx:{a:sxc.a,c:sxc.c,b:sxc.b},qy:{a:syc.a,c:syc.c,b:syc.b},zmin:zr.min,zmax:zr.max,px:o.pixel_size_nm} : null;   // width model for MLE 3D
+    cal3d=models.zcal; cal3dW=models.wcal;
     const present=Object.keys(CALIB_METHODS).filter(k=>calMethods[k]).map(k=>CALIB_METHODS[k]).join(' + ');
     log(`Loaded calibration ${f.name}: models ${present}.`+(cal3d?` Phasor 3D z(ratio) axial RMS ≈ ${(z.rms_nm||0).toFixed(0)} nm, ratio ${z.rmin.toFixed(2)}–${z.rmax.toFixed(2)}.`:''));
+    if(cal3dW && !cal3dW.mle) log('!!! '+OLD_WIDTHS_NOTE);
     const need=ALGO_CALIB_METHOD[paramValue('method')];   // does it provide what the selected 3D method needs?
     if(need && !calMethods[need]) log(`!!! The selected method needs a "${CALIB_METHODS[need]}" calibration, which this file does not contain.`);
     updateCalStatus();
@@ -30227,7 +30275,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.2 · proof-of-concept — movie and localization files that loaded wrongly without a message now load correctly or say why not.`);
+log(`webSMLM v0.14.3-dev · build 2026-12-28c — MLE fits keep spots on a dark background, and z from the elliptical fits is calibrated with the same fit.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -30998,7 +31046,7 @@ function calibFromJson(o){
   const z=o.phasor_z_from_ratio;
   const zcal = (z&&z.coef) ? {coef:z.coef,basis:z.basis||'ratio',rmin:z.rmin,rmax:z.rmax,rms:z.rms_nm} : null;
   const sxc=o.sigma_x_nm, syc=o.sigma_y_nm, zr=o.z_range_nm||{};
-  const wcal = (sxc&&syc) ? {qx:{a:sxc.a,c:sxc.c,b:sxc.b},qy:{a:syc.a,c:syc.c,b:syc.b},zmin:zr.min,zmax:zr.max,px:o.pixel_size_nm} : null;
+  const wcal = (sxc&&syc) ? {qx:{a:sxc.a,c:sxc.c,b:sxc.b},qy:{a:syc.a,c:syc.c,b:syc.b},zmin:zr.min,zmax:zr.max,px:o.pixel_size_nm,mle:o.sigma_fit==='mle'} : null;
   return {zcal, wcal};
 }
 // Streams a Blob through onRecord as base64 chunks of 3 MiB (a multiple of 3 bytes: each chunk is complete
@@ -31186,6 +31234,7 @@ async function analyze(config){
       if(needCal==='phasor_magnitude' && !cal3d) throw new Error(`analyze(): method "${cfg.method}" needs config.calibrationJson or config.calibrationFile to contain/produce a phasor magnitude-ratio model`);
       if(needCal==='gaussian_width' && !cal3dW) throw new Error(`analyze(): method "${cfg.method}" needs config.calibrationJson or config.calibrationFile to contain/produce a Gaussian-width model`);
       const wcalForRun = (cfg.method==='mle3d'||cfg.method==='gaussmleEll') && cfg.localize3D ? cal3dW : null;
+      if(wcalForRun && !wcalForRun.mle) onLog('!!! '+OLD_WIDTHS_NOTE);
       const localizationT0=performance.now();
       r = await runCore(cfg, stack, {zcal:cal3d, wcal:wcalForRun}, {onLog, onProgress});
       phases.localizationMs=performance.now()-localizationT0;

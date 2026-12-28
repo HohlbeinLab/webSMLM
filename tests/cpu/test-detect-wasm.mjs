@@ -85,6 +85,11 @@ try {
   record('a NaN pixel gives the same maxima in both', edge.nan.every(Boolean), JSON.stringify(edge.nan));
   record('a frame smaller than the filter goes to JavaScript', edge.tiny[0] === null && edge.tiny[1] === 0, JSON.stringify(edge.tiny));
 
+  // Crops narrower than the filter: every filter stays inside the frame, and a frame of one value stays that value.
+  const small = await page.evaluate(() => { const bad = []; for (const w of [2, 5, 8, 11, 17]) for (const s of [0.8, 1.3, 3]) for (const [name, f] of [['dog', a => bandpass(a, w, w + 1, s, false)], ['dog exact', a => bandpass(a, w, w + 1, s, true)], ['wave', a => waveletBP(a, w, w + 1)], ['box', a => uniformBP(a, w, w + 1, s)]]) {
+      const flat = f(new Float32Array(w * (w + 1)).fill(500)); if (!flat.every(v => Math.abs(v) < 0.01)) bad.push([name, w, s].join(' ')); } return bad; });
+  record('filters on crops narrower than they are', !small.length, small.slice(0, 5).join('; '));
+
   const run = await page.evaluate(async () => {
     const set = o => { for (const [k, v] of Object.entries(o)) { const el = $(k); if (el.type === 'checkbox') el.checked = !!v; else el.value = v; el.dispatchEvent(new Event('change')); } };
     set({ frames: 100, simulation_seed: 5, simulation_psfModel: 'gaussian', simulation_structureType: 'uniform3D', useGpu: false });

@@ -90,7 +90,8 @@ what makes GUI and command-line use interchangeable.
   whole-file (`file.arrayBuffer()`) or streamed (`loadMultiIfdStreaming()`), split at
   `effSliceMin = min(~1.5 GB, readBudget())` (so `memgb=0` streams everything).
   - Uncompressed frames are decoded by one function on every path, `makeFrameDecoder()`; other pages by
-    `decodeTiffPage()` + `ifdToFloat()`. **Never call `UTIF.decodeImage()` directly**: it returns zeros or wrong values for what it
+    `decodeTiffPage()` + `ifdToFloat()`. Both, and FITS, fill NaN/infinite pixels with the frame's median (`fillMissingPixels()`):
+    one NaN makes the detection threshold NaN. **Never call `UTIF.decodeImage()` directly**: it returns zeros or wrong values for what it
     can't decode, which `checkTiffFormat()` refuses. `tiffFramePages()` leaves out previews and refuses pages of another size.
     The bundled UTIF carries two local corrections (LZW stays at 12 bits, deflate code 32946): keep them when updating it.
     Test: `tests/io/test-odd-movie-files.mjs` (writes its own files).
@@ -230,12 +231,16 @@ what makes GUI and command-line use interchangeable.
     `mleFisherSeparable()` (pixel-integrated; the Fisher matrix from products of 1D sums, n = 5 spherical is folded
     from n = 6 elliptical) or `mleFisherRotated()` (point-sampled, as Picasso; moment sums, n = 6 fixed angle, 7
     free). LSQ `gaussianFit()` is separate, with a separable normal matrix. Test: `tests/cpu/test-fitters.mjs`
-    (optimum of the own model, CRLB = numerical Fisher, phasor = direct sums).
+    (optimum of the own model, CRLB = numerical Fisher, phasor = direct sums, dark background). GPU = CPU for all nine
+    kernels: `tests/gpu/test-fit-parity.mjs`; `runGpuFitBatch()` raises `eps` to what 32-bit positions resolve.
   - Convergence: x,y within `eps` (`PARAMS.mleEps`) **and** Newton decrement `λ² = g·d <
     MLE_CONV_DECREMENT_TOL` (0.05), from the raw pre-clamp step. The fit constants are defined once
     and interpolated into the GPU kernels and `WORKER_PRELUDE`.
   - `fixed`: indices pinned by zeroing their Fisher row/column and gradient (reduced-system CRLB);
     used for the anchored background and the pinned angle, identically on the GPU.
+  - Background at its bound: `mleFit()` holds a background at 0 that wants to go lower and solves the other parameters
+    without it (GPU: `wgslNewtonStep(n)`, the one Newton-step block of the four kernels); counting the forbidden step in λ²
+    rejects half of the good spots on a dark background (FTM, crowding).
   - Rejection: not converged; amplitude at its floor; σ pinned at `MLE_MIN_SIGMA`/`MLE_MAX_SIGMA`
     (0.5/6 px); position beyond `FIT_MAX_DRIFT_SIGMA_MULT` (2) × the *seed* σ_PSF (not the window
     radius). `mleFitAccepted()` is the one rule for the four CPU MLE fitters and the four GPU wrappers (smFRET's
@@ -422,7 +427,9 @@ what makes GUI and command-line use interchangeable.
   number), or it is silently lost on the worker path only.
 
 - **3D calibration** — astigmatic σx/σy-vs-z bead curves plus the phasor magnitude-ratio model, JSON
-  save/load; `calibrationCore()`/`runCalibration()` split, Stop discards everything (a partial
+  save/load; the widths come from `gaussianMLEelliptic()`, the fit used on the data (`cal3dW.mle`, `sigma_fit` in the file):
+  least-squares widths differ on a real PSF and shift z by tens of nm. The rotated fit is point-sampled, so `addFitZ()`
+  takes 1/12 px² off its variances. Test: `tests/cpu/test-calibration-z.mjs`; `calibrationCore()`/`runCalibration()` split, Stop discards everything (a partial
   z-range would bias the fit). "Fix bead x,y" (`locateBeadsForCalib()`) freezes positions from one
   composite.
 

@@ -4,6 +4,7 @@
 //      its detect phase); the buttons come back and the next Run, on a fresh pool, gives the undisturbed result.
 //   2. The memory guard (Total memory budget) stops a Run whose localizations outgrow it, with CPU and with GPU fits.
 //   3. CPU and GPU fits share one accept rule: no fit pinned at a width bound or beyond the drift gate, near-equal counts.
+//   4. An MLE Run on a movie scaled to 0–1 says that its counts can't be photons; one in photons doesn't.
 // GPU parts are skipped without WebGPU.
 import { launchPage, checkGpu } from '../lib/launch.mjs';
 import { writeResults } from '../lib/report.mjs';
@@ -66,6 +67,13 @@ try {
         && r.CPU.n > 1000 && Math.abs(r.GPU.n - r.CPU.n) <= 0.001 * r.CPU.n, JSON.stringify(r));
     }
   }
+
+  // ---- 4. counts that cannot be photons ----
+  await simulate({ frames: 40, dens: 0.1, phot: 2000, simbg: 10 });
+  const low = await page.evaluate(async () => { const out = {}, frames = await stack.getFrames(0, stack.n);
+    for (const [k, d] of [['photons', 1], ['scaled', 65535]]) { const said = [], st = { w: stack.w, h: stack.h, n: stack.n, px: stack.px, getFrames: async (a, b) => frames.slice(a, b).map(f => f.map(v => (v - 100) * 0.34 / d)) };
+      await runCore({ ...buildConfigFromParams(), method: 'gaussmle', gain: 1, camoffset: 0 }, st, {}, { onLog: m => said.push(m), onProgress: () => {} }); out[k] = /need photon counts/.test(said.join()); } return out; });
+  record('a movie scaled to 0–1 is reported, one in photons is not', low.scaled && !low.photons, JSON.stringify(low));
 
   // ---- 2. memory guard ----
   await simulate({ frames: 1500, dens: 1, phot: 2000, simbg: 10 });

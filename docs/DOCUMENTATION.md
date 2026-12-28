@@ -621,8 +621,9 @@ software such as Andor Solis, not an astronomical multi-extension file);
 NAXIS other than 2/3, or a BITPIX outside the FITS standard's own 5 sample
 formats, throws a clear unsupported-format error. No pixel size/frame time
 is stored in this format — only camera/acquisition metadata (model, gain,
-exposure, temperature) is logged. Pixels without a value (`BLANK`, or NaN in
-floating-point data) are filled with the median of their frame, with a warning. See **in/out** in `CLAUDE.md` for
+exposure, temperature) is logged. Pixels without a value (NaN or infinite in
+32-bit float TIFFs and FITS, `BLANK` in FITS) are filled with the median of
+their frame, with a warning. See **in/out** in `CLAUDE.md` for
 the file-format details. The temporal median filter (optional,
 `ftmEnabled`) never replaces the loaded stack: corrected frames are computed
 when they are needed — see [§3](#3-parameters-params-registry)'s FTM table.
@@ -1274,9 +1275,11 @@ conversion, only warns when gain/offset look like they were never set.
 
 Astigmatic σ_x/σ_y-vs-z curves from a bead z-stack;
 astigmatism is the only 3D method implemented (Double Helix/Biplane would
-live here too, per `docs/REFACTOR_PLAN.md`). Every bead is fit both by LS
-(real σ_x/σ_y) and phasor (magnitude ratio), so a saved calibration file
-can carry both models, tagged, with a guard stopping a 3D fit from running
+live here too, per `docs/REFACTOR_PLAN.md`). Every bead is fit by the same
+MLE fit as the data (σ_x/σ_y; on a real PSF a least-squares fit gives
+slightly different widths, hence a wrong z) and by phasor (magnitude ratio),
+so **Gain** and **Camera offset** should be set before **Calibrate**. A saved
+calibration file can carry both models, tagged, with a guard stopping a 3D fit from running
 against the wrong one. **Fix bead x,y** (`calFixedXY`) freezes each bead's
 lateral position from a composite of the calibration range before fitting
 widths per frame — see [§7](#7-calibration-json-format).
@@ -3791,7 +3794,7 @@ acceleration</b> or sample fewer frames (50 can give the same gain on clean data
 <p><b>3D calibration</b> (lower fields, <b>Calibrate</b>): needs a different movie, a bead z-stack (stage scanned through focus), loaded with <b>Load data</b>. Uses the detection settings under Localisation. Crop the range (<b>First/Last frame calibration file</b>) to ~±500 nm around focus for a good fit.</p>
 <ul>
   <li>Detects every spot per frame.</li>
-  <li>Fits an elliptical Gaussian → σ_x / σ_y vs z.</li>
+  <li>Fits an elliptical Gaussian → σ_x / σ_y vs z, with the same MLE fit the 3D methods use on the data: set <b>Camera gain</b> and <b>Camera offset</b> first. Files saved before version 0.14.3 hold least-squares widths, with which z from the MLE methods can be off by tens of nm; calibrate again to correct it.</li>
   <li>Fits σ = a(z−c)² + b to each axis.</li>
 </ul>
 <p><b>Fix bead x,y</b> — at large defocus the PSF can flatten, ring or split into two maxima, so per-frame detection can jitter or mis-pick the centre and corrupt the width curve. Ticking this:</p>
@@ -4804,6 +4807,7 @@ calibration…** for a 3D fit method.
   "source_file": "...", "fixed_xy": false,
   "pixel_size_nm": 160, "z_step_nm": 10, "frames": { "first": 1, "last": 80 },
   "z_ref_nm": 0, "z_range_nm": { "min": -400, "max": 400 }, "n_points": 1234,
+  "sigma_fit": "mle",
   "calibration_methods": [
     { "id": "phasor_magnitude", "label": "...", "used_by": ["phasor3d"], "model": "phasor_z_from_ratio" },
     { "id": "gaussian_width", "label": "...", "used_by": ["ls3d","mle3d"], "model": "sigma_x_nm/sigma_y_nm" }
@@ -4825,6 +4829,10 @@ calibration…** for a 3D fit method.
   twice: `a`/`c`/`b` is the vertex form `σ(z) = a(z−c)² + b` (nm, `z`
   relative to the σx=σy focal crossing) that `zFromWidths()` actually
   consumes; `A`/`B`/`C` is the same curve in raw polynomial form.
+- `sigma_fit` names the fit the widths come from: `mle` (as the 3D methods
+  use on the data; pixel-integrated Gaussian) or `ls` (too few beads had an
+  MLE fit). A file without it was written before 0.14.3 and holds
+  least-squares widths: it loads with a warning.
 - Loading infers which models are present even from an older file with no
   `calibration_methods` list (checks for the model blocks themselves), and
   warns if the currently-selected fit method needs a model the file doesn't
@@ -5470,7 +5478,7 @@ CLI never buffers a large array to hand back over CDP:
 |---|---|---|---|
 | `spt_tracks` | `sptTrack` | qualifying track | `track_id`, `n_locs`, `D_coeff` (`null` if under `sptTrackLenMin`), `mean_x`, `mean_y` (nm), `first_frame`, `last_frame` (1-indexed), `cell_id` (with a segmentation), `channel_id` (multicolour data), `msd_per_lag` (`[{lag, tamsd}]`, µm² — that track's own MSD-vs-lag curve, otherwise only ever visible pooled into the interactive MSD-vs-lag plot's ensemble mean, see **spt** in `CLAUDE.md`) |
 | `sSmlm_candidates` | `sSmlmPair` | candidate pair in the configured distance/angle window | `dist` (nm), `angle` (folded 0–180°), `rawAngle` (directed −180–180°) — the WIDER candidate pool `pairCore()`'s directional accept/reject pass filters down to real pairs, not the paired result itself (that's already in `csvText`'s own `dist [nm]` column) |
-| `calibration_beads` | a fresh calibration build (`calibrationFile`/`Files`, or `calibrationOnly`) | detected bead per calibration frame | `fi` (0-indexed frame), `x`, `y` (px), `sx`, `sy` (elliptical-fit widths, px), `pr` (phasor magnitude ratio), `mx`, `my` (phasor magnitudes), `rrel` (fit relative residual) |
+| `calibration_beads` | a fresh calibration build (`calibrationFile`/`Files`, or `calibrationOnly`) | detected bead per calibration frame | `fi` (0-indexed frame), `x`, `y` (px), `sx`, `sy` (least-squares elliptical widths, px), `sx_mle`, `sy_mle` (MLE widths, which the width model uses; null = no fit), `pr` (phasor magnitude ratio), `mx`, `my` (phasor magnitudes), `rrel` (fit relative residual) |
 | `pcfo_tiles` | `estimateGainOffset` | image tile per sampled frame | `imsig` (mean tile signal, ADU), `noisevar` (high-frequency noise variance, ADU²) — the same points PCFO's own gain/offset regression fits |
 
 **`csv` is a fifth `onRecord` kind, deliberately outside this table** — it

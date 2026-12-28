@@ -4,7 +4,8 @@
 //   TIFF: signed and 32-bit integers, old-style deflate, LZW filling its code
 //   table, a compressed frame above the 16 MB probe, pages of different size or
 //   depth, previews, strips out of order or apart, metadata after the pixels,
-//   file selections mixing one and several frames. ND2 with padded rows. FITS
+//   file selections mixing one and several frames, floats without a value (NaN).
+//   ND2 with padded rows. FITS
 //   with D exponents and BLANK. ImageJ frame intervals in scientific notation.
 // Each TIFF is read whole and streamed (Budget raw movies 0).
 //   --html=FILE  test another copy of the app (to see the checks fail there)
@@ -97,6 +98,10 @@ try {
     const v = ramp(0).map((x, i) => i % 2 ? a : b);
     await both(`${bps}-bit ${fmt === 2 ? 'signed' : 'unsigned'} integers`, tiff([{ strips: [bytesOf(v, bps, fmt)], bps, fmt }, { strips: [bytesOf(v, bps, fmt)], bps, fmt }]), r => same(r, [v, v]));
   }
+  const F32 = v => { const b = Buffer.alloc(4 * v.length); v.forEach((x, i) => b.writeFloatLE(x, 4 * i)); return b; }, holes = k => ramp(k).map((v, i) => i === 40 + k ? NaN : i === 90 ? Infinity : v);
+  const filled = k => { const ok = holes(k).filter(Number.isFinite), m = ok[ok.length >> 1]; return holes(k).map(v => Number.isFinite(v) ? v : m); }, says = /!!! Pixels without a value .*\(2 in the first/;
+  for (const c of [1, 8]) await both(`floats with NaN and infinite pixels${c > 1 ? ', deflate' : ''}`, tiff([0, 1].map(k => ({ strips: [c > 1 ? zlib.deflateSync(F32(holes(k))) : F32(holes(k))], bps: 32, fmt: 3, cmpr: c }))),
+    r => { if (c > 1 && r.err) return assert.match(r.err, /compress/i); same(r, [filled(0), filled(1)]); assert.match(r.log, says); assert.equal(r.log.split('without a value').length, 2); });
   await check('32-bit label mask', async () => {
     const m = Array(N).fill(0); m[17] = m[18] = 1; m[100] = 2;
     const n = await page.evaluate(async b => { await loadSegmentedImage(new File([Uint8Array.from(atob(b), c => c.charCodeAt(0))], 'mask.tif')); return segmentedImageData?.length; }, tiff([{ strips: [bytesOf(m, 32)], bps: 32 }]).toString('base64'));
@@ -131,7 +136,7 @@ try {
   for (const [t, ms] of [['1.0E-4', '0.1'], ['0.05', '50.0']]) await check(`finterval=${t}`, async () => assert.match((await load([['i.tif', tiff([pg(0, { desc: `ImageJ=1.53\nimages=1\nfinterval=${t}\n` })])]])).log, new RegExp(`frame interval ${ms} ms`)));
   for (const [w, rb] of [[6, 12], [5, 12]]) await check(`ND2, ${w} px wide, ${rb}-byte rows`, async () => same(await load([['n.nd2', nd2(w, 4, rb)]]), [0, 1].map(k => Array.from({ length: 4 * w }, (_, i) => 100 * k + 10 * Math.floor(i / w) + i % w))));
   await check('FITS D exponents', async () => same(await load([['e.fits', fits([['BZERO', '3.2768D+04'], ['BSCALE', '2.0D+00']], [0, 1, 2, 3])]]), [[32768, 32770, 32772, 32774]]));
-  await check('FITS BLANK', async () => { const r = await load([['b.fits', fits([['BLANK', '-32768']], [7, -32768, 9, 8])]]); same(r, [[7, 8, 9, 8]]); assert.match(r.log, /!!! FITS: pixels without a value/); });
+  await check('FITS BLANK', async () => { const r = await load([['b.fits', fits([['BLANK', '-32768']], [7, -32768, 9, 8])]]); same(r, [[7, 8, 9, 8]]); assert.match(r.log, /!!! Pixels without a value/); });
   await check('a cropped movie counts its memory', async () => assert.deepEqual(await page.evaluate(() => { const s = { w: 9, h: 9, n: 1, residentBytes: 80 }, c = makeCroppedStack(s, 0, 0, 4, 4), a = c.residentBytes; s.residentBytes = 40; return [a, c.residentBytes]; }), [80, 40]));
 } finally { await browser.close(); }
 if (failed) { console.log(`${failed} check(s) FAILED`); process.exit(1); }
