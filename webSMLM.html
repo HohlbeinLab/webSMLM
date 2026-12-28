@@ -19251,6 +19251,1317 @@ function applyPcfoEstimate(r){
   log(`Localisation updated: Gain ${g0} -> ${$('gain').value} photons/ADU, Camera offset ${o0} -> ${$('camoffset').value} ADU.`);
 }
 
+/* ===========================================================================
+   MODULE: sSMLM — spectrally resolved SMLM: pairs a grating's 0th-order and
+   1st-order images of the same emitter per frame (Martens et al., Nano Lett.
+   22(21), 8618–8625, 2022; port of HohlbeinLab/sSMLMAnalyzer). The pair's
+   position is the 0th order's own (undispersed) position, not the midpoint;
+   the inter-order distance (a wavelength proxy) is stored in `dist` and
+   drives colour-by-distance. 2-point pairs only (multi-order chaining is in
+   docs/REFACTOR_PLAN.md).
+
+   Roles are assigned by direction, not brightness (photon counts barely
+   separate 0th from 1st on real data): sSmlmAngleCenter is a signed bearing
+   0th -> 1st. A point is a 0th-order candidate if it has a neighbour on that
+   bearing within [distMin, distMax] and none on the opposite bearing (which
+   would make it look like someone else's 1st order).
+   =========================================================================== */
+// Candidate pairs within [distMin,distMax] and angleTol of angleCenter or
+// angleCenter+180°, per frame (O(k²) per frame, the slow part). Shared by
+// Preview (undirected distance/angle values) and pairCore() (classified by
+// direction), so both see the same candidates. Reports progress and yields.
+async function sSmlmCandidates(locs, px, distMin, distMax, angleCenter, angleTol, onProgress){
+  const byFrame=new Map();
+  for(let i=0;i<locs.length;i++){ const f=locs[i].frame; let a=byFrame.get(f); if(!a){a=[]; byFrame.set(f,a);} a.push(i); }
+  const frames=Array.from(byFrame.values());
+  const acNorm=((angleCenter%180)+180)%180;   // normalize into [0,180) same as the per-pair angle below
+  // {i,j,dist,angle,dAngle,sAngle,rawAngle}: angle = undirected orientation
+  // [0,180) (forward and backward matches share a bin); dAngle/sAngle = its
+  // absolute/signed offset from angleCenter (sAngle avoids the 0/180 wrap);
+  // rawAngle = directed i->j bearing (−180..180) for pairCore().
+  const out=[];
+  let lastYield=performance.now();
+  for(let fi=0;fi<frames.length;fi++){
+    const idxs=frames[fi];
+    for(let a=0;a<idxs.length;a++)for(let b=a+1;b<idxs.length;b++){
+      const i=idxs[a], j=idxs[b], Li=locs[i], Lj=locs[j];
+      const dx=(Lj.x-Li.x)*px, dy=(Lj.y-Li.y)*px, dist=Math.hypot(dx,dy);
+      if(dist<distMin||dist>distMax) continue;
+      const rawAngle=Math.atan2(dy,dx)*180/Math.PI;   // i->j, UNFOLDED -180..180
+      let ang=((rawAngle%180)+180)%180;
+      let sAngle=ang-acNorm; if(sAngle>90) sAngle-=180; else if(sAngle<-90) sAngle+=180;
+      const dAngle=Math.abs(sAngle);
+      if(dAngle>angleTol) continue;
+      out.push({i,j,dist,angle:ang,dAngle,sAngle,rawAngle});
+    }
+    if(onProgress && performance.now()-lastYield>60){ onProgress(100*(fi+1)/frames.length); await tick(); lastYield=performance.now(); }
+  }
+  if(onProgress) onProgress(100);
+  return out;
+}
+// angle-difference on a full circle, wrapped to [0,180] — used below to tell
+// a candidate's forward bearing (i->j) from its backward one (j->i, exactly
+// 180° from the forward one), and to score how close either is to acNorm.
+function angleDiff360(a,b){ let d=Math.abs(a-b)%360; if(d>180) d=360-d; return d; }
+// Stray-pair filter (sSMLMAnalyzer's "Remove Lone Points"): the pairs with at least minN other pairs within distNm
+// of their position, all frames together. A grid no finer than ~4M cells; counting stops at minN.
+function pairNeighbourFilter(pairs, px, minN, distNm){
+  const n=pairs.length, R=distNm/px, R2=R*R;
+  let x0=Infinity, y0=Infinity, x1=-Infinity, y1=-Infinity;
+  for(const L of pairs){ if(L.x<x0) x0=L.x; if(L.x>x1) x1=L.x; if(L.y<y0) y0=L.y; if(L.y>y1) y1=L.y; }
+  const cell=Math.max(R, Math.sqrt((x1-x0+R)*(y1-y0+R)/4e6)), nx=Math.floor((x1-x0)/cell)+1, ny=Math.floor((y1-y0)/cell)+1;
+  const cellOf=L=>Math.floor((L.y-y0)/cell)*nx+Math.floor((L.x-x0)/cell);
+  // Counting sort: positions in cell order, start[c]..start[c+1] = cell c.
+  const start=new Uint32Array(nx*ny+1), X=new Float64Array(n), Y=new Float64Array(n);
+  for(const L of pairs) start[cellOf(L)+1]++;
+  for(let c=0;c<nx*ny;c++) start[c+1]+=start[c];
+  const at=start.slice();
+  for(const L of pairs){ const k=at[cellOf(L)]++; X[k]=L.x; Y[k]=L.y; }
+  return pairs.filter(L=>{
+    const c=cellOf(L), cx=c%nx, cy=(c-cx)/nx, xa=Math.max(0,cx-1), xb=Math.min(nx-1,cx+1);
+    let left=minN+1;                                      // the pair finds itself, too
+    for(let y=Math.max(0,cy-1);y<=Math.min(ny-1,cy+1);y++)
+      for(let k=start[y*nx+xa], e=start[y*nx+xb+1];k<e;k++){
+        const dx=X[k]-L.x, dy=Y[k]-L.y;
+        if(dx*dx+dy*dy<=R2 && --left===0) return true;
+      }
+    return false;
+  });
+}
+// Pairs locs into 0th/1st-order matches by direction (see the banner).
+// Returns a new, smaller array (one row per pair); locs untouched. config =
+// {sSmlmDistMin/Max, sSmlmAngleCenter/Tol} and, for the stray-pair filter,
+// {sSmlmMinNeighbours, sSmlmNeighbourDist} (left out by smFRET: its pairs are
+// single sites of one composite, which have no neighbours). nStray = pairs
+// the filter dropped.
+async function pairCore(locs, px, config, hooks={}){
+  const { onLog=log, onProgress=setProg, onRecord=null } = hooks;
+  // Throw (so every caller is protected) on real z (3D input) or an already
+  // paired result, with distinct messages.
+  if(locs.some(L=>isFinite(L.z)))
+    throw new Error('sSMLM pairing needs 2D localizations — the current result already has real z (a 3D fit method). Re-run with a 2D method first.');
+  if(locs.some(L=>isFinite(L.dist)))
+    throw new Error('sSMLM pairing needs raw (unpaired) localizations — the current result already has a dist field (already-paired output). Load/generate the original raw data first.');
+  onLog(`\nsSMLM pairing: distance ${config.sSmlmDistMin}–${config.sSmlmDistMax} nm, angle ${config.sSmlmAngleCenter}±${config.sSmlmAngleTol}°…`);
+  // Progress: candidates 0–50%, matching 50–100%.
+  const cands=await sSmlmCandidates(locs, px, config.sSmlmDistMin, config.sSmlmDistMax, config.sSmlmAngleCenter, config.sSmlmAngleTol, p=>onProgress(p/2));
+  // exportSSmlmCandidates: every candidate in the window via onRecord (i/j
+  // dropped: not stable outside this call).
+  if(config.exportSSmlmCandidates && onRecord){
+    const emitter=makeRecordEmitter('sSmlm_candidates', onRecord);
+    for(const c of cands) emitter.push({dist:c.dist, angle:c.angle, rawAngle:c.rawAngle});
+    emitter.flush();
+  }
+  const acNorm=((config.sSmlmAngleCenter%360)+360)%360;
+  // Direction: if i->j is near the bearing, i is upstream (0th candidate) and
+  // j its 1st order, else the reverse. A point with outgoing edges and
+  // incoming evidence is ambiguous and excluded.
+  const outEdges=new Map(), hasIncoming=new Uint8Array(locs.length);
+  for(const c of cands){
+    const rawNorm=((c.rawAngle%360)+360)%360, fwdDiff=angleDiff360(rawNorm,acNorm);
+    const up = fwdDiff<=config.sSmlmAngleTol ? c.i : c.j;     // upstream (0th-candidate)
+    const down = up===c.i ? c.j : c.i;                          // downstream (its 1st)
+    const dAng = up===c.i ? fwdDiff : angleDiff360((rawNorm+180)%360, acNorm);
+    // pairAngle = the directed 0th->1st bearing (named pairAngle because
+    // L.angle is the rotated fitter's own angle in radians).
+    const pairAngle = up===c.i ? rawNorm : (rawNorm+180)%360;
+    let arr=outEdges.get(up); if(!arr){arr=[]; outEdges.set(up,arr);}
+    arr.push({down, dist:c.dist, dAng, pairAngle});
+    hasIncoming[down]=1;
+  }
+  const qualifying=[];
+  for(const [up,edges] of outEdges){
+    if(hasIncoming[up]) continue;   // ambiguous — has both outgoing and incoming evidence, see module banner
+    edges.sort((a,b)=>a.dAng-b.dAng);
+    const best=edges[0];
+    qualifying.push({up, down:best.down, dist:best.dist, dAng:best.dAng, pairAngle:best.pairAngle});
+  }
+  qualifying.sort((a,b)=>a.dAng-b.dAng);   // closest-to-expected-bearing wins any shared-target conflicts
+  const claimed=new Uint8Array(locs.length);
+  let paired=[];
+  for(let k=0;k<qualifying.length;k++){
+    const q=qualifying[k];
+    if(claimed[q.up]||claimed[q.down]) continue;   // a downstream point can still be shared by >1 qualifying upstream candidate — first (closest) wins
+    claimed[q.up]=claimed[q.down]=1;
+    const L=locs[q.up];   // the qualified (0th, direction-determined) point — carries frame/position/precision fields
+    // Position = the 0th order's own x/y. dist (not z) holds the inter-order
+    // distance. sigma1st is the 1st order's sigma; sx0th/sy0th/sx1st/sy1st only
+    // with an elliptical fitter. x2/y2 (1st-order position) and pairAngle keep
+    // the pair geometry.
+    paired.push({ frame:L.frame, x:L.x, y:L.y, dist:q.dist, pairAngle:q.pairAngle,
+      x2:locs[q.down].x, y2:locs[q.down].y,
+      photons:L.photons, bg:L.bg, bgstd:L.bgstd, lpx:L.lpx, lpy:L.lpy, sigma:L.sigma,
+      sigma1st:locs[q.down].sigma,
+      sx0th:L.sx, sy0th:L.sy, sx1st:locs[q.down].sx, sy1st:locs[q.down].sy, ...(L.channel_id===undefined?{}:{channel_id:L.channel_id}) });
+    if((k&8191)===0){ onProgress(50+50*k/qualifying.length); await tick(); }
+  }
+  onProgress(100);
+  const distStats=()=>{ let s1=0, s2=0; for(const L of paired){ s1+=L.dist; s2+=L.dist*L.dist; } const m=paired.length, mean=m?s1/m:NaN;
+    return [mean, m?Math.sqrt(Math.max(0,s2/m-mean*mean)):NaN]; };
+  const distText=()=>paired.length ? ` — mean distance ${meanDistance.toFixed(0)} ± ${stdDistance.toFixed(0)} nm.` : '.';
+  let [meanDistance, stdDistance]=distStats();
+  const nFound=paired.length;
+  onLog(`${nFound.toLocaleString()} pair(s) from ${locs.length.toLocaleString()} localizations (${locs.length?(100*2*nFound/locs.length).toFixed(1):'0.0'}% paired)`+distText());
+  const minN=config.sSmlmMinNeighbours||0;
+  if(minN>0 && nFound){
+    paired=pairNeighbourFilter(paired, px, minN, config.sSmlmNeighbourDist);
+    [meanDistance, stdDistance]=distStats();
+    onLog(paired.length ? `Stray-pair filter: ${paired.length.toLocaleString()} pair(s) kept (${(100*paired.length/nFound).toFixed(1)}%), each with at least ${minN} other pair(s) within ${config.sSmlmNeighbourDist} nm`+distText()
+      : `!!! Stray-pair filter: none of the ${nFound.toLocaleString()} pairs has ${minN} other pair(s) within ${config.sSmlmNeighbourDist} nm — lower Remove stray pairs (min. neighbours) (0 = off) or raise Neighbour distance (nm).`);
+  }
+  const n=paired.length, nStray=nFound-n, nDropped=locs.length-2*nFound;
+  // This result holds only the paired points (the smFRET composite still shows
+  // every site, but that's the caller's business).
+  if(n) onLog(`→ this result now holds only these ${n.toLocaleString()} paired points; ${nDropped.toLocaleString()} localizations with no unambiguous partner are dropped from it (a site may still be visible elsewhere — e.g. smFRET's own SOI composite always shows every site, colour-marking a paired one rather than removing it).`);
+  return { locs:paired, nPairs:n, nStray, nInput:locs.length, meanDistance, stdDistance };
+}
+// Interactive layer around pairCore()/sSmlmCandidates().
+//   sSmlmOriginalLocs — the raw, unpaired locs, captured at the first Pair and
+//     kept until Unpair: the backup Unpair restores and the input for every
+//     Preview/Pair (never the already-paired lastResult.locs).
+//   sSmlmPairedLocs — the latest Pair result.
+//   sSmlmShowingRaw — which of the two is in lastResult.locs (sSmlmColorBtn).
+//   sSmlmLastCands/sSmlmHistMode — the histogram data and mode.
+let sSmlmOriginalLocs=null, sSmlmPairedLocs=null, sSmlmShowingRaw=false, sSmlmLastCands=null, sSmlmHistMode='dist';
+// Who committed the current pairing: 'sSmlm' (Pair & plot sSMLM) or 'smfret'
+// (Pair DD + DA). Decides what dragging a Distance/Angle handle does: sSMLM
+// only rescales colours, smFRET re-pairs and re-marks the SOI composite.
+let sSmlmPairContext=null;
+// Latest distance fit ({p:[A_bg,A_sig,mu,sigma], bgPdf}) for the histogram
+// overlay; null when none or invalidated (new Preview, profile change).
+let sSmlmDistFit=null;
+// Latest angle fit ({p, muFoldAbs}) for the polar plot overlay; p[2] is in the
+// shifted fit domain, muFoldAbs the absolute bearing.
+let sSmlmAngleFit=null;
+// Colour map before Pair switched to hsvBlue, restored by Unpair (null =
+// nothing to restore).
+let sSmlmPrevLut=null;
+// x wrapped into [lo, lo+360); used to avoid a seam on a real peak.
+function wrap360(x,lo){ return ((x-lo)%360+360)%360 + lo; }
+// Same with period 180° (the doubled-bearing data); shared by the angle fit
+// and the polar curve so both use one convention.
+function wrap180(x,lo){ return ((x-lo)%180+180)%180 + lo; }
+// Draws the sSMLM distance or angle histogram (sSmlmHistMode) from the last
+// Preview pairs candidate set, with the configured window marked.
+function drawSSmlmHist(){
+  if(!sSmlmLastCands) return;
+  // Set here so both modes (angle mode never calls drawHistogram()) replot the
+  // active mode on resize/theme change.
+  _replotRaw=drawSSmlmHist;
+  // Distance histogram: the wide Preview scan with the window as markers.
+  // Angle histogram: only candidates inside the current distance window (read
+  // live), where the angle signal is sharp.
+  const distMin=paramValue('sSmlmDistMin'), distMax=paramValue('sSmlmDistMax');
+  if(sSmlmHistMode==='dist'){
+    const vals=sSmlmLastCands.map(c=>c.dist);
+    const markers=[{x:distMin,label:'min'},{x:distMax,label:'max'}];
+    computeHist('sSMLM pair distance', vals, 'nm', markers);
+    // Fit curve from the stored parameters. p is fitted to raw bin counts, so
+    // no bin-width scaling.
+    if(sSmlmDistFit){
+      const {p,bgPdf}=sSmlmDistFit;
+      histData.curve = x=>p[0]*bgPdf(x)+p[1]*sSmlmGaussBump(x,p[2],p[3]);
+    }
+    drawHistogram();
+  } else {
+    // Plot each candidate's bearing and its reverse: which of i/j comes first
+    // depends on row order (up to 9:1 on real data), so both peaks come out
+    // equal only this way.
+    const vals=sSmlmLastCands.filter(c=>c.dist>=distMin&&c.dist<=distMax)
+      .flatMap(c=>[wrap360(c.rawAngle,0), wrap360(c.rawAngle+180,0)]);
+    const ac=paramValue('sSmlmAngleCenter'), tol=paramValue('sSmlmAngleTol');
+    drawSSmlmAnglePolar(vals, ac, tol);
+  }
+  // One fixed title for both modes; sSmlmHistModeBtn names the other mode.
+  $('rawTitle').textContent='Pairing histogram';
+  hideOtherRawToggleBtns('sSmlmHistModeBtn');
+  const btn=$('sSmlmHistModeBtn');
+  if(btn){ btn.style.display=''; btn.textContent = sSmlmHistMode==='dist' ? 'Show angles' : 'Show distances'; }
+}
+// Angle histogram as a polar (rose) plot: 0° = right, 90° = top,
+// counterclockwise; fixed 2° bins over the full circle, drawn as one stepped
+// outline. Circles are many-segment polygons, not ctx.arc(): the SVG
+// recorder's arc() only fills.
+const SSMLM_POLAR_BIN_DEG=2, SSMLM_POLAR_NB=180;
+// How far the three draggable lines extend past the outer radius; shared with
+// the drag hit test.
+const SSMLM_POLAR_MARKER_EXT=25;
+// {cx,cy,R} in the letterboxed local coords, for the drag handler.
+let _sSmlmPolarGeom=null;
+function drawSSmlmAnglePolar(vals, angleCenter, tol){
+  const cv=_plotTarget||$('raw'); const {ctx,W,H}=setupPlot(cv,true,1);   // square: a circle wastes space in 4:3
+  rawFull=null; setRawPlot(true); rawPlotName='sSmlmAnglePolar';
+  // Clear the hover snapshot a previous plot left, or the next mousemove
+  // repaints that plot over this one.
+  _plotHover.raw=null;
+  const C=plotColors();
+  ctx.fillStyle=C.bg; ctx.fillRect(0,0,W,H);
+  const hist=new Float64Array(SSMLM_POLAR_NB);
+  for(const v of vals){ let b=Math.floor(wrap360(v,0)/SSMLM_POLAR_BIN_DEG); if(b>=SSMLM_POLAR_NB) b=SSMLM_POLAR_NB-1; hist[b]++; }
+  let cmax=0; for(const c of hist) if(c>cmax) cmax=c;
+  const cx=W/2, cy=H/2, R=Math.min(W,H)/2-42;
+  _sSmlmPolarGeom={cx,cy,R};
+  const toXY=(deg,r)=>{ const t=deg*Math.PI/180; return [cx+r*Math.cos(t), cy-r*Math.sin(t)]; };
+  const strokeCircle=r=>{ ctx.beginPath(); const SEG=72;
+    for(let s=0;s<=SEG;s++){ const [x,y]=toXY(s*360/SEG,r); if(s===0) ctx.moveTo(x,y); else ctx.lineTo(x,y); }
+    ctx.stroke(); };
+  // Radial gridlines (dotted concentric rings) at "nice" count ticks.
+  const rticks=cmax>0 ? niceTicks(0,cmax,4) : [];
+  ctx.strokeStyle=C.grid; ctx.fillStyle=C.text; ctx.font='11px '+PLOT_FONT; ctx.textAlign='left'; ctx.textBaseline='middle';
+  ctx.setLineDash([2,3]);
+  for(const t of rticks){ if(t<=0) continue; const r=R*t/cmax; strokeCircle(r);
+    ctx.fillText(String(Math.round(t)), cx+4, cy-r); }
+  // Angular gridlines: 8 labeled spokes every 45°, dotted — matching the
+  // reference image's own layout (no finer unlabeled ticks).
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  for(let deg=0; deg<360; deg+=45){
+    const [x1,y1]=toXY(deg,0), [x2,y2]=toXY(deg,R);
+    ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+    const [lx,ly]=toXY(deg,R+14);
+    ctx.fillText(deg+'°', lx, ly);
+  }
+  ctx.setLineDash([]);
+  // Histogram outline: one continuous stepped polygon around the whole
+  // circle — a 2° chord's deviation from a true arc is invisible at any
+  // real canvas size, so no curve primitive is needed for the data itself.
+  ctx.beginPath();
+  let startX, startY;
+  for(let i=0;i<SSMLM_POLAR_NB;i++){
+    const r=R*hist[i]/Math.max(1,cmax);
+    const a0=i*SSMLM_POLAR_BIN_DEG, a1=(i+1)*SSMLM_POLAR_BIN_DEG;
+    const [x0,y0]=toXY(a0,r), [x1,y1]=toXY(a1,r);
+    if(i===0){ ctx.moveTo(x0,y0); startX=x0; startY=y0; } else ctx.lineTo(x0,y0);
+    ctx.lineTo(x1,y1);
+  }
+  ctx.lineTo(startX,startY);   // close the ring
+  ctx.fillStyle=C.bar; ctx.fill();
+  ctx.strokeStyle=C.axis; ctx.lineWidth=1.5; ctx.stroke();
+  // Angle fit overlay: a flat-background + Gaussian mixture fitted on the
+  // folded (180°-periodic) domain. Evaluated via wrap180() relative to
+  // muFoldAbs it is 180°-periodic, so halving it and tracing the full circle
+  // draws both mirror peaks; scaled like the bars; drawn with lineTo only.
+  if(sSmlmAngleFit){
+    const {p:aP,muFoldAbs}=sSmlmAngleFit;
+    const curveValFolded=deg=>aP[0]+aP[1]*sSmlmGaussBump(wrap180(deg-muFoldAbs,-90),0,aP[3]);
+    ctx.strokeStyle='#c81cc8'; ctx.lineWidth=1.75; ctx.beginPath();
+    const STEPS=180;
+    for(let s=0;s<=STEPS;s++){ const deg=s*360/STEPS, r=R*Math.max(0,0.5*curveValFolded(deg))/Math.max(1,cmax);
+      const [x,y]=toXY(deg,r); if(s===0) ctx.moveTo(x,y); else ctx.lineTo(x,y); }
+    ctx.stroke();
+  }
+  // Three draggable full diameters: Primary angle (magenta #c81cc8) and the
+  // ±tolerance bounds (red), drawn last.
+  ctx.setLineDash([4,3]); ctx.lineWidth=1.5;
+  const drawDiameter=(deg,color)=>{
+    const d=wrap360(deg,0), Rx=R+SSMLM_POLAR_MARKER_EXT;   // extends past R for an easier drag target (same bound as withinRing())
+    const [x1,y1]=toXY(d,Rx), [x2,y2]=toXY(d+180,Rx);
+    ctx.strokeStyle=color; ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+  };
+  drawDiameter(angleCenter-tol, '#d9534f');
+  drawDiameter(angleCenter+tol, '#d9534f');
+  drawDiameter(angleCenter, '#c81cc8');
+  ctx.setLineDash([]);
+  ctx.fillStyle=C.axis; ctx.font='12px '+PLOT_FONT; ctx.textAlign='right'; ctx.textBaseline='top';
+  ctx.fillText(`n = ${vals.length.toLocaleString()}`, W-8, 8);
+  $('rawInfo').textContent=`— sSMLM pair angle · ${vals.length.toLocaleString()} values, ${SSMLM_POLAR_BIN_DEG}° bins · scrub a frame to return`;
+}
+// Background model for the distance histogram: the PDF of the distance between
+// two uniform random points in the region the localizations occupy (unpaired
+// neighbours); the real pairs add a Gaussian bump on top (fitSSmlmDist()).
+// Rectangle or disk, chosen by PARAMS.sSmlmBgProfile.
+// Rectangle (sides a ≤ b, 0 < v ≤ √(a²+b²), 3 pieces): Philip, J., "The
+// Probability Distribution of the Distance Between Two Random Points in a
+// Box", TRITA-MAT-07-MA-10, KTH Stockholm, 2007, §4 (often mis-cited as
+// 1991). Checked by Monte Carlo and integration to 1.
+function sSmlmBgPdfRect(v, aRaw, bRaw){
+  const a=Math.min(aRaw,bRaw), b=Math.max(aRaw,bRaw), c=Math.sqrt(a*a+b*b);
+  if(v<=0 || v>c) return 0;
+  if(v<=a) return 2*Math.PI*v/(a*b) - 4*v*v/(a*a*b) - 4*v*v/(a*b*b) + 2*v*v*v/(a*a*b*b);
+  if(v<=b) return -2*v/(b*b) - 4*v*v/(a*a*b) + (4*v/(a*b))*Math.asin(a/v) + (4*v/(a*a*b))*Math.sqrt(v*v-a*a);
+  return -2*v/(a*a) - 2*v/(b*b) - 2*Math.PI*v/(a*b)
+    + (4*v/(a*b))*(Math.asin(a/v)+Math.asin(b/v))
+    + (4*v/(a*a*b))*Math.sqrt(v*v-a*a) + (4*v/(a*b*b))*Math.sqrt(v*v-b*b)
+    - 2*v*v*v/(a*a*b*b);
+}
+// Disk (radius R, 0 ≤ r ≤ 2R): Solomon, H., Geometric Probability, SIAM, 1978,
+// p. 129 (MathWorld "Disk Line Picking"). Checked the same way.
+function sSmlmBgPdfDisk(r, R){
+  if(r<0 || r>2*R) return 0;
+  const t=r/(2*R);
+  return (4*r)/(Math.PI*R*R)*Math.acos(t) - (2*r*r)/(Math.PI*R*R*R)*Math.sqrt(Math.max(0,1-t*t));
+}
+// Unnormalized Gaussian (peak 1 at mu), shared by the fit and the overlay.
+function sSmlmGaussBump(x,mu,s){ return Math.exp(-((x-mu)**2)/(2*s*s)); }
+// Region size from the localizations' bounding box (sSmlmOriginalLocs), not
+// the camera FOV (unused margins would bias the background), in nm. null if
+// nothing to measure.
+function sSmlmBoxDims(){
+  const locs=sSmlmOriginalLocs || (lastResult&&lastResult.locs);
+  if(!locs || !locs.length || !lastResult) return null;
+  let xmin=Infinity,xmax=-Infinity,ymin=Infinity,ymax=-Infinity;
+  for(const L of locs){ if(L.x<xmin)xmin=L.x; if(L.x>xmax)xmax=L.x; if(L.y<ymin)ymin=L.y; if(L.y>ymax)ymax=L.y; }
+  const px=lastResult.px;
+  return {a:(xmax-xmin)*px, b:(ymax-ymin)*px};
+}
+// Levenberg–Marquardt fit of the distance histogram: p[0]·bgPdf(x) +
+// p[1]·G(x, p[2], p[3]); the background shape is fixed (a,b or R from the
+// data), only its amplitude is free. Same LM engine as fitNeNA(). d = bin
+// centres (nm), y = counts.
+function fitSSmlmDist(d, y, bgPdf){
+  const n=d.length;
+  const f=(x,p)=>p[0]*bgPdf(x)+p[1]*sSmlmGaussBump(x,p[2],p[3]);
+  const cost=p=>{ let c=0; for(let i=0;i<n;i++){ const e=f(d[i],p)-y[i]; c+=e*e; } return c; };
+  const jac=(x,p)=>{ const g=sSmlmGaussBump(x,p[2],p[3]);
+    return [bgPdf(x), g, p[1]*g*((x-p[2])/(p[3]*p[3])), p[1]*g*(((x-p[2])**2)/(p[3]**3))]; };
+  const bw=n>1?(d[1]-d[0]):1;
+  // Two-stage seed (the global maximum is often the rising background, which
+  // led to degenerate fits). Stage 1: background amplitude = 20th percentile
+  // of y/bgPdf (signal only pushes that ratio up).
+  const ratios=[]; for(let i=0;i<n;i++){ const bp=bgPdf(d[i]); if(bp>1e-12) ratios.push(y[i]/bp); }
+  ratios.sort((a,b)=>a-b);
+  const Abg0=ratios.length?ratios[Math.max(0,Math.floor(ratios.length*0.2))]:0;
+  // Stage 2: seed mu at the peak of the background-subtracted residual.
+  const resid=new Float64Array(n);
+  for(let i=0;i<n;i++) resid[i]=Math.max(0, y[i]-Abg0*bgPdf(d[i]));
+  let pk=0,pkVal=-1; for(let i=0;i<n;i++) if(resid[i]>pkVal){ pkVal=resid[i]; pk=i; }
+  const mu0=d[pk];
+  let leftW=0,rightW=0; const halfMax=pkVal/2;
+  while(pk-leftW-1>=0 && resid[pk-leftW-1]>=halfMax) leftW++;
+  while(pk+rightW+1<n && resid[pk+rightW+1]>=halfMax) rightW++;
+  const sigma0=Math.max(bw*0.5, Math.max(bw,(leftW+rightW)*bw)/2.3548);
+  const Asig0=Math.max(1,pkVal);
+  let p=[Math.max(0,Abg0), Asig0, mu0, sigma0];
+  let lambda=1e-2, cst=cost(p);
+  for(let it=0;it<400;it++){
+    const JtJ=[[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]], Jtr=[0,0,0,0];
+    for(let i=0;i<n;i++){ const J=jac(d[i],p), e=f(d[i],p)-y[i];
+      for(let a=0;a<4;a++){ Jtr[a]+=J[a]*e; for(let bb=0;bb<4;bb++) JtJ[a][bb]+=J[a]*J[bb]; } }
+    let ok=false;
+    for(let t=0;t<16;t++){
+      const M=JtJ.map((row,a)=>row.map((v,bb)=>a===bb?v*(1+lambda):v));
+      const dp=solveLin(M,Jtr.map(v=>-v));
+      if(dp){ const pn=p.map((v,a)=>v+dp[a]);
+        pn[0]=Math.max(0,pn[0]); pn[1]=Math.max(0,pn[1]); pn[3]=Math.max(bw*0.25,pn[3]);
+        const cn=cost(pn); if(cn<cst){p=pn;cst=cn;lambda=Math.max(1e-10,lambda*0.5);ok=true;break;} else lambda=Math.min(1e10,lambda*3); }
+      else lambda=Math.min(1e10,lambda*3);
+    }
+    if(!ok) break;
+  }
+  return {p};   // p = [A_bg, A_sig, mu, sigma]
+}
+// Distance half of fitSSmlmDistAndAngle() on explicit candidates. Returns null
+// without a bounding box, else {distMin,distMax,mu,sigma,regionLabel}.
+function fitSSmlmDistanceFromCands(cands){
+  const vals=cands.map(c=>c.dist);
+  const dims=sSmlmBoxDims();
+  if(!dims || !(dims.a>0) || !(dims.b>0)) return null;
+  const profile=paramValue('sSmlmBgProfile');
+  let bgPdf, regionLabel;
+  if(profile==='circle'){
+    const R=Math.sqrt(dims.a*dims.b/Math.PI);
+    bgPdf=v=>sSmlmBgPdfDisk(v,R);
+    regionLabel=`circle (R=${R.toFixed(0)} nm, equivalent-area from a ${dims.a.toFixed(0)}×${dims.b.toFixed(0)} nm localization bounding box)`;
+  }else{
+    bgPdf=v=>sSmlmBgPdfRect(v,dims.a,dims.b);
+    regionLabel=`rectangle (${dims.a.toFixed(0)}×${dims.b.toFixed(0)} nm localization bounding box)`;
+  }
+  // Same bins as computeHist() (duplicated so histData isn't overwritten).
+  let dmin=Infinity,dmax=-Infinity; for(const v of vals){ if(v<dmin)dmin=v; if(v>dmax)dmax=v; }
+  let lo=Math.min(0,dmin), hi=dmax<=lo?lo+1:dmax; hi=lo+(hi-lo)*1.05;
+  const nb=Math.max(10,Math.min(80,Math.round(Math.sqrt(vals.length)*1.5))), bw=(hi-lo)/nb;
+  const d=new Float64Array(nb), y=new Float64Array(nb);
+  for(let i=0;i<nb;i++) d[i]=lo+(i+0.5)*bw;
+  for(const v of vals){ let b=((v-lo)/bw)|0; if(b<0)b=0; if(b>=nb)b=nb-1; y[b]++; }
+  const {p}=fitSSmlmDist(d,y,bgPdf);
+  sSmlmDistFit={p,bgPdf};   // consumed by drawSSmlmHist()'s dist-mode branch as a curve overlay
+  const mu=p[2], sigma=Math.abs(p[3]);
+  // Window = mu ± 3σ (a generous starting point, not calibrated), capped at
+  // PARAMS.sSmlmDistMax.max and the box diagonal.
+  const distMin=Math.max(0,mu-3*sigma), distMax=Math.min(PARAMS.sSmlmDistMax.max, Math.hypot(dims.a,dims.b), mu+3*sigma);
+  return {distMin, distMax, mu, sigma, regionLabel};
+}
+// Angle half on explicit candidates (the distance-window subset). Returns null
+// if empty, else {center,tol,halfMaxTol,pkVal,bg}.
+function fitSSmlmAngleFromCands(cands){
+  if(!cands.length) return null;
+  const lo=-90, nb=180, bw=2, hist=new Float64Array(nb);
+  for(const c of cands){
+    for(const raw of [c.rawAngle, c.rawAngle+180]){
+      const w=wrap360(raw,lo); let b=((w-lo)/bw)|0; if(b<0)b=0; if(b>=nb)b=nb-1; hist[b]++;
+    }
+  }
+  let pk=0, pkVal=-1;
+  for(let i=0;i<nb;i++) if(hist[i]>pkVal){ pkVal=hist[i]; pk=i; }
+  const sorted=Array.from(hist).sort((a,b)=>a-b), bg=sorted[Math.floor(nb/2)];   // median ~= flat background, peaks are narrow
+  const halfMax=bg+(pkVal-bg)/2;
+  let leftW=0, rightW=0;
+  while(leftW<nb/2 && hist[((pk-leftW-1)%nb+nb)%nb]>=halfMax) leftW++;
+  while(rightW<nb/2 && hist[((pk+rightW+1)%nb+nb)%nb]>=halfMax) rightW++;
+  let center=lo+(pk+0.5)*bw; if(center>180) center-=360;
+  // Mixture fit for the display overlay only (fields still come from the
+  // half-max method): flat background + Gaussian via fitSSmlmDist(). Fit on
+  // the folded histogram (bin i + bin i+180°: the doubled data has two equal
+  // mirror peaks), re-centred on `center` so the peak doesn't straddle the
+  // domain edge.
+  const foldNb=nb/2, folded=new Float64Array(foldNb);
+  for(let i=0;i<foldNb;i++) folded[i]=hist[i]+hist[i+foldNb];
+  const centerFold=wrap180(center,-90);
+  const shifted=Array.from({length:foldNb},(_,i)=>({d:wrap180(lo+(i+0.5)*bw-centerFold,-90), y:folded[i]}));
+  shifted.sort((a,b)=>a.d-b.d);
+  const angD=Float64Array.from(shifted.map(s=>s.d)), angY=Float64Array.from(shifted.map(s=>s.y));
+  const {p:angP}=fitSSmlmDist(angD,angY,()=>1);
+  // muFoldAbs: the fitted centre as an absolute bearing in the folded domain.
+  sSmlmAngleFit={p:angP, muFoldAbs:wrap180(centerFold+angP[2],-90)};
+  // Tolerance = 2 × the half-max width (half-max alone keeps only the core;
+  // doubling recovers the wings, closer to a hand-tuned window).
+  const halfMaxTol=Math.max(1,Math.round((leftW+rightW)/2*bw)), tol=halfMaxTol*2;
+  return {center, tol, halfMaxTol, pkVal, bg};
+}
+// Sets Distance min/max, then Primary angle/tolerance: distance from the wide
+// candidate pool first, angle within the fitted distance window.
+function fitSSmlmDistAndAngle(){
+  if(!sSmlmLastCands || !sSmlmLastCands.length){ log('!!! sSMLM fit: no candidate pairs — run Preview pairs first.'); return; }
+  const d=fitSSmlmDistanceFromCands(sSmlmLastCands);   // ALL candidates, any angle
+  if(d){
+    $('sSmlmDistMin').value=d.distMin.toFixed(0); $('sSmlmDistMax').value=d.distMax.toFixed(0);
+    log(`\nsSMLM distance fit: background = ${d.regionLabel}; signal peak at ${d.mu.toFixed(0)} nm (σ=${d.sigma.toFixed(0)} nm) — `
+      + `Distance min/max set to ${d.distMin.toFixed(0)}/${d.distMax.toFixed(0)} nm (peak ±3σ, a starting window — widen/narrow by hand as needed).`);
+  }else{
+    log('!!! No localization bounding box to fit a background model against — skipping the distance fit, angle only.');
+  }
+  const distMin=paramValue('sSmlmDistMin'), distMax=paramValue('sSmlmDistMax');
+  const cands=sSmlmLastCands.filter(c=>c.dist>=distMin&&c.dist<=distMax);
+  if(!cands.length){ log('!!! No candidates in the current Distance min/max window — widen it or re-run Preview first.'); refreshSSmlmHistIfShown(); return; }
+  const a=fitSSmlmAngleFromCands(cands);
+  if(a){
+    $('sSmlmAngleCenter').value=a.center.toFixed(1); $('sSmlmAngleTol').value=a.tol;
+    log(`sSMLM angle fit: primary angle ${a.center.toFixed(1)}°, tolerance ±${a.tol}° (2× the ±${a.halfMaxTol}° half-max width of the histogram peak, ${a.pkVal.toLocaleString()} candidates at the peak vs. ${a.bg.toLocaleString()} background).`);
+  }
+  refreshSSmlmHistIfShown();   // show the new fit/markers now
+  refreshSmfretDonorAngleOptions();   // Position donor freezes its two bearings at fit time
+  { const cmdCfg={sSmlmBgProfile:paramValue('sSmlmBgProfile')}; logCmd(cmdCfg, overrideWithFields(cmdCfg, 'fitSSmlmDistAndAngle()')); }
+}
+// Preview pairs' work: a wide fixed scan (distance 0 to max(6000 nm, Distance
+// max), angle 0 ± 90°) ignoring the current window so a wrong window can't
+// hide the real peak, then the automatic distance/angle fit. The window is
+// drawn as markers on the histogram. Split from previewSSmlmPairs() so Pair
+// DD + DA can use it without taking over the raw panel.
+async function previewSSmlmPairsCore(){
+  const rawLocs = sSmlmOriginalLocs || lastResult.locs;   // always the raw input, see block comment above
+  // Not the FOV diagonal: large separations are channel matching's job, and a
+  // huge range diluted small real peaks.
+  const scanMax=Math.max(6000,paramValue('sSmlmDistMax'));
+  sSmlmDistFit=null; sSmlmAngleFit=null;   // a fresh candidate set (and possibly a changed bounding box) invalidates any previous distance/angle fit
+  sSmlmLastCands=await sSmlmCandidates(rawLocs, lastResult.px, 0, scanMax, 0, 90, setProg);
+  log(`\nsSMLM preview: ${sSmlmLastCands.length.toLocaleString()} candidate pair(s) in 0–${scanMax.toLocaleString()} nm (any angle).`);
+  // Fit automatically after every scan.
+  if(sSmlmLastCands.length) fitSSmlmDistAndAngle();
+  return sSmlmLastCands;
+}
+// Drops the pairing (sSMLM or DD + DA), its candidate pairs and the panel toggles that show them: whatever replaces or
+// discards the localizations calls it.
+function clearPairingState(){
+  for(const id of ['sSmlmHistModeBtn','sSmlmColorBtn','smfretAlignOverlayBtn']) $(id).style.display='none';
+  smfretAlignOverlayCanvas=null; smfretAlignOverlayData=null; smfretAlignOverlayShowing=false;
+  sSmlmOriginalLocs=null; sSmlmPairedLocs=null; sSmlmShowingRaw=false; sSmlmPrevLut=null; sSmlmLastCands=null;
+  smfretPairedSoiKeys=null; $('smfretDonorAngle').disabled=true;   // its frozen options belong to the dropped pairs
+}
+async function previewSSmlmPairs(){
+  if(!lastResult||!lastResult.locs.length){ log('!!! Preview pairs: no localisations — run Localize or load them with Load data.'); return; }
+  const busy=busyStart('Preview pairs');
+  try{
+    // Logged as previewSSmlmPairs() (scans the existing result; the analyze()
+    // form would Localize first). sSmlmDistMin isn't logged: the scan ignores it.
+    const cmdCfg={sSmlmPreview:true, sSmlmDistMax:paramValue('sSmlmDistMax')};
+    logCmd(cmdCfg, overrideWithFields(cmdCfg, 'previewSSmlmPairs()'));
+    await previewSSmlmPairsCore();
+    sSmlmHistMode='dist';   // a fresh Preview opens on Distances
+    drawSSmlmHist();
+  } finally { busyEnd(busy); setProg(null); }
+}
+// Pairing step: pairCore() on the raw locs, applied to the pairing state and
+// lastResult.locs (no LUT/view changes, so Pair DD + DA can use it). Zero
+// pairs isn't an error; pairCore() throws on invalid input. Returns null if
+// superseded (myEpoch).
+async function pairSSmlm(cfg, myEpoch){
+  const rawLocs = sSmlmOriginalLocs || lastResult.locs;   // always the raw input, see block comment above — re-Pairing must not pair an already-paired subset
+  const r = await pairCore(rawLocs, lastResult.px, cfg, {onLog:log, onProgress:setProg});
+  if(myEpoch!==undefined && staleEpoch(myEpoch)) return null;
+  if(!r.nPairs) return r;
+  sSmlmOriginalLocs = rawLocs; sSmlmPairedLocs = r.locs; sSmlmShowingRaw = false;
+  lastResult.locs = sSmlmPairedLocs;
+  clearTableState();
+  return r;
+}
+// "Pair & plot sSMLM": pairSSmlm(), then colour-by-distance z-range, LUT and
+// rerender.
+async function runSSmlmPair(){
+  if(!lastResult||!lastResult.locs.length){ log('!!! Pair & plot sSMLM: no localisations — run Localize or load them with Load data.'); return; }
+  // pairCore() itself throws on real-3D or already-paired input (see its own
+  // guards) — caught below, same as any other pairing failure.
+  const myEpoch=newEpoch();   // see newEpoch()'s own comment (MODULE: in/out)
+  const busy=busyStart('Pair & plot sSMLM');
+  try{
+    const cfg={ sSmlmDistMin:paramValue('sSmlmDistMin'), sSmlmDistMax:paramValue('sSmlmDistMax'),
+      sSmlmAngleCenter:paramValue('sSmlmAngleCenter'), sSmlmAngleTol:paramValue('sSmlmAngleTol'),
+      sSmlmMinNeighbours:paramValue('sSmlmMinNeighbours'), sSmlmNeighbourDist:paramValue('sSmlmNeighbourDist') };
+    // Logged before pairing, as runSSmlmPair() (pairs the existing result).
+    const cmdCfg={sSmlmPair:true, ...cfg};
+    logCmd(cmdCfg, overrideWithFields(cmdCfg, 'runSSmlmPair()'));
+    sSmlmPairContext='sSmlm';   // see its own declaration for what this decides later
+    const r=await pairSSmlm(cfg, myEpoch);
+    if(!r) return;   // superseded while pairCore() was running, see pairSSmlm()'s own comment
+    if(!r.nPairs){ if(!r.nStray) log('no pairs found — widen the distance/angle window (see Preview pairs) and try again.'); return; }
+    // Colour range = the distance window (every pair lies inside it).
+    $('zmin').value=cfg.sSmlmDistMin; $('zmax').value=cfg.sSmlmDistMax;
+    // Turn on colour by distance: it is the point of pairing, and without it the reconstruction looks
+    // unchanged.
+    $('zcolor').checked = true;
+    // hsvBlue as in the paper's figures; stash the previous LUT for Unpair
+    // (only if nothing is stashed, so a re-Pair keeps the original).
+    if(sSmlmPrevLut===null) sSmlmPrevLut=$('lut').value;
+    $('lut').value='hsvBlue';
+    rerender(true);
+    $('sSmlmColorBtn').style.display='';
+    updateSSmlmColorBtnLabel();
+      log(`Reconstruction now shows the paired result, colour-coded by inter-order distance (not real z) — click "${$('sSmlmColorBtn').textContent}" above the reconstruction to compare against the original, unpaired data.`);
+  }catch(err){ log(`!!! sSMLM pairing failed: ${err.name}: ${err.message}`); }
+  finally{ busyEnd(busy); setProg(null); }
+}
+// "Unpair" button handler: discards the paired result and restores the
+// original (unpaired) locs.
+function unpairSSmlm(){
+  if(!sSmlmOriginalLocs) return;
+  const nPaired=sSmlmPairedLocs ? sSmlmPairedLocs.length : lastResult.locs.length;
+  lastResult.locs=sSmlmOriginalLocs;
+  sSmlmOriginalLocs=null; sSmlmPairedLocs=null; sSmlmShowingRaw=false;
+  smfretPairedSoiKeys=null; $('smfretDonorAngle').disabled=true; if(srLocs===smfretSOI){ clampView(); drawView(); }   // clear paired marks; Position donor options are stale without a pairing
+  clearTableState(); $('zmin').value=''; $('zmax').value='';
+  // Restore the pre-Pair colour map, if stashed.
+  if(sSmlmPrevLut!==null){ $('lut').value=sSmlmPrevLut; sSmlmPrevLut=null; }
+  rerender(true);
+  syncButtons();
+  $('sSmlmColorBtn').style.display='none'; $('smfretAlignOverlayBtn').style.display='none'; smfretAlignOverlayCanvas=null; smfretAlignOverlayData=null; smfretAlignOverlayShowing=false; $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false);
+  log(`Unpaired — restored ${lastResult.locs.length.toLocaleString()} original localizations (was ${nPaired.toLocaleString()} pairs).`);
+  logCmd({}, 'unpairSSmlm()');
+}
+// SR-title toggle between the paired (spectral) and raw (standard) loc sets,
+// keeping the pairing.
+function updateSSmlmColorBtnLabel(){ $('sSmlmColorBtn').textContent = sSmlmShowingRaw ? 'Show spectral' : 'Show standard'; }
+function toggleSSmlmColorView(){
+  if(!lastResult || sSmlmOriginalLocs==null || sSmlmPairedLocs==null) return;
+  sSmlmShowingRaw = !sSmlmShowingRaw;
+  lastResult.locs = sSmlmShowingRaw ? sSmlmOriginalLocs : sSmlmPairedLocs;
+  clearTableState();
+  $('zcolor').checked = !sSmlmShowingRaw;   // colour-by-distance only means anything for the paired view
+  // The colour map follows the view: standard has nothing to colour, so
+  // restore the stashed LUT there and use hsvBlue for spectral.
+  if(sSmlmShowingRaw){
+    // -> standard: restore whatever was active before switching to spectral
+    // (a fresh Pair's own stash, or this same toggle's own previous capture).
+    if(sSmlmPrevLut!==null) $('lut').value=sSmlmPrevLut;
+  }else{
+    // -> spectral: always capture the standard view's current LUT.
+    sSmlmPrevLut=$('lut').value;
+    $('lut').value='hsvBlue';
+  }
+  updateSSmlmColorBtnLabel();
+  rerender(true);
+}
+$('sSmlmColorBtn').addEventListener('click',toggleSSmlmColorView);
+$('sSmlmPreviewBtn').addEventListener('click',previewSSmlmPairs);
+// "Show histograms" reopens the last mode; the title button toggles it.
+$('sSmlmHistBtn').addEventListener('click',()=>{ if(sSmlmLastCands) drawSSmlmHist(); });
+$('sSmlmHistModeBtn').addEventListener('click',()=>{ sSmlmHistMode = sSmlmHistMode==='dist' ? 'angle' : 'dist'; drawSSmlmHist(); });
+// Re-fit when the background profile changes (after the first Preview).
+$('sSmlmBgProfile').addEventListener('change',()=>{ if(sSmlmLastCands && sSmlmLastCands.length) fitSSmlmDistAndAngle(); });
+$('sSmlmPairBtn').addEventListener('click',runSSmlmPair);
+$('sSmlmUnpairBtn').addEventListener('click',unpairSSmlm);
+// Distance window change in the paired (spectral) view: rescale the colour
+// axis without re-pairing. sSMLM context only (smFRET re-pairs instead and
+// must not replace its composite with a reconstruction).
+function syncSSmlmZRangeFromDist(){
+  if(sSmlmOriginalLocs==null || sSmlmShowingRaw || sSmlmPairContext!=='sSmlm') return;
+  $('zmin').value=paramValue('sSmlmDistMin'); $('zmax').value=paramValue('sSmlmDistMax');
+  if(lastResult) rerender(true);
+}
+$('sSmlmDistMin').addEventListener('change',syncSSmlmZRangeFromDist);
+$('sSmlmDistMax').addEventListener('change',syncSSmlmZRangeFromDist);
+// Refresh the pairing histogram's markers when a window field changes while it
+// is shown (checked via rawTitle: the polar plot doesn't set rawPlotName).
+function refreshSSmlmHistIfShown(){
+  if(!sSmlmLastCands || $('rawTitle').textContent!=='Pairing histogram') return;
+  drawSSmlmHist();
+}
+$('sSmlmDistMin').addEventListener('change',refreshSSmlmHistIfShown);
+$('sSmlmDistMax').addEventListener('change',refreshSSmlmHistIfShown);
+$('sSmlmAngleCenter').addEventListener('change',refreshSSmlmHistIfShown);
+$('sSmlmAngleTol').addEventListener('change',refreshSSmlmHistIfShown);
+
+// ===========================================================================
+// MODULE: smFRET (experimental) — sites of interest (SOI) from an averaged
+// composite, per-site DD/DA/AA time traces, donor/acceptor pairing, E(S).
+// ===========================================================================
+let smfretSOI=null;      // fitted {x,y} site-of-interest positions from Localize SOI
+// Donor-excitation (DD+DA) and direct-acceptor-excitation (AA) composites
+// ({data,w,h}), kept separately from the volatile srCompositeProj so ROI
+// thumbnails always crop the averaged image the sites were found on. With
+// ALEX, locateSmfretSOI() fills both; without, only the donor slot is used.
+// Reset wherever smfretSOI resets.
+let smfretDonorCompositeImg=null, smfretAcceptorCompositeImg=null;
+// Channel-matching alignment overlay and which of overlay/composite is shown
+// (smfretAlignOverlayBtn). Reset wherever smfretSOI resets.
+let smfretAlignOverlayCanvas=null, smfretAlignOverlayShowing=false;
+// Which smfretSOI entries are currently paired: {locKeys (fitted x|y),
+// spotKeys (_maxCx|_maxCy of the integer maxima), aaLocKeys, aaSpotKeys}, or
+// null. drawSpotOverlays() colours these; it never hides unpaired sites.
+let smfretPairedSoiKeys=null;
+// Per site: {x,y,x2,y2, photonsDD/DA/AA, sigmaDD/DA/AA} (Float64Array(n) or
+// null). DD always; AA only with ALEX; DA only when paired.
+let smfretTraces=null;
+let smfretTraceIdx=0;    // which site's trace the raw panel currently shows
+let smfretTraceView=null;   // {x0,x1} x-axis view in frame units; null = full range (reset by a fresh Get traces)
+// While traces exist the raw panel shows either the trace plot (false) or the
+// live raw frame with its Frame scrubber (true), via smfretTraceModeBtn.
+// Reset to false by every fresh Get traces run.
+let smfretShowRawFrame=false;
+// DOM-free half of Localize SOI (also analyze()'s config.smfretLocateSOI):
+// average the first smfretAvgFrames frames, detect once, fit each maximum.
+// config uses the usual PARAMS ids. With alexEnabled and smfretSoiChannel
+// ('donor'|'acceptor', not a PARAMS field) only that channel's frames are
+// averaged; without smfretSoiChannel the whole range is averaged.
+// checkStack must be false headlessly (see averageFrames()).
+async function smfretSOICore(config, stack, checkStack=true){
+  const n=Math.min(stack.n, Math.max(1, config.smfretAvgFrames|0));
+  const {w,h}=stack, sigma=config.psf, win=2*config.winr+1,
+        exactBP=config.detection_DoG_exactbp, mode=config.detFilter, border=(win-1)/2+1;
+  const k={ wave:config.detection_wavelet_thr, dog:config.detection_DoG_thr, box:config.detection_box_thr }[mode];
+  let r;
+  if(config.alexEnabled && config.smfretSoiChannel){
+    const donorParity = config.alexFirstFrame==='dirDonorExc' ? 0 : 1;
+    const parity = config.smfretSoiChannel==='donor' ? donorParity : 1-donorParity;
+    r = await averageFramesByParity(stack, 0, n, parity, config.stackProjCap, checkStack);
+  }else{
+    r = await averageFrames(stack, 0, n, config.stackProjCap, checkStack);
+  }
+  if(!r) return null;                                 // stack changed underneath us (interactive only)
+  const {img:proj,used}=r;
+  const {maxima}=detectSpots(proj,w,h,sigma,exactBP,mode,k,border);
+  const fitted=[];
+  // frame:0 for every site puts them all in one sSmlmCandidates() group, so
+  // every SOI candidate is compared with every other one when pairing.
+  for(const [cx,cy] of maxima){ const L=gaussianFitElliptical(proj,w,h,cx,cy,win,sigma);
+    // _maxCx/_maxCy: the originating integer maximum, so a fitted site can be
+    // matched back to its srSpots ROI box after pairing.
+    if(L) fitted.push({x:L.x, y:L.y, sx:L.sx, sy:L.sy, sigma:(L.sx+L.sy)/2, photons:L.photons, bg:L.bg, bgstd:L.bgstd, frame:0, _maxCx:cx, _maxCy:cy}); }
+  return {fitted, used, maxima, proj, w, h};
+}
+// Interactive wrapper around smfretSOICore(): composite canvas, SR overlay,
+// lastResult and buttons. Runs on button click and on settings changes while
+// the composite is shown. preservePairing=true only for a pure view toggle
+// (toggleAlexProjChannel()): keeps an existing DD+DA pairing and time traces.
+async function locateSmfretSOI(preservePairing=false){
+  if(!stack) return;
+  const myEpoch=newEpoch();   // see newEpoch()'s own comment (MODULE: in/out)
+  // A fresh detection invalidates existing traces; a view toggle
+  // (preservePairing) does not, since traces don't depend on which composite
+  // is shown.
+  if(smfretTraces && !preservePairing){ smfretTraces=null; smfretTraceView=null; smfretShowRawFrame=false; $('smfretTraceScrubRow').style.display='none';
+    $('smfretTraceModeBtn').style.display='none';
+    $('smfretEHistDexRow').style.display='none'; $('smfretEHistAARow').style.display='none';
+    if(stack.n>1){ $('scrubRow').style.display='flex'; } showFrame(+$('scrub').value); }
+  const alex=paramValue('alexEnabled');
+  const cfg={ smfretAvgFrames:paramValue('smfretAvgFrames'), psf:paramValue('psf'), winr:paramValue('winr'),
+    detFilter:paramValue('detFilter'), detection_wavelet_thr:paramValue('detection_wavelet_thr'),
+    detection_DoG_thr:paramValue('detection_DoG_thr'), detection_box_thr:paramValue('detection_box_thr'),
+    detection_DoG_exactbp:paramValue('detection_DoG_exactbp'), stackProjCap:paramValue('stackProjCap'),
+    // alexProjChannel is shared with the Data projection view.
+    alexEnabled:alex, alexFirstFrame:paramValue('alexFirstFrame'),
+    smfretSoiChannel: alex ? (alexProjChannel==='dirDonorExc'?'donor':'acceptor') : undefined };
+  const busy=busyStart('Localize SOI');
+  try{
+    const core=await smfretSOICore(cfg, stack);
+    if(!core) return;                               // stack changed underneath us
+    // Superseded while smfretSOICore() ran (also catches a CSV load).
+    if(staleEpoch(myEpoch)) return;
+    const {fitted, used, maxima, proj, w, h}=core;
+    // Only the active detection filter's threshold is logged.
+    const thrKey={wave:'detection_wavelet_thr',dog:'detection_DoG_thr',box:'detection_box_thr'}[cfg.detFilter];
+    logCmd({smfretLocateSOI:true, smfretAvgFrames:cfg.smfretAvgFrames, psf:cfg.psf, winr:cfg.winr,
+      detFilter:cfg.detFilter, [thrKey]:cfg[thrKey]});
+    smfretSOI=fitted;
+    // Cache this pass's composite in its channel slot; the other channel's
+    // slot is filled by the ALEX breakdown pass below.
+    if(cfg.smfretSoiChannel==='acceptor') smfretAcceptorCompositeImg={data:proj, w, h};
+    else smfretDonorCompositeImg={data:proj, w, h};
+    // Composite + ROI/crosshair overlay in the SR panel, as for bead
+    // calibration. Refit the view only when the frame size changes, so
+    // threshold auto-reruns keep the user's zoom.
+    const sizeChanged = !srFull || srFull.width!==w || srFull.height!==h;
+    srFull=renderSrCompositeForChannel(proj, w, h);
+    srIsPlot=false; srSpots=maxima; srLocs=fitted; setSrRecon(false);
+    if(sizeChanged || !view.zoom) fitView();
+    clampView(); drawView();
+    $('srTitle').textContent='SOI composite';
+    setSrContrastRowVisible(true);
+    // Toggle labels use smFRET's DD+DA/AA terms.
+    if(alex){
+      const n=Math.min(stack.n, Math.max(1, cfg.smfretAvgFrames|0));
+      const chLabel = cfg.smfretSoiChannel==='donor' ? 'donor-excitation (DD+DA)' : 'acceptor-excitation (AA)';
+      $('srInfo').textContent=`— composite of ${used}/${n} ${chLabel} frames · ${fitted.length} site(s) of interest`;
+      $('alexProjToggleBtn').style.display='';
+      // From AA the next stop is E/S once it exists (see toggleAlexProjChannel()).
+      $('alexProjToggleBtn').textContent = cfg.smfretSoiChannel==='donor' ? 'Show AA' : (smfretCanShowEHist() ? 'Show '+smfretHistName() : 'Show DD+DA');
+    }else{
+      $('srInfo').textContent=`— composite of ${used} frame${used>1?'s':''} · ${fitted.length} site(s) of interest`;
+      // Without ALEX the toggle is a plain SOI composite <-> E histogram
+      // switch, shown only once E data exists (see toggleAlexProjChannel()).
+      $('alexProjToggleBtn').style.display = smfretCanShowEHist() ? '' : 'none';
+      $('alexProjToggleBtn').textContent='Show '+smfretHistName();
+    }
+    syncSaveImg();
+    // "Fix SOI x,y" is a status flag: set, without dispatching 'change'.
+    $('smfretFixSOI').checked=true;
+    // View toggle with an existing pairing: stop here, leaving lastResult and
+    // the pairing untouched. The paired-key Sets still match the re-detected
+    // sites by value.
+    if(preservePairing && smfretHasDDDAPairing()){
+      log(`smFRET: Localize SOI — averaged ${used} frame${used>1?'s':''}, found ${fitted.length} site(s) of interest (${cfg.smfretSoiChannel==='donor'?'donor':'acceptor'}-excitation view — existing DD+DA pairing kept).`);
+      return;
+    }
+    // SOI positions become lastResult (fromSmfretSOI, det:null) so the table,
+    // export and sSMLM Preview/Pair work on them. No rerender(): the SR panel
+    // keeps the composite. Warn only when a real prior result is replaced.
+    if(lastResult && !lastResult.fromSmfretSOI && lastResult.locs && lastResult.locs.length){
+      const cleared=['previous localizations'];
+      if(sSmlmPairedLocs) cleared.push('sSMLM pairing');
+      log(`!!! Localize SOI — clearing ${cleared.join(', ')} from memory (Save first if you still need it).`);
+    }
+    lastResult={locs:fitted, w, h, px:paramValue('pxnm'), mag:paramValue('mag'), det:null, fromSmfretSOI:true};
+    clearTableState();
+    const histShown=rawIsPlot && $('rawTitle').textContent==='Pairing histogram';
+    clearPairingState();   // a fresh SOI result invalidates any prior pairing state (alexProjToggleBtn keeps the state set above)
+    if(histShown) showFrame(+$('scrub').value);   // its candidate pairs are gone
+    // With ALEX, also detect+fit the other channel: its count is logged and
+    // its composite cached (for AA thumbnails); its positions are not kept.
+    let channelBreakdown='';
+    if(alex){
+      const thisLabel = cfg.smfretSoiChannel==='donor' ? 'donor-excitation' : 'direct-acceptor-excitation';
+      const otherChannel = cfg.smfretSoiChannel==='donor' ? 'acceptor' : 'donor';
+      const otherLabel = otherChannel==='donor' ? 'donor-excitation' : 'direct-acceptor-excitation';
+      const otherCfg = {...cfg, smfretSoiChannel:otherChannel};
+      const otherCore = await smfretSOICore(otherCfg, stack);
+      if(staleEpoch(myEpoch)) return;   // superseded while counting the other channel
+      const otherCount = otherCore ? otherCore.fitted.length : null;
+      if(otherCore){
+        if(otherChannel==='acceptor') smfretAcceptorCompositeImg={data:otherCore.proj, w:otherCore.w, h:otherCore.h};
+        else smfretDonorCompositeImg={data:otherCore.proj, w:otherCore.w, h:otherCore.h};
+      }
+      channelBreakdown = ` — ${thisLabel}: ${fitted.length.toLocaleString()} candidate(s)`
+        + (otherCount!=null ? `; ${otherLabel}: ${otherCount.toLocaleString()} candidate(s)` : '');
+    }
+    log(`smFRET: Localize SOI — averaged ${used} frame${used>1?'s':''}, found ${fitted.length} site(s) of interest${channelBreakdown} `+
+        `— available in View data/filtering and Pairing for sSMLM or FRET (Preview pairs/Pair & plot sSMLM, or Pair DD + DA above) for donor/acceptor pairing.`);
+  }catch(err){ log(`!!! Localize SOI failed: ${err.name}: ${err.message}`); }
+  finally{ busyEnd(busy); }
+}
+// Wrapped: passing locateSmfretSOI directly would hand it the click Event as
+// a truthy preservePairing.
+$('smfretLocateBtn').addEventListener('click', ()=>locateSmfretSOI());
+// Colours (does not filter) the SOI boxes that are part of a pair, for both
+// the initial pairing and live re-pairing. Marks the acceptor (DA) side:
+// each pair's (x2,y2) is matched to the nearest smfretSOI entry within
+// SOI_MARK_TOL_PX. A tolerance, not exact equality, because channel-matching
+// AA-sourced pairs come from a separately fitted composite; 2 px is far below
+// the alignment search tolerance. Spots are keyed by _maxCx/_maxCy (integer
+// maxima). pairSrc==='AA' entries also go into aa*Keys so they draw in their
+// own colour (inferred, weaker match).
+const SOI_MARK_TOL_PX=2;
+function markSmfretSoiPairedKeys(pairedLocs){
+  if(!smfretSOI){ smfretPairedSoiKeys=null; return; }
+  const truthList=(pairedLocs||[]).map(L=>({x:L.x2,y:L.y2,pairSrc:L.pairSrc||'DA'}));
+  const hash=smfretBuildSpatialHash(truthList, SOI_MARK_TOL_PX);
+  const paired=[], aaPaired=[];
+  for(const L of smfretSOI){
+    const T=smfretNearestInHash(hash, L.x, L.y, SOI_MARK_TOL_PX);
+    if(!T) continue;
+    paired.push(L);
+    if(T.pairSrc==='AA') aaPaired.push(L);
+  }
+  smfretPairedSoiKeys={
+    locKeys: new Set(paired.map(L=>L.x+'|'+L.y)),
+    spotKeys: new Set(paired.map(L=>L._maxCx+'|'+L._maxCy)),
+    aaLocKeys: new Set(aaPaired.map(L=>L.x+'|'+L.y)),
+    aaSpotKeys: new Set(aaPaired.map(L=>L._maxCx+'|'+L._maxCy)),
+  };
+  if(srLocs===smfretSOI){ clampView(); drawView(); }   // no-op if the SR panel isn't currently even showing this composite
+}
+// Re-pairs (without re-fitting the window, which would undo a manual edit)
+// when a Distance/Angle field changes after Pair DD + DA, so the composite's
+// paired marks follow the window. smFRET context only; the sSMLM context
+// only recolours on field changes (syncSSmlmZRangeFromDist()).
+// Resolves to the number of pairs (0 when there was nothing to do).
+async function refreshSmfretPairingLive(){
+  if(sSmlmOriginalLocs==null || sSmlmPairContext!=='smfret') return 0;
+  const myEpoch=newEpoch();   // see newEpoch()'s own comment (MODULE: in/out)
+  const cfg={ sSmlmDistMin:paramValue('sSmlmDistMin'), sSmlmDistMax:paramValue('sSmlmDistMax'),
+    sSmlmAngleCenter:paramValue('sSmlmAngleCenter'), sSmlmAngleTol:paramValue('sSmlmAngleTol') };
+  const r=await pairSSmlm(cfg, myEpoch);
+  if(!r) return 0;   // superseded while pairCore() was running, see pairSSmlm()'s own comment
+  markSmfretSoiPairedKeys(r.nPairs ? r.locs : []);   // an empty window (0 pairs) correctly empties the overlay too, not left showing the previous window's survivors
+  if(r.nPairs) await smfretFinishDistAnglePairing(r.locs, myEpoch);
+  return staleEpoch(myEpoch) ? 0 : r.nPairs;
+}
+// The last step of every pairing via distances and angles: AA widths and the PSF estimate belong to the pairs just
+// made (another direction swaps donor and acceptor).
+async function smfretFinishDistAnglePairing(pairedLocs, myEpoch){
+  await smfretEnrichPairedWithAA(pairedLocs, myEpoch);   // this pairing method never fits an acceptor-excitation composite itself — see that function's own comment
+  if(staleEpoch(myEpoch)) return;
+  lastResult.smfretPairMethodUsed='distAngle';
+  lastResult.smfretPsfEst=smfretEstimatePsfFromPairing(pairedLocs,'distAngle');
+  smfretLogPsfEstimate(lastResult.smfretPsfEst,'distAngle');
+}
+let _smfretRepairing=null;   // the latest refreshSmfretPairingLive() of a field change (applySmfretDonorAngle() waits for it)
+for(const id of ['sSmlmDistMin','sSmlmDistMax','sSmlmAngleCenter','sSmlmAngleTol'])
+  $(id).addEventListener('change', ()=>{ _smfretRepairing=refreshSmfretPairingLive(); });
+// Adds each paired site's AA-channel width (sxAA/syAA, px; table columns sx_AA/sy_AA). Pairing uses only the
+// donor-excitation composite, so this needs an acceptor-excitation fit: acceptorFitted from
+// alignSmfretChannels() when available, else a fresh smfretSOICore(). Each pair's (x2,y2) is matched to the
+// nearest AA fit within smfretAlignTolPx. No-op without ALEX or pairs.
+//
+// Per-channel PSF widths (px) from the pairing step's composite fits, stored as lastResult.smfretPsfEst;
+// smfretChannelPsf() seeds and gates the per-frame fits with them. Not written into σ_PSF: that field re-runs
+// Localize SOI, which would discard the pairing.
+//  - distAngle: DD from sx0th/sy0th, DA from sx1st/sy1st, projected onto each pair's D->A bearing ->
+//    {along, across}.
+//  - channelMatch: DD from the site's sx/sy, DA from the nearest fitted acceptor-side SOI point -> round.
+//  - AA from sxAA/syAA when present, else DA's.
+// Medians, >= 5 pairs, clamped to [0.6, 5] px.
+function smfretEstimatePsfFromPairing(pairedLocs, method, acceptorFitted){
+  if(!pairedLocs || pairedLocs.length<5) return null;
+  const med=v=>{ const q=v.filter(x=>isFinite(x)&&x>0).sort((a,b)=>a-b); return q.length>=5 ? q[q.length>>1] : NaN; };
+  const cl=v=>isFinite(v)?Math.min(5,Math.max(0.6,v)):NaN;
+  const est={};
+  const proj=(sx,sy,b,perp)=>smfretWidthAlongBearing(sx,sy,0,perp?b+Math.PI/2:b);
+  const put=(key,alongArr,acrossArr)=>{ const a=cl(med(alongArr)), c=cl(med(acrossArr)); if(isFinite(a)&&isFinite(c)) est[key]={along:a, across:c}; };
+  if(method==='distAngle'){
+    const b=L=>Math.atan2(L.y2-L.y,L.x2-L.x);
+    put('DD', pairedLocs.map(L=>proj(L.sx0th,L.sy0th,b(L),false)), pairedLocs.map(L=>proj(L.sx0th,L.sy0th,b(L),true)));
+    put('DA', pairedLocs.map(L=>proj(L.sx1st,L.sy1st,b(L),false)), pairedLocs.map(L=>proj(L.sx1st,L.sy1st,b(L),true)));
+    put('AA', pairedLocs.map(L=>proj(L.sxAA,L.syAA,b(L),false)), pairedLocs.map(L=>proj(L.sxAA,L.syAA,b(L),true)));
+  } else {
+    const m=L=>(L.sx+L.sy)/2;
+    const dd=pairedLocs.map(m); put('DD',dd,dd);
+    const pool=[...(smfretSOI||[]), ...(acceptorFitted||[])].filter(P=>isFinite(P.sx)&&isFinite(P.sy));
+    if(pool.length){ const hash=smfretBuildSpatialHash(pool,1.5);
+      const da=pairedLocs.map(L=>{ const P=smfretNearestInHash(hash,L.x2,L.y2,1.5); return P?(P.sx+P.sy)/2:NaN; }); put('DA',da,da); }
+    const aa=pairedLocs.map(L=>(L.sxAA+L.syAA)/2); put('AA',aa,aa);
+  }
+  return Object.keys(est).length ? est : null;
+}
+// Seed + width gate for one channel. Pinned elliptical: seed = geometric mean
+// of along/across, gate 2x each axis. Otherwise round: mean, gate 2x. No
+// estimate for this channel -> sidebar σ_PSF.
+function smfretChannelPsf(est, ch, sigma, pinned){
+  const e = est ? (est[ch] || (ch==='AA' ? est.DA : null)) : null;
+  if(!e) return { seed:sigma, gx:FIT_MAX_DRIFT_SIGMA_MULT*sigma, gy:FIT_MAX_DRIFT_SIGMA_MULT*sigma };
+  if(pinned) return { seed:Math.sqrt(e.along*e.across), gx:FIT_MAX_DRIFT_SIGMA_MULT*e.along, gy:FIT_MAX_DRIFT_SIGMA_MULT*e.across };
+  const m=(e.along+e.across)/2; return { seed:m, gx:FIT_MAX_DRIFT_SIGMA_MULT*m, gy:FIT_MAX_DRIFT_SIGMA_MULT*m };
+}
+function smfretLogPsfEstimate(est, method){
+  if(!est){ log('smFRET: too few pairs for a PSF estimate — per-frame fits use σ_PSF.'); return; }
+  const px=paramValue('pxnm'), f=e=>method==='distAngle' ? `${(e.along*px).toFixed(0)}×${(e.across*px).toFixed(0)} nm (along×across D→A)` : `${(e.along*px).toFixed(0)} nm`;
+  log(`smFRET: PSF from pairing — ${Object.entries(est).map(([k,e])=>`${k} ${f(e)}`).join(', ')}.\n  Seeds each channel's per-frame fit and bounds its width at 2× (instead of σ_PSF ${(paramValue('psf')*px).toFixed(0)} nm).`);
+}
+async function smfretEnrichPairedWithAA(pairedLocs, myEpoch, acceptorFitted){
+  if(!paramValue('alexEnabled') || !pairedLocs || !pairedLocs.length) return;
+  let fitted=acceptorFitted;
+  if(!fitted){
+    const cfg={ smfretAvgFrames:paramValue('smfretAvgFrames'), psf:paramValue('psf'), winr:paramValue('winr'),
+      detFilter:paramValue('detFilter'), detection_wavelet_thr:paramValue('detection_wavelet_thr'),
+      detection_DoG_thr:paramValue('detection_DoG_thr'), detection_box_thr:paramValue('detection_box_thr'),
+      detection_DoG_exactbp:paramValue('detection_DoG_exactbp'), stackProjCap:paramValue('stackProjCap'),
+      alexEnabled:true, alexFirstFrame:paramValue('alexFirstFrame'), smfretSoiChannel:'acceptor' };
+    const core=await smfretSOICore(cfg, stack);
+    if(!core || staleEpoch(myEpoch)) return;   // stack changed underneath us, or a newer action superseded this one
+    fitted=core.fitted;
+  }
+  if(!fitted.length) return;
+  const tolPx=paramValue('smfretAlignTolPx');
+  const hash=smfretBuildSpatialHash(fitted, tolPx);
+  let nMatched=0;
+  for(const L of pairedLocs){
+    if(!isFinite(L.x2)||!isFinite(L.y2)) continue;
+    const T=smfretNearestInHash(hash, L.x2, L.y2, tolPx);
+    if(T){ L.sxAA=T.sx; L.syAA=T.sy; nMatched++; }
+  }
+  log(`smFRET: AA channel width — matched ${nMatched.toLocaleString()}/${pairedLocs.length.toLocaleString()} paired site(s) to an independent acceptor-excitation fit within ${tolPx} px.`);
+}
+// Pair DD + DA via distances and angles: Preview pairs + Pair on the SOI set
+// (previewSSmlmPairsCore()/pairSSmlm()). Shows the Distances histogram in the
+// raw panel but leaves the SR panel alone (no LUT/z-range change, no
+// rerender). With ALEX it needs the donor-excitation SOI and refuses
+// otherwise rather than silently recomputing the composite.
+async function getSmfretPairingFromDonor(){
+  if(!smfretSOI || !smfretSOI.length){ log('!!! Pair DD + DA: no sites of interest — run Localize SOI first.'); return; }
+  if(paramValue('alexEnabled') && alexProjChannel!=='dirDonorExc'){
+    log('!!! Pair DD + DA needs the donor-excitation SOI composite — switch the composite toggle to donor (DD+DA) and run Localize SOI again first.');
+    return;
+  }
+  if(!lastResult || !lastResult.locs || !lastResult.locs.length){ log('!!! Pair DD + DA: no sites of interest — run Localize SOI first.'); return; }
+  const myEpoch=newEpoch();   // see newEpoch()'s own comment (MODULE: in/out)
+  const busy=busyStart('Pair DD + DA');
+  try{
+    sSmlmPairContext='smfret';   // see its own declaration for what this decides later (refreshSmfretPairingLive())
+    // The auto-fit inside previewSSmlmPairsCore() sets the window, so cfg is
+    // read (and logged) after it.
+    await previewSSmlmPairsCore();
+    if(staleEpoch(myEpoch)) return;
+    if(!sSmlmLastCands || !sSmlmLastCands.length){ log('smFRET: Pair DD + DA — no sSMLM candidate pairs found among the sites of interest.'); return; }
+    // Distances/Angles histogram in the raw panel, as Preview pairs shows.
+    sSmlmHistMode='dist';
+    drawSSmlmHist();
+    const cfg={ sSmlmDistMin:paramValue('sSmlmDistMin'), sSmlmDistMax:paramValue('sSmlmDistMax'),
+      sSmlmAngleCenter:paramValue('sSmlmAngleCenter'), sSmlmAngleTol:paramValue('sSmlmAngleTol') };
+    // Logged after the fit so a recalled command replays the window used.
+    const cmdCfg={smfretPairingFromDonor:true, ...cfg};
+    logCmd(cmdCfg, overrideWithFields(cmdCfg, 'getSmfretPairingFromDonor()'));
+    const r=await pairSSmlm(cfg, myEpoch);
+    if(!r) return;   // superseded while pairCore() was running, see pairSSmlm()'s own comment
+    if(!r.nPairs){ log('smFRET: Pair DD + DA — no pairs found; widen the Distance/Angle window in Pairing for sSMLM or FRET and try again.'); return; }
+    markSmfretSoiPairedKeys(r.locs);
+    log(`smFRET: Pair DD + DA — paired ${r.nPairs.toLocaleString()} site(s); Get traces below will now split DD into DD/DA.`);
+    await smfretFinishDistAnglePairing(r.locs, myEpoch);
+  }catch(err){ log(`!!! Pair DD + DA failed: ${err.name}: ${err.message}`); }
+  finally{ busyEnd(busy); setProg(null); }
+}
+$('smfretPairingBtn').addEventListener('click', pairSmfretSites);
+// Via channel matching: for spatially separated donor/acceptor regions
+// (dual-view/image splitter), register two independently detected point sets
+// instead of histogramming candidate pairs. A distance/angle histogram is
+// unreliable there: in a wide FOV random pairs prefer the long axis, which
+// can coincide with the true D->A bearing.
+// smFRET's channel split: the emptiest x-bin in the middle third of a
+// histogram of the SOI x-positions (a raw column-intensity profile is
+// swamped by background).
+function smfretFovSplitX(locs, w){
+  const nb=Math.max(20,Math.min(80,Math.round(Math.sqrt(locs.length)*1.5))), bw=w/nb;
+  const hist=new Int32Array(nb);
+  for(const L of locs){ let b=Math.floor(L.x/bw); if(b<0)b=0; if(b>=nb)b=nb-1; hist[b]++; }
+  // Middle third only: sparse edges (vignetting) are not the channel gap.
+  const loB=Math.floor(nb/3), hiB=Math.ceil(2*nb/3);
+  let bestB=Math.floor(nb/2), bestC=Infinity;
+  for(let b=loB;b<=hiB;b++){ if(hist[b]<bestC){ bestC=hist[b]; bestB=b; } }
+  return (bestB+0.5)*bw;
+}
+// Spatial hash with cellSize = tolPx: any point within tolPx of a query is in
+// its cell or one of the 8 neighbours. Keeps the displacement grid search
+// from being O(grid x nDD x nTruth).
+function smfretBuildSpatialHash(points, cellSize){
+  const map=new Map();
+  for(const p of points){
+    const key=Math.floor(p.x/cellSize)+'|'+Math.floor(p.y/cellSize);
+    let arr=map.get(key); if(!arr){ arr=[]; map.set(key,arr); }
+    arr.push(p);
+  }
+  return {map, cellSize};
+}
+function smfretNearestInHash(hash, x, y, tolPx){
+  const cx=Math.floor(x/hash.cellSize), cy=Math.floor(y/hash.cellSize);
+  let best=null, bestD=Infinity;
+  for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++){
+    const arr=hash.map.get((cx+dx)+'|'+(cy+dy)); if(!arr) continue;
+    for(const p of arr){ const d=Math.hypot(p.x-x,p.y-y); if(d<=tolPx && d<bestD){ bestD=d; best=p; } }
+  }
+  return best;
+}
+// Score of a trial displacement: how many shifted DD points land within tolPx
+// of a truth point (= the number of pairs).
+function smfretScoreDisplacement(ddPoints, truthHash, dx, dy, tolPx){
+  let score=0;
+  for(const D of ddPoints){ if(smfretNearestInHash(truthHash, D.x+dx, D.y+dy, tolPx)) score++; }
+  return score;
+}
+async function smfretSearchDisplacement(ddPoints, truthPoints, guessDx, guessDy, tolPx, onProgress){
+  const truthHash=smfretBuildSpatialHash(truthPoints, tolPx);
+  // Coarse grid, then a fine grid around the best coarse result.
+  const stages=[ {radius:40, step:2}, {radius:3, step:0.25} ];
+  let cx=guessDx, cy=guessDy, best={dx:cx,dy:cy,score:-1};
+  for(let s=0;s<stages.length;s++){
+    const {radius,step}=stages[s];
+    let stageBest={dx:cx,dy:cy,score:-1};
+    let tried=0; const total=Math.pow(2*Math.round(radius/step)+1,2);
+    let lastYield=performance.now();
+    for(let dx=cx-radius; dx<=cx+radius; dx+=step){
+      for(let dy=cy-radius; dy<=cy+radius; dy+=step){
+        const score=smfretScoreDisplacement(ddPoints, truthHash, dx, dy, tolPx);
+        if(score>stageBest.score) stageBest={dx,dy,score};
+        tried++;
+        if(onProgress && performance.now()-lastYield>60){ onProgress(100*(s+tried/total)/stages.length); await tick(); lastYield=performance.now(); }
+      }
+    }
+    cx=stageBest.dx; cy=stageBest.dy; if(stageBest.score>best.score) best=stageBest;
+  }
+  if(onProgress) onProgress(100);
+  return best;
+}
+// Least-squares 2D affine map (x2 = a·x + b·y + tx, y2 = c·x + d·y + ty) from
+// DD->truth correspondences. Needed because a pure translation can't absorb
+// the small rotation/scale difference between two optical channels, whose
+// residual grows across the field. Returns null for < 3 points or a singular
+// system; callers then keep their previous transform.
+function smfretFitAffine(corr){
+  if(corr.length<3) return null;
+  let Sxx=0,Sxy=0,Sx=0,Syy=0,Sy=0;
+  let Tx_x=0,Tx_y=0,Tx_1=0, Ty_x=0,Ty_y=0,Ty_1=0;
+  for(const c of corr){
+    const x=c.x,y=c.y;
+    Sxx+=x*x; Sxy+=x*y; Sx+=x; Syy+=y*y; Sy+=y;
+    Tx_x+=x*c.x2; Tx_y+=y*c.x2; Tx_1+=c.x2;
+    Ty_x+=x*c.y2; Ty_y+=y*c.y2; Ty_1+=c.y2;
+  }
+  const n=corr.length;
+  const A=[[Sxx,Sxy,Sx],[Sxy,Syy,Sy],[Sx,Sy,n]];
+  const solX=solveLin(A.map(r=>r.slice()), [Tx_x,Tx_y,Tx_1]);
+  const solY=solveLin(A.map(r=>r.slice()), [Ty_x,Ty_y,Ty_1]);
+  if(!solX||!solY) return null;
+  return {a:solX[0], b:solX[1], tx:solX[2], c:solY[0], d:solY[1], ty:solY[2]};
+}
+function smfretApplyAffine(T,x,y){ return {x:T.a*x+T.b*y+T.tx, y:T.c*x+T.d*y+T.ty}; }
+// Bilinear sample of a row-major image at (x,y); null outside the image.
+function smfretBilinearSample(img,w,h,x,y){
+  if(x<0||y<0||x>w-1||y>h-1) return null;
+  const x0=Math.floor(x), y0=Math.floor(y), x1=Math.min(w-1,x0+1), y1=Math.min(h-1,y0+1);
+  const fx=x-x0, fy=y-y0;
+  const v00=img[y0*w+x0], v10=img[y0*w+x1], v01=img[y1*w+x0], v11=img[y1*w+x1];
+  return v00*(1-fx)*(1-fy)+v10*fx*(1-fy)+v01*(1-fx)*fy+v11*fx*fy;
+}
+// Cached {green,magenta,w,h} so the contrast slider can recolour the
+// alignment overlay without re-warping.
+let smfretAlignOverlayData=null;
+// Backward-warps donorImg through T (DD -> truth space): for each output pixel,
+// invert T and sample bilinearly (no holes). Returns raw value arrays;
+// green is NaN where the warp falls off the donor frame.
+function smfretComputeAlignmentArrays(donorImg,dw,dh,truthImg,tw,th,T){
+  const det=T.a*T.d-T.b*T.c;
+  if(!(Math.abs(det)>1e-9)) return null;   // degenerate transform (shouldn't reach here — the caller's own ICP loop already guards against this)
+  const green=new Float32Array(tw*th), magenta=Float32Array.from(truthImg);
+  for(let oy=0;oy<th;oy++){
+    for(let ox=0;ox<tw;ox++){
+      const rx=ox-T.tx, ry=oy-T.ty;
+      const sx=(T.d*rx-T.b*ry)/det, sy=(-T.c*rx+T.a*ry)/det;   // inverse of [a b;c d]
+      const gv=smfretBilinearSample(donorImg,dw,dh,sx,sy);
+      green[oy*tw+ox] = gv==null ? NaN : gv;
+    }
+  }
+  return {green, magenta, w:tw, h:th};
+}
+// Colours the cached overlay: R=B=magenta (truth), G=green (warped donor), so
+// registered features read white. Uses the shared SR contrast slider;
+// resetRange re-estimates black/white from both channels.
+function renderSmfretAlignmentCanvas(resetRange){
+  const {green,magenta,w,h}=smfretAlignOverlayData;
+  if(resetRange){
+    let mn=Infinity,mx=-Infinity;
+    for(let i=0;i<green.length;i++){ const v=green[i]; if(isFinite(v)){ if(v<mn)mn=v; if(v>mx)mx=v; } }
+    for(let i=0;i<magenta.length;i++){ const v=magenta[i]; if(v<mn)mn=v; if(v>mx)mx=v; }
+    if(!(mx>mn)){ mn=0; mx=1; }
+    srContrastMax=mx; srBlack=mn; srWhite=mx;
+  }
+  const cv=document.createElement('canvas'); cv.width=w; cv.height=h;
+  const ctx=cv.getContext('2d'), id=ctx.createImageData(w,h);
+  const lut=rawContrastLUT(srBlack,srWhite);
+  for(let i=0;i<w*h;i++){
+    const gv=green[i], mv=magenta[i];
+    const g = isFinite(gv) ? lut[gv<0?0:(gv>65535?65535:gv)|0] : 0;
+    const m = lut[mv<0?0:(mv>65535?65535:mv)|0];
+    id.data[i*4]=m; id.data[i*4+1]=g; id.data[i*4+2]=m; id.data[i*4+3]=255;
+  }
+  ctx.putImageData(id,0,0);
+  syncSrContrastUI();
+  smfretAlignOverlayCanvas=cv;
+  return cv;
+}
+// Contrast-slider redraw while the alignment overlay is shown.
+function redrawSmfretAlignOverlay(){
+  if(!smfretAlignOverlayData) return;
+  srFull=renderSmfretAlignmentCanvas(false);
+  drawView();
+}
+// Swaps the SR panel between the alignment overlay and the SOI composite.
+// alexProjToggleBtn is hidden while the overlay shows (it plays no part in
+// this pair) and restored on the composite (always the donor composite).
+function toggleSmfretAlignOverlay(){
+  if(!smfretAlignOverlayData || !smfretDonorCompositeImg) return;
+  smfretAlignOverlayShowing=!smfretAlignOverlayShowing;
+  const alex=paramValue('alexEnabled');
+  if(smfretAlignOverlayShowing){
+    srFull=renderSmfretAlignmentCanvas(false); srIsPlot=false; setSrRecon(false);
+    $('srTitle').textContent='Alignment overlay';
+    $('smfretAlignOverlayBtn').textContent='Show SOI composite';
+    $('alexProjToggleBtn').style.display='none';
+    setSrContrastRowVisible(true);
+  }else{
+    const {data,w,h}=smfretDonorCompositeImg;
+    alexProjChannel='dirDonorExc';   // always the donor composite, so the correct contrast slot is used
+    srFull=renderSrCompositeForChannel(data,w,h);
+    srIsPlot=false; setSrRecon(false);
+    $('srTitle').textContent='SOI composite';
+    $('smfretAlignOverlayBtn').textContent='Show alignment';
+    if(alex){ $('alexProjToggleBtn').style.display=''; $('alexProjToggleBtn').textContent='Show AA'; }
+    else if(smfretCanShowEHist()){ $('alexProjToggleBtn').style.display=''; $('alexProjToggleBtn').textContent='Show '+smfretHistName(); }
+    setSrContrastRowVisible(true);
+  }
+  clampView(); drawView();
+}
+$('smfretAlignOverlayBtn').addEventListener('click', toggleSmfretAlignOverlay);
+// Via channel matching: split the SOIs at the x-gap into DD and DA regions,
+// take DA (+ AA from a fresh acceptor-excitation localization with ALEX) as
+// truth points, find the displacement that maximises matches, refine to an
+// affine map, and commit the matches directly as the pairing (no
+// distance/angle pairCore() step).
+async function alignSmfretChannels(){
+  if(!stack) return;
+  const soi = sSmlmOriginalLocs || smfretSOI;
+  if(!soi || !soi.length){ log('!!! Pair DD + DA: no sites of interest — run Localize SOI first.'); return; }
+  const myEpoch=newEpoch();   // see newEpoch()'s own comment (MODULE: in/out)
+  const busy=busyStart('Pair DD + DA');
+  try{
+    const w=lastResult.w, px=lastResult.px;
+    const splitX=smfretFovSplitX(soi, w);
+    const ddPoints=soi.filter(L=>L.x<splitX), daPoints=soi.filter(L=>L.x>=splitX);
+    daPoints.forEach(L=>L.pairSrc='DA');   // provenance for markSmfretSoiPairedKeys(): DA truth points are smfretSOI entries
+    log(`\nAlign channels: FOV split at x=${splitX.toFixed(1)} px (from the sites of interest' own x-position gap) — ${ddPoints.length.toLocaleString()} DD-region site(s), ${daPoints.length.toLocaleString()} DA-region site(s).`);
+    let truthPoints=daPoints;
+    const alex=paramValue('alexEnabled');
+    // Declared outside the ALEX block: the overlay (truth image) and
+    // smfretEnrichPairedWithAA() (reuse, no second fit) need them later.
+    let acceptorProj=null, acceptorW=0, acceptorH=0, acceptorFitted=null;
+    if(alex){
+      const cfg={ smfretAvgFrames:paramValue('smfretAvgFrames'), psf:paramValue('psf'), winr:paramValue('winr'),
+        detFilter:paramValue('detFilter'), detection_wavelet_thr:paramValue('detection_wavelet_thr'),
+        detection_DoG_thr:paramValue('detection_DoG_thr'), detection_box_thr:paramValue('detection_box_thr'),
+        detection_DoG_exactbp:paramValue('detection_DoG_exactbp'), stackProjCap:paramValue('stackProjCap'),
+        alexEnabled:true, alexFirstFrame:paramValue('alexFirstFrame'), smfretSoiChannel:'acceptor' };
+      const core=await smfretSOICore(cfg, stack);
+      if(!core) return;   // stack changed underneath us (interactive only)
+      if(staleEpoch(myEpoch)) return;
+      log(`Align channels: localized ${core.fitted.length.toLocaleString()} direct-acceptor-excitation (AA) site(s).`);
+      core.fitted.forEach(L=>L.pairSrc='AA');   // AA points come from a separate composite (matched by tolerance, not equality)
+      truthPoints=daPoints.concat(core.fitted);
+      acceptorProj=core.proj; acceptorW=core.w; acceptorH=core.h; acceptorFitted=core.fitted;
+      smfretAcceptorCompositeImg={data:core.proj, w:core.w, h:core.h};   // persist it — see that variable's own comment
+    }
+    log(`Align channels: ${truthPoints.length.toLocaleString()} truth point(s) (${alex?'DA + AA':'DA only, ALEX off'}).`);
+    if(!ddPoints.length || !truthPoints.length){ log('!!! Align channels — not enough sites on one side to register; check detection settings.'); return; }
+    // Log the actual settings (active detection threshold only) so the
+    // command is recallable.
+    const detFilter=paramValue('detFilter');
+    const thrKey={wave:'detection_wavelet_thr',dog:'detection_DoG_thr',box:'detection_box_thr'}[detFilter];
+    const cmdCfg={ smfretAlignChannels:true, smfretAvgFrames:paramValue('smfretAvgFrames'), psf:paramValue('psf'),
+      winr:paramValue('winr'), detFilter, [thrKey]:paramValue(thrKey), smfretAlignTolPx:paramValue('smfretAlignTolPx') };
+    if(alex) cmdCfg.alexEnabled=true, cmdCfg.alexFirstFrame=paramValue('alexFirstFrame');
+    logCmd(cmdCfg, overrideWithFields(cmdCfg, 'alignSmfretChannels()'));
+    // Initial guess: DD shifted right by half the frame width lands in DA.
+    const guessDx=w/2, guessDy=0;
+    const tolPx=paramValue('smfretAlignTolPx');
+    // Generous fixed seed tolerance: a translation-only guess is off by more
+    // the farther a point is from the centre, so the seed stage needs slack
+    // across the whole FOV. tolPx applies to the final post-affine match.
+    const SEED_TOL_PX=Math.max(tolPx, 20);
+    const best=await smfretSearchDisplacement(ddPoints, truthPoints, guessDx, guessDy, SEED_TOL_PX, setProg);
+    if(staleEpoch(myEpoch)) return;
+    const bestAngleDeg=Math.atan2(best.dy,best.dx)*180/Math.PI, bestDistNm=Math.hypot(best.dx,best.dy)*px;
+    log(`Align channels: initial (translation-only) displacement dx=${best.dx.toFixed(2)} px, dy=${best.dy.toFixed(2)} px `
+      + `(distance ${bestDistNm.toFixed(0)} nm, angle ${bestAngleDeg.toFixed(1)}°) — ${best.score.toLocaleString()}/${ddPoints.length.toLocaleString()} DD site(s) matched within ${SEED_TOL_PX} px seed tolerance.`);
+    if(!best.score){ log('!!! Align channels — no matches found; widen the match tolerance or check the initial guess (frame split/Position donor-style bearing).'); return; }
+    // Small fixed-round ICP: fit the affine map to the current matches,
+    // shrink the tolerance geometrically from SEED_TOL_PX to tolPx, re-match.
+    function matchUnder(mapFn, hash, tol){
+      const out=[];
+      for(const D of ddPoints){ const m=mapFn(D.x,D.y); const T=smfretNearestInHash(hash,m.x,m.y,tol); if(T) out.push({x:D.x,y:D.y,x2:T.x,y2:T.y,pairSrc:T.pairSrc,D}); }
+      return out;
+    }
+    const truthHashSeed=smfretBuildSpatialHash(truthPoints, SEED_TOL_PX);
+    let transform={a:1,b:0,tx:best.dx,c:0,d:1,ty:best.dy};   // identity + translation: the result if the affine fit never improves on it
+    let corr=matchUnder((x,y)=>({x:x+best.dx,y:y+best.dy}), truthHashSeed, SEED_TOL_PX);
+    const ICP_ROUNDS=4;
+    for(let it=1; it<=ICP_ROUNDS; it++){
+      if(corr.length<3) break;   // smfretFitAffine()'s own floor — not enough correspondences to fit 6 free params, keep the last good transform
+      const fit=smfretFitAffine(corr);
+      if(!fit) break;   // degenerate/collinear correspondence set (solveLin() hit a singular matrix) — same fallback
+      transform=fit;
+      const roundTol=SEED_TOL_PX*Math.pow(tolPx/SEED_TOL_PX, it/ICP_ROUNDS);   // geometric shrink SEED_TOL_PX -> tolPx
+      const hash=(it<ICP_ROUNDS) ? smfretBuildSpatialHash(truthPoints, roundTol) : smfretBuildSpatialHash(truthPoints, tolPx);
+      corr=matchUnder((x,y)=>smfretApplyAffine(transform,x,y), hash, (it<ICP_ROUNDS)?roundTol:tolPx);
+    }
+    if(staleEpoch(myEpoch)) return;
+    if(!corr.length){ log('!!! Align channels — affine refinement converged to zero matches within the final tolerance; try a larger "Align channels match tolerance (px)".'); return; }
+    const scaleX=Math.hypot(transform.a,transform.c), scaleY=Math.hypot(transform.b,transform.d);
+    const rotDeg=Math.atan2(transform.c,transform.a)*180/Math.PI;
+    log(`Align channels: refined to an affine transform (scale ${scaleX.toFixed(4)}/${scaleY.toFixed(4)}, `
+      + `rotation ${rotDeg.toFixed(2)}°, translation ${transform.tx.toFixed(2)}/${transform.ty.toFixed(2)} px) — `
+      + `${corr.length.toLocaleString()}/${ddPoints.length.toLocaleString()} DD site(s) matched within ${tolPx} px.`);
+    const paired=corr.map(c=>({...c.D, x2:c.x2, y2:c.y2, dist:Math.hypot((c.x2-c.D.x)*px,(c.y2-c.D.y)*px), pairSrc:c.pairSrc}));
+    sSmlmOriginalLocs=soi; sSmlmPairedLocs=paired; sSmlmShowingRaw=false;
+    lastResult.locs=paired;
+    clearTableState();
+    sSmlmPairContext='smfret';   // marker drags then re-pair instead of re-rendering the reconstruction
+    markSmfretSoiPairedKeys(paired);
+    log(`Align channels: paired ${paired.length.toLocaleString()}/${ddPoints.length.toLocaleString()} DD site(s); Get traces below will now split DD into DD/DA.`);
+    await smfretEnrichPairedWithAA(paired, myEpoch, acceptorFitted);   // reuses the acceptor-excitation fit already computed above — see that function's own comment
+    if(!staleEpoch(myEpoch)){
+      lastResult.smfretPairMethodUsed='channelMatch';
+      lastResult.smfretPsfEst=smfretEstimatePsfFromPairing(paired,'channelMatch',acceptorFitted);
+      smfretLogPsfEstimate(lastResult.smfretPsfEst,'channelMatch'); }
+    // QC overlay, shown automatically: green = donor composite warped through
+    // the fitted transform, magenta = the truth image (acceptor composite with
+    // ALEX, else the donor composite). The whole composite is warped, so a
+    // warped copy of the DA region also appears (cosmetic).
+    if(smfretDonorCompositeImg){
+      const truthImg = acceptorProj || smfretDonorCompositeImg.data;
+      const tw = acceptorProj ? acceptorW : smfretDonorCompositeImg.w;
+      const th = acceptorProj ? acceptorH : smfretDonorCompositeImg.h;
+      const arrays=smfretComputeAlignmentArrays(smfretDonorCompositeImg.data, smfretDonorCompositeImg.w, smfretDonorCompositeImg.h, truthImg, tw, th, transform);
+      if(arrays){
+        smfretAlignOverlayData=arrays; smfretAlignOverlayShowing=true;
+        srFull=renderSmfretAlignmentCanvas(true); srIsPlot=false; setSrRecon(false);
+        $('srTitle').textContent='Alignment overlay';
+        $('smfretAlignOverlayBtn').style.display=''; $('smfretAlignOverlayBtn').textContent='Show SOI composite';
+        // Hide the composite toggle while the overlay shows.
+        $('alexProjToggleBtn').style.display='none';
+        setSrContrastRowVisible(true);   // shares the ordinary composite's own Contrast slider, see renderSmfretAlignmentCanvas()'s own comment
+        fitView(); clampView(); drawView();
+      }
+    }
+  }catch(err){ log(`!!! Align channels failed: ${err.name}: ${err.message}`); }
+  finally{ busyEnd(busy); setProg(null); }
+}
+// "Pair DD + DA": dispatch on the Pairing method selector.
+function pairSmfretSites(){
+  return paramValue('smfretPairMethod')==='channelMatch' ? alignSmfretChannels() : getSmfretPairingFromDonor();
+}
+// Via channel matching shows its tolerance; Via distances and angles Position
+// donor and a note pointing to the pairing section, whose Distance/Angle
+// fields it uses.
+function syncSmfretPairMethodRows(){
+  const cm=paramValue('smfretPairMethod')==='channelMatch';
+  $('smfretAlignTolRow').style.display = cm ? '' : 'none';
+  $('smfretDistAngleNote').style.display = $('smfretDonorAngleRow').style.display = cm ? 'none' : '';
+}
+syncSmfretPairMethodRows();
+$('smfretPairMethod').addEventListener('change', syncSmfretPairMethodRows);
+// Opens and scrolls to "Pairing for sSMLM or FRET".
+function openSSmlmSection(){ const b=$('sSmlmBox'); b.open=true; b.scrollIntoView({behavior:'smooth',block:'start'}); }
+$('smfretOpenPairingLink').addEventListener('click', e=>{ e.preventDefault(); openSSmlmSection(); });
+// Re-pair when the match tolerance changes, if a pairing exists.
+$('smfretAlignTolPx').addEventListener('change', ()=>{ if(smfretHasDDDAPairing()) pairSmfretSites(); });
+// Re-run Localize SOI on detection-setting changes once a composite exists
+// (faint sites usually need tuning). Gated on smfretSOI, not the Fix SOI
+// checkbox, which is only a status readout.
+['smfretAvgFrames','detection_wavelet_thr','detection_DoG_thr','detection_box_thr','psf','winr','detection_DoG_exactbp','detFilter'].forEach(id=>{
+  $(id).addEventListener('change',()=>{ if(stack && smfretSOI!==null) locateSmfretSOI(); });
+});
 // Drops the sites of interest, their composites and time traces, with the controls that show them: called by whatever
 // replaces the movie or its results (with clearPairingState()). The Fix SOI checkbox is left alone (only Localize SOI
 // has consequences).
