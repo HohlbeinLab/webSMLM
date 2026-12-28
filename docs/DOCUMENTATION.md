@@ -567,8 +567,13 @@ the only correct way to read a parameter (handles the DOM-control vs.
 
 ### Load data (`in/out`) {#in-out}
 
-TIFF parsing. Bit depth (8/16/32-bit) and endianness are handled
-automatically; 16-bit is preserved, never flattened to 8-bit. TIFF
+TIFF parsing. Bit depth (8/16/32-bit integers, signed or unsigned, and 32-bit
+floats) and endianness are handled
+automatically; 16-bit is preserved, never flattened to 8-bit. Files read whole may
+be compressed (deflate, LZW, PackBits, JPEG). Anything else, such as 64-bit
+data, Zstandard or JPEG 2000 compression, or pages of different size, is refused with the
+reason rather than read wrongly; saving the file uncompressed in Fiji usually helps.
+Reduced-size preview pages are left out. TIFF
 headers are parsed first to get frame count/dimensions, then the decoded
 working-set size is estimated (`frames × width × height × 4 bytes`)
 against `memgb` to decide in-memory vs. streamed loading (`memgb`
@@ -580,11 +585,13 @@ indexed arithmetically from that entry, unlike ordinary/multi-IFD
 never fully loaded, read via `File.slice()`. **BigTIFF** files (the 64-bit-offset
 variant, header magic 43, either byte order) are supported at any size: they always
 take this streamed IFD walk (uncompressed only; a compressed BigTIFF gives a clear
-error), with each frame's strips required to be stored back to back. `loadMovieFilesAuto()` handles a multi-file
+error). A frame's strips and the frames themselves may be stored in any order, but all pages must
+have the same size and format. `loadMovieFilesAuto()` handles a multi-file
 selection, auto-detecting which of two cases it is from the first
 (naturally-sorted) file's own frame count: exactly 1 frame → every file is
 one frame (`loadTiffSequence()` for TIFF, natural-sorted and concatenated — e.g. a
-per-frame camera dump); more than 1 → every file is its own chunk of ONE
+per-frame camera dump; files more than 1.5 times larger than the first are looked into, and if one
+holds several frames the next case applies); more than 1 → every file is its own chunk of ONE
 continuous acquisition split across files purely by size (`makeConcatStack()`,
 each file loaded normally via `loadTiffFile()` so it keeps whichever
 strategy — in-memory/sliced/streamed — its own size calls for, then
@@ -614,7 +621,8 @@ software such as Andor Solis, not an astronomical multi-extension file);
 NAXIS other than 2/3, or a BITPIX outside the FITS standard's own 5 sample
 formats, throws a clear unsupported-format error. No pixel size/frame time
 is stored in this format — only camera/acquisition metadata (model, gain,
-exposure, temperature) is logged. See **in/out** in `CLAUDE.md` for
+exposure, temperature) is logged. Pixels without a value (`BLANK`, or NaN in
+floating-point data) are filled with the median of their frame, with a warning. See **in/out** in `CLAUDE.md` for
 the file-format details. The temporal median filter (optional,
 `ftmEnabled`) never replaces the loaded stack: corrected frames are computed
 when they are needed — see [§3](#3-parameters-params-registry)'s FTM table.
@@ -4687,7 +4695,8 @@ Both load back through **Load data** (§1). The files are written by
 of the structure `h5py` produces, checked against `h5py` and Picasso 0.11.3 and 1.0.0
 (`tests/io/test-save-loc-formats.mjs`).
 
-**Loading it back** — **Load data** (`parseCsvLocs()`) is the reverse: reads
+**Loading it back** — **Load data** (`parseCsvFile()`, in 16 MB pieces, so the file size is limited only by
+the memory for its localizations) is the reverse: reads
 the header to find which optional columns are present, then rebuilds a full
 `lastResult` usable exactly like a completed Run's. Every CSV is read in
 ThunderSTORM's pixel convention (above). A CSV saved by webSMLM before v0.13.4
@@ -4697,7 +4706,8 @@ unaffected), and Load data says so in the log. A CSV exported by Picasso
 (`picasso hdf2ts`) is recognised by its unquoted header and ids starting at 0;
 Picasso keeps its own pixel centres (at *i*·pixel size) and frames from 0 in that
 export, so such a file is read without the half pixel and with frames from 0
-(logged). Two things don't survive
+(logged). Rows without a valid frame, x or y are skipped and counted in the log
+(all formats). Two things don't survive
 the round trip losslessly:
 - `lpx`/`lpy` (the two separate CRLB/precision components) collapse to a
   single combined `uncertainty [nm]` in the CSV; loading sets
@@ -4728,7 +4738,9 @@ see [§9](#9-references-further-reading)). All formats go through one column map
 ThunderSTORM names with a `[unit]` (`x [nm]`), the same names after ShareLoc's
 renaming (`sigma_nm_`, `intensity_photon_`), and the `.smlm` standard names
 (`x_precision`, `y_precision`, `z_precision`, `background`). Columns webSMLM has
-no use for (`id`, `chi2`, …) are listed in the log and dropped.
+no use for (`id`, `chi2`, …) are listed in the log and dropped. An angle is read in
+degrees unless its unit is `rad`. Where a table has both one precision for x and y
+(`uncertainty`) and one per axis (`lpx`, `lpy`), the latter are used.
 
 - An `.smlm` file is a ZIP (deflate or stored, ZIP64 supported) holding
   `manifest.json` and binary tables. Rows are stored one after another, each

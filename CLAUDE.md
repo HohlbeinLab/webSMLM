@@ -89,10 +89,14 @@ what makes GUI and command-line use interchangeable.
   `0x0ABECEDA`) → TIFF (require `t256`/`t257`: UTIF returns one empty IFD for non-TIFF bytes) →
   whole-file (`file.arrayBuffer()`) or streamed (`loadMultiIfdStreaming()`), split at
   `effSliceMin = min(~1.5 GB, readBudget())` (so `memgb=0` streams everything).
-  - Uncompressed frames are decoded by one function on every path, `makeFrameDecoder()`.
+  - Uncompressed frames are decoded by one function on every path, `makeFrameDecoder()`; other pages by
+    `decodeTiffPage()` + `ifdToFloat()`. **Never call `UTIF.decodeImage()` directly**: it returns zeros or wrong values for what it
+    can't decode, which `checkTiffFormat()` refuses. `tiffFramePages()` leaves out previews and refuses pages of another size.
+    The bundled UTIF carries two local corrections (LZW stays at 12 bits, deflate code 32946): keep them when updating it.
+    Test: `tests/io/test-odd-movie-files.mjs` (writes its own files).
   - **BigTIFF** (magic 43, UTIF can't read it) always takes `loadMultiIfdStreaming()`, which reads
-    both formats (8-byte offsets/counts, 20-byte entries); frame strips must be contiguous (checked
-    on the first and last frame). Test: `tests/io/test-bigtiff.mjs`.
+    both formats (8-byte offsets/counts, 20-byte entries). Every page's layout is compared with the first's; a frame is a
+    number (one block) or `{so,sb}` (strips apart or out of order). Test: `tests/io/test-bigtiff.mjs`.
   - **Rotate movie** (`rotateMovie`, 0/90/180/270° clockwise, in "Memory, rotation, GPU & streaming"):
     `makeRotatedStack()` wraps the loaded stack like the crop wrapper (getFrames() only, no cache,
     90/270 swap w/h). `rotateNewStack()` applies the setting to every new load/simulation
@@ -101,7 +105,7 @@ what makes GUI and command-line use interchangeable.
     `loadMovieFiles()`). `analyze()` rotates before its crop. Live-streamed chunks aren't rotated.
     Test: `tests/io/test-rotate-movie.mjs`.
   - Multi-file selection (`loadMovieFilesAuto()`; all TIFF, all ND2 or all FITS, a mix is refused): TIFFs with 1 frame
-    each → `loadTiffSequence()` (natural-sorted); otherwise → `makeConcatStack()` (one recording split over files). Files
+    each → `loadTiffSequence()` (natural-sorted; much larger files are looked into first); otherwise → `makeConcatStack()` (one recording split over files). Files
     are filtered by magic bytes (`movieFileKind()`), not extension; test `tests/io/test-multi-file-formats.mjs`. The same path serves the file input, calibration and
     headless `files`/`calibrationFiles`.
   - **Segmentation model files** are safetensors: `stSniff()` (u64 header length + a JSON header starting
@@ -122,7 +126,7 @@ what makes GUI and command-line use interchangeable.
     only those frames may be *transferred* to workers (a cached stack returns the same array every
     call; transferring it would detach the cache). Guarded by `tests/gpu/test-frame-cache-integrity.mjs`.
   - **Localization files** (Load data, headless `file`): `parseLocTableFile()` dispatches `.csv`
-    (`parseCsvLocs()`), `.hdf5`/`.h5` (Picasso) and `.smlm` (`parseSmlmLocs()`: ZIP + `manifest.json` + binary tables, rows stored
+    (`parseCsvFile()`, in pieces: Chrome returns an empty string above ~0.5 GB; `parseCsvLocs()` for a string, same `csvLocReader()`), `.hdf5`/`.h5` (Picasso) and `.smlm` (`parseSmlmLocs()`: ZIP + `manifest.json` + binary tables, rows stored
     one after another, little-endian; streamed through `DecompressionStream`, pako fallback; frames
     1-based). Both go through `makeLocColumnMapper()` (`LOC_COLUMNS`: header aliases incl. ShareLoc's
     `sigma_nm_` renaming, unit conversion as `v*mul/div` so a CSV value gives exactly `v/px`). `LOC_COLUMNS` is the one
@@ -140,7 +144,10 @@ what makes GUI and command-line use interchangeable.
     index in a multi-table `.smlm`), numbers as in the file, −1 = none. Localizations of different channels are never
     merged (`clusterEventSteps()`, hence FRC linking) nor linked (`linkTracks()`); pairing carries it through. Test:
     `tests/cpu/test-channel-column.mjs`. Reader tests: `tests/io/test-picasso-hdf5.mjs`,
-    `tests/io/test-loc-formats.mjs`.
+    `tests/io/test-loc-formats.mjs`, `tests/io/test-odd-loc-files.mjs`.
+  - A result from a localization file carries `fromCsv` and `pixelEdge` (false for Picasso: its nm count from the first pixel's
+    centre), which `rescaleLoadedCsv()` reads; a terminal `analyze()` passes them on as `result.locSource`. `dropMovie()` is
+    what every load without frames uses to let go of the movie, its crop and rotation wrappers and the raw image.
   - `makeCroppedStack()` (raw-panel crop) replaces `stack` with a sliced wrapper (original kept in
     `originalStack`), so nothing downstream needs offsets; crop bounds ride on the stack for logged
     commands (`cropCmdFields()`). A crop or uncrop does not start the segmentation over: the segmentation stays on and
@@ -392,7 +399,8 @@ what makes GUI and command-line use interchangeable.
 
 - **export** — **Save localisations** (`saveLocalisations()` asks for the format in the page, `#saveLocsModal`:
   a browser's save dialog has no type choice everywhere; its buttons call `exportCSV()`/`exportSmlm()`/`exportPicasso()`,
-  all through `exportLocs(format)`).
+  all through `exportLocs(format)`, which locks the buttons and saves nothing when `_posMoves`, counted by `pcForgetIndex()`, shows
+  that positions changed while the table was written).
   `.smlm` (`buildSmlmBlob()`: ZIP via `zipEntryWriter()`/`zipBlob()`, pako raw deflate, CRC-32, no ZIP64;
   columns from `smlmTableColumns()`, the CSV's set in nm with `LOC_PX_EDGE`, names `LOC_COLUMNS` reads
   back) and Picasso `.hdf5` (`buildPicassoBlob()`: `hdf5LocsHead()` writes a minimal h5py-style file,
@@ -402,7 +410,7 @@ what makes GUI and command-line use interchangeable.
   come from `LOC_COLUMNS` (MODULE: pipeline) through `locOutColumns()`, with compiled per-column accessors (a generic
   `L[key]` lookup is several times slower). Test:
   `tests/io/test-save-loc-formats.mjs` (h5py, and Picasso when `PICASSO_PYTHON`/python3 has it).
-  ThunderSTORM-compatible CSV (`buildCsvText()` returns ~5000-row `parts`, never one
+  ThunderSTORM-compatible CSV (`buildCsvText()`, whose `uncertainty` stays even if some cells are empty, with a warning; returns ~5000-row `parts`, never one
   string). Every save (`saveBlob()`, `pickLocSaveTarget()`/`writeLocSave()`) uses the File System Access
   picker where it exists, else `downloadBlob()` (Firefox/Safari); a file type is
   therefore always asked in the page, one click = one file (**Save plot/image**: `saveImageClicked()`, `#saveImgModal`, a row per

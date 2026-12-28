@@ -87,6 +87,8 @@ const ROSTER = [
   T('io', 'load-clears', 'test-load-clears-state.mjs'),
   T('io', 'drag-drop', 'test-drag-drop.mjs'),
   T('io', 'loc-formats', 'test-loc-formats.mjs'),
+  T('io', 'odd-movies', 'test-odd-movie-files.mjs'),
+  T('io', 'odd-locs', 'test-odd-loc-files.mjs'),
   T('io', 'picasso', 'test-picasso-hdf5.mjs'),
   T('io', 'save-loc-formats', 'test-save-loc-formats.mjs'),
   T('io', 'resident-bytes', 'test-resident-bytes.mjs'),

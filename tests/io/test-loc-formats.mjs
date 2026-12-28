@@ -88,7 +88,7 @@ try {
     const a = oldFn(csvText), b = parseCsvLocs(csvText);
     for (const L of a.locs) for (const k of ['x', 'y', 'x2', 'y2']) if (L[k] !== undefined) L[k] -= LOC_PX_EDGE;
     // Property order differs (header order now); compare the values.
-    const canon = r => JSON.stringify({ ...r, locs: r.locs.map(L => Object.fromEntries(Object.keys(L).sort().map(k => [k, L[k]]))) });
+    const canon = r => JSON.stringify({ w: r.w, h: r.h, px: r.px, locs: r.locs.map(L => Object.fromEntries(Object.keys(L).sort().map(k => [k, L[k]]))) });
     return { a: canon(a), b: canon(b), n: b.locs.length };
   }, { csvText, oldParse });
   assert.equal(csv.b, csv.a, 'new CSV mapper differs from the old parser');

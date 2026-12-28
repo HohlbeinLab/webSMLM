@@ -87,25 +87,25 @@
   ============================================================================
     params           2835  PARAMS registry, param controls, log/terminal helpers, memory defaults
     in/out           3889  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4119  synthetic stack generator ("Simulate movie")
-    validation       6933  ground-truth scoring for simulated data ("Compare to GT")
-    detect           7871  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8107  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           8785  super-resolution accumulation, view, colour maps, plots
-    workers         11742  frame-parallel detect/fit worker pool
-    gpu             12487  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
-    export          15118  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15624  astigmatic width-vs-z bead calibration
-    drift           16037  AIM and cross-correlation drift correction
-    locprecision    17986  NeNA and FRC
-    sSMLM           19167  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19814  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        21909  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23050  single-particle tracking and diffusion coefficients
-    pipeline        25697  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26696  Micro-Manager/pycromanager bridge (experimental)
-    table           30188  localizations table, filters, histograms, clustering
-    headless API    30832  window.webSMLM.analyze()/analyzeBatch()
+    simulation       4120  synthetic stack generator ("Simulate movie")
+    validation       7009  ground-truth scoring for simulated data ("Compare to GT")
+    detect           7947  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8183  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           8861  super-resolution accumulation, view, colour maps, plots
+    workers         11820  frame-parallel detect/fit worker pool
+    gpu             12565  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
+    export          15196  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15712  astigmatic width-vs-z bead calibration
+    drift           16125  AIM and cross-correlation drift correction
+    locprecision    18074  NeNA and FRC
+    sSMLM           19255  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          19902  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        21997  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23138  single-particle tracking and diffusion coefficients
+    pipeline        25785  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26784  Micro-Manager/pycromanager bridge (experimental)
+    table           30339  localizations table, filters, histograms, clustering
+    headless API    30983  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -299,7 +299,7 @@ UTIF.decode._decompress = function(img,ifds, data, off, len, cmpr, tgt, toff, fo
 	else if(cmpr==5) UTIF.decode._decodeLZW(data, off, tgt, toff);
 	else if(cmpr==6) UTIF.decode._decodeOldJPEG(img, data, off, len, tgt, toff);
 	else if(cmpr==7) UTIF.decode._decodeNewJPEG(img, data, off, len, tgt, toff);
-	else if(cmpr==8) {  var src = new Uint8Array(data.buffer,off,len);  var bin = pako["inflate"](src);  for(var i=0; i<bin.length; i++) tgt[toff+i]=bin[i];  }
+	else if(cmpr==8 || cmpr==32946) {  var src = new Uint8Array(data.buffer,off,len);  var bin = pako["inflate"](src);  for(var i=0; i<bin.length; i++) tgt[toff+i]=bin[i];  }
 	else if(cmpr==32767) UTIF.decode._decodeARW(img, data, off, len, tgt, toff);
 	else if(cmpr==32773) UTIF.decode._decodePackBits(data, off, len, tgt, toff);
 	else if(cmpr==32809) UTIF.decode._decodeThunder (data, off, len, tgt, toff);
@@ -997,7 +997,7 @@ UTIF.decode._decodeLZW = function(data, off, tgt, toff)
 
 				chrl=(chrl+nil+3)&~0x03;
 			}
-			if(totl+1==(1<<bits)) bits++;
+			if(totl+1==(1<<bits) && bits<12) bits++;
 		}
 		else
 		{
@@ -1013,7 +1013,7 @@ UTIF.decode._decodeLZW = function(data, off, tgt, toff)
 				copy(chr,chrl,tgt,toff,nil);  toff += nil;
 				chrl=(chrl+nil+3)&~0x03;
 			}
-			if(totl+1==(1<<bits)) bits++;
+			if(totl+1==(1<<bits) && bits<12) bits++;
 		}
 		OldCode = Code;
 	}
@@ -1769,7 +1769,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.2-dev · build 2026-12-28a</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.2-dev · build 2026-12-28b</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -4094,6 +4094,7 @@ function makeCroppedStack(rawStack, x0, y0, x1, y1){
   return {w:cw, h:ch, n:rawStack.n, px:rawStack.px, streaming:!!rawStack.streaming,
     // Crop bounds on the stack, for cropCmdFields() in logged commands.
     cropX0:x0, cropY0:y0, cropX1:x1, cropY1:y1,
+    get residentBytes(){ return rawStack.residentBytes||0; },   // the uncropped movie stays in memory
     getFrame(){ throw new Error('Cropped stack: use getFrames()'); },   // getFrames() is the only interface used
     async getFrames(s,e){ return (await rawStack.getFrames(s,e)).map(cropOne); }};
 }
@@ -6079,17 +6080,46 @@ function showPsfSlice(zi){
   drawPsfPreviewSlice(zi);
 }
 
-// decode a single UTIF IFD -> Float32 grayscale (native depth; always LE bytes)
+// First value of a tag of a UTIF IFD.
+function tiffTag(ifd,t,def){ const v=ifd['t'+t]; return v&&v.length ? v[0] : def; }
+// Refuses what the TIFF readers can't decode (UTIF would return zeros or wrong values without an error). fmt: 1/4
+// unsigned, 2 signed, 3 float; pred: the compression predictor (UTIF undoes 2, for 8 and 16 bits only).
+const TIFF_COMPRESSIONS=new Set([1,3,4,5,6,7,8,32767,32773,32809,32946,34713]);
+const TIFF_COMPRESSION_NAMES={34712:'JPEG 2000',33003:'JPEG 2000',33005:'JPEG 2000',34887:'LERC',34925:'LZMA',50000:'Zstandard',50001:'WebP',50002:'JPEG XL'};
+function checkTiffFormat({bps,fmt=1,cmpr=1,pred=1}){
+  const no=what=>{ throw new Error(`${what} is not supported — save the file as an uncompressed 16- or 32-bit TIFF, for example with Fiji`); };
+  if(!TIFF_COMPRESSIONS.has(cmpr)) no(`TIFF compression ${cmpr}${TIFF_COMPRESSION_NAMES[cmpr]?` (${TIFF_COMPRESSION_NAMES[cmpr]})`:''}`);
+  if(![1,2,4,8,16,32].includes(bps)) no(`${bps}-bit TIFF`);
+  if(fmt===3 ? bps!==32 : ![1,2,4].includes(fmt)) no(`${bps}-bit TIFF with sample format ${fmt}${fmt===3?' (floating point)':''}`);
+  if(cmpr!==1 && pred!==1 && !(pred===2 && (bps===8||bps===16))) no(`TIFF compression with predictor ${pred} (${bps}-bit)`);
+}
+function decodeTiffPage(buf, ifd){
+  checkTiffFormat({bps:tiffTag(ifd,258,1), fmt:tiffTag(ifd,339,1), cmpr:tiffTag(ifd,259,1), pred:tiffTag(ifd,317,1)});
+  UTIF.decodeImage(buf, ifd);
+}
+// The pages of a TIFF that are frames: reduced-size copies (NewSubfileType bit 0, thumbnails) are left out; the others
+// must have the size of the first.
+function tiffFramePages(ifds, onLog=()=>{}){
+  const pages=ifds.filter((d,i)=>!i || !(tiffTag(d,254,0)&1)), w=tiffTag(pages[0],256,0), h=tiffTag(pages[0],257,0);
+  if(pages.length<ifds.length) onLog(`(${ifds.length-pages.length} reduced-size preview page(s) skipped)`);
+  pages.forEach((d,i)=>checkTiffPageSize(i, tiffTag(d,256,0), tiffTag(d,257,0), w, h));
+  return pages;
+}
+function checkTiffPageSize(i, pw, ph, w, h){
+  if(pw!==w || ph!==h) throw new Error(`page ${i+1} is ${pw}×${ph} px, page 1 is ${w}×${h} px — all frames of a movie must have the same size`);
+}
+// Decoded UTIF IFD -> Float32 grayscale (the first sample of each pixel).
 function ifdToFloat(ifd,w,h){
-  const bps=(ifd.t258&&ifd.t258[0])||8, spp=(ifd.t277&&ifd.t277[0])||1, fmt=(ifd.t339&&ifd.t339[0])||1;
-  const b=ifd.data, g=new Float32Array(w*h), dv=new DataView(b.buffer,b.byteOffset,b.byteLength);
+  const bps=tiffTag(ifd,258,1), fmt=tiffTag(ifd,339,1), n=w*h, g=new Float32Array(n);
+  const step=tiffTag(ifd,284,1)===2 ? 1 : tiffTag(ifd,277,1);   // planar configuration 2: the samples lie one plane after another
+  const b=ifd.data, dv=new DataView(b.buffer,b.byteOffset,b.byteLength);
   // UTIF normalises 16-bit samples to LE in-place, but leaves 32-bit samples in
   // the file's byte order, so read those with the IFD's endianness (ifd.isLE).
   const le32 = ifd.isLE!==false;
-  if(bps===16)              for(let i=0;i<w*h;i++) g[i]=dv.getUint16(i*2*spp,true);
-  else if(bps===8)          for(let i=0;i<w*h;i++) g[i]=b[i*spp];
-  else if(bps===32&&fmt===3)for(let i=0;i<w*h;i++) g[i]=dv.getFloat32(i*4*spp,le32);
-  else { const r=UTIF.toRGBA8(ifd); for(let i=0;i<w*h;i++) g[i]=r[i*4]; }
+  if(bps===16){ if(fmt===2) for(let i=0;i<n;i++) g[i]=dv.getInt16(i*2*step,true); else for(let i=0;i<n;i++) g[i]=dv.getUint16(i*2*step,true); }
+  else if(bps===8){ if(fmt===2) for(let i=0;i<n;i++) g[i]=dv.getInt8(i*step); else for(let i=0;i<n;i++) g[i]=b[i*step]; }
+  else if(bps===32){ const get=fmt===3?'getFloat32':fmt===2?'getInt32':'getUint32'; for(let i=0;i<n;i++) g[i]=dv[get](i*4*step,le32); }
+  else { const r=UTIF.toRGBA8(ifd); for(let i=0;i<n;i++) g[i]=r[i*4]; }
   return g;
 }
 
@@ -6214,13 +6244,16 @@ async function loadNd2File(file, onLog=log){
   if(frameIntervalMs) scaleParts.push(`frame interval ${frameIntervalMs.toFixed(2)} ms (from per-frame timestamps)`);
   onLog(`${n} frame(s) · ${w}×${h} · 16-bit`+(scaleParts.length?` · file's own metadata: ${scaleParts.join(', ')} — Pixel size (nm)/Frame time (s) NOT auto-updated, set them by hand if you want to use this.`:'.'));
   if(cameraInfo) onLog(`camera: ${cameraInfo}`);
-  const rawBytes=w*h*2;
+  // A row can be padded (odd widths): uiWidthBytes is its full length.
+  const rowBytes=Math.max(w*2, attrs.uiWidthBytes||0), rawBytes=h*rowBytes;
   // Fast path for a 2-byte-aligned offset (direct Uint16Array view); else the
   // DataView loop (alignment isn't guaranteed by the format).
   const decodeOne=(buf,byteOff)=>{
     const g=new Float32Array(w*h);
-    if(byteOff%2===0) g.set(new Uint16Array(buf,byteOff,w*h));
-    else{ const dv=new DataView(buf,byteOff,rawBytes); for(let i=0;i<w*h;i++) g[i]=dv.getUint16(i*2,true); }
+    if(byteOff%2===0 && rowBytes%2===0){
+      if(rowBytes===w*2) g.set(new Uint16Array(buf,byteOff,w*h));
+      else for(let y=0;y<h;y++) g.set(new Uint16Array(buf,byteOff+y*rowBytes,w), y*w);
+    }else{ const dv=new DataView(buf,byteOff,rawBytes); for(let y=0,i=0;y<h;y++) for(let x=0;x<w;x++) g[i++]=dv.getUint16(y*rowBytes+x*2,true); }
     return g;
   };
   // One slice per batch; each frame decoded at its own offset (chunk headers
@@ -6245,8 +6278,8 @@ async function isFitsFile(f){
   return String.fromCharCode(...b)==='SIMPLE';
 }
 // One 80-character header card: `KEY = value / comment`. Values: quoted
-// string ('' escapes a quote), logical T/F, or number (Fortran exponents parse
-// with Number()). Valueless cards (COMMENT/HISTORY/blank/END) return {key,raw}.
+// string ('' escapes a quote), logical T/F, or number (also with a Fortran D
+// exponent). Valueless cards (COMMENT/HISTORY/blank/END) return {key,raw}.
 function fitsParseCard(card){
   const key=card.slice(0,8).trim();
   if(key==='END') return {key,value:undefined};
@@ -6263,7 +6296,7 @@ function fitsParseCard(card){
   const tok=(slash>=0?rest.slice(0,slash):rest).trim();
   if(tok==='T') return {key,value:true};
   if(tok==='F') return {key,value:false};
-  const num=Number(tok);
+  const num=Number(tok.replace(/^([+-]?[\d.]+)[Dd]([+-]?\d+)$/,'$1E$2'));
   return {key,value:Number.isFinite(num)?num:tok};
 }
 // Parses cards until END: {headerSize (padded to 2880), cards (last write
@@ -6319,11 +6352,23 @@ async function loadFitsFile(file, onLog=log){
   // FITS stores row 1 at the bottom (Pence et al. 2010, A&A 524, A42 §5.1),
   // so output row y comes from source row h−1−y. Consistent with the sample's
   // SUBRECT card, but not checked against an asymmetric real image.
+  // Pixels without a value (BLANK for integers, NaN for floats) get the frame's median: neutral for detection.
+  const blank = bitpix>0 && Number.isFinite(cards.BLANK) ? cards.BLANK : NaN;
+  let blankSaid=false;
   const decodeOne=(buf)=>{
-    const dv=new DataView(buf), g=new Float32Array(w*h);
+    const dv=new DataView(buf), g=new Float32Array(w*h), holes=[];
     for(let row=0; row<h; row++){
       const srcRow=h-1-row, rowOff=srcRow*w*bp.bytes, outOff=row*w;
-      for(let x=0;x<w;x++) g[outOff+x]=dv[bp.get](rowOff+x*bp.bytes,false)*bscale+bzero;   // big-endian, per the FITS standard
+      for(let x=0;x<w;x++){
+        const v=dv[bp.get](rowOff+x*bp.bytes,false);   // big-endian, per the FITS standard
+        if(v===blank || v!==v) holes.push(outOff+x);
+        g[outOff+x]=v*bscale+bzero;
+      }
+    }
+    if(holes.length){
+      const drop=new Set(holes), ok=g.filter((v,i)=>!drop.has(i)).sort(), med=ok.length ? ok[ok.length>>1] : 0;
+      for(const i of holes) g[i]=med;
+      if(!blankSaid){ blankSaid=true; onLog(`!!! FITS: pixels without a value (BLANK or NaN) are filled with the median of their frame (${holes.length.toLocaleString()} in the first such frame).`); }
     }
     return g;
   };
@@ -6348,13 +6393,13 @@ const PX_HINT_MIN_NM=1, PX_HINT_MAX_NM=100000;
 function tiffScaleHint(ifd0, desc){
   const um=/unit=(\S+)/i.exec(desc);
   const isMicron=um && /^(µm|um|microns?|\\u00b5m)$/i.test(um[1]);
-  const fi=/finterval=([\d.]+)/i.exec(desc);
+  const fi=/finterval=([\d.]+(?:e[+-]?\d+)?)/i.exec(desc), ms=fi ? +fi[1]*1000 : 0;
   const parts=[];
   if(isMicron && ifd0.t282 && ifd0.t282[0]>0){
     const pxNm=1000/ifd0.t282[0];
     if(pxNm>=PX_HINT_MIN_NM && pxNm<=PX_HINT_MAX_NM) parts.push(`pixel size ≈ ${pxNm.toFixed(1)} nm/px (XResolution+unit)`);
   }
-  if(fi && +fi[1]>0) parts.push(`frame interval ${(+fi[1]*1000).toFixed(1)} ms (finterval)`);
+  if(ms>0) parts.push(`frame interval ${ms>=1 ? ms.toFixed(1) : +ms.toPrecision(3)} ms (finterval)`);
   return parts.length ? `file's own metadata: ${parts.join(', ')} — Pixel size (nm)/Frame time (s) NOT auto-updated, set them by hand if you want to use this.` : '';
 }
 // Micro-Manager's per-frame JSON metadata (tag 51123 on every IFD). UTIF keeps
@@ -6390,19 +6435,18 @@ function mmMetadataHint(ifds){
   return parts.length ? `Micro-Manager metadata: ${parts.join(', ')} — Pixel size (nm)/Frame time (s) NOT auto-updated, set them by hand if you want to use this.` : '';
 }
 // Decoder for one uncompressed frame: its bytes at `off` of `buf` into the Float32Array g (8/16/32-bit integers
-// or 32-bit floats, the first of spp interleaved samples). A typed-array view with a bulk set() where the
+// signed when fmt is 2, or 32-bit floats; the first of spp interleaved samples). A typed-array view with a bulk set() where the
 // layout allows (single sample, little-endian, aligned; ~45x faster), else a DataView loop.
 function makeFrameDecoder({w,h,bps,spp,fmt,isLE}){
   const n=w*h, bytes=bps>>3, rawBytes=n*bytes*spp;
-  const Fast = bps===8 ? Uint8Array : bps===16 ? Uint16Array : bps===32 ? (fmt===3?Float32Array:Uint32Array) : null;
+  const s=fmt===2, Fast = bps===8 ? (s?Int8Array:Uint8Array) : bps===16 ? (s?Int16Array:Uint16Array) : bps===32 ? (fmt===3?Float32Array:s?Int32Array:Uint32Array) : null;
   return (buf,off,g)=>{
     if(!Fast) throw new Error(`unsupported bit depth ${bps}`);
     if(spp===1 && (bps===8 || isLE && off%bytes===0)){ g.set(new Fast(buf,off,n)); return g; }
-    if(bps===8){ const u=new Uint8Array(buf,off,rawBytes); for(let i=0;i<n;i++) g[i]=u[i*spp]; return g; }
+    if(bps===8){ const u=new Fast(buf,off,rawBytes); for(let i=0;i<n;i++) g[i]=u[i*spp]; return g; }
     const d=new DataView(buf,off,rawBytes), step=bytes*spp;
-    if(bps===16)     for(let i=0;i<n;i++) g[i]=d.getUint16(i*step,isLE);
-    else if(fmt===3) for(let i=0;i<n;i++) g[i]=d.getFloat32(i*step,isLE);
-    else             for(let i=0;i<n;i++) g[i]=d.getUint32(i*step,isLE);
+    const get=bps===16 ? (s?'getInt16':'getUint16') : fmt===3 ? 'getFloat32' : s ? 'getInt32' : 'getUint32';
+    for(let i=0;i<n;i++) g[i]=d[get](i*step,isLE);
     return g;
   };
 }
@@ -6427,8 +6471,7 @@ async function loadTiffFile(file, onLog=log){
   // UTIF.decode() returns one empty IFD for non-TIFF bytes: require the raw
   // t256/t257 dimension tags before trusting this path.
   if(hifds && hifds.length===1 && hifds[0].t256 && hifds[0].t256[0]>0 && hifds[0].t257 && hifds[0].t257[0]>0){
-    UTIF.decodeImage(head, hifds[0]);
-    const w=hifds[0].width, h=hifds[0].height;
+    const w=hifds[0].t256[0], h=hifds[0].t257[0];   // the head may hold only part of the pixels: nothing is decoded here
     const dv=t=>{ const v=hifds[0][t]; return !v?'':(typeof v==='string'?v:(v.join?v.join(''):String(v))); };
     const m=/images=(\d+)/i.exec(dv('t270'));
     const declared=m?+m[1]:0;
@@ -6440,6 +6483,7 @@ async function loadTiffFile(file, onLog=log){
     // hence <=). Smaller files use the whole-file path (correct and cached).
     if(fileSize>effSliceMin && declared>1 && cmpr===1 && rawBytes>0 && base+declared*rawBytes<=fileSize){
       const fmt=(hifds[0].t339&&hifds[0].t339[0])||1;
+      checkTiffFormat({bps,fmt});
       const isLE=new DataView(head,0,2).getUint16(0,true)===0x4949;
       const px=paramValue('pxnm');
       onLog(`File: ${declared} frames · ${w}×${h} · ${fmtBytes(fileSize)} on disk`);
@@ -6602,7 +6646,8 @@ async function loadTiffSequence(fileList, onLog=log){
     // check).
     if(!ifds.length || !ifds[0].t256 || !(ifds[0].t256[0]>0) || !ifds[0].t257 || !(ifds[0].t257[0]>0))
       throw new Error(`${f.name}: not a readable TIFF file`);
-    UTIF.decodeImage(buf, ifds[0]);
+    if(ifds.filter((d,i)=>!i || !(tiffTag(d,254,0)&1)).length>1) throw new Error(`${f.name}: holds ${ifds.length} pages, while the first file holds one frame — select files of one kind`);
+    try{ decodeTiffPage(buf, ifds[0]); }catch(e){ throw new Error(`${f.name}: ${e.message||e}`); }
     return ifds[0];
   };
   const ifd0=await decodeOne(files[0]);
@@ -6666,7 +6711,7 @@ async function movieFileKind(f){
   return await isNd2File(f) ? 'ND2' : await isFitsFile(f) ? 'FITS' : await isTiffFile(f) ? 'TIFF' : null;
 }
 // Multi-file selection (all TIFF, all ND2 or all FITS) -> one stack, natural-sorted by name. TIFFs with 1 frame
-// each -> loadTiffSequence(); everything else -> the files' own stacks end to end (makeConcatStack(), each via
+// each -> loadTiffSequence() (a file much larger than the first is looked into, it may hold more); everything else -> the files' own stacks end to end (makeConcatStack(), each via
 // loadTiffFile()).
 async function loadMovieFilesAuto(fileList, onLog=log){
   const all=[...fileList];
@@ -6679,7 +6724,9 @@ async function loadMovieFilesAuto(fileList, onLog=log){
   // Buffer file 1's log lines until the mode is known, so a chunk-mode summary
   // prints first.
   const buffered=[];
-  const first=await loadTiffFile(files[0], m=>buffered.push(m)), oneEach=first.n===1;
+  const first=await loadTiffFile(files[0], m=>buffered.push(m));
+  let oneEach=first.n===1;
+  if(oneEach) for(const f of files) if(f.size>1.5*files[0].size && (await loadTiffFile(f, ()=>{})).n>1){ oneEach=false; break; }
   if(oneEach && found[0]==='TIFF' && !(await isBigTiffFile(files[0]))){ buffered.forEach(onLog); return loadTiffSequence(files, onLog); }   // re-decodes file 1, which is tiny
   onLog(oneEach ? `Multi-file stack: ${files.length} ${found[0]} files, one frame per file.`
     : `Multi-file stack: ${files.length} files, each treated as a CHUNK of one continuous recording (not one frame per file).`);
@@ -6700,7 +6747,7 @@ async function loadMovieFilesAuto(fileList, onLog=log){
 
 // Stream a large multi-IFD TIFF: follow the IFD chain via File.slice to build a
 // per-frame strip-offset table (frames stay on disk), then read each frame on
-// demand. Uncompressed strips only. Validated against a 4.1 GB MMStack.
+// demand. Uncompressed strips only, in any order. Validated against a 4.1 GB MMStack.
 async function loadMultiIfdStreaming(file, fileSize, onLog=log){
   const rd=async(o,n)=>new DataView(await file.slice(o,Math.min(fileSize,o+n)).arrayBuffer());
   const hd=await rd(0,16), isLE=hd.getUint16(0,true)===0x4949;
@@ -6745,44 +6792,68 @@ async function loadMultiIfdStreaming(file, fileSize, onLog=log){
   // IFD 0 -> dimensions / format
   const ifd0=await readIfd(off);
   if(!ifd0) throw new Error('could not read the first IFD');
-  const w=await first(ifd0,256,0), h=await first(ifd0,257,0), bps=await first(ifd0,258,8),
-        spp=await first(ifd0,277,1), fmt=await first(ifd0,339,1);
-  if((await first(ifd0,259,1))!==1) throw new Error(`compressed ${big?'BigTIFF':'multi-IFD'} stacks are not supported`);
+  // What a frame looks like, from the tags that describe it.
+  const layoutOf=async ifd=>({w:await first(ifd,256,0), h:await first(ifd,257,0), bps:await first(ifd,258,1), spp:await first(ifd,284,1)===2 ? 1 : await first(ifd,277,1),
+    fmt:await first(ifd,339,1), cmpr:await first(ifd,259,1)});
+  const L0=await layoutOf(ifd0), {w,h,bps,spp,fmt}=L0;
+  if(L0.cmpr!==1) throw new Error(`compressed ${big?'BigTIFF':'multi-IFD'} stacks are not supported`);
   if(!w||!h) throw new Error('could not read image dimensions');
+  checkTiffFormat({bps,fmt});
+  if(bps<8) throw new Error(`${bps}-bit TIFF is not supported when streaming`);
   const rawBytes=w*h*(bps>>3)*spp, px=paramValue('pxnm');
-  // Frames are read as one block from their first strip, so a frame's strips
-  // must be back to back (true for ImageJ, Micro-Manager, NIS/BigTIFF writers
-  // seen so far). Checked on the first and the last frame.
-  const checkContiguous=async ifd=>{
+  // The raw layout entries of an IFD as text: equal to the first frame's for nearly every frame, and only read in full if not.
+  const LAYOUT_TAGS=new Set([254,256,257,258,259,277,284,339]);
+  const entriesOf=ifd=>{ let t=''; for(let i=0;i<ifd.n;i++){ const e=CNT+i*ENT, tag=u16(ifd.dv,e); if(LAYOUT_TAGS.has(tag)) for(let k=0;k<ENT;k+=2) t+=u16(ifd.dv,e+k)+','; } return t; };
+  const entries0=entriesOf(ifd0);
+  // Where a frame's pixels are: the offset of one block, or {so,sb} when its strips are not back to back in order.
+  const frameAt=async ifd=>{
     const so=await tagValues(ifd,273), sb=await tagValues(ifd,279);
-    if(!so||!sb||so.length!==sb.length) throw new Error('missing strip offsets/byte counts');
-    let total=0; for(let k=0;k<so.length;k++){ total+=sb[k]; if(k && so[k]!==so[k-1]+sb[k-1]) throw new Error('frame strips are not contiguous (not supported)'); }
-    if(total<rawBytes) throw new Error('strip byte counts smaller than one frame');
+    if(!so || !sb && so.length>1 || sb && so.length!==sb.length) throw new Error(await first(ifd,322,0) ? 'tiled TIFF files are not supported when streaming' : 'missing strip offsets/byte counts');
+    if(sb && sb.reduce((a,b)=>a+b,0)<rawBytes) throw new Error('strip byte counts smaller than one frame');
+    if(so.length===1) return so[0];
+    return so.every((o,k)=>!k || o===so[k-1]+sb[k-1]) ? so[0] : {so,sb};
   };
-  await checkContiguous(ifd0);
+  const startOf=f=>typeof f==='number' ? f : Math.min(...f.so), endOf=f=>typeof f==='number' ? f+rawBytes : Math.max(...f.so.map((o,k)=>o+f.sb[k]));
   onLog(`Large multi-IFD ${big?'BigTIFF ':''}stack (${fmtBytes(fileSize)}) — indexing frame offsets…`);
-  const offsets=[]; let lastYield=performance.now(), lastIfd=null;
+  const frames=[]; let lastYield=performance.now(), page=0, outside=0, previews=0;
   while(off>0 && off+CNT<=fileSize){               // follow the IFD chain
-    const ifd = offsets.length ? await readIfd(off) : ifd0;
+    const ifd = page ? await readIfd(off) : ifd0;
     if(!ifd) break;
-    const so=await first(ifd,273,0);
-    if(so>0 && so+rawBytes<=fileSize){ offsets.push(so); lastIfd=ifd; }
     off=ifd.next;
-    if(performance.now()-lastYield>60){ setProg(100*(offsets[offsets.length-1]||0)/fileSize);
-      $('rawInfo').textContent=`indexing frame ${offsets.length.toLocaleString()}…`; await tick(); lastYield=performance.now(); }
+    if(page++ && entriesOf(ifd)!==entries0){
+      if(await first(ifd,254,0)&1){ previews++; continue; }
+      const L=await layoutOf(ifd);
+      checkTiffPageSize(page-1, L.w, L.h, w, h);
+      if(L.bps!==bps || L.spp!==spp || L.fmt!==fmt || L.cmpr!==1) throw new Error(`page ${page} is stored differently from page 1 (bit depth, sample format, samples per pixel or compression) — all frames of a movie must have the same format`);
+    }
+    const f=await frameAt(ifd);
+    if(startOf(f)>0 && endOf(f)<=fileSize) frames.push(f); else outside++;
+    if(performance.now()-lastYield>60){ setProg(100*(frames.length ? startOf(frames[frames.length-1]) : 0)/fileSize);
+      $('rawInfo').textContent=`indexing frame ${frames.length.toLocaleString()}…`; await tick(); lastYield=performance.now(); }
   }
   setProg(null);
-  const n=offsets.length;
+  const n=frames.length;
   if(!n) throw new Error('no image frames found');
-  if(lastIfd && lastIfd!==ifd0) await checkContiguous(lastIfd);
+  if(previews) onLog(`(${previews} reduced-size preview page(s) skipped)`);
+  if(off>0) onLog('!!! The list of pages ends early (incomplete copy or download?) — only the pages found are used.');
+  if(outside) onLog(`!!! ${outside.toLocaleString()} page(s) skipped: their pixels lie beyond the end of the file (incomplete copy or download?).`);
   onLog(`indexed ${n.toLocaleString()} frames · ${w}×${h} · ${bps}-bit (${isLE?'LE':'BE'}${big?', BigTIFF':''}).`);
   const decodeInto=makeFrameDecoder({w,h,bps,spp,fmt,isLE});
-  // One slice per batch: frames are near-contiguous (small IFD gaps between),
-  // so read [firstOffset, lastOffset+frame] once and index within it.
+  // Frame f from buf, which starts at file offset `base`.
+  const decodeFrame=(buf,base,f)=>{
+    const g=new Float32Array(w*h);
+    if(typeof f==='number') return decodeInto(buf, f-base, g);
+    const all=new Uint8Array(f.sb.reduce((a,b)=>a+b,0)); let at=0;
+    f.so.forEach((o,k)=>{ all.set(new Uint8Array(buf,o-base,f.sb[k]),at); at+=f.sb[k]; });
+    return decodeInto(all.buffer, 0, g);
+  };
+  // One slice per batch when its frames lie close together (small IFD gaps between), else one per frame.
   const getFrames=async(s,e)=>{ e=Math.min(e,n); if(e<=s) return [];
-    const start=offsets[s], end=offsets[e-1]+rawBytes;
-    const buf=await file.slice(start,end).arrayBuffer(), out=new Array(e-s);
-    for(let i=s;i<e;i++) out[i-s]=decodeInto(buf, offsets[i]-start, new Float32Array(w*h));
+    let lo=Infinity, hi=0;
+    for(let i=s;i<e;i++){ lo=Math.min(lo,startOf(frames[i])); hi=Math.max(hi,endOf(frames[i])); }
+    const out=new Array(e-s), together=hi-lo<=Math.max(8*(e-s)*rawBytes, 64*1048576);
+    const buf=together ? await file.slice(lo,hi).arrayBuffer() : null;
+    for(let i=s;i<e;i++){ const f=frames[i]; out[i-s] = buf ? decodeFrame(buf,lo,f) : decodeFrame(await file.slice(startOf(f),endOf(f)).arrayBuffer(), startOf(f), f); }
     return out; };
   return {w,h,n,px,sliced:true,getFrames,getFrame(){ throw new Error('sliced stack: use getFrames()'); }};
 }
@@ -6791,11 +6862,12 @@ async function loadMultiIfdStreaming(file, fileSize, onLog=log){
 // ImageJ stack (one IFD, "images=N") or a multi-IFD stack.
 async function loadTiff(fileBuf, fileSize, onLog=log){
   if(typeof UTIF==='undefined') throw new Error('TIFF decoder failed to initialise.');
-  const ifds=UTIF.decode(fileBuf);
+  let ifds=UTIF.decode(fileBuf);
   // Non-TIFF bytes decode to one empty IFD: check t256/t257 for a clean error.
   if(!ifds.length || !ifds[0].t256 || !(ifds[0].t256[0]>0) || !ifds[0].t257 || !(ifds[0].t257[0]>0))
     throw new Error('not a TIFF, ND2 or FITS file, or the file is damaged (no valid image dimensions found)');
-  UTIF.decodeImage(fileBuf, ifds[0]);                 // decode first -> dimensions
+  ifds=tiffFramePages(ifds, onLog);
+  decodeTiffPage(fileBuf, ifds[0]);                 // decode first -> dimensions
   const w=ifds[0].width, h=ifds[0].height, n=ifds.length, px=paramValue('pxnm');
   const frameBytes=w*h*4, need=n*frameBytes, budget=readBudget();
   onLog(`File: ${n} frames · ${w}×${h} · ${fmtBytes(fileSize)} on disk`);
@@ -6814,12 +6886,16 @@ async function loadTiff(fileBuf, fileSize, onLog=log){
   const mmHint=mmMetadataHint(ifds); if(mmHint) onLog(mmHint);
   // Safety net: even without an images= record, a single IFD in a file far
   // larger than one frame means frames are going unread. Infer the count from
-  // the file size rather than silently analysing a fraction of the data.
-  if(!declared && n===1){
+  // the file size rather than silently analysing a fraction of the data. Not when the IFD itself lies among those
+  // bytes, nor for a few frames' worth that is no whole number of frames: that is metadata.
+  if(!declared && n===1 && tiffTag(ifds[0],259,1)===1){
     const bps0=(ifds[0].t258&&ifds[0].t258[0])||8, spp0=(ifds[0].t277&&ifds[0].t277[0])||1;
     const raw0=w*h*(bps0>>3)*spp0, base0=(ifds[0].t273&&ifds[0].t273[0])||0;
     const guess=raw0>0?Math.floor((fileBuf.byteLength-base0)/raw0):0;
-    if(guess>1){
+    const hd=new DataView(fileBuf), ifdAt=hd.getUint32(4, hd.getUint16(0,true)===0x4949), tail=raw0>0?(fileBuf.byteLength-base0)%raw0:0;
+    const ifdInside=ifdAt>=base0+raw0 && ifdAt<base0+guess*raw0;
+    if(guess>1 && (ifdInside || (guess<10 && tail>raw0/20))) onLog(`One frame; the other ${fmtBytes(fileBuf.byteLength-base0-raw0)} of the file are metadata, not frames.`);
+    else if(guess>1){
       declared=guess;
       onLog(`!!! Only 1 IFD, but the file holds ~${guess} frames of raw data.`);
       onLog(`No images= record found; inferring the count from the file size.`);
@@ -6887,7 +6963,7 @@ async function loadTiff(fileBuf, fileSize, onLog=log){
     onLog(`${reason} streaming in heaps of ≤${cf} frames (~${fmtBytes(cf*frameBytes)} each).`);
     let start=-1, heap=[];
     const build=s=>{ const end=Math.min(n,s+cf), out=[];
-      for(let i=s;i<end;i++){ const ifd=ifds[i]; UTIF.decodeImage(fileBuf, ifd);
+      for(let i=s;i<end;i++){ const ifd=ifds[i]; decodeTiffPage(fileBuf, ifd);
         out.push(ifdToFloat(ifd,w,h)); ifd.data=null; } return out; };
     const ensure=fi=>{ if(fi>=start && fi<start+heap.length) return;
       let s=Math.floor(fi/cf)*cf;
@@ -6909,7 +6985,7 @@ async function loadTiff(fileBuf, fileSize, onLog=log){
     try{
       const frames=new Array(n);
       for(let fi=0; fi<n; fi++){
-        if(fi>0) UTIF.decodeImage(fileBuf, ifds[fi]);
+        if(fi>0) decodeTiffPage(fileBuf, ifds[fi]);
         frames[fi]=ifdToFloat(ifds[fi],w,h);
         ifds[fi].data=null;                           // free raw bytes as we go
         if(fi%20===0){ setProg(100*fi/n);
@@ -10326,7 +10402,9 @@ async function pcGpuFrameNow(g,p,x0,y0,s,ow,oh,cap,norm,opts){
 // GW, GH, lpMax, hasC, gpu | worker | local}. key.n = how many of key.locs it has seen, n = the in-domain ones
 // (gridN sorted, tn in the tail). _pcFramesDrawn counts the frames that reached the panel (a test hook).
 let _pcIndex=null, _pcIndexSeq=0, _pcTimer=0, _pcFramesDrawn=0, _pcLiveNorm=null;   // _pcLiveNorm: pcLiveNorm()'s state
+let _posMoves=0;   // counts in-place changes of positions; exportLocs() refuses a table written across one
 function pcForgetIndex(){
+  _posMoves++;
   _cellMarks=new WeakMap();   // positions moved: cell numbers are read from the mask again
   const X=_pcIndex; _pcIndex=null;
   if(!X || !_pcLiveNorm || _pcLiveNorm.locs===X.key.locs) _pcLiveNorm=null;   // its locs moved or reordered too
@@ -15163,7 +15241,7 @@ const CSV_TEXT_MAX_CHARS=500_000_000;
 // ThunderSTORM-compatible CSV from locs, returned as ~5000-row chunk strings
 // (`parts`, for new Blob(parts)), never one huge string. Pure. ThunderSTORM
 // skips every row with an empty cell, so an optional column that is empty for
-// only some locs is left out whole (named in `omitted`).
+// only some locs is left out whole (named in `omitted`); uncertainty stays, nNoUnc counts its empty cells.
 function buildCsvText(locs, px, sigPSF){
   const {cols, omitted}=locOutColumns(locs, px, sigPSF, true), nc=cols.length;
   // "id [webSMLM]" marks a webSMLM export (positions in ThunderSTORM's
@@ -15171,16 +15249,18 @@ function buildCsvText(locs, px, sigPSF){
   // (an unknown [unit] is dropped) and regenerates ids anyway. ASCII only.
   const parts=['"id [webSMLM]",'+cols.map(c=>`"${c.name}${c.unit?` [${c.unit}]`:''}"`).join(',')+'\n'];
   const get=cols.map(c=>c.get), dec=cols.map(c=>c.dec);
-  let buf=[], nNoSigma=0;
+  const unc=cols.findIndex(c=>c.name==='uncertainty');
+  let buf=[], nNoSigma=0, nNoUnc=0;
   for(let i=0;i<locs.length;i++){
     const L=locs[i]; if(!(L.sigma>0)) nNoSigma++;
     const row=new Array(nc+1); row[0]=i+1;
     for(let j=0;j<nc;j++){ const v=get[j](L,px,sigPSF), d=dec[j]; row[j+1]=!isFinite(v)?'':d===null?v:v.toFixed(d); }
+    if(row[unc+1]==='') nNoUnc++;
     buf.push(row.join());
     if(buf.length>=5000){ parts.push(buf.join('\n')+'\n'); buf=[]; }
   }
   if(buf.length) parts.push(buf.join('\n')+'\n');
-  return { parts, nNoSigma, omitted };
+  return { parts, nNoSigma, nNoUnc, omitted };
 }
 // Uncompressed 16-bit greyscale multi-page TIFF, one strip per page, returned as Blob parts so
 // no single buffer holds the whole movie. ImageJ-style description (images/frames, unit=micron,
@@ -15255,8 +15335,7 @@ function exportSmlm(){ return exportLocs('smlm'); }
 function exportPicasso(){ return exportLocs('hdf5'); }
 async function exportLocs(format){
   if(!lastResult||!lastResult.locs.length){ log('!!! Save localisations: no localisations — run Localize first.'); return; }
-  syncCellIds();
-  const locs=renderLocs||lastResult.locs, {px}=lastResult;   // export the filtered/cropped subset, same as the reconstruction
+  if(renderLocs && !renderLocs.length){ log('!!! Save localisations: no localisation passes the current filters — change or clear the filters (View data/filtering) first.'); return; }
   const gain=paramValue('gain'), camoffset=paramValue('camoffset'), sigPSF=paramValue('psf');
   // name after the source stack: "foo.ome.tif" -> "foo_locs.csv"
   const base=stackName.replace(/\.(ome\.)?tiff?$/i,'').replace(/\.[^.]*$/,'')+'_locs';
@@ -15264,25 +15343,34 @@ async function exportLocs(format){
   if(!target){ log('Export cancelled.'); return; }
   format=target.format;
   const T=LOC_SAVE_TYPES[format];
+  if(!lastResult || !(renderLocs||lastResult.locs).length){ log('!!! Save localisations: the localisations were replaced or filtered away while the dialog was open — nothing was saved.'); return; }
+  // Taken after the dialog. The table is written in chunks: nothing may move the positions meanwhile.
+  syncCellIds();
+  const {px,w,h}=lastResult, moves=_posMoves, nAll=lastResult.locs.length, filtered=!!renderLocs;
+  let locs=renderLocs||lastResult.locs;   // the filtered/cropped subset, same as the reconstruction
+  if(liveStreamState && liveStreamState.active) locs=locs.slice();   // streaming appends to the array
   let blob, notes=[];
+  const busy=busyStart('Save localisations');
   try{
     if(format==='csv'){
       const r=buildCsvText(locs, px, sigPSF);
       blob=new Blob(r.parts,{type:T.mime+';charset=utf-8'});
       if(r.nNoSigma) notes.push(`${r.nNoSigma.toLocaleString()} rows use the assumed σ_PSF (phasor does not fit a width).`);
+      if(r.nNoUnc) notes.push(`!!! CSV: ${r.nNoUnc.toLocaleString()} row(s) have no uncertainty (no photons above background) — ThunderSTORM skips them.`);
       if(r.omitted.length) notes.push(`!!! CSV: column(s) ${r.omitted.join(', ')} left out — empty for some localizations, and ThunderSTORM skips every row with an empty cell. Save a .smlm to keep them.`);
     }else if(format==='smlm'){
       blob=await buildSmlmBlob(locs, px, sigPSF, target.name);
     }else{
-      const r=await buildPicassoBlob(locs, px, sigPSF, target.name, {w:lastResult.w, h:lastResult.h, frames:stack?stack.n:0});
+      const r=await buildPicassoBlob(locs, px, sigPSF, target.name, {w, h, frames:stack?stack.n:0});
       blob=r.blob; notes=r.notes;
     }
-  }catch(err){ setProg(null); log(`!!! Save localisations failed: ${err.message}.`); return; }
-  setProg(null);
+    if(moves!==_posMoves) throw new Error('the positions changed while the file was written (Pixel size or drift correction), nothing was saved — save again');
+  }catch(err){ log(`!!! Save localisations failed: ${err.message}.`); return; }
+  finally{ setProg(null); busyEnd(busy); }
   const saved=await writeLocSave(target, blob);
   if(!saved){ log('Export cancelled.'); return; }
   const isClustered=locs[0].nMerged!==undefined;
-  log(`Exported ${locs.length.toLocaleString()} ${isClustered?'events':'localizations'} as ${saved} (${(blob.size/1048576).toFixed(1)} MB)${renderLocs?` — filtered subset (${lastResult.locs.length.toLocaleString()} total localizations before filters)`:''}.`);
+  log(`Exported ${locs.length.toLocaleString()} ${isClustered?'events':'localizations'} as ${saved} (${(blob.size/1048576).toFixed(1)} MB)${filtered?` — filtered subset (${nAll.toLocaleString()} total localizations before filters)`:''}.`);
   if(format==='csv') log('This CSV is also written automatically as result.csv by any CLI/analyze() run — no extra flag needed.');
   for(const n of notes) log(n);
   if(gain===1&&camoffset===0){
@@ -28411,11 +28499,11 @@ function locHeaderKey(h){
 // required (loc keys that must be present), what (the format, for messages).
 function makeLocColumnMapper(headers, opts){
   const {px, frameBase=1, units=[], defaultLenUnit=()=> 'nm', required=['x','y'], what='localization table', pixelEdge=true}=opts;
-  const plan=[], used=new Set(), ignored=[];
+  let plan=[]; const used=new Set(), ignored=[];
   headers.forEach((h,j)=>{
     const {name,unit:hu}=locHeaderKey(h);
     const col=LOC_COLUMNS.find(c=>c.names.includes(name));
-    if(!col || (used.has(col.key) && col.kind!=='lpxy')){ if(name!=='id') ignored.push(String(h)); return; }
+    if(!col || used.has(col.kind==='lpxy' ? 'lpxy' : col.key)){ if(name!=='id') ignored.push(String(h)); return; }
     // value = v*mul/div, in that order, so a CSV value in nm gives exactly v/px.
     let mul=1, div=1;
     if(col.kind==='len' || col.kind==='lpxy' || col.kind==='nm'){
@@ -28424,25 +28512,37 @@ function makeLocColumnMapper(headers, opts){
       if(!toPx && !(u in LOC_LEN_UNITS)) throw new Error(`column "${h}" has unit "${u}", which webSMLM cannot convert to nm`);
       const nm = toPx ? px : LOC_LEN_UNITS[u];
       if(!(toPx && col.kind!=='nm')){ mul=nm; if(col.kind!=='nm') div=px; }
-    }else if(col.kind==='rad'){ mul=Math.PI; div=180; }
-    used.add(col.key); if(col.kind==='lpxy') used.add('lpy');
-    plan.push({j, key:col.key, kind:col.kind, mul, div, emptyZero:!!col.emptyZero, shift:col.pos&&pixelEdge?LOC_PX_EDGE:0});
+    }else if(col.kind==='rad' && !/^rad(ians?)?$/.test(hu || String(units[j]||'').toLowerCase())){ mul=Math.PI; div=180; }
+    used.add(col.kind==='lpxy' ? 'lpxy' : col.key);
+    plan.push({j, key:col.key, kind:col.kind, mul, div, emptyZero:!!col.emptyZero, shift:col.pos&&pixelEdge?LOC_PX_EDGE:0, must:['frame','x','y'].includes(col.key)});
   });
+  // One precision for both axes is read first: the axes' own precisions, where present, replace it.
+  if(used.has('lpxy') && (used.has('lpx') || used.has('lpy'))) plan=[...plan.filter(c=>c.kind==='lpxy'), ...plan.filter(c=>c.kind!=='lpxy')];
+  if(used.has('lpxy')) used.add('lpx').add('lpy');
   const missing=required.filter(k=>!used.has(k));
   if(missing.length) throw new Error(`missing required columns (${missing.join('/')}) — not a ${what}?`);
   // Fields set on every loc, in the order the CSV loader always created them.
+  // A row without a valid frame, x or y gives null.
   const row=vals=>{
     const L={frame:0, x:0, y:0, photons:0, bg:0, bgstd:0};
     for(const c of plan){
       const v=vals[c.j];
+      if(c.must && !isFinite(v)) return null;
       if(v!==v){ if(c.emptyZero) L[c.key]=0; continue; }
       if(c.kind==='frame') L.frame=Math.trunc(v)-frameBase;
-      else if(c.kind==='lpxy'){ if(!isFinite(L.lpx)){ L.lpx=L.lpy=v*c.mul/c.div; } }
+      else if(c.kind==='lpxy') L.lpx=L.lpy=v*c.mul/c.div;
       else L[c.key]=v*c.mul/c.div-c.shift;
     }
     return L;
   };
   return {row, ignored, has:k=>used.has(k)};
+}
+function logSkippedRows(onLog, n){ if(n) onLog(`!!! ${n.toLocaleString()} row(s) skipped: no valid frame, x or y.`); }
+// Refuses a table whose localizations would not fit the memory budget.
+function checkLocTableMemory(n, memBudgetGB, about=''){
+  const budget=effectiveMemBudgetBytes(memBudgetGB), gb=b=>(b/1073741824).toFixed(1);
+  if(n*LOC_ROW_BYTES>budget.bytes)
+    throw new Error(`${about}${Math.round(n).toLocaleString()} localizations need about ${gb(n*LOC_ROW_BYTES)} GB, above the memory budget of ${gb(budget.bytes)} GB — raise Total memory budget or use a smaller file`);
 }
 // Field size of a loaded table: locs are never shifted, so (0,0) stays the
 // original camera pixel and a separately loaded segmentation image lines up;
@@ -28453,32 +28553,79 @@ function locTableBounds(locs){
   const MARGIN=10;   // measured in the panel's pixel-edge frame (LOC_PX_EDGE)
   return {w:Math.ceil(maxXpx+LOC_PX_EDGE)+MARGIN, h:Math.ceil(maxYpx+LOC_PX_EDGE)+MARGIN};
 }
+// Localizations without frames replace the movie: nothing keeps it in memory (Show movie's simulated one apart) or on
+// the raw panel.
+function dropMovie(){
+  stopMovie();
+  stack=originalStack=unrotatedStack=rotatedStack=null; rawFull=null; rawPixelData=null; rawShownFrame=null; rawSpots=null; rawLocs=null;
+  rawCropMode=false; rawCropPt0=null; $('rawCropBtn').classList.remove('on');
+  setRawPlot(false);
+  const c=$('raw'); c.getContext('2d').clearRect(0,0,c.width,c.height);
+}
 // Load data (CSV from Save localisations, or ThunderSTORM) -> a full working
 // lastResult. Uses only the CSV (nm/photon values) plus current Pixel
 // size/Magnification for the internal grid; `stack` is untouched and the raw
 // panel stays unavailable.
 function parseCsvLocs(text, onLog=()=>{}, px=paramValue('pxnm')){
-  const lines=text.split(/\r?\n/).filter(l=>l.length);
-  if(!lines.length) throw new Error('empty file');
-  const headers=lines[0].split(',');
+  const rd=csvLocReader(onLog, px);
+  rd.add(text.split('\n'));
+  return rd.done();
+}
+// The same from a File, read in pieces: a browser gives no string above ~0.5 GB (Chrome returns an empty one).
+const CSV_READ_BYTES=16*1048576;
+async function parseCsvFile(file, {onLog=()=>{}, onProgress=()=>{}, memBudgetGB=Infinity, px=paramValue('pxnm')}={}){
+  const rd=csvLocReader(onLog, px), dec=new TextDecoder();
+  let rest='', lastTick=performance.now();
+  for(let o=0;o<file.size;o+=CSV_READ_BYTES){
+    const end=Math.min(file.size, o+CSV_READ_BYTES);
+    const lines=(rest+dec.decode(await file.slice(o,end).arrayBuffer(), {stream:true})).split('\n');
+    rest=lines.pop();
+    rd.add(lines);
+    checkLocTableMemory(rd.locs.length*file.size/end, memBudgetGB, end<file.size ? 'about ' : '');
+    if(performance.now()-lastTick>200){ onProgress(100*end/file.size); await tick(); lastTick=performance.now(); }
+  }
+  rd.add([rest+dec.decode()]);
+  return rd.done();
+}
+// Takes a CSV's lines in batches: {add(lines), locs, done()}. The first line is the header; the first data row helps to
+// tell Picasso's export apart.
+function csvLocReader(onLog, px){
+  const locs=[]; let headers=null, m=null, vals=null, pixelEdge=true, skipped=0;
   // Pixel convention (LOC_PX_EDGE). ThunderSTORM and webSMLM (since v0.13.4,
   // marked "id [webSMLM]") put pixel centres at (i+0.5)·pixel size. Picasso's
   // ThunderSTORM export (picasso hdf2ts, written by pandas: unquoted header,
   // ids and frames from 0) keeps its own centres at i·pixel size, as webSMLM
   // CSVs before v0.13.4 did; those cannot be told apart from ThunderSTORM's.
-  const h0=headers[0].trim(), firstId=(lines[1]||'').split(',')[0];
-  const picasso = /^id$/.test(h0) && firstId==='0';
-  if(picasso) onLog('Recognised as a Picasso ThunderSTORM export (ids and frames from 0, pixel centres at i·pixel size): read with Picasso\'s conventions.');
-  else if(!/^"?id \[webSMLM\]"?$/.test(h0))
-    onLog('Positions are read with ThunderSTORM\'s pixel convention (pixel centres at (i+0.5)·pixel size). A CSV saved by webSMLM before v0.13.4 used pixel centres at i·pixel size and shows half a camera pixel down and right of the raw image; distances are unaffected.');
-  const m=makeLocColumnMapper(headers, {px, frameBase:picasso?0:1, pixelEdge:!picasso, required:['frame','x','y','photons'], what:'webSMLM CSV export'});
-  const locs=new Array(lines.length-1), vals=new Float64Array(headers.length);
-  for(let i=1;i<lines.length;i++){
-    const p=lines[i].split(',');
-    for(let j=0;j<vals.length;j++){ const t=p[j]; vals[j] = t===undefined||t==='' ? NaN : +t; }
-    locs[i-1]=m.row(vals);
-  }
-  return {locs, ...locTableBounds(locs), px};
+  const start=firstRow=>{
+    const h0=headers[0].trim(), firstId=firstRow.split(',')[0];
+    const picasso = /^id$/.test(h0) && firstId==='0';
+    if(picasso) onLog('Recognised as a Picasso ThunderSTORM export (ids and frames from 0, pixel centres at i·pixel size): read with Picasso\'s conventions.');
+    else if(!/^"?id \[webSMLM\]"?$/.test(h0))
+      onLog('Positions are read with ThunderSTORM\'s pixel convention (pixel centres at (i+0.5)·pixel size). A CSV saved by webSMLM before v0.13.4 used pixel centres at i·pixel size and shows half a camera pixel down and right of the raw image; distances are unaffected.');
+    pixelEdge=!picasso;
+    m=makeLocColumnMapper(headers, {px, frameBase:picasso?0:1, pixelEdge, required:['frame','x','y','photons'], what:'webSMLM CSV export'});
+    vals=new Float64Array(headers.length);
+  };
+  const add=lines=>{
+    for(let l of lines){
+      if(l.charCodeAt(l.length-1)===13) l=l.slice(0,-1);
+      if(!l) continue;
+      if(!headers){ headers=l.split(','); continue; }
+      if(!m) start(l);
+      const p=l.split(',');
+      for(let j=0;j<vals.length;j++){ const t=p[j]; vals[j] = t===undefined||t==='' ? NaN : +t || (t.trim()===''?NaN:+t); }   // a blank cell is empty, not 0
+      const L=m.row(vals);
+      if(L) locs.push(L); else skipped++;
+    }
+  };
+  const done=()=>{
+    if(!headers) throw new Error('empty file');
+    if(!m) start('');
+    if(skipped && !locs.length) throw new Error('no row has a valid frame, x and y');
+    logSkippedRows(onLog, skipped);
+    return {locs, ...locTableBounds(locs), px, pixelEdge};
+  };
+  return {add, locs, done};
 }
 
 // Minimal ZIP reader (central directory, ZIP64, stored/deflate) for .smlm.
@@ -28550,11 +28697,9 @@ async function parseSmlmLocs(file, {onLog=()=>{}, onProgress=()=>{}, memBudgetGB
   const tables=(man.files||[]).filter(fi=>fi.type==='table');
   if(!tables.length) throw new Error('manifest.json lists no localization table');
   const totalRows=tables.reduce((n,fi)=>n+(+fi.rows||0),0);
-  const budget=effectiveMemBudgetBytes(memBudgetGB);
-  if(totalRows*LOC_ROW_BYTES>budget.bytes)
-    throw new Error(`${totalRows.toLocaleString()} localizations need about ${(totalRows*LOC_ROW_BYTES/1073741824).toFixed(1)} GB, above the memory budget of ${(budget.bytes/1073741824).toFixed(1)} GB — raise Total memory budget or use a smaller file`);
+  checkLocTableMemory(totalRows, memBudgetGB);
   const locs=[];
-  let done=0, lastTick=performance.now();
+  let done=0, skipped=0, lastTick=performance.now();
   for(const [ti,fi] of tables.entries()){
     const fmt=(man.formats||{})[fi.format];
     if(!fmt || fmt.mode!=='binary'){ onLog(`!!! .smlm: table ${fi.name} is in "${fmt?fmt.mode:fi.format}" mode, not binary — skipped.`); continue; }
@@ -28590,7 +28735,8 @@ async function parseSmlmLocs(file, {onLog=()=>{}, onProgress=()=>{}, memBudgetGB
       for(let r=0;r<nr;r++){
         const b=r*rowLen;
         for(let k=0;k<cols.length;k++){ const c=cols[k]; vals[k]=dv[c.get](b+c.off, true)+c.add; }
-        const L=m.row(vals); if(chan!==null) L.channel_id=chan;
+        const L=m.row(vals); if(!L){ skipped++; continue; }
+        if(chan!==null) L.channel_id=chan;
         locs.push(L);
       }
       got+=nr; carry=buf.slice(nr*rowLen);
@@ -28600,8 +28746,9 @@ async function parseSmlmLocs(file, {onLog=()=>{}, onProgress=()=>{}, memBudgetGB
     if(rows && got!==rows) onLog(`!!! .smlm: table ${fi.name} holds ${got.toLocaleString()} rows, but manifest.json says ${rows.toLocaleString()}.`);
     done+=got;
   }
+  logSkippedRows(onLog, skipped);
   if(tables.length>1) onLog(`.smlm: ${tables.length} tables loaded as one localization list; the column channel_id tells them apart (${tables.map((fi,i)=>`${i} = ${fi.channel||fi.name}`).join(', ')}).`);
-  return {locs, ...locTableBounds(locs), px};
+  return {locs, ...locTableBounds(locs), px, pixelEdge:true};
 }
 // Minimal HDF5 reader for Picasso localization files: superblock v0/v1,
 // symbol-table groups (v1 B-tree, local heap), v1 object headers, contiguous
@@ -28724,7 +28871,8 @@ async function readHdf5Table(file, tableName){
     if(!(tableName in links)) throw new Error(`no /${tableName} dataset in this HDF5 file`);
     let table;
     try{ table=dataset(links[tableName]); }
-    catch(e){ throw new Error(e.message==='is a group, not a table' ? `/${tableName} is a group of blocks (a pandas.to_hdf() file), not a Picasso table — re-save it with Picasso` : e.message); }
+    catch(e){ if(e.hdf5Page!==undefined) throw e;   // a page to fetch, not a failure
+      throw new Error(e.message==='is a group, not a table' ? `/${tableName} is a group of blocks (a pandas.to_hdf() file), not a Picasso table — re-save it with Picasso` : e.message); }
     if(table.type.kind!=='compound') throw new Error(`/${tableName} is not a table of named columns`);
     let metadata=null;
     if('metadata' in links){
@@ -28778,16 +28926,15 @@ async function parsePicassoLocs(file, {onLog=()=>{}, onProgress=()=>{}, memBudge
   if(metadata){ try{ docs=JSON.parse(metadata); metaSrc='embedded metadata'; }catch(e){ onLog('!!! Picasso file: its embedded metadata is not valid JSON — ignored.'); } }
   if(!docs && yamlFile){ docs=parsePicassoYaml(await yamlFile.text()); metaSrc=yamlFile.name; }
   if(!Array.isArray(docs)) docs = docs ? [docs] : null;
-  const n=table.n, budget=effectiveMemBudgetBytes(memBudgetGB);
-  if(n*LOC_ROW_BYTES>budget.bytes)
-    throw new Error(`${n.toLocaleString()} localizations need about ${(n*LOC_ROW_BYTES/1073741824).toFixed(1)} GB, above the memory budget of ${(budget.bytes/1073741824).toFixed(1)} GB — raise Total memory budget or use a smaller file`);
+  const n=table.n;
+  checkLocTableMemory(n, memBudgetGB);
   const cols=table.type.members.filter(m=>m.type.kind.startsWith('get') || m.type.kind==='int64');
   const filePx=+picassoMeta(docs,'Pixelsize')||null;
   if(inNm && docs && !filePx) onLog(`!!! Picasso file: its metadata has no Pixelsize — its positions (nm) are divided by the current Pixel size (${px} nm).`);
   const m=makeLocColumnMapper(cols.map(c=>c.name), {px:inNm ? filePx||px : 1, frameBase:0, defaultLenUnit:k=>(inNm||k==='z'||k==='lpz')?'nm':'px', required:['frame','x','y'], what:'Picasso localization file', pixelEdge:false});
   const skipped=[...m.ignored, ...table.type.members.filter(c=>!cols.includes(c)).map(c=>c.name)];
   if(skipped.length) onLog(`Picasso file: column(s) not used by webSMLM: ${skipped.join(', ')}.`);
-  const rowLen=table.type.size, vals=new Float64Array(cols.length), locs=new Array(n);
+  const rowLen=table.type.size, vals=new Float64Array(cols.length), locs=[];
   const CHUNK=Math.max(1, Math.floor(32*1048576/rowLen));
   let lastTick=performance.now();
   for(let r0=0;r0<n;r0+=CHUNK){
@@ -28798,25 +28945,25 @@ async function parsePicassoLocs(file, {onLog=()=>{}, onProgress=()=>{}, memBudge
       const b=(r-r0)*rowLen;
       for(let k=0;k<cols.length;k++){ const c=cols[k], o=b+c.offset;
         vals[k] = c.type.kind==='int64' ? Number(c.type.signed ? dv.getBigInt64(o,true) : dv.getBigUint64(o,true)) : dv[c.type.kind](o,true); }
-      const L=m.row(vals);
+      const L=m.row(vals); if(!L) continue;
       if(!(L.sigma>0) && L.sx>0 && L.sy>0) L.sigma=Math.sqrt(L.sx*L.sy);
-      locs[r]=L;
+      locs.push(L);
     }
     if(performance.now()-lastTick>200){ onProgress(100*r1/n); await tick(); lastTick=performance.now(); }
   }
+  logSkippedRows(onLog, n-locs.length);
   const meta={pixelsize:filePx, width:+picassoMeta(docs,'Width')||null,
               height:+picassoMeta(docs,'Height')||null, frames:+picassoMeta(docs,'Frames')||null, source:metaSrc};
   if(!docs) onLog('!!! Picasso file: no metadata (the file has none embedded and no .yaml was selected with it) — the current Pixel size is used and the field size is taken from the data. Select the .yaml together with the .hdf5 to use the file\'s own values.');
   const b=locTableBounds(locs);
-  return {locs, w:meta.width||b.w, h:meta.height||b.h, px:filePx||(inNm?px:null), coordsInPx:!inNm||!!filePx, picassoMeta:meta};   // nm without a Pixelsize: positions follow Pixel size like a CSV's
+  return {locs, w:meta.width||b.w, h:meta.height||b.h, px:filePx||(inNm?px:null), coordsInPx:!inNm||!!filePx, pixelEdge:false, picassoMeta:meta};   // nm without a Pixelsize: positions follow Pixel size like a CSV's
 }
 // One entry point for every localization-table format Load data accepts.
 const LOC_TABLE_RE=/\.(csv|smlm|hdf5|h5)$/i;
 async function parseLocTableFile(file, opts={}){
   if(/\.smlm$/i.test(file.name||'')) return parseSmlmLocs(file, opts);
   if(/\.(hdf5|h5)$/i.test(file.name||'')) return parsePicassoLocs(file, opts);
-  const text = typeof file.text==='function' ? await file.text() : new TextDecoder().decode(await file.arrayBuffer());
-  return parseCsvLocs(text, opts.onLog, opts.px);
+  return parseCsvFile(file, opts);
 }
 // Keep CSV positions in nm when Pixel size changes, including cached paired
 // and tracked rows. The mask stays on its original camera-pixel grid.
@@ -28827,13 +28974,13 @@ function rescaleLoadedCsv(newPx){
   if(oldPx===newPx || lastResult.coordsInPx){ lastResult.px=newPx; lastResult.csvCoordinatePx=newPx; return false; }
   newEpoch(); // discard a Track or other analysis still using the old coordinates
   const factor=oldPx/newPx, seen=new Set();
-  // Positions scale about the pixel-edge origin (the nm value is fixed);
-  // widths and precisions just scale.
-  const posFields=['x','y','x0','y0','x2','y2'], E=LOC_PX_EDGE;
+  // Positions scale about the origin of the file's nm (the nm value is fixed): the first pixel's edge, or its centre
+  // for Picasso's files. Widths and precisions just scale.
+  const posFields=['x','y','x0','y0','x2','y2'], E=lastResult.pixelEdge===false ? 0 : LOC_PX_EDGE;
   const pixelFields=['sigma','sigma1st','sx','sy','lpx','lpy',
     'sx0th','sy0th','sx1st','sy1st','sxAA','syAA'];
   const hadSpt=!!lastSpt?.usedSegmentation;
-  for(const rows of [lastResult.locs,sSmlmOriginalLocs,sSmlmPairedLocs,lastSpt?.locs]){
+  for(const rows of [lastResult.locs,sSmlmOriginalLocs,sSmlmPairedLocs,lastSpt?.locs,_clusterCache?.events,renderLocs]){
     if(!rows) continue;
     for(const L of rows){
       if(seen.has(L)) continue;
@@ -28896,12 +29043,12 @@ async function loadCsvFile(f, opts={}){
     }
     const segCarry=segLoadCarry();
     replaced=true;
-    liveStreamEndHold(); clearSegmentationForNewData(); stack=null; rawFull=null; rawPixelData=null;
+    liveStreamEndHold(); clearSegmentationForNewData(); dropMovie();
     srFull=null; srIsPlot=false; srSpots=null; srLocs=null; setSrRecon(false);
-    setRawPlot(false); measureLine=null; measurePt0=null; cropPt0=null; cropRect=null;
+    measureLine=null; measurePt0=null; cropPt0=null; cropRect=null;
     lastDrift=null; lastNena=null;
     clearTableState(); $('zmin').value=''; $('zmax').value='';
-    lastResult={locs, w, h, px, mag:paramValue('mag'), det:null, fromCsv:true, csvCoordinatePx:px, csvInferredW:w, csvInferredH:h, coordsInPx:!!coordsInPx};
+    lastResult={locs, w, h, px, mag:paramValue('mag'), det:null, fromCsv:true, csvCoordinatePx:px, csvInferredW:w, csvInferredH:h, coordsInPx:!!coordsInPx, pixelEdge:parsed.pixelEdge};
     // No stack for a CSV load: size the panel to the data's bounding box so
     // the fit view and scale bar sit on the data.
     setFrameAspect(w, h);
@@ -28929,17 +29076,18 @@ async function loadCsvFile(f, opts={}){
 function applyHeadlessResultToSession(result){
   liveStreamEndHold();
   clearSegmentationForNewData();
-  rawFull=null; rawPixelData=null;
+  dropMovie();
   srFull=null; srIsPlot=false; srSpots=null; srLocs=null; setSrRecon(false);
-  setRawPlot(false); measureLine=null; measurePt0=null; cropPt0=null; cropRect=null;
+  measureLine=null; measurePt0=null; cropPt0=null; cropRect=null;
   lastDrift=null; lastNena=null;
   clearTableState(); $('zmin').value=''; $('zmax').value='';
-  stack=null;
   lastResult={locs:result.locs, w:result.w, h:result.h, px:result.px, mag:result.mag, det:null};
+  // From a localization file: Pixel size treats the positions as after Load data.
+  if(result.locSource) Object.assign(lastResult, {fromCsv:true, csvCoordinatePx:result.px, csvInferredW:result.w, csvInferredH:result.h, ...result.locSource});
   setFrameAspect(result.w, result.h);
   rerender();
   clearPairingState(); clearSmfretState(); $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false);
-  clearTrackState();
+  clearSimGroundTruth(); clearTrackState();
   $('rawInfo').textContent='— no raw frame data (result from a log-terminal analyze() call)';
   syncButtons();
 }
@@ -29018,9 +29166,11 @@ async function runTerminalStatement(text){
 // sniffed later by the loaders). Mixing types is refused; one CSV or one
 // JSON (extras warned and ignored); movies are passed on as a selection
 // (multi-file combining included).
+let _loadSeq=0;
 async function loadFiles(fs){
   fs=[...fs];
   if(!fs.length) return;
+  const mySeq=++_loadSeq;   // the newest selection wins, also when an older one's files take longer to look into
   const isCsv=f=>LOC_TABLE_RE.test(f.name), isJson=f=>/\.json$/i.test(f.name);
   const jsonFiles=fs.filter(isJson);
   if(jsonFiles.length){
@@ -29035,6 +29185,7 @@ async function loadFiles(fs){
   // Segmentation models (sniffed under any name) and any *.safetensors name: never passed to
   // loadMovieFiles().
   const segKinds=await Promise.all(fs.map(f=>isCsv(f) ? null : isSegModelFile(f)));
+  if(mySeq!==_loadSeq) return;
   const modelFiles=fs.filter((f,i)=>segKinds[i] || /\.safetensors$/i.test(f.name));
   if(modelFiles.length){
     if(modelFiles.length!==fs.length || yamlFiles.length){ log(`!!! Load data: the selection mixes a segmentation model (${modelFiles[0].name}) with other files — pick one type at a time.`); return; }
@@ -30076,7 +30227,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.2-dev · build 2026-12-28a — development version after v0.14.1.`);
+log(`webSMLM v0.14.2-dev · build 2026-12-28b — development version after v0.14.1.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -30981,12 +31132,12 @@ async function analyze(config){
   // reconstruction.png is one canvas (the interactive panel has no such limit).
   const clampCfgMag=(w,h)=>{ const mx=maxMagForFrame(w,h);
     if(mx>=1 && cfg.mag>mx){ onLog(`Magnification lowered from ${cfg.mag} to ${mx} (canvas limit ${CANVAS_MAX_DIM} px for a ${w}×${h} px frame).`); cfg.mag=mx; } };
-  let r, locs, pcfo=null, stack=null;   // stack hoisted (null for CSV) so the correlation drift method can reach it
+  let r, locs, locSource=null, pcfo=null, stack=null;   // stack hoisted (null for CSV) so the correlation drift method can reach it
   if(isCsv){
     const parsed = await parseLocTableFile(cfg.file, {onLog, memBudgetGB:cfg.memBudgetGB, px:cfg.pxnm});
     if(!parsed.locs.length) throw new Error('analyze(): the localization file has no data rows');
     if(parsed.coordsInPx && parsed.px>0 && parsed.px!==cfg.pxnm) onLog(`!!! The file's metadata gives a pixel size of ${parsed.px} nm; this run uses pxnm=${cfg.pxnm} (set pxnm to match).`);
-    locs = parsed.locs;
+    locs = parsed.locs; locSource={coordsInPx:!!parsed.coordsInPx, pixelEdge:parsed.pixelEdge};
     r = { w:parsed.w, h:parsed.h, timings:null };
     clampCfgMag(parsed.w, parsed.h);
     phases.inputMs=performance.now()-inputT0;
@@ -31297,7 +31448,7 @@ async function analyze(config){
   const performanceResult={schemaVersion:1,analyzeWallMs:performance.now()-analyzeT0,phases,overlap};
   const execution={gpuRequested:!!cfg.useGpu,gpuAvailable:_gpuEngine===undefined?null:!!_gpuEngine.available,
     adapter,stages:executionFromStages(mergedStages,!!cfg.useGpu)};
-  return { locs, auditCandidatePixels:r&&r.auditCandidatePixels, csvText, csvParts, logText:logLines.join('\n'),
+  return { locs, locSource, auditCandidatePixels:r&&r.auditCandidatePixels, csvText, csvParts, logText:logLines.join('\n'),
            settingsText:JSON.stringify(buildSettingsJson(paramsOnly),null,2),
            timings:r.timings, shapeTest:r&&r.shapeTest, reconstructionPng, performance:performanceResult, execution,
            // Absent for CSV input (no Run).
