@@ -326,11 +326,13 @@ try {
   const rem = await page.evaluate(async () => {
     const o = { row: $('segRememberRow').style.display !== 'none' };
     await setRememberSegModels(false); o.off = segSavedModels.size; o.rowOff = $('segRememberRow').style.display !== 'none';
+    { const p = setRememberSegModels(true), q = setRememberSegModels(false); await Promise.all([p, q]); o.quick = segSavedModels.size + (await segSavedTx('readonly', m => m.getAllKeys())).length;   // off while the files are being saved
+      setRememberSegModels(true); setRememberSegModels(false); await setRememberSegModels(true); o.again = (await segSavedTx('readonly', m => m.getAllKeys())).length - segModels.size; await setRememberSegModels(false); }
     await setRememberSegModels(true); o.on = [...segSavedModels.keys()].sort().join() === [...segModels.keys()].sort().join();
     o.pads = ['segInvertRow', 'segModelInvertRow', 'segAreaMinRow'].map(id => getComputedStyle($(id)).paddingLeft); return o;
   });
   record('Remember loaded models: shown with a model; off forgets, on again keeps the loaded models; Invert intensity is not indented',
-    rem.row && rem.rowOff && rem.off === 0 && rem.on && new Set(rem.pads).size === 1, json(rem));
+    rem.row && rem.rowOff && rem.off === 0 && rem.quick === 0 && rem.again === 0 && rem.on && new Set(rem.pads).size === 1, json(rem));
 
   // 11-12. No image; clearing for new data keeps the models.
   const n12 = await page.evaluate(() => segModels.size), o12 = await options();

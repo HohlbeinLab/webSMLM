@@ -54,6 +54,12 @@ try {
       out.halves = { block: b.block, mixed, counts, few: frcHalves(L.map(l => ({ ...l, frame: l.frame % 10 })), 'blocks').block };
       out.linked = {}; for (const s of ['blocks', 'random']) out.linked[s] = await run(L, 8, Math.hypot(10, 3 / Math.sqrt(5)), 10, s, true);
       out.linked.gain1 = await run(L.map(l => ({ ...l, lpx: l.lpx / 8, lpy: l.lpy / 8 })), 8, Math.hypot(10, 3 / Math.sqrt(5)), 10, 'random', true);   // precision far too small, as with Gain 1
+      out.linked.gain1b = await run(L.map(l => ({ ...l, lpx: l.lpx / 20, lpy: l.lpy / 20 })), 8, Math.hypot(10, 3 / Math.sqrt(5)), 10, 'random', true);   // beyond FRC_NENA_MAX
+      // Which precision the positions support, given a NeNA of 200 nm where the true precision is 10 nm, reported right or 20 times too small.
+      const once = make(8, 8, 200, 8, 10), locs3 = L.map(l => ({ ...l, x: l.x + 0.1 * gauss(), y: l.y + 0.1 * gauss() }));
+      out.which = [frcWhichPrecision(locs3, PX, 200, 10), frcWhichPrecision(locs3, PX, 10 * Math.SQRT2, 0.5), frcWhichPrecision(once, PX, 200, 10)];
+      const walk = []; for (const l of make(8, 8, 200, 1, 10)) { let { x, y } = l; for (let k = 0; k < 8; k++) { walk.push({ ...l, x, y, frame: l.frame + k }); x += 1.4 * gauss(); y += 1.4 * gauss(); } }   // steps as wide as a NeNA of 100 nm
+      out.which.push(frcWhichPrecision(walk, PX, 100, 5));
       const stuck = L.slice(); for (let i = 0; i < 12; i++) { const x = 10 + 60 * rnd(), y = 10 + 60 * rnd(); for (let f = 0; f < 5000; f++) stuck.push({ ...L[0], x: x + 0.03 * gauss(), y: y + 0.03 * gauss(), frame: 4000 + f }); }
       out.stuck = {}; for (const k of [false, true]) out.stuck[k] = await run(stuck, 8, Math.hypot(10, 3 / Math.sqrt(5)), 10, 'blocks', k);
       out.repeats = {}; for (const s of ['blocks', 'random']) out.repeats[s] = await run(L, 8, Math.hypot(10, 3 / Math.sqrt(5)), 10, s);
@@ -105,6 +111,8 @@ try {
   record('5 frames per visit, random halves look better', r.repeats.random.res < 0.8 * r.repeats.blocks.res, show(r.repeats.random));
   for (const s of ['blocks', 'random']) record(`5 frames per visit, linked, ${s}`, near(r.linked[s], 0.06), show(r.linked[s]));
   record('5 frames per visit, linked by NeNA when the precision is far too small', near(r.linked.gain1, 0.1), show(r.linked.gain1));
+  record('5 frames per visit, linked by NeNA when the precision is 20 times too small', near(r.linked.gain1b, 0.1), show(r.linked.gain1b));
+  record('which precision do the positions support', r.which.join() === 'reported,nena,none,moving', r.which.join());
   record('molecules on for 5000 frames, linked', near(r.stuck.true, 0.06), show(r.stuck.true));
   record('molecules on for 5000 frames, not linked: looks better', r.stuck.false.res < 0.8 * r.stuck.false.expected, show(r.stuck.false));
   record('resolution coarse for the tile', near(r.coarse, 0.05) && r.coarse.passes > 1, show(r.coarse));

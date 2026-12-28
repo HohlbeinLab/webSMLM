@@ -461,8 +461,9 @@ what makes GUI and command-line use interchangeable.
   - FRC is **tiled**, so the field size limits neither the sampling pixel nor the memory: `frcTilePass()` cuts the
     field into half-overlapping Hann-windowed tiles (256–1024 px, ≥ 2.5 µm where possible) and adds the ring sums
     (`frcTileSums()`, on the PSF pool: no GPU path). Above `FRC_TILE_BUDGET` a density-weighted sample of the tiles
-    is used, all localizations of a tile always. First pixel: NeNA σ/2, else the mode of per-loc precision, else
-    px/mag; `frcResolution()` then refines it (resolution < 4 px) or coarsens it (resolution > tile/10). Test:
+    is used, all localizations of a tile always. First pixel: NeNA σ/2 (when over 10 × the
+    per-loc precision only if the positions support it, `frcWhichPrecision()`: a wrong Gain, not molecule spacing or
+    motion), else the mode of per-loc precision, else px/mag; `frcResolution()` then refines it (resolution < 4 px) or coarsens it (resolution > tile/10). Test:
     `tests/cpu/test-frc.mjs` (known answer).
   - `frcSplit` (**FRC halves**): `'blocks'` (default; `frcHalves()`, 500-frame blocks as Nieuwenhuizen et al. 2013,
     shorter below 10,000 frames, one of each neighbouring pair per half) or `'random'` localizations, which counts a
@@ -646,7 +647,7 @@ what makes GUI and command-line use interchangeable.
     the chokepoints that do). A new action button is one entry. A long action holds `const busy=busyStart(label,
     {stop, load})` and calls `busyEnd(busy)` in its `finally` (not epoch-guarded): meanwhile only Stop (with `stop:true`), the
     `BTN_ALWAYS` buttons and those without a rule stay usable; with `load:true` Load data does too. Settings are not
-    dimmed. `clearPairingState()`/`clearTrackState()` drop those results wherever localizations are replaced. Test:
+    dimmed. `clearPairingState()`/`clearTrackState()`/`clearSmfretState()` drop those results wherever localizations are replaced. Test:
     `tests/cpu/test-button-states.mjs`.
   - Log: `log()` prose is marked `// ` (or `# ` in CLI style) and wrapped at 80 columns
     (`wrapCommentLine()`); multi-line messages use one `onLog()` with `"\n"` and a 2-space indent.
@@ -1041,6 +1042,10 @@ gitignored; distribute jars via a GitHub Release asset (`npm --prefix tools run 
   Zenodo). **`webSMLM_local`** is the dev branch — work there.
 - Push to `main`, merge or release **only when the user explicitly asks.** Release = commit on
   `webSMLM_local` → push → `git checkout main && git merge --ff-only webSMLM_local` → push main.
+- **Copilot review before a release** (`.github/copilot-instructions.md` is its brief; it doesn't read this file): with the
+  user's OK, open a draft pull request `webSMLM_local` → `main`; the user requests Copilot under Reviewers (their
+  credits). Reproduce every comment before fixing it; it is advice, not a gate, and may skip parts of `webSMLM.html`.
+  Pushing the fast-forwarded `main` then marks the pull request as merged.
 - Minor bumps (`0.x.0`): GitHub release + new Zenodo DOI. Patch releases (`0.x.y`): version bump +
   push to `main`, no DOI.
 - The version lives in the `.pill` in `<h1>`, the version `log()` line near `applyTheme()` (update

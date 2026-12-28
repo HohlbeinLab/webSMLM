@@ -98,14 +98,14 @@
     3D calibration  15624  astigmatic width-vs-z bead calibration
     drift           16037  AIM and cross-correlation drift correction
     locprecision    17986  NeNA and FRC
-    sSMLM           19133  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19780  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        21871  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23012  single-particle tracking and diffusion coefficients
-    pipeline        25653  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26652  Micro-Manager/pycromanager bridge (experimental)
-    table           30150  localizations table, filters, histograms, clustering
-    headless API    30794  window.webSMLM.analyze()/analyzeBatch()
+    sSMLM           19167  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          19814  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        21909  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23050  single-particle tracking and diffusion coefficients
+    pipeline        25697  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26696  Micro-Manager/pycromanager bridge (experimental)
+    table           30188  localizations table, filters, histograms, clustering
+    headless API    30832  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1769,7 +1769,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.2-dev · build 2026-12-27a</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.2-dev · build 2026-12-28a</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -18322,6 +18322,36 @@ const FRC_TILE_BUDGET=400*512*512;                             // pixels transfo
 const FRC_MIN_PIX_NM=0.5;
 const FRC_CUBE=128, FRC_CUBE_MAX=64;                            // 3D: side of a cube (voxels; 17 MB per worker) and the most cubes used
 const FRC_AXIAL_COS2=Math.cos(20*Math.PI/180)**2;              // 3D: the axial curve takes the frequencies within 20° of the z axis
+// NeNA's σ and the localizations' own precision lpNm disagree by more than FRC_NENA_MAX: which one do the positions
+// support? Repeats of a molecule are the pairs in consecutive frames beyond the chance rate, taken from frames half the
+// movie apart. 'nena': most of them lie further apart than lpNm allows; 'reported': they lie as close as it says;
+// 'moving': they lie further apart after three frames than after one, so NeNA measures motion;
+// 'none': no pairs beyond chance, so NeNA fitted the spacing between molecules (or no molecule ever switches off).
+const FRC_NENA_MAX=10, FRC_CHECK_LOCS=50000;
+function frcWhichPrecision(locs, px, nenaNm, lpNm){
+  const byF=new Map();
+  for(const L of locs){ const f=L.frame|0, a=byF.get(f); if(a) a.push(L); else byF.set(f,[L]); }
+  const frames=[...byF.keys()].sort((a,b)=>a-b), nF=frames.length, half=nF>>1;
+  if(nF<20) return 'none';
+  for(const a of byF.values()) a.sort((p,q)=>p.x-q.x);
+  const R=3*nenaNm/px, r2=(3*lpNm/px)**2, R2=R*R, step=Math.max(1,Math.ceil(locs.length/FRC_CHECK_LOCS));
+  // [pairs within R, pairs within 3·lpNm, possible pairs, pairs within R/2]
+  const count=(A,B,out)=>{ let j0=0; out[2]+=A.length*B.length;
+    for(const p of A){ while(j0<B.length && B[j0].x<p.x-R) j0++;
+      for(let j=j0;j<B.length && B[j].x<=p.x+R;j++){ const d=(B[j].x-p.x)**2+(B[j].y-p.y)**2; if(d<=R2){ out[0]++; if(d<=r2) out[1]++; if(4*d<=R2) out[3]++; } } } };
+  const near=[0,0,0,0], lag3=[0,0,0,0], far=[0,0,0,0];
+  for(let i=0;i<nF;i+=step){ const A=byF.get(frames[i]), B=byF.get(frames[i]+1), C=byF.get(frames[i]+3);
+    if(B) count(A,B,near);
+    if(C) count(A,C,lag3);
+    count(A,byF.get(frames[(i+half)%nF]),far); }
+  const beyondChance=(c,i)=>c[i]-(far[2]?c[2]/far[2]*far[i]:0);
+  const found=c=>{ const e=beyondChance(c,0), k=far[2]?c[2]/far[2]:0; return e>=50 && e>5*Math.sqrt(c[0]+k*k*far[0]); };
+  if(!found(near)) return 'none';
+  const extra=beyondChance(near,0);
+  if(beyondChance(near,1)>=extra/2) return 'reported';
+  // Share of the pairs within R/2: 0.48 for any lag when nothing moves, 0.32 after three frames of diffusion.
+  return found(lag3) && beyondChance(lag3,3)/beyondChance(lag3,0)<0.83*beyondChance(near,3)/extra ? 'moving' : 'nena';
+}
 // Sampling pixel (nm) for the FRC of `locs`, with where it comes from.
 // No samplePct: FRC resolution depends on localization density itself
 // (subsampling reports a genuinely worse resolution, e.g. 36 -> 375 nm at 50%
@@ -18332,18 +18362,22 @@ async function frcTargetPixel(locs, px, mag, onProgress, onLog){
   //     leave too few same-molecule pairs.
   //  2. Mode of per-loc precision (modeUncertaintyNm()): needs no pairs; also
   //     the sanity check for NeNA, whose fit can lock onto the spacing between
-  //     different molecules and report hundreds of nm.
+  //     different molecules and report hundreds of nm. A NeNA far above it is
+  //     only used when the positions support it (frcWhichPrecision()).
   //  3. Reconstruction pixel size (px/mag), last resort.
   const nenaR = await nenaPrecision(locs, px, onProgress, onLog);
   const nenaOk = !nenaR.err && isFinite(nenaR.sigma) && nenaR.sigma>0;
   const modeNm = modeUncertaintyNm(locs, px);   // computed regardless — fallback AND NeNA sanity check
+  const check=nenaOk && modeNm!=null && nenaR.sigma>modeNm*FRC_NENA_MAX ? frcWhichPrecision(locs,px,nenaR.sigma,modeNm) : null;
   let lpNm=null, lpSrc=null, nenaRejectReason=null;
-  if(nenaOk && (modeNm==null || nenaR.sigma<=modeNm*10)){ lpNm=nenaR.sigma; lpSrc='NeNA'; }
+  if(nenaOk && (check===null || check==='nena')){ lpNm=nenaR.sigma; lpSrc='NeNA'; }
   else if(modeNm!=null){
     lpNm=modeNm; lpSrc='mode';
     if(nenaOk) nenaRejectReason=`σ = ${nenaR.sigma.toFixed(0)} nm is implausibly larger than the per-localization`
-      + ` precision (${modeNm.toFixed(1)} nm) — likely fit to spacing between distinct nearby molecules rather than`
-      + ` real repeat-detections (common after temporal clustering, which removes those pairs by design)`;
+      + ` precision (${modeNm.toFixed(1)} nm)`+(check==='reported' ? `, which the distances between repeats confirm`
+      : check==='moving' ? ` because the molecules move between frames`
+      : ` and consecutive frames hold no more close pairs than chance — it fits the spacing between molecules (as after merging repeats).`
+      + ` Should the molecules stay on for the whole movie, check Gain and Camera offset`);
   }
   if(lpSrc==='NeNA') onLog(`FRC target pixel size from NeNA precision: σ = ${lpNm.toFixed(1)} nm (binsize = σ/2). Diffusing/mobile`
          + ` probes inflate σ via real motion between frames on top of localization error — coarsens this estimate,`
@@ -20440,15 +20474,19 @@ $('smfretAlignTolPx').addEventListener('change', ()=>{ if(smfretHasDDDAPairing()
 ['smfretAvgFrames','detection_wavelet_thr','detection_DoG_thr','detection_box_thr','psf','winr','detection_DoG_exactbp','detFilter'].forEach(id=>{
   $(id).addEventListener('change',()=>{ if(stack && smfretSOI!==null) locateSmfretSOI(); });
 });
+// Drops the sites of interest, their composites and time traces, with the controls that show them: called by whatever
+// replaces the movie or its results (with clearPairingState()). The Fix SOI checkbox is left alone (only Localize SOI
+// has consequences).
+function clearSmfretState(){
+  smfretSOI=null; smfretDonorCompositeImg=null; smfretAcceptorCompositeImg=null; smfretTraces=null; smfretTraceView=null; smfretShowRawFrame=false;
+  smfretContrastByChannel={dirDonorExc:null, dirAcceptorExc:null};
+  for(const id of ['smfretTraceScrubRow','smfretTraceModeBtn','smfretEHistDexRow','smfretEHistAARow']) $(id).style.display='none';
+}
 // Unchecking "Fix SOI x,y" discards the sites, traces and SOI lastResult and
 // restores both panels. Checking does nothing (Localize SOI sets it).
 function clearSmfretFixSOI(){
   if(paramValue('smfretFixSOI')) return;
-  smfretSOI=null; smfretDonorCompositeImg=null; smfretAcceptorCompositeImg=null; smfretTraces=null; smfretTraceView=null; smfretShowRawFrame=false;
-  smfretContrastByChannel={dirDonorExc:null, dirAcceptorExc:null};
-  $('smfretTraceScrubRow').style.display='none';
-  $('smfretTraceModeBtn').style.display='none';
-  $('smfretEHistDexRow').style.display='none'; $('smfretEHistAARow').style.display='none';
+  clearSmfretState();
   if(srSpots||srLocs){   // was showing our SOI composite — clear it and restore the general overview
     srFull=null; srIsPlot=false; srSpots=null; srLocs=null; setSrRecon(false);
     if(stack) showStackProjection();
@@ -24473,12 +24511,18 @@ async function restoreSavedSegModelList(){
   syncSegMethodOptions(); syncSegModelInfo();
 }
 // After a successful Load model: keeps the file, at most SEG_MAX_MODELS (the oldest saved is dropped).
+// Remember loaded models switched off meanwhile (_segForgetGen) discards the save; one started afterwards waits until
+// the store has been emptied (_segForgetting).
+let _segForgetGen=0, _segForgetting=Promise.resolve();
 async function saveSegModelFile(model, file){
   if(!segRememberOn()) return;
+  const gen=_segForgetGen;
   try{
+    await _segForgetting;
     const bytes=await file.arrayBuffer(), meta={key:model.key, name:model.name, version:model.version, fileName:file.name, savedAt:Date.now()};
     const fresh=!segSavedModels.has(model.key);
-    await segSavedTx('readwrite', (m,f)=>{ m.put(meta); f.put(bytes, model.key); });
+    await segSavedTx('readwrite', (m,f)=>{ if(gen===_segForgetGen){ m.put(meta); f.put(bytes, model.key); } });
+    if(gen!==_segForgetGen) return;
     segSavedModels.set(model.key, meta);
     const drop=[...segSavedModels.values()].sort((a,b)=>a.savedAt-b.savedAt).slice(0, Math.max(0, segSavedModels.size-SEG_MAX_MODELS));
     if(drop.length) await segSavedTx('readwrite', (m,f)=>{ for(const d of drop){ m.delete(d.key); f.delete(d.key); } });
@@ -24522,8 +24566,8 @@ async function loadBundledSegModel(file){
 // Remember loaded models off (or the terminal): deletes every remembered model; the loaded ones stay for this session.
 async function forgetSegModels(){
   const n=segSavedModels.size;
-  segSavedModels=new Map();
-  try{ await segSavedTx('readwrite', (m,f)=>{ m.clear(); f.clear(); }); }catch(_){}
+  segSavedModels=new Map(); _segForgetGen++;
+  await (_segForgetting=segSavedTx('readwrite', (m,f)=>{ m.clear(); f.clear(); }).catch(()=>{}));
   syncSegMethodOptions(); syncSegModelInfo();
   log(`Forgot ${n} remembered segmentation model${n===1?'':'s'} in this browser; loaded models stay until the page is reloaded.`);
 }
@@ -27831,13 +27875,7 @@ function initScrub(){
     calFixedPts=null; _projCache=null; alexProjChannel='dirDonorExc';      // a new stack invalidates any previously fixed positions/projection
     $('calFixedXY').checked=false;          // "Fix bead x,y" is scoped to one calibration session, not sticky across loads
     const st=$('calLocateStatus'); if(st) st.style.display='none';
-    // SOI positions belong to the old stack; the Fix SOI checkbox is left
-    // alone (only Localize SOI has consequences).
-    smfretSOI=null; smfretDonorCompositeImg=null; smfretAcceptorCompositeImg=null;
-    smfretContrastByChannel={dirDonorExc:null, dirAcceptorExc:null};
-    smfretTraces=null; smfretTraceView=null; smfretShowRawFrame=false; $('smfretTraceScrubRow').style.display='none';
-    $('smfretTraceModeBtn').style.display='none';
-    $('smfretEHistDexRow').style.display='none'; $('smfretEHistAARow').style.display='none'; }
+    clearSmfretState(); }
 }
 $('scrub').addEventListener('input',e=>showFrame(+e.target.value));
 $('scrubNum').addEventListener('change',e=>{ if(!stack) return; showFrame((+e.target.value||1)-1); });
@@ -28770,7 +28808,7 @@ async function parsePicassoLocs(file, {onLog=()=>{}, onProgress=()=>{}, memBudge
               height:+picassoMeta(docs,'Height')||null, frames:+picassoMeta(docs,'Frames')||null, source:metaSrc};
   if(!docs) onLog('!!! Picasso file: no metadata (the file has none embedded and no .yaml was selected with it) — the current Pixel size is used and the field size is taken from the data. Select the .yaml together with the .hdf5 to use the file\'s own values.');
   const b=locTableBounds(locs);
-  return {locs, w:meta.width||b.w, h:meta.height||b.h, px:meta.pixelsize, coordsInPx:!inNm||!!filePx, picassoMeta:meta};   // nm without a Pixelsize: positions follow Pixel size like a CSV's
+  return {locs, w:meta.width||b.w, h:meta.height||b.h, px:filePx||(inNm?px:null), coordsInPx:!inNm||!!filePx, picassoMeta:meta};   // nm without a Pixelsize: positions follow Pixel size like a CSV's
 }
 // One entry point for every localization-table format Load data accepts.
 const LOC_TABLE_RE=/\.(csv|smlm|hdf5|h5)$/i;
@@ -28868,7 +28906,7 @@ async function loadCsvFile(f, opts={}){
     // the fit view and scale bar sit on the data.
     setFrameAspect(w, h);
     rerender();
-    clearPairingState(); $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false);   // a freshly-loaded result invalidates any prior pairing state
+    clearPairingState(); clearSmfretState(); $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false);   // a freshly-loaded result invalidates any prior pairing state
     clearSimGroundTruth();   // a CSV-loaded result has no simulated ground truth
     clearTrackState();   // Track is safe to re-run even on a CSV that already has track_id/D_coeff columns; the histograms themselves need a fresh Track click (lastSpt isn't reconstructed from a loaded CSV)
     let nFrames=0; for(const L of locs) if(L.frame+1>nFrames) nFrames=L.frame+1;
@@ -28900,7 +28938,7 @@ function applyHeadlessResultToSession(result){
   lastResult={locs:result.locs, w:result.w, h:result.h, px:result.px, mag:result.mag, det:null};
   setFrameAspect(result.w, result.h);
   rerender();
-  clearPairingState(); $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false);
+  clearPairingState(); clearSmfretState(); $('alexProjToggleBtn').style.display='none'; setSrContrastRowVisible(false);
   clearTrackState();
   $('rawInfo').textContent='— no raw frame data (result from a log-terminal analyze() call)';
   syncButtons();
@@ -30038,7 +30076,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.2-dev · build 2026-12-27a — development version after v0.14.1.`);
+log(`webSMLM v0.14.2-dev · build 2026-12-28a — development version after v0.14.1.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));

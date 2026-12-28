@@ -126,6 +126,10 @@ try {
     const nopx = await load(join(dir, 'v1nopx.hdf5'));   // the current Pixel size (117, from the file before)
     assert.ok(nopx.r && !nopx.r.coordsInPx && /no Pixelsize/.test(nopx.log), JSON.stringify(nopx));
     await compare(join(dir, 'v1nopx.hdf5'), 'v1nopx', 117);
+    // Without a Pixelsize the positions follow Pixel size, like a CSV's: the nm stay, also when saved.
+    const nm = await page.evaluate(() => { const nm = () => [(lastResult.locs[0].x + LOC_PX_EDGE) * lastResult.px, +buildCsvText(lastResult.locs, lastResult.px, true).parts.join('').split('\n')[1].split(',')[2]];
+      const a = [lastResult.px, ...nm()]; $('pxnm').value = 200; $('pxnm').dispatchEvent(new Event('change')); return [a, [lastResult.px, ...nm()]]; });
+    assert.ok(nm[0][0] === 117 && nm[1][0] === 200 && nm[0][1] > 0 && [nm[0][2], nm[1][1], nm[1][2]].every(v => Math.abs(v - nm[0][1]) < 0.1), JSON.stringify(nm));
     const v2 = await load(join(dir, 'v2.hdf5'));
     assert.ok(!v2.r && /Picasso format 2\.0/.test(v2.log.replace(/\s+/g, ' ').replace(/\/\/ /g, '')), v2.log);
     console.log(`  Picasso 1.0 file: ${n} rows, nm → camera px exact, channel read; no Pixelsize warned; format 2.0 refused`);

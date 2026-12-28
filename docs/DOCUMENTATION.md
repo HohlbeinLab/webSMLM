@@ -1545,9 +1545,12 @@ are split and linked in the same way (NeNA 2.8 against 2.9 nm, FRC 21.0 against 
 Picasso always splits single localizations at random, so its own FRC value can be lower
 (see the two halves below). FRC's sampling grid size is derived from a 3-tier fallback (NeNA
 precision σ/2 → per-localization-precision histogram mode → reconstruction
-pixel size), with NeNA rejected if implausibly larger than the mode tier
-(a sign clustering has removed the genuine repeat-detection pairs NeNA
-needs, letting its fit latch onto inter-molecule spacing instead).
+pixel size), with NeNA rejected if it is more than ten times larger than the mode tier and the
+positions do not support it. They support it when close pairs are more frequent in
+consecutive frames than chance, lie further apart than the reported precision allows,
+and do not spread over the next frames: the reported precision is then wrong, usually
+because of a wrong **Gain**. Otherwise NeNA has fitted the spacing between molecules (as
+after merging repeats) or their motion, and the Log says which.
 
 The field of view does not have to be cropped for FRC. It is cut into
 half-overlapping tiles of a few µm, each binned at the fine sampling pixel and
