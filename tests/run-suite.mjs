@@ -41,6 +41,7 @@ const ROSTER = [
   T('gpu', 'shape-test', 'test-shape-test.mjs'),
   T('gpu', 'fit-parity', 'test-fit-parity.mjs'),
   T('gpu', 'run-guards', 'test-run-guards.mjs'),
+  T('gpu', 'worker-jobs', 'test-worker-jobs.mjs'),
   T('gpu', 'frame-cache', 'test-frame-cache-integrity.mjs'),
   T('gpu', 'view3d', 'test-view3d.mjs'),
   T('gpu', 'viewport-gpu', 'test-viewport-gpu.mjs'),

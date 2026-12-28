@@ -377,7 +377,8 @@ what makes GUI and command-line use interchangeable.
   `min(12, hardwareConcurrency)` workers, 2 on a memory-constrained device (each holds a cloned batch).
   A separate single render worker (`getRenderWorker()`, OffscreenCanvas) runs `renderSuperResPixels()`
   with its own `RENDER_WORKER_PRELUDE`. Every worker family starts through `startWorkers()`
-  (startup self-test, worker count, log line and banner; concurrent calls share one start) and falls back to the main thread.
+  (startup self-test, worker count, log line and banner; concurrent calls share one start) and falls back to the main thread:
+  for the session (null), or until the next action when the worker was only late (undefined, `WORKER_START_MS`).
   Two more pools serve the simulator (both capped at 2 on a memory-constrained device: each worker holds kernel planes): the PSF pool (`psfWorkerSource()`/`getPsfWorkerPool()`: kernel
   planes, and `widthFit` for `psfUsableZRange()`) and the simulation pool (`simWorkerSource()`/
   `SIM_WORKER_PRELUDE`/`getSimWorkerPool()`: `simInit`/`simBatch` for movies, `calibInit`/`calibBatch`
@@ -387,7 +388,8 @@ what makes GUI and command-line use interchangeable.
 
 - **gpu** — WebGPU engine (probed once, disabled for the session on failure or device
   loss). `runStage()` picks CPU/GPU per stage and times both for the A/B table (`logStageTable()`).
-  Fit batching: `makeGpuFitAccumulator()` (in `runCore()`) and `makeGpuFitSlotPool()` (lazy
+  Fit batching: `makeGpuFitAccumulator()` (in `runCore()`; results are taken in the order the batches were sent, and
+  detection waits at its `ready()` while `2 × gpuInflight` batches are on their way) and `makeGpuFitSlotPool()` (lazy
   persistent slots); pipelines are cached as promises with explicit layouts. The device is requested with
   **no `requiredLimits`** on purpose (reason at `initGpuEngine()`): every stage is sized against WebGPU's
   defaults (128 MiB per storage binding, 256 MiB per buffer, 256 invocations/workgroup, 8 storage
@@ -648,8 +650,8 @@ what makes GUI and command-line use interchangeable.
     calculated reserve: budget − the following render − in-flight worker frame batches − the stack
     cache. It works through a shadowed `shouldStop`, so every existing stop check applies (also
     headlessly). Called wherever a Run reports progress and after each GPU fit batch.
-  - A worker that fails during a Run counts as finished (`inflight--` in its `onerror`), so the Run ends with the error
-    instead of waiting for it, and `resetPool()` drops the pool; the next Run starts a fresh one.
+  - A worker that fails during a Run ends it with the error (`runPoolBatches()`, `withPool()`), and the next Run starts a
+    fresh pool.
   - Never `delete` a property from hot, large loc arrays (V8 dictionary mode ~doubles memory); set
     `undefined`.
   - Raw preview during GPU-fit runs keeps a small ring of recent frames, each collecting its fits as they arrive,
@@ -929,7 +931,10 @@ numerics exist once. Consequences:
   `fft1d.toString()` alone (the sim and PSF pools do).
 - One pool, several message types (frame batches, FTM preview, FTM chunk, GPU detect), branched on a
   `d.<flag>`. A worker has one `onmessage`, not a queue: never put two job types on the pool at once
-  (hence FTM's barrier phases).
+  (hence FTM's barrier phases). **A job on the detect/fit pool runs inside `withPool()`**, which gives it the pool to
+  itself and drops the pool when the job fails; the FTM view's preview corrects its frame on the main thread while a
+  Run has the pool. Frame batches go through `runPoolBatches()` (Localize, simulator): any error, also a message that
+  can't be sent, ends the job instead of leaving it waiting. Test: `tests/gpu/test-worker-jobs.mjs`.
 - The worker source is a template literal: no backticks in comments inside it.
 - The same holds one layer up for **explicit field lists across a postMessage**: the PSF worker and
   `buildPsfPlanesParallel()` spell the optical parameters out by hand (not `cfg`), so a new PSF

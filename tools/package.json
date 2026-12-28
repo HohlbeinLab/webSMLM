@@ -24,6 +24,7 @@
     "gpu:test:shape-test": "node ../tests/gpu/test-shape-test.mjs",
     "gpu:test:fit-parity": "node ../tests/gpu/test-fit-parity.mjs",
     "gpu:test:run-guards": "node ../tests/gpu/test-run-guards.mjs",
+    "gpu:test:worker-jobs": "node ../tests/gpu/test-worker-jobs.mjs",
     "gpu:test:view3d": "node ../tests/gpu/test-view3d.mjs",
     "gpu:test:viewport-gpu": "node ../tests/gpu/test-viewport-gpu.mjs",
     "gpu:test:point-cloud": "node ../tests/gpu/test-point-cloud-gpu.mjs",

@@ -88,24 +88,24 @@
     params           2835  PARAMS registry, param controls, log/terminal helpers, memory defaults
     in/out           3889  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
     simulation       4120  synthetic stack generator ("Simulate movie")
-    validation       7021  ground-truth scoring for simulated data ("Compare to GT")
-    detect           7959  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8196  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           8885  super-resolution accumulation, view, colour maps, plots
-    workers         11844  frame-parallel detect/fit worker pool
-    gpu             12589  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
-    export          15225  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15741  astigmatic width-vs-z bead calibration
-    drift           16170  AIM and cross-correlation drift correction
-    locprecision    18119  NeNA and FRC
-    sSMLM           19300  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19947  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22042  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23183  single-particle tracking and diffusion coefficients
-    pipeline        25830  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26834  Micro-Manager/pycromanager bridge (experimental)
-    table           30387  localizations table, filters, histograms, clustering
-    headless API    31031  window.webSMLM.analyze()/analyzeBatch()
+    validation       7004  ground-truth scoring for simulated data ("Compare to GT")
+    detect           7942  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8179  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           8868  super-resolution accumulation, view, colour maps, plots
+    workers         11827  frame-parallel detect/fit worker pool
+    gpu             12601  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
+    export          15238  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15754  astigmatic width-vs-z bead calibration
+    drift           16183  AIM and cross-correlation drift correction
+    locprecision    18132  NeNA and FRC
+    sSMLM           19313  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          19960  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22055  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23196  single-particle tracking and diffusion coefficients
+    pipeline        25843  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26800  Micro-Manager/pycromanager bridge (experimental)
+    table           30353  localizations table, filters, histograms, clustering
+    headless API    30997  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1769,7 +1769,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.3-dev · build 2026-12-28c</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.3-dev · build 2026-12-28d</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -3917,10 +3917,16 @@ async function ftmFrame(st, i, win, camoffset, onLog=log){
   const ctxFrames=await st.getFrames(start, start+win);   // exactly `win` frames — small, bounded, regardless of stack length
   const targetLocal=i-start;
   const pool=await getPool();
-  if(pool && pool.length>1) return await ftmFrameParallel(ctxFrames, w, h, win, targetLocal, camoffset, pool);
+  // On this thread while a Run has the pool: waiting for it would hold the preview until the Run ends.
+  if(pool && pool.length>1 && !_poolJob){
+    try{ return await withPool(pool=>ftmFrameParallel(ctxFrames, w, h, win, targetLocal, camoffset, pool)); }
+    catch(err){ onLog(`(${err.message} — the frame is corrected on the main thread)`); }
+  }
   const N=w*h, out=new Float32Array(N), vals=new Float64Array(win);
   const mid=win>>1;
+  let lastYield=performance.now();
   for(let p=0; p<N; p++){
+    if(!(p&1023) && performance.now()-lastYield>30){ await tick(); lastYield=performance.now(); }
     for(let f=0; f<win; f++) vals[f]=ctxFrames[f][p];
     vals.sort();                                   // typed arrays sort numerically, NaN last
     out[p]=ftmValue(ctxFrames[targetLocal][p], win%2 ? vals[mid] : (vals[mid-1]+vals[mid])*0.5, camoffset);
@@ -3933,16 +3939,15 @@ async function ftmFrame(st, i, win, camoffset, onLog=log){
 async function ftmFrameParallel(ctxFrames, w, h, win, targetLocal, camoffset, pool){
   const nw=pool.length, bandH=Math.ceil(h/nw);
   const out=new Float32Array(w*h);
-  await Promise.all(pool.map((wk,wi)=>new Promise((resolve,reject)=>{
+  await Promise.all(pool.map(async (wk,wi)=>{
     const r0=wi*bandH, r1=Math.min(h, r0+bandH);
-    if(r0>=r1){ resolve(); return; }
+    if(r0>=r1) return;
     const bh=r1-r0, N=w*bh;
     const buf=new Float32Array(win*N);
     for(let f=0; f<win; f++) buf.set(ctxFrames[f].subarray(r0*w, r1*w), f*N);
-    wk.onmessage=ev=>{ out.set(ev.data.out, r0*w); resolve(); };
-    wk.onerror=ev=>{ reject(new Error('FTM preview worker failed: '+(ev.message||'unknown'))); };
-    wk.postMessage({ftmFrame:true, buf, win, targetLocal, camoffset, W:w, bandH:bh}, [buf.buffer]);
-  })));
+    const d=await askWorker(wk, 'FTM preview', {ftmFrame:true, buf, win, targetLocal, camoffset, W:w, bandH:bh}, [buf.buffer]);
+    out.set(d.out, r0*w);
+  }));
   return out;
 }
 
@@ -4010,20 +4015,15 @@ async function ftmChunkParallel(ctxFrames, w, h, ctxStart, coreStart, coreEnd, w
   const nw=pool.length, bandH=Math.ceil(h/nw);
   const ctxLen=ctxFrames.length, coreLen=coreEnd-coreStart;
   const out=new Array(coreLen); for(let i=0;i<coreLen;i++) out[i]=new Float32Array(w*h);
-  await Promise.all(pool.map((wk,wi)=>new Promise((resolve,reject)=>{
+  await Promise.all(pool.map(async (wk,wi)=>{
     const r0=wi*bandH, r1=Math.min(h, r0+bandH);
-    if(r0>=r1){ resolve(); return; }
+    if(r0>=r1) return;
     const bh=r1-r0, N=w*bh;
     const buf=new Float32Array(ctxLen*N);
     for(let f=0; f<ctxLen; f++) buf.set(ctxFrames[f].subarray(r0*w, r1*w), f*N);
-    wk.onmessage=ev=>{
-      const outBuf=ev.data.out;   // coreLen*N corrected values, this band only
-      for(let i=0;i<coreLen;i++) out[i].set(outBuf.subarray(i*N,(i+1)*N), r0*w);
-      resolve();
-    };
-    wk.onerror=ev=>{ reject(new Error('FTM chunk worker failed: '+(ev.message||'unknown'))); };
-    wk.postMessage({ftmChunk:true, buf, ctxLen, coreLocalStart:coreStart-ctxStart, coreLen, win, ctxStart, globalN, camoffset, W:w, bandH:bh}, [buf.buffer]);
-  })));
+    const d=await askWorker(wk, 'FTM', {ftmChunk:true, buf, ctxLen, coreLocalStart:coreStart-ctxStart, coreLen, win, ctxStart, globalN, camoffset, W:w, bandH:bh}, [buf.buffer]);
+    for(let i=0;i<coreLen;i++) out[i].set(d.out.subarray(i*N,(i+1)*N), r0*w);   // coreLen*N corrected values, this band only
+  }));
   return out;
 }
 
@@ -4944,28 +4944,11 @@ async function simulateCalibFramesParallel(pool, ctx){
   const {w,h,nz,bg,beadXY,photPerFrame,camRad,interpMode,kernelNx,kernelNy,oversample,planes,offsetMap,simGain,readNoiseE,cam,noiseSeed,onProgress}=ctx;
   pool.forEach(wk=>wk.postMessage({calibInit:true,w,h,bg,beadXY,photPerFrame,camRad,interpMode,nx:kernelNx,ny:kernelNy,oversample,offsetMap,simGain,readNoiseE,cam,noiseSeed}));
   const frames=new Array(nz);
-  let done=0, err=null;
+  let done=0;
   const BATCH=Math.max(paramValue('workerBatchMin'), Math.min(paramValue('workerBatchMax'), Math.ceil(nz/(pool.length*paramValue('workerBatchTarget')))));
-  let next=0, inflight=0;
-  await new Promise((resolve,reject)=>{
-    const finish=()=>{ if(inflight===0 && (err||next>=nz)) (err?reject(err):resolve()); };
-    const dispatch=wk=>{
-      if(err||next>=nz){ finish(); return; }
-      const s=next, e=Math.min(nz,s+BATCH); next=e;
-      inflight++;
-      const batch=[]; for(let z=s; z<e; z++) batch.push({z, kernel:planes[z].kernel, sum:planes[z].sum});
-      wk.onmessage=ev=>{
-        const d=ev.data, N=w*h;
-        for(let i=0;i<d.count;i++) frames[s+i]=d.buf.subarray(i*N,(i+1)*N);
-        done+=d.count; onProgress(100*done/nz); inflight--;
-        dispatch(wk);
-      };
-      wk.onerror=ev=>{ err=new Error('calibration worker failed: '+(ev.message||'unknown')); inflight--; finish(); };
-      wk.postMessage({calibBatch:true, start:s, batch});
-    };
-    pool.forEach(dispatch);
-    finish();
-  });
+  await runPoolBatches(pool, {what:'calibration', last:nz, size:BATCH,
+    send:(s,e)=>{ const batch=[]; for(let z=s; z<e; z++) batch.push({z, kernel:planes[z].kernel, sum:planes[z].sum}); return {calibBatch:true, start:s, batch}; },
+    take:(d,s)=>{ const N=w*h; for(let i=0;i<d.count;i++) frames[s+i]=d.buf.subarray(i*N,(i+1)*N); done+=d.count; onProgress(100*done/nz); }});
   return {frames};
 }
 
@@ -12001,12 +11984,56 @@ let _pool=undefined;                                // undefined = not probed ye
 // Drops the pool after a failed Run: a crashed worker, or one still busy with the failed Run's job, must not serve the
 // next one. getPool() then starts a fresh pool.
 function resetPool(){ if(!_pool) return; _pool.forEach(wk=>wk.terminate()); _pool=undefined; }
-// A worker's startup self-test: posts {ping:1} and resolves to its reply, {pong:1}, or {pong:0, err} on an error or after
-// 3 s. On file:// some browsers refuse blob-URL workers, and that failure is asynchronous, so a try/catch around the
-// constructor is not enough.
+// The job that has the detect/fit pool to itself: a worker answers through its one onmessage, so two jobs at a time would
+// take each other's replies. withPool() waits for the pool, hands it to job(pool) and drops it when the job fails, since
+// other workers may still be busy with it. A job must not wait for another withPool().
+let _poolJob=null;
+async function withPool(job){
+  while(_poolJob) await _poolJob;
+  let done; _poolJob=new Promise(r=>{ done=r; });
+  try{
+    const pool=await getPool();                     // after the wait: a failed job before this one dropped its pool
+    if(!pool) throw new Error('the Web Workers could not be restarted');
+    return await job(pool);
+  }catch(err){ resetPool(); throw err; }
+  finally{ _poolJob=null; done(); }
+}
+// Sends one message to a worker and resolves to its reply. A crash in the worker, or a message that can't be sent (out of
+// memory while copying the frames), rejects.
+function askWorker(wk, what, msg, transfer=[]){
+  return new Promise((resolve,reject)=>{
+    wk.onmessage=ev=>resolve(ev.data);
+    wk.onerror=ev=>reject(new Error(`${what} worker failed: ${ev.message||'unknown'}`));
+    wk.postMessage(msg, transfer);
+  });
+}
+// Works through the frames [first,last) in batches of `size`, one batch per worker at a time. send(s,e) returns the
+// message for frames [s,e), or [message, transfer list], and may be async; take(reply,s) uses the answer. ready() is waited
+// for before a batch is claimed; stop() ends the job after the batches under way. Any error, in a worker, in send() or in
+// take(), ends the job in the same way and is then thrown.
+async function runPoolBatches(pool, {what, first=0, last, size, send, take, stop=()=>false, ready}){
+  let next=first, err=null;
+  await Promise.all(pool.map(async wk=>{
+    try{
+      for(;;){
+        if(ready) await ready();
+        if(err || stop() || next>=last) return;
+        const s=next, e=Math.min(last,s+size); next=e;
+        const job=await send(s,e);
+        take(await askWorker(wk, what, ...(Array.isArray(job)?job:[job])), s);
+      }
+    }catch(ex){ err=err||ex; }
+  }));
+  if(err) throw err;
+}
+// A worker's startup self-test: posts {ping:1} and resolves to its reply, {pong:1}, or {pong:0, err} on an error. On
+// file:// some browsers refuse blob-URL workers, and that failure is asynchronous, so a try/catch around the constructor is
+// not enough. No reply within WORKER_START_MS gives {late:1} too; the reply of a worker that was ready while this thread was
+// busy is already queued then, hence the short second wait.
+const WORKER_START_MS=15000;
 function pingWorker(wk){
   return new Promise(res=>{
-    const t=setTimeout(()=>res({pong:0,err:'timeout'}),3000);
+    let t=setTimeout(()=>{ t=setTimeout(()=>res({pong:0,late:1,err:'timeout'}),200); },WORKER_START_MS);
     wk.onmessage=ev=>{clearTimeout(t);res(ev.data||{pong:0});};
     wk.onerror  =ev=>{clearTimeout(t);res({pong:0,err:ev.message||'worker error'});};
     wk.postMessage({ping:1});
@@ -12015,14 +12042,16 @@ function pingWorker(wk){
 // Starts a worker family: one worker first, which must pass the self-test, then the others up to count (desktop) or
 // countSmall (memory-constrained device), at most the machine's cores. Resolves to the workers, or to null when they can't
 // be used: logged as "(<what> unavailable…; <fallback>)", and with `notice` also shown as a banner. Concurrent calls
-// for one family share the start in flight.
+// for one family share the start in flight. After a start that was only too slow it resolves to undefined ("not probed
+// yet" for the callers), so the next action tries again.
 const _workerStarts={};
 function startWorkers({what, source, count=1, countSmall=1, wire=()=>{}, fallback, notice}){
   return _workerStarts[what] || (_workerStarts[what]=(async()=>{
+    let late=false;
     try{
       const url=URL.createObjectURL(new Blob([source()],{type:'text/javascript'}));
       const first=new Worker(url), ok=await pingWorker(first);
-      if(!ok.pong){ first.terminate(); throw new Error(ok.err||'no reply'); }
+      if(!ok.pong){ first.terminate(); late=!!ok.late; throw new Error(ok.err||'no reply'); }
       const small=isMemoryConstrainedDevice(), cores=navigator.hardwareConcurrency||(small?2:4);
       const pool=[first], n=Math.max(1,Math.min(small?countSmall:count, cores));
       while(pool.length<n) pool.push(new Worker(url));
@@ -12031,7 +12060,7 @@ function startWorkers({what, source, count=1, countSmall=1, wire=()=>{}, fallbac
     }catch(err){
       log(`(${what} unavailable — ${err.message}; ${fallback})`);
       if(notice) showCapabilityNotice(notice, `This browser could not start its Web Workers (${err.message}): ${fallback}.`, 'Try localhost or update the browser for better speed.');
-      return null;
+      return late ? undefined : null;
     }finally{ delete _workerStarts[what]; }
   })());
 }
@@ -12559,29 +12588,12 @@ async function simulateFramesParallel(pool, ctx){
   const {w,h,n,bg,bgMap,bgDecay,frameEvents,driftPx,ddx,ddy,photPerFrame,sigma,rad,zKernelStack,zKernel,offsetMap,simGain,readNoiseE,cam,noiseSeed,onProgress}=ctx;
   pool.forEach(wk=>wk.postMessage({simInit:true,w,h,bg,bgMap,bgDecay,offsetMap,simGain,readNoiseE,cam,photPerFrame,sigma,rad,zKernelStack,zKernel,noiseSeed,driftPx,ddx,ddy,n}));
   const frames=new Array(n);
-  let zClampedCount=0, zTotalCount=0, done=0, err=null;
+  let zClampedCount=0, zTotalCount=0, done=0;
   const BATCH=Math.max(paramValue('workerBatchMin'), Math.min(paramValue('workerBatchMax'), Math.ceil(n/(pool.length*paramValue('workerBatchTarget')))));
-  let next=0, inflight=0;
-  await new Promise((resolve,reject)=>{
-    const finish=()=>{ if(inflight===0 && (err||next>=n)) (err?reject(err):resolve()); };
-    const dispatch=wk=>{
-      if(err||next>=n){ finish(); return; }
-      const s=next, e=Math.min(n,s+BATCH); next=e;
-      inflight++;
-      const batch=[]; for(let fi=s; fi<e; fi++) batch.push({fi, ev:frameEvents[fi]});
-      wk.onmessage=ev=>{
-        const d=ev.data, N=w*h;
-        for(let i=0;i<d.count;i++) frames[s+i]=d.buf.subarray(i*N,(i+1)*N);
-        zClampedCount+=d.zClamped; zTotalCount+=d.zTotal;
-        done+=d.count; onProgress(100*done/n); inflight--;
-        dispatch(wk);
-      };
-      wk.onerror=ev=>{ err=new Error('simulation worker failed: '+(ev.message||'unknown')); inflight--; finish(); };
-      wk.postMessage({simBatch:true, start:s, batch});
-    };
-    pool.forEach(dispatch);
-    finish();
-  });
+  await runPoolBatches(pool, {what:'simulation', last:n, size:BATCH,
+    send:(s,e)=>{ const batch=[]; for(let fi=s; fi<e; fi++) batch.push({fi, ev:frameEvents[fi]}); return {simBatch:true, start:s, batch}; },
+    take:(d,s)=>{ const N=w*h; for(let i=0;i<d.count;i++) frames[s+i]=d.buf.subarray(i*N,(i+1)*N);
+      zClampedCount+=d.zClamped; zTotalCount+=d.zTotal; done+=d.count; onProgress(100*done/n); }});
   return {frames, zClampedCount, zTotalCount};
 }
 
@@ -13836,9 +13848,10 @@ function makeGpuFitSlotPool(engine, spec, capacity, k2, nSlots){
   // live-streaming chunk) allocates one slot, not gpuInflight+1.
   const alloc=s=>{
     if(s.seedsA) return s;
-    s.seedsA=new Float32Array(capacity*4); s.seedsB=new Float32Array(capacity*4);
-    s.windows=new Float32Array(capacity*k2); s.frameIdx=new Int32Array(capacity); s.candidatePixels=new Int32Array(capacity);
     Object.assign(s, mkBufs(s.tag));
+    s.seedsB=new Float32Array(capacity*4); s.windows=new Float32Array(capacity*k2);
+    s.frameIdx=new Int32Array(capacity); s.candidatePixels=new Int32Array(capacity);
+    s.seedsA=new Float32Array(capacity*4);          // last: it marks the slot as complete, also when an allocation above fails
     return s;
   };
   const mkBufs=tag=>({
@@ -26051,10 +26064,10 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
   // previews cancel each other). The interval is timed from the settled
   // promise, not the synchronous call.
   let srPreviewBusy=false;
-  const srPreviewTick=()=>{
+  const srPreviewTick=()=>{   // a preview that fails must not end the Run
     if(!locs.length || srPreviewBusy || performance.now()-lastSrMs<=previewInterval) return;
     const tp=lastSrMs=performance.now(); srPreviewBusy=true;
-    Promise.resolve(onSrPreview(locs,w,h,px,{sigma,k,win,border,exactBP,mode})).finally(()=>{
+    new Promise(res=>res(onSrPreview(locs,w,h,px,{sigma,k,win,border,exactBP,mode}))).catch(e=>console.warn('SR preview:',e)).finally(()=>{
       const dt=performance.now()-tp;
       previewInterval=Math.min(srPreviewMaxMs, Math.max(SR_PREVIEW_MS, dt*10));
       previewMs+=dt; srPreviewBusy=false;   // overlapping occupancy; the localization wall already includes it
@@ -26112,6 +26125,11 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
     // the worker pool.
     const slotPool=makeGpuFitSlotPool(gpuEngine, gpuFitSpec, gpuBatchSize, k2, MAX_GPU_INFLIGHT+1);
     let draining=false,gpuFailed=false,fallbackBatches=0,gpuFailureLogged=false,pendingTasks=0,firstTaskAt=0,lastTaskAt=0;
+    // Detection waits (ready()) while this many batches are on their way: otherwise the candidates of a whole movie would
+    // pile up, uncounted by checkLocsMemory(), in front of a GPU slower than the detection.
+    const MAX_PENDING=2*MAX_GPU_INFLIGHT;
+    let lastTask=Promise.resolve(), waiting=[];
+    const ready=async()=>{ while(pendingTasks>=MAX_PENDING) await new Promise(res=>waiting.push(res)); };
     const packedCtx={...fitCtx, gain:1, camoffset:0, excessF2:1};   // the windows hold photons; the F² step follows in flushGpuBatch()
     const fitPackedOnCpu=(slot,nb)=>{
       const out=[];
@@ -26145,7 +26163,11 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
             if(!gpuFailureLogged){gpuFailureLogged=true;onLog(`!!! GPU Fit failed (${(err&&err.message)||err}) — using CPU for this and remaining fit batches.`);}
             return fitPackedOnCpu(slot,nb);
           });
-      task.then(results=>{
+      const inOrder=lastTask, release=()=>slotPool.release(slot);
+      task.then(release,release);
+      // Results are taken in the order the batches were sent, so the order of a frame's localizations never depends on timing.
+      lastTask=task.then(async results=>{
+        await inOrder;
         tFit+=performance.now()-t1;
         for(const L of results){
           if(!acceptShape(L)) continue;   // shape test (PARAMS.shapeTest): the kernels report llr
@@ -26158,7 +26180,7 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
         }
         if(!draining) checkLocsMemory();   // the fits lag detection; while draining there is nothing left to stop
         srPreviewTick();
-      }).catch(e=>{ reportError(e); }).finally(()=>{lastTaskAt=performance.now();pendingTasks--;slotPool.release(slot);});
+      }).catch(e=>{ reportError(e); }).finally(()=>{lastTaskAt=performance.now();pendingTasks--;const w=waiting;waiting=[];w.forEach(res=>res());});
     };
     // Appends a block of candidates already packed by a worker (gpuDetect
     // message; detection runs on CPU): the main thread does bulk set()s, no
@@ -26201,7 +26223,7 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
                    : gpuEllRotFreeEligible ? 'ellRotFree'
                    : (method==='phasor'||method==='phasor3d') ? 'phasor' : 'sph';
     return {
-      appendCandidate, appendBlock, seedMode,
+      appendCandidate, appendBlock, ready, seedMode,
       get gpuFailed(){return gpuFailed;}, get fallbackBatches(){return fallbackBatches;},
       get fitSpanMs(){return firstTaskAt&&lastTaskAt?lastTaskAt-firstTaskAt:0;},
       inflight:MAX_GPU_INFLIGHT, poolSlots:MAX_GPU_INFLIGHT+1, bytesPerSlot:slotPool.bytesPerSlot,
@@ -26232,7 +26254,7 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
     let err=null;
     const acc=makeGpuFitAccumulator(e=>{err=err||e;});
     gpuAccInfo=acc;
-    const {appendCandidate, appendBlock}=acc;
+    const {appendCandidate, appendBlock, ready}=acc;
     // Raw-frame preview on its own timer (fit results lag detection).
     let latestFi=-1, latestImg=null, latestFrom=0, rawTimerDone=false;
     // Ring of recent (frame, image, candidates): detection can run far ahead of
@@ -26278,19 +26300,11 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
       const BATCH=Math.max(config.workerBatchMin, Math.min(config.workerBatchMax, Math.ceil(n/(pool.length*config.workerBatchTarget))));
       frameBatchReserve = 2*pool.length*BATCH*w*h*4;   // in-flight frames, as in the CPU pool branch below
       onLog(`GPU fit: ${pool.length} CPU workers detecting × ${BATCH}-frame batches, ${acc.summary}`);
-      let next=firstIdx, doneF=0, inflight=0;
-      await new Promise(resolve=>{
-        const finish=()=>{ if(inflight===0 && (shouldStop()||next>=lastIdx||err)) resolve(); };
-        const dispatch=async wk=>{
-          if(err||shouldStop()||next>=lastIdx){ finish(); return; }
-          const s=next, e=Math.min(lastIdx,s+BATCH); next=e;
-          inflight++;
-          const ta=performance.now();
-          let frames;
-          try{ frames=await fetchStack.getFrames(s,e); }
-          catch(ex){ err=ex; inflight--; finish(); return; }
+      let doneF=0;
+      await withPool(pool=>runPoolBatches(pool, {what:'localization', first:firstIdx, last:lastIdx, size:BATCH, ready, stop:()=>err||shouldStop(),
+        send:async(s,e)=>{
+          const ta=performance.now(), frames=await fetchStack.getFrames(s,e);
           tGet+=performance.now()-ta;
-          wk._pendStart=s;
           // Transfer frame buffers only when the stack says they are
           // disposable (framesTransferable: decode-per-call stacks). Cached
           // stacks return the same array every call; transferring would
@@ -26298,54 +26312,49 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
           // stages). Guarded by tests/gpu/test-frame-cache-integrity.mjs.
           // Deduped: one buffer may back several frame views.
           const xfer = fetchStack.framesTransferable ? [...new Set(frames.map(f=>f.buffer))] : [];
-          wk.postMessage({gpuDetect:1,frames,start:s,w,h,sigma,k,border,exact:exactBP,mode,
-                          win,gain,camoffset,seedMode:acc.seedMode,auditCandidates:!!config.auditCandidates}, xfer);
-        };
-        pool.forEach(wk=>{
-          wk.onmessage=ev=>{
-            const d=ev.data, batchStart=wk._pendStart;
-            // Four bulk set()s, no per-pixel work — the seeds were packed in
-            // the worker that already had the frames.
-            if(d.m) appendBlock(d.seedsA,d.seedsB,d.windows,d.frameIdx,d.candidatePixels,d.m);
-            tDetect+=d.tD; nCand+=d.nC;
-            doneF+=d.count; processed=doneF; inflight--;
-            onProgress(100*doneF/n); checkLocsMemory();
-            if(d.preview && batchStart>latestFi){ latestFi=batchStart; latestImg=d.preview; latestFrom=locs.length; }
-            dispatch(wk);
-          };
-          wk.onerror=ev=>{ err=new Error('worker failed: '+(ev.message||'unknown')); inflight--; finish(); };
-          dispatch(wk);
-        });
-        finish();
-      });
+          return [{gpuDetect:1,frames,start:s,w,h,sigma,k,border,exact:exactBP,mode,
+                   win,gain,camoffset,seedMode:acc.seedMode,auditCandidates:!!config.auditCandidates}, xfer];
+        },
+        take:(d,s)=>{
+          // Four bulk set()s, no per-pixel work — the seeds were packed in
+          // the worker that already had the frames.
+          if(d.m) appendBlock(d.seedsA,d.seedsB,d.windows,d.frameIdx,d.candidatePixels,d.m);
+          tDetect+=d.tD; nCand+=d.nC;
+          doneF+=d.count; processed=doneF;
+          onProgress(100*doneF/n); checkLocsMemory();
+          if(d.preview && s>latestFi){ latestFi=s; latestImg=d.preview; latestFrom=locs.length; }
+        }})).catch(ex=>{ err=err||ex; });
     } else {
       // No worker pool: detection on this thread, still with batched GPU dispatches.
       onLog(`GPU fit: no worker pool (single-threaded detection), ${acc.summary}`);
       const BLK=32;
-      outerGpu:
-      for(let b=firstIdx; b<lastIdx; b+=BLK){
-        const ta=performance.now();
-        const block=await fetchStack.getFrames(b, Math.min(lastIdx,b+BLK));
-        tGet+=performance.now()-ta;
-        for(let j=0;j<block.length;j++){
-          const fi=b+j, img=block[j];
-          const t0=performance.now();
-          const {maxima}=detectSpots(img,w,h,sigma,exactBP,mode,k,border);
-          tDetect+=performance.now()-t0; nCand+=maxima.length;
-          for(const mm of maxima) appendCandidate(mm[0],mm[1],img,fi);
-          if(fi>latestFi){ latestFi=fi; latestImg=img; latestFrom=locs.length; }
-          processed=fi-firstIdx+1;
-          if(performance.now()-lastYield>50){
-            onProgress(100*processed/n); checkLocsMemory();
-            await tick(); lastYield=performance.now();
-            if(shouldStop()||err){ stopped=true; break outerGpu; }
+      try{
+        outerGpu:
+        for(let b=firstIdx; b<lastIdx; b+=BLK){
+          await ready();
+          const ta=performance.now();
+          const block=await fetchStack.getFrames(b, Math.min(lastIdx,b+BLK));
+          tGet+=performance.now()-ta;
+          for(let j=0;j<block.length;j++){
+            const fi=b+j, img=block[j];
+            const t0=performance.now();
+            const {maxima}=detectSpots(img,w,h,sigma,exactBP,mode,k,border);
+            tDetect+=performance.now()-t0; nCand+=maxima.length;
+            for(const mm of maxima) appendCandidate(mm[0],mm[1],img,fi);
+            if(fi>latestFi){ latestFi=fi; latestImg=img; latestFrom=locs.length; }
+            processed=fi-firstIdx+1;
+            if(performance.now()-lastYield>50){
+              onProgress(100*processed/n); checkLocsMemory();
+              await tick(); lastYield=performance.now();
+              if(shouldStop()||err){ stopped=true; break outerGpu; }
+            }
           }
         }
-      }
+      }catch(ex){ err=err||ex; }
     }
     await acc.drain();   // drain any still-in-flight GPU dispatch(es)
     rawTimerDone=true;   // stop scheduleRawPreview's ticker — its own last setTimeout is a harmless no-op once it fires
-    if(err){ resetPool(); throw err; }
+    if(err) throw err;
     if(shouldStop()) stopped=true;
     if(latestImg) refreshRawPreview(latestFi,latestImg,latestFrom);   // the last frame with its fits; before the sort, which moves the locs
     // GPU batches (and, in the pool sub-branch, worker detection batches)
@@ -26374,7 +26383,8 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
       tDetect+=d.tD; tFit+=d.tF; nCand+=d.nC;
       return shownLocs;
     };
-    let next=firstIdx, doneF=0, inflight=0, err=null, shown=null;
+    let doneF=0, err=null, shown=null;
+    const batchImg=new Map();   // first frame of each batch under way, by its frame number
     // Raw preview on an independent timer: redrawing from onmessage inherits
     // the workers' bursty completion. Messages only record the latest batch.
     let latestFi=-1, latestImg=null, latestLocs=null, rawTimerDone=false;
@@ -26401,129 +26411,85 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
       // and pack seeds; GPU fitting runs on the main thread), drained once at
       // the end. Chunk = half of chunkmb (raw context + corrected output).
       const useGpuFitInFtm=gpuFitEligible;
-      const ftmAcc = useGpuFitInFtm ? makeGpuFitAccumulator(e=>{err=err||e;}) : null;
-      gpuAccInfo=ftmAcc;
-      const ftmWin=config.ftmWindow, half=ftmWin>>1;
-      const frameBytes=w*h*4;
-      const CHUNK=Math.max(ftmWin, Math.floor((config.chunkmb*1e6/2)/frameBytes));
-      if(useGpuFitInFtm) onLog(`GPU fit: ${pool.length} CPU workers detecting × ${BATCH}-frame batches per chunk, ${ftmAcc.summary}`);
-      let coreStart=firstIdx;
-      while(coreStart<lastIdx && !shouldStop() && !err){
-        const coreEnd=Math.min(lastIdx, coreStart+CHUNK);
-        // Edge-aware clamp over the whole stack, as makeFtmStack().
-        const ctxStart=Math.max(0, Math.min(nStack-ftmWin, coreStart-half));
-        const ctxEnd=Math.max(0, Math.min(nStack-ftmWin, coreEnd-1-half))+ftmWin;
-        let ctxFrames=new Array(ctxEnd-ctxStart);
-        const BLKf=32;
-        for(let b=ctxStart; b<ctxEnd; b+=BLKf){
-          const ta=performance.now();
-          let bl;
-          try{ bl=await stack.getFrames(b, Math.min(ctxEnd,b+BLKf)); }
-          catch(ex){ err=ex; break; }
+      await withPool(async pool=>{
+        const ftmAcc = useGpuFitInFtm ? makeGpuFitAccumulator(e=>{err=err||e;}) : null;
+        gpuAccInfo=ftmAcc;
+        const ftmWin=config.ftmWindow, half=ftmWin>>1;
+        const frameBytes=w*h*4;
+        const CHUNK=Math.max(ftmWin, Math.floor((config.chunkmb*1e6/2)/frameBytes));
+        if(useGpuFitInFtm) onLog(`GPU fit: ${pool.length} CPU workers detecting × ${BATCH}-frame batches per chunk, ${ftmAcc.summary}`);
+        try{
+          let coreStart=firstIdx;
+          while(coreStart<lastIdx && !shouldStop() && !err){
+            const coreEnd=Math.min(lastIdx, coreStart+CHUNK);
+            // Edge-aware clamp over the whole stack, as makeFtmStack().
+            const ctxStart=Math.max(0, Math.min(nStack-ftmWin, coreStart-half));
+            const ctxEnd=Math.max(0, Math.min(nStack-ftmWin, coreEnd-1-half))+ftmWin;
+            let ctxFrames=new Array(ctxEnd-ctxStart);
+            const BLKf=32;
+            for(let b=ctxStart; b<ctxEnd; b+=BLKf){
+              const ta=performance.now();
+              const bl=await stack.getFrames(b, Math.min(ctxEnd,b+BLKf));
+              tGet+=performance.now()-ta;
+              for(let i=0;i<bl.length;i++) ctxFrames[b-ctxStart+i]=bl[i];
+            }
+            onLog(`FTM correcting frames ${coreStart+1}–${coreEnd} (${(coreEnd-coreStart).toLocaleString()}-frame chunk, context ${ctxStart+1}–${ctxEnd})…`);
+            onProgress(100*(coreStart-firstIdx)/n);   // frames before this chunk are done; no finer progress within a chunk's FTM phase
+            const tFtm0=performance.now();
+            const corrected=await ftmChunkParallel(ctxFrames, w, h, ctxStart, coreStart, coreEnd, ftmWin, nStack, camoffset, pool);
+            ftmWorkMs+=performance.now()-tFtm0;
+            // Drop the raw context before the detect phase allocates its batch
+            // clones (CHUNK assumed only context + corrected coexist).
+            ctxFrames=null;
+            // Detect/fit phase for this chunk, same protocol as the non-FTM loop,
+            // frames from `corrected`; GPU-fit mode sends detect-only messages.
+            await runPoolBatches(pool, {what:'localization', first:coreStart, last:coreEnd, size:BATCH, ready:ftmAcc&&ftmAcc.ready, stop:()=>err||shouldStop(),
+              send:(s,e)=>{
+                const frames=corrected.slice(s-coreStart, e-coreStart);
+                shown={img:frames[0],fi:s};
+                // Worker packs seeds; not transferred (`corrected` is main-thread
+                // owned and its frames are still read below).
+                return useGpuFitInFtm ? {gpuDetect:1,frames,start:s,w,h,sigma,k,border,exact:exactBP,mode,
+                                         win,gain,camoffset,seedMode:ftmAcc.seedMode,auditCandidates:!!config.auditCandidates}
+                  : {frames,start:s,w,h,k,border,exact:exactBP,mode,fc:fitCtx,auditCandidates:!!config.auditCandidates};
+              },
+              take:(d,s)=>{
+                let batchLocs=null;
+                if(useGpuFitInFtm){
+                  if(d.m) ftmAcc.appendBlock(d.seedsA,d.seedsB,d.windows,d.frameIdx,d.candidatePixels,d.m);
+                  tDetect+=d.tD; nCand+=d.nC;
+                } else {
+                  batchLocs=takeFits(d,s);
+                }
+                doneF+=d.count; processed=doneF;
+                onProgress(100*doneF/n); checkLocsMemory();
+                if(s>latestFi){ latestFi=s; latestImg=corrected[s-coreStart]; latestLocs=batchLocs; }
+                srPreviewTick();
+              }});
+            coreStart=coreEnd;
+          }
+        }finally{ if(ftmAcc) await ftmAcc.drain(); }
+      }).catch(ex=>{ err=err||ex; });
+    } else {
+      await withPool(pool=>runPoolBatches(pool, {what:'localization', first:firstIdx, last:lastIdx, size:BATCH, stop:shouldStop,
+        // One frame per batch is kept for the raw view: the message clones them (no transfer list, so a RAM cache survives).
+        send:async(s,e)=>{
+          const ta=performance.now(), frames=await fetchStack.getFrames(s,e);
           tGet+=performance.now()-ta;
-          for(let i=0;i<bl.length;i++) ctxFrames[b-ctxStart+i]=bl[i];
-        }
-        if(err) break;
-        onLog(`FTM correcting frames ${coreStart+1}–${coreEnd} (${(coreEnd-coreStart).toLocaleString()}-frame chunk, context ${ctxStart+1}–${ctxEnd})…`);
-        onProgress(100*(coreStart-firstIdx)/n);   // frames before this chunk are done; no finer progress within a chunk's FTM phase
-        const tFtm0=performance.now();
-        let corrected;
-        try{ corrected=await ftmChunkParallel(ctxFrames, w, h, ctxStart, coreStart, coreEnd, ftmWin, nStack, camoffset, pool); }
-        catch(ex){ err=ex; break; }
-        ftmWorkMs+=performance.now()-tFtm0;
-        // Drop the raw context before the detect phase allocates its batch
-        // clones (CHUNK assumed only context + corrected coexist).
-        ctxFrames=null;
-        // Detect/fit phase for this chunk, same protocol as the non-FTM loop,
-        // frames from `corrected`; GPU-fit mode sends detect-only messages.
-        await new Promise(resolveChunk=>{
-          let cNext=coreStart, cInflight=0;
-          // Check shouldStop() here too: on Stop, dispatchChunk bails without
-          // reaching coreEnd, and the chunk would never resolve.
-          const finishChunk=()=>{ if(cInflight===0 && (err||shouldStop()||cNext>=coreEnd)) resolveChunk(); };
-          const dispatchChunk=wk=>{
-            if(err||shouldStop()||cNext>=coreEnd){ finishChunk(); return; }
-            const s=cNext, e=Math.min(coreEnd,s+BATCH); cNext=e;
-            cInflight++;
-            const frames=corrected.slice(s-coreStart, e-coreStart);
-            if(frames.length) shown={img:frames[0],fi:s};
-            wk._pendFrames=frames; wk._pendStart=s;
-            // Worker packs seeds; not transferred (`corrected` is main-thread
-            // owned and frames[0] is still read below).
-            if(useGpuFitInFtm) wk.postMessage({gpuDetect:1,frames,start:s,w,h,sigma,k,border,exact:exactBP,mode,
-                                               win,gain,camoffset,seedMode:ftmAcc.seedMode,auditCandidates:!!config.auditCandidates});
-            else wk.postMessage({frames,start:s,w,h,k,border,exact:exactBP,mode,fc:fitCtx,auditCandidates:!!config.auditCandidates});
-          };
-          pool.forEach(wk=>{
-            wk.onmessage=ev=>{
-              const d=ev.data, frames=wk._pendFrames, batchImg=frames[0], batchStart=wk._pendStart;
-              let batchLocs=null;
-              if(useGpuFitInFtm){
-                if(d.m) ftmAcc.appendBlock(d.seedsA,d.seedsB,d.windows,d.frameIdx,d.candidatePixels,d.m);
-                tDetect+=d.tD; nCand+=d.nC;
-              } else {
-                batchLocs=takeFits(d,batchStart);
-              }
-              doneF+=d.count; processed=doneF; cInflight--;
-              onProgress(100*doneF/n); checkLocsMemory();
-              if(batchImg && batchStart>latestFi){ latestFi=batchStart; latestImg=batchImg; latestLocs=batchLocs; }
-              srPreviewTick();
-              dispatchChunk(wk);
-            };
-            wk.onerror=ev=>{ err=new Error('worker failed: '+(ev.message||'unknown')); cInflight--; finishChunk(); };
-            dispatchChunk(wk);
-          });
-          finishChunk();
-        });
-        coreStart=coreEnd;
-      }
-      if(useGpuFitInFtm) await ftmAcc.drain();
-    } else
-    await new Promise(resolve=>{
-      const finish=()=>{ if(inflight===0 && (shouldStop()||next>=lastIdx||err)) resolve(); };
-      // async because sliced stacks read their frames from disk. `next` is
-      // advanced and `inflight` incremented BEFORE the first await, so two
-      // concurrent dispatches can never claim the same frame range.
-      const dispatch=async wk=>{
-        if(err||shouldStop()||next>=lastIdx){ finish(); return; }
-        const s=next, e=Math.min(lastIdx,s+BATCH); next=e;
-        inflight++;
-        const ta=performance.now();
-        let frames;
-        try{ frames=await fetchStack.getFrames(s,e); }
-        catch(ex){ err=ex; inflight--; finish(); return; }
-        tGet+=performance.now()-ta;
-        // keep one frame back for the raw view: postMessage clones, so the
-        // main-thread copy stays valid after dispatch. Fallback only (see
-        // onmessage below) — used if the loop ends before any preview fires.
-        if(frames.length) shown={img:frames[0],fi:s};
-        // Each worker remembers its own batch image so its results pair with
-        // the right frame (a shared variable races ahead with many workers).
-        wk._pendImg=frames[0]; wk._pendStart=s;
-        // no transfer list: frames are cloned, so any RAM cache survives
-        wk.postMessage({frames,start:s,w,h,k,border,exact:exactBP,mode,fc:fitCtx,auditCandidates:!!config.auditCandidates});
-      };
-      pool.forEach(wk=>{
-        wk.onmessage=ev=>{
-          const d=ev.data, batchImg=wk._pendImg, batchStart=wk._pendStart;   // this worker's own just-completed batch
-          const batchLocs=takeFits(d,batchStart);
-          doneF+=d.count; processed=doneF; inflight--;
+          batchImg.set(s,frames[0]); shown={img:frames[0],fi:s};
+          return {frames,start:s,w,h,k,border,exact:exactBP,mode,fc:fitCtx,auditCandidates:!!config.auditCandidates};
+        },
+        take:(d,s)=>{
+          const batchLocs=takeFits(d,s), img=batchImg.get(s); batchImg.delete(s);
+          doneF+=d.count; processed=doneF;
           onProgress(100*doneF/n); checkLocsMemory();
-          // Record the latest batch only (forward-only: workers finish out of
-          // order).
-          if(batchImg && batchStart>latestFi){ latestFi=batchStart; latestImg=batchImg; latestLocs=batchLocs; }
-          // Re-dispatch before the preview so the next fetch overlaps the
-          // render instead of waiting for it.
-          dispatch(wk);
-          srPreviewTick();
-        };
-        wk.onerror=ev=>{ err=new Error('worker failed: '+(ev.message||'unknown')); inflight--; finish(); };
-        dispatch(wk);
-      });
-      finish();                                    // handles n===0
-    });
+          // Record the latest batch only (forward-only: workers finish out of order).
+          if(s>latestFi){ latestFi=s; latestImg=img; latestLocs=batchLocs; }
+          queueMicrotask(srPreviewTick);   // after the worker's next fetch has started, so the two overlap
+        }})).catch(ex=>{ err=err||ex; });
+    }
     rawTimerDone=true;   // stop scheduleRawPreview's ticker — its own last setTimeout is a harmless no-op once it fires
-    if(err){ resetPool(); throw err; }
+    if(err) throw err;
     if(shouldStop()) stopped=true;
     // Batches complete out of order; sort so results don't depend on
     // worker scheduling (stable sort keeps within-frame order).
@@ -30275,7 +30241,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.3-dev · build 2026-12-28c — MLE fits keep spots on a dark background, and z from the elliptical fits is calibrated with the same fit.`);
+log(`webSMLM v0.14.3-dev · build 2026-12-28d — scrubbing during a Localize with temporal median filtering no longer hangs it, and a failing worker message ends the Run with an error.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
