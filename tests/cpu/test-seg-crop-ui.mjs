@@ -31,6 +31,7 @@ try {
     addEventListener('unhandledrejection', e => window.__unhandled.push(String(e.reason && e.reason.message || e.reason)));
     $('useGpu').checked = false; $('useGpu').dispatchEvent(new Event('change')); $('liveUpdate').checked = false; $('liveUpdate').dispatchEvent(new Event('change'));
     $('segAreaMin').value = 0;
+    $('segExcludeBorder').checked = false;   // the small fixtures' cells touch the border (test-seg-border-cells.mjs)
   });
   await page.evaluate(async ({ b }) => { await loadSegModel(__mk('a.safetensors', b)); }, { b: bA });
   const dialogs = [];

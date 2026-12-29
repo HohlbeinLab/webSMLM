@@ -614,7 +614,9 @@ what makes GUI and command-line use interchangeable.
   - **Per-cell tracking** (`linkTracksPerCell()`, `segLabels` passed in, headless-safe). A mask stays in
     its own camera-pixel coordinates (`segIndexForLoc()` floors `x + LOC_PX_EDGE`): never stretch it to
     the CSV bounds or the canvas, never edit its labels to fit the localizations. Min./Max. cell area is
-    one rule, `segAreaPasses()`, for tracking and every overlay (what is shown is what Track tracks); a
+    one rule with **Exclude cells at the border** (`segExcludeBorder`, default on: a cell cut by the image border, `segBorderIds()`,
+    has no true length or area; a blank outermost line moves the border inwards, `segImageBounds()`): `segCellPasses()`, for
+    tracking and every overlay (what is shown is what Track tracks; test `tests/cpu/test-seg-border-cells.mjs`); a
     limits change repaints and recounts, never re-segments.
   - **Watershed**: a 2D port of Fiji Interactive-H-Watershed (`hWatershedLabels()`; BSD-3-Clause notice
     in the head banner). **Load source image** takes priority over the Data projection (a stack is
@@ -625,7 +627,7 @@ what makes GUI and command-line use interchangeable.
     mask made from it or an imported mask (same pixel size) over to the new data (`segLoadCarry()`/`segLoadRestore()`).
   - **Sidebar**: its own section, **(Advanced) Segmentation** (`segBox`, above `sptBox`; the code stays in MODULE: spt):
     the load buttons first, the method menu, **Remember loaded models** (shown only with a loaded or remembered model), then the
-    method's own rows indented (padding-left:40px), then what every method has: Invert intensity, Min./Max. cell area.
+    method's own rows indented (padding-left:40px), then what every method has: Invert intensity, Min./Max. cell area, Exclude cells at the border.
     The **Apply segmentation** button (`applySegmentationNow()`, greyed out with nothing to segment, `segApplyPossible()`)
     switches the segmentation on; that state is the hidden checkbox `applySegmentation` (every reader and the tests use it;
     new data clears it, a loaded mask sets it without a run). Once on, a changed setting segments again. **Apply

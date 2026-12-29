@@ -76,6 +76,7 @@ const ROSTER = [
   T('cpu', 'seg-model-invert', 'test-seg-model-invert.mjs'),
   T('cpu', 'seg-source-rule', 'test-seg-source-rule.mjs'),
   T('cpu', 'seg-bad-edge', 'test-seg-bad-edge.mjs'),
+  T('cpu', 'seg-border-cells', 'test-seg-border-cells.mjs'),
   T('cpu', 'seg-crop', 'test-seg-crop.mjs'),
   T('cpu', 'seg-keep-view', 'test-seg-keep-view.mjs'),
   T('cpu', 'seg-texts', 'test-seg-texts.mjs'),

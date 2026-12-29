@@ -37,6 +37,7 @@ try {
     addEventListener('unhandledrejection', e => window.__unhandled.push(String(e.reason && e.reason.message || e.reason)));
     $('useGpu').checked = false; $('useGpu').dispatchEvent(new Event('change'));
     $('segAreaMin').value = 0;
+    $('segExcludeBorder').checked = false;   // the small fixtures' cells touch the border (test-seg-border-cells.mjs)
     // The sizes of every network run (the core's w, h), so "the model sees only the cropped size" is read, not assumed.
     window.__coreSizes = []; const orig = segmentWithModelCore;
     window.segmentWithModelCore = (m, img, w, h, o) => { if (!o.maps) __coreSizes.push([w, h]); return orig(m, img, w, h, o); };

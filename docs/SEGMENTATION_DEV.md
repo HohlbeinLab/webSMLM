@@ -131,7 +131,7 @@ the code changes.
       Replacing or regenerating a mask also clears interactive Track state, and
       `runSptTrack()` discards a result if the mask changes while it runs.
       Both bundled Cas12a cases fit at 119 nm/px. Min./Max. cell area (mask pixels, inclusive, blank Max =
-     no limit) is one rule, `segAreaPasses()`, behind two things: the per-cell tracking gate in
+     no limit) and Exclude cells at the border (`segExcludeBorder`, `segBorderIds()`) are one rule, `segCellPasses()`, behind two things: the per-cell tracking gate in
      `linkTracksPerCell()` (headless `analyze()` too) and every cell overlay (committed Segmented image, SR
      overlay, live raw-panel mask), so what is shown is what Track tracks. The area histogram dims the cells outside
      them (`segAreaHistGate()`, redrawn by `changeSegArea()`); its axis ends at `segAreaHistTop()`, so a watershed's background does not stretch it; Track rejects Min. > Max. The counts read "N cells tracked of M found"
@@ -307,6 +307,7 @@ the code changes.
   the longest main-thread task on a 2048² mask, "computing…", the GPU name),
   `tests/cpu/test-seg-model-invert.mjs` (Invert intensity: off = before bit for bit, the XOR, keys, command, settings),
   `tests/cpu/test-seg-bad-edge.mjs` (a bad outermost camera row or column is blank in the source and in no cell),
+  `tests/cpu/test-seg-border-cells.mjs` (cells cut by the image border: shown, counted, numbered and tracked nowhere),
   `tests/cpu/test-seg-source-rule.mjs` (the automatic source rule case by case, one-frame data end to end through the right
   panel's overlay, the removed key), `tests/cpu/test-seg-crop.mjs` (crop and uncrop with a model, a source image, an imported
   mask, the Watershed, live, and headless), `tests/cpu/test-seg-keep-view.mjs` (zoom and pan kept across parameter changes), `tests/cpu/test-seg-texts.mjs` (the status lines in the log, once per

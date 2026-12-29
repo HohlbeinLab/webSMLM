@@ -131,7 +131,8 @@
 // docs/DOCUMENTATION.md §8) — a track can never cross a cell boundary.
 // Frame 0 only (a segmentation mask is a single image); a size mismatch
 // against --file logs a warning but still proceeds. --segAreaMin/
-// --segAreaMax (ordinary PARAMS overrides, default 50/no limit) gate which
+// --segAreaMax (ordinary PARAMS overrides, default 50/no limit) and
+// --segExcludeBorder (default true: cells touching the image border) gate which
 // cells' localizations actually get tracked. With or without --sptTrack,
 // result.csv gains cell_id/cell_area columns for every localization (-1 = in
 // no cell).

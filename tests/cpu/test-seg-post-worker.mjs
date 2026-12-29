@@ -117,6 +117,7 @@ try {
       info: { f: 1, pT: 100, W2: mp.w, H2: mp.h, resampled: false, path: 'cpu-workers', adapter: '', tiles: 1, msNetwork: 100, msPost: 0 } }; };
     window.__seedCache();
     $('segAreaMin').value = 0;
+    $('segExcludeBorder').checked = false;   // the small fixtures' cells touch the border (test-seg-border-cells.mjs)
   });
   const measure = (maxWorkers, thresholds) => page.evaluate(async ({ maxWorkers, thresholds }) => {
     _segMaxWorkers = maxWorkers; __seedCache();

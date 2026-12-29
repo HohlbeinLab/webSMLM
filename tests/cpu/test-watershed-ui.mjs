@@ -17,6 +17,7 @@ const mask = Buffer.from(encodeMultiFrameTiff16([maskPixels], W, H));
 const sourcePixels = new Uint16Array(W*H).fill(10); sourcePixels[15*W+16]=100;
 const sourceImage = Buffer.from(encodeMultiFrameTiff16([sourcePixels], W, H));
 const { browser, page } = await launchPage({ headless: true });
+await page.evaluate(() => { $('segExcludeBorder').checked = false; });   // the small images' cells touch the border (test-seg-border-cells.mjs)
 try {
   await page.setInputFiles('#file', {name:'single.tif',mimeType:'image/tiff',buffer:single});
   await page.waitForFunction(() => stack?.w === 32 && segDefaultsFor === stack);

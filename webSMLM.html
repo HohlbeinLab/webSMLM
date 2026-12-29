@@ -85,27 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2835  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3889  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4120  synthetic stack generator ("Simulate movie")
-    validation       7004  ground-truth scoring for simulated data ("Compare to GT")
-    detect           7942  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8179  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           8868  super-resolution accumulation, view, colour maps, plots
-    workers         11827  frame-parallel detect/fit worker pool
-    gpu             12601  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
-    export          15238  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15755  astigmatic width-vs-z bead calibration
-    drift           16184  AIM and cross-correlation drift correction
-    locprecision    18133  NeNA and FRC
-    sSMLM           19314  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19961  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22056  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23240  single-particle tracking and diffusion coefficients
-    pipeline        25891  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26860  Micro-Manager/pycromanager bridge (experimental)
-    table           30413  localizations table, filters, histograms, clustering
-    headless API    31057  window.webSMLM.analyze()/analyzeBatch()
+    params           2836  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3892  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4123  synthetic stack generator ("Simulate movie")
+    validation       7007  ground-truth scoring for simulated data ("Compare to GT")
+    detect           7945  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8182  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           8871  super-resolution accumulation, view, colour maps, plots
+    workers         11830  frame-parallel detect/fit worker pool
+    gpu             12604  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
+    export          15241  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15758  astigmatic width-vs-z bead calibration
+    drift           16187  AIM and cross-correlation drift correction
+    locprecision    18136  NeNA and FRC
+    sSMLM           19317  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          19964  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22059  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23255  single-particle tracking and diffusion coefficients
+    pipeline        25912  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26881  Micro-Manager/pycromanager bridge (experimental)
+    table           30434  localizations table, filters, histograms, clustering
+    headless API    31078  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1769,7 +1769,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.4-dev · build 2026-12-29a</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.4-dev · build 2026-12-29b</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2617,6 +2617,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         <label class="row" id="segModelInvertRow" style="display:none" title="Flips the image's intensities before the network; use it when the cells are brighter, not darker, than their surroundings in your image (the opposite of the model's training images). The out-of-range warning may not notice a wrong polarity: judge the mask by eye. The image is shown inverted too">Invert intensity <input type="checkbox" id="segModelInvert"></label>
         <label class="row" id="segAreaMinRow" title="Cells smaller than this (mask pixels) are hidden and not tracked: what you see is what Track tracks. The default of 50 hides slivers under 50 px; the area histogram dims the cells outside the limits">Min. cell area (px) <input type="number" id="segAreaMin" value="50" min="0" step="1" data-step="10" class="num"></label>
         <label class="row" id="segAreaMaxRow" title="Cells larger than this (mask pixels) are hidden and not tracked. ∞ (empty) = no limit. Follows the largest cell of each new mask until you enter a value; empty the field to go back to that">Max. cell area (px) <input type="number" id="segAreaMax" placeholder="∞" min="0" step="1" data-step="50" class="num"></label>
+        <label class="row" id="segExcludeBorderRow" title="Cells that touch the image border are cut off, so their length, area and tracks are biased: they are hidden and not tracked. Untick to keep them, e.g. for cells larger than the image">Exclude cells at the border <input type="checkbox" id="segExcludeBorder" checked></label>
         <div class="btnrow" style="margin-top:2px">
           <button id="segApplyBtn" disabled title="Segment now: a loaded source image, else the Data projection (Watershed) or, for a model, the one frame of one-frame data or the frame shown of a movie, live. Afterwards a changed setting segments again by itself">Apply segmentation</button>
           <button id="segShowBtn" disabled title="Hold to compare the source image with localizations in the reconstruction; release to restore the segmentation overlay">Show image</button>
@@ -2634,7 +2635,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <p><b>Segmentation method</b> chooses what makes the mask: <b>Watershed</b> or a learned model. <b>Load model…</b>, the last entry of the menu (also <b>Load data</b>), opens the file picker and adds a <code>.safetensors</code> model file written by <code>tools/segmodel</code> to the list and selects it (the menu keeps the previous method if you cancel), without touching the loaded movie or any result. At most 4 stay loaded (the least recently selected is unloaded). The bundled model is in <a href="https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation" target="_blank">models/segmentation</a> of the repository; on the web page a <b>Download</b> button below the menu fetches it from the same site, but only after a warning that this is a network request and you accept it. <b>Remember loaded models</b> (on by default; shown once a model is loaded or remembered) keeps a loaded model in this browser, so after a reload it is listed as <i>(saved)</i> and loaded when chosen; switching it off deletes the remembered models. What a model segments is automatic (see below) and gives an ordinary mask that the preview, <b>Show image</b>, the area limits and per-cell <b>Track</b> use as before; its rows replace the watershed rows, right below the menu. <b>Foreground threshold</b> is the probability from which a pixel belongs to a cell and <b>Seed dynamics (distance)</b> merges (larger) or splits (smaller) touching cells; 0 or blank uses the model's own value, shown as the placeholder, and changing them re-runs only the post-processing, in a background worker (the mask on screen stays until the new one is ready, and the page keeps responding). <b>Invert intensity</b> flips the image before the network, for cells brighter than their surroundings (the opposite of the training images): it can help or hurt, and the out-of-range warning may not notice a wrong polarity, so judge the mask by eye. A model is trained across a range of pixel sizes: inside it the image is used as it is, outside it is resampled to the nearer bound of the range (logged), and a <b>Pixel size (nm)</b> more than 4× outside is refused. When the image's features lie far from the model's training images a <code>!!!</code> line warns that the masks may be wrong; the result is never blocked or changed. The log shows the model and its last run (cells tracked of cells found, GPU with its adapter name / CPU workers / main thread, times: the network, and <b>cell splitting</b>, the model's own step that cuts touching cells apart; it is not the Watershed method).</p>
           <p><b>Seed dynamics (H)</b> suppresses shallow peaks; larger values tend to merge cells. <b>Intensity threshold</b> excludes dim pixels in the source's own units. <b>Peak flooding</b> sets how far peaks grow toward that threshold (100% reaches it). <b>Invert intensity</b> makes dark cells bright peaks; the image is shown inverted too (Source image, the grey under the cells, Show image, the overlay), as is a model's own Invert intensity while that model is selected. Each source starts with H at 10% of its intensity range, threshold at its minimum (rounded down to a whole number), flooding at 100%, and inversion off. The − and + buttons (and the arrow keys) move in steps that fit the source: about 2% of its intensity range for H and 5% for the threshold (5 and 10 for an 8-bit image); any value can be typed. At that minimum, watershed may assign visible background to cells; raise the threshold or load a mask with 0-valued background if it should be excluded from Track. Changing a control regenerates the mask without rereading the source.</p>
           <p><b>What Apply segmentation segments</b> follows one rule, and the log says what, right now (a <i>Segmenting: …</i> line each time it changes). <b>Watershed</b> segments a loaded source image, else the Data projection. A <b>model</b> segments a loaded source image (once); else, for one-frame data, the frame (once, committed: <b>Track</b>, <b>Show segm.</b> and the histogram use it); else, for a movie of several frames, the frame shown, live, while <b>Live segmentation (movies)</b> is ticked (the default), or the Data projection, once, while it is unticked. Live mode segments the frame while you move the <b>Frame</b> slider, with no source image; it needs <b>Apply segmentation</b>, <b>Live segmentation (movies)</b>, a model and a movie of several frames, or a live-streaming session (then it segments the newest streamed frame as the chunks arrive). Loading a source image or a mask ends it with one log line. The live mask is only a display layer on the raw panel, at <b>Segmentation opacity</b>: it is never the mask used for the reconstruction overlay or <b>Track</b> (to track from a model on a movie, load a source image of the same size or a mask, or untick <b>Live segmentation (movies)</b> to segment the Data projection). Each frame's network output is cached (up to 512 MiB, 64 MiB on a memory-constrained device; the Mem readout counts it), so going back to a frame or changing the model rows or <b>Use GPU acceleration</b> runs no network again, and the four frames on each side are computed when the browser is idle; a frame still being computed shows the nearest cached mask, named in the `Live:` log line. Turning each displayed frame's maps into labels (cell splitting) runs in a background worker, so the page keeps responding. The older <code>segSourceMode</code> setting is ignored with one info line; <code>analyze()</code> has no live mode.</p>
-          <p><b>Show image</b>, beside <b>Apply segmentation</b>: hold it to see the original source in both panels, with reconstruction localizations over it; release to restore the segmentation at the same opacity and zoom. <b>Segmentation opacity</b> blends cell colours over the grayscale source and the reconstruction: 0% shows the source or ordinary reconstruction alone; 100% gives opaque cell colours while localization signal remains visible. This display scaling does not change watershed pixel values. An imported mask with no matching source remains an opaque mask; the hold preview needs a matching source. The raw-panel toggle on the segmentation view cycles the segmented image, its source (the loaded source image, e.g. bright field, else the Data projection) and the cell-area histogram. <b>Min./Max. cell area (px)</b> (default 50 to no limit; inclusive) select the cells that are tracked <i>and</i> drawn, by one rule: what you see is what <b>Track</b> tracks, and the counts read "N cells tracked of M found". Changing a limit repaints at once, without running the model again; press <b>Track</b> again to re-track. The area histogram dims the cells outside the limits, marks Min. and Max. as dashed lines and follows a change at once; its axis ends just above a Max. you entered, and before that leaves off a region far larger than the cells, such as a watershed's background (counted in its label); the default Min. of 50 px hides slivers on screen too. Blank Max. means no upper limit; a new mask of another kind sets it to its largest cell. <b>Apply segmentation to filter tracks</b>, the first row of <b>Single-particle tracking</b>, makes <b>Track</b> link each cell separately with these limits. <b>Track</b> reports an invalid area range or a missing mask (with only a live mask it points to <b>Load source image</b> or <b>Load segm. image</b>).</p>
+          <p><b>Show image</b>, beside <b>Apply segmentation</b>: hold it to see the original source in both panels, with reconstruction localizations over it; release to restore the segmentation at the same opacity and zoom. <b>Segmentation opacity</b> blends cell colours over the grayscale source and the reconstruction: 0% shows the source or ordinary reconstruction alone; 100% gives opaque cell colours while localization signal remains visible. This display scaling does not change watershed pixel values. An imported mask with no matching source remains an opaque mask; the hold preview needs a matching source. The raw-panel toggle on the segmentation view cycles the segmented image, its source (the loaded source image, e.g. bright field, else the Data projection) and the cell-area histogram. <b>Min./Max. cell area (px)</b> (default 50 to no limit; inclusive) select the cells that are tracked <i>and</i> drawn, by one rule: what you see is what <b>Track</b> tracks, and the counts read "N cells tracked of M found". <b>Exclude cells at the border</b> (on by default) also leaves out the cells the image border cuts off, whose length, area and tracks would be biased; untick it when cells are larger than the image. Changing a limit repaints at once, without running the model again; press <b>Track</b> again to re-track. The area histogram dims the cells outside the limits, marks Min. and Max. as dashed lines and follows a change at once; its axis ends just above a Max. you entered, and before that leaves off a region far larger than the cells, such as a watershed's background (counted in its label); the default Min. of 50 px hides slivers on screen too. Blank Max. means no upper limit; a new mask of another kind sets it to its largest cell. <b>Apply segmentation to filter tracks</b>, the first row of <b>Single-particle tracking</b>, makes <b>Track</b> link each cell separately with these limits. <b>Track</b> reports an invalid area range or a missing mask (with only a live mask it points to <b>Load source image</b> or <b>Load segm. image</b>).</p>
           <p>Once a segmentation image is loaded, <b>SMLM reconstruction</b>'s panel title gains a <b>Show segm.</b> button — the full mask is blended over the ordinary reconstruction at the same opacity as the raw panel, with sparse localization signal kept visible. Click again, now <b>Show overlay</b>, for the localizations on the source image itself (a loaded source image such as bright field, else the Data projection), as while holding <b>Show image</b> but kept on (offered once there are localizations and a source image of the mask's size); <b>Show recon.</b> goes back. Before Localize the same button blends the cells over the Data projection (with one-frame data and a model as soon as the mask is committed); cells outside the area limits are not drawn. Both panels use the same image-pixel coordinates, and per-cell tracking reads those mask pixels. For CSV data, <b>Pixel size (nm)</b> converts positions in nm to image pixels; use the acquisition's camera calibration. Changing it moves localizations relative to the fixed image, but does not trim the mask, change cell areas or delete CSV rows. The reconstruction keeps all CSV points visible, including those outside the mask. Their count is reported, and <b>Track</b> stops until the coordinates are calibrated. After changing Pixel size, click <b>Track</b> again to recompute previous per-cell results. Watershed itself needs only image pixels; sparse localization bounds cannot establish the camera pixel size exactly.</p>
           <p>CSV detections can leave an empty rim inside the image when localization fitting needs space near its edges. The mask still covers the source image's real pixels; an edge without detections cannot create tracks. The app reports the observed rim when it spans every edge. Keep the image mask at its native size rather than trimming it to the outermost detection.</p>
           <p><b>Crop and zoom.</b> Cropping (and restoring the full frame) keeps the segmentation on and segments the new region: the model sees only the cropped pixels, live mode restarts on the cropped frames, one-frame data gives one mask of the region. A loaded source image or mask of the original movie's size is cut with the same rectangle and restored on uncrop; one of any other size is dropped with a <code>!!!</code> line saying why. When a parameter changes (<b>Foreground threshold</b>, <b>Seed dynamics</b>, <b>Invert intensity</b>, the Watershed's settings, the method), the left panel keeps its zoom and pan, and the reconstruction panel its own; the view is fitted again only for a new image size.</p>
@@ -3088,9 +3089,11 @@ const PARAMS = {
   // fixed-seed draw per track id, so the same tracks show every time.
   sptShowTracksPct: { type:'number', id:'sptShowTracksPct', label:'Show tracks (%)', min:0.1, max:100, step:1, default:10, int:false },
   // Per-cell area gate, in segmentation pixels (as apply_cell_segmentation_sptPALM.py): a cell is tracked and shown
-  // only inside [segAreaMin, segAreaMax] (segAreaPasses()). segAreaMax Infinity = no limit.
+  // only inside [segAreaMin, segAreaMax] (segCellPasses()). segAreaMax Infinity = no limit.
   segAreaMin: { type:'number', id:'segAreaMin', label:'Min. cell area (px)', min:0, max:null, step:1, default:50, int:true },
   segAreaMax: { type:'number', id:'segAreaMax', label:'Max. cell area (px)', min:0, max:null, step:1, default:Infinity, int:true },
+  // Cells the image border cuts have no true length, area or shape: not tracked, not shown.
+  segExcludeBorder: { type:'bool', id:'segExcludeBorder', label:'Exclude cells at the border', default:true },
   // options names the two kinds only: the real values are 'watershed' and 'model:<key>' of a loaded model
   // (syncSegMethodOptions()); no code reads options.
   segMethod: { type:'enum', id:'segMethod', label:'Segmentation method', options:['watershed','model'], default:'watershed' },
@@ -23037,6 +23040,18 @@ function segMarkBadEdges(img, w, h, onLog=()=>{}){
   onLog(`Segmentation source: the ${bad.join(' and the ')} of pixels ${bad.length>1 ? 'differ' : 'differs'} strongly from the rest of the image (a camera artefact) — left blank and out of the segmentation.`);
   return out;
 }
+// The part of a source image that has data, without blank outermost lines (segMarkBadEdges()): {x0, y0, x1, y1}, ends exclusive.
+function segImageBounds(img, w, h){
+  const no=(x,y)=>{ const v=img[y*w+x]; return v!==v ? 1 : 0; }, cx=w>>1, cy=h>>1;
+  return {x0:no(0,cy), y0:no(cx,0), x1:w-no(w-1,cy), y1:h-no(cx,h-1)};
+}
+// The labels with a pixel on the outermost line of the image (bounds: segImageBounds(), default the whole mask).
+function segBorderIds(labels, w, h, bounds){
+  const {x0,y0,x1,y1}=bounds||{x0:0, y0:0, x1:w, y1:h}, ids=new Set(), add=(x,y)=>{ const v=Math.round(labels[y*w+x]); if(v) ids.add(v); };
+  for(let x=x0;x<x1;x++){ add(x,y0); add(x,y1-1); }
+  for(let y=y0;y<y1;y++){ add(x0,y); add(x1-1,y); }
+  return ids;
+}
 // Workers and tile size for the network on the CPU (§4.5). capBytes: the per-worker budget without memory
 // pressure; budgetFor(n): the per-worker budget with n workers. The tile is the largest capBytes allows; the
 // run takes the most workers (up to maxN) whose budget still holds that tile ("fewer workers first"), else
@@ -23381,21 +23396,23 @@ function cellIdForLoc(L, segLabels){
   return v>0 ? v : -1;
 }
 // The one rule behind "this cell is tracked", for Track's cell gate (linkTracksPerCell()), the cell counts and
-// every cell overlay: its area (mask pixels) is inside the inclusive [areaMin, areaMax] (a blank Max is Infinity).
+// every cell overlay: its area (mask pixels) is inside the inclusive [areaMin, areaMax] (a blank Max is Infinity) and,
+// with noBorder (Exclude cells at the border), the image border does not cut it. A label ≤ 0 is never a cell.
 function segAreaPasses(areaPx, areaMin, areaMax){ return areaPx>=areaMin && areaPx<=areaMax; }
-// The ids of cells ([{id, areaPx}]) that pass the gate, in the order given; a label ≤ 0 is never a cell.
-function segPassingIds(cells, areaMin, areaMax){
-  const ids=[]; for(const c of cells) if(c.id>0 && segAreaPasses(c.areaPx, areaMin, areaMax)) ids.push(c.id);
+function segCellPasses(c, areaMin, areaMax, noBorder=false){ return c.id>0 && segAreaPasses(c.areaPx, areaMin, areaMax) && !(noBorder && c.border); }
+// The ids of cells ([{id, areaPx, border}]) that pass, in the order given.
+function segPassingIds(cells, areaMin, areaMax, noBorder=false){
+  const ids=[]; for(const c of cells) if(segCellPasses(c, areaMin, areaMax, noBorder)) ids.push(c.id);
   return ids;
 }
 // ---- Cell number of every localization (cell_id, cell_area) ----
 // cell_id is the mask's label of the cell a loc lies in, −1 = none (as track_id): background, outside the mask, or a cell outside
-// Min./Max. cell area (what is shown is what Track tracks). One mask holds for the whole movie, so a cell that divides
+// Min./Max. cell area or cut by the border (what is shown is what Track tracks). One mask holds for the whole movie, so a cell that divides
 // keeps one number; numbers that change with time or a generation would be columns of their own, not another meaning here.
 // id → area of the cells inside the limits.
-function cellAreaMap(cells, areaMin, areaMax){
+function cellAreaMap(cells, areaMin, areaMax, noBorder=false){
   const areaOf=new Map(cells.map(c=>[c.id,c.areaPx]));
-  return new Map(segPassingIds(cells, areaMin, areaMax).map(id=>[id, areaOf.get(id)]));
+  return new Map(segPassingIds(cells, areaMin, areaMax, noBorder).map(id=>[id, areaOf.get(id)]));
 }
 // Writes both fields into rows (locs or merged events) from index `from` on; returns how many lie in a cell.
 function markCells(rows, segLabels, areas, from=0){
@@ -23417,7 +23434,7 @@ function syncCellIds(rows=lastResult?.locs){
   if(!rows || !M || (rows===lastResult?.locs && lastSpt?.usedSegmentation)) return;
   const g=segAreaGate(), was=_cellMarks.get(rows), same=was && was.mask===M && was.key===g.key;
   if(same && was.n===rows.length) return;
-  markCells(rows, M, cellAreaMap(segmentedImageData, g.lo, g.hi), same && was.n<rows.length ? was.n : 0);
+  markCells(rows, M, cellAreaMap(segmentedImageData, g.lo, g.hi, g.noBorder), same && was.n<rows.length ? was.n : 0);
   _cellMarks.set(rows, {mask:M, key:g.key, n:rows.length});
 }
 const isCellFilter=f=>/\bcell_(id|area)\b/i.test(f.expr);
@@ -23443,9 +23460,9 @@ function forgetCellIds(){
 // offsetting track ids to stay unique. Locs in no cell (cell_id -1) get track_id -1.
 // Cell areas are recomputed from segLabels (not the segmentedImageData
 // global, which headless analyze() never fills).
-async function linkTracksPerCell(locs, px, config, segLabels, areaMin, areaMax, onProgress=()=>{}){
-  const cells=computeSegmentedImageData(segLabels.arr,segLabels.w,segLabels.h);
-  const areas=cellAreaMap(cells, areaMin, areaMax);
+async function linkTracksPerCell(locs, px, config, segLabels, areaMin, areaMax, noBorder=false, onProgress=()=>{}){
+  const cells=computeSegmentedImageData(segLabels.arr,segLabels.w,segLabels.h,segLabels.bounds);
+  const areas=cellAreaMap(cells, areaMin, areaMax, noBorder);
   const byCell=new Map(), excluded=[];
   for(const L of locs){
     const rawId=cellIdForLoc(L, segLabels), area=areas.get(rawId);
@@ -23578,7 +23595,7 @@ function fitMsdLine(points, frametime){
 
 // Entry point (*Core(locs, px, config, hooks) shape); does not mutate locs and
 // is idempotent (sets track_id and D_coeff only). segCtx
-// {labels,areaMin,areaMax} switches to per-cell tracking; nTracks excludes
+// {labels,areaMin,areaMax,noBorder} switches to per-cell tracking; nTracks excludes
 // track_id < 0.
 async function sptCore(locs, px, config, hooks={}, segCtx=null){
   const { onLog=log, onProgress=setProg, onRecord=null } = hooks;
@@ -23586,11 +23603,11 @@ async function sptCore(locs, px, config, hooks={}, segCtx=null){
   if(segCtx){
     const areaLabel = isFinite(segCtx.areaMax) ? segCtx.areaMax : '∞';
     onLog(`\nSPT tracking (per cell): search range ${config.sptSearchRange} nm, memory ${config.sptMemory} frame(s), `+
-          `frame time ${config.frametime} s, cell area ${segCtx.areaMin}–${areaLabel} px…`);
-    tracked=await linkTracksPerCell(locs, px, config, segCtx.labels, segCtx.areaMin, segCtx.areaMax, onProgress);
+          `frame time ${config.frametime} s, cell area ${segCtx.areaMin}–${areaLabel} px${segCtx.noBorder ? ', without the cells at the border' : ''}…`);
+    tracked=await linkTracksPerCell(locs, px, config, segCtx.labels, segCtx.areaMin, segCtx.areaMax, segCtx.noBorder, onProgress);
     const nIn=tracked.reduce((a,L)=>a+(L.cell_id>0?1:0),0);
     onLog(`${nIn.toLocaleString()}/${tracked.length.toLocaleString()} localization(s) fell inside a qualifying cell; `+
-          `the rest are background or in a cell outside the area range and were not tracked.`);
+          `the rest are background or in a cell outside the area range${segCtx.noBorder ? ' or at the border' : ''} and were not tracked.`);
   }else{
     onLog(`\nSPT tracking: search range ${config.sptSearchRange} nm, memory ${config.sptMemory} frame(s), frame time ${config.frametime} s…`);
     tracked=await linkTracks(locs, px, config, onProgress);
@@ -23645,7 +23662,7 @@ async function runSptTrack(){
       sptTrackLenMin:paramValue('sptTrackLenMin') };
     // Per-cell tracking only when the segmentation filters tracks and a mask is there.
     const segCtx = (segFiltersTracks()&&segmentedImageLabels)
-      ? { labels:segmentedImageLabels, areaMin:paramValue('segAreaMin'), areaMax:paramValue('segAreaMax') }
+      ? { labels:segmentedImageLabels, areaMin:paramValue('segAreaMin'), areaMax:paramValue('segAreaMax'), noBorder:paramValue('segExcludeBorder') }
       : null;
     const maskAtStart=segmentedImageLabels, applyAtStart=segFiltersTracks();
     // Logged before sptCore(), as runSptTrack() (tracks the existing locs; the
@@ -24403,7 +24420,8 @@ function acceptSegmentation(img,w,h,source){
   }
   drawSegmentedImage(img,w,h,source);
   if(updateCsvSegmentationField()) rerender();
-  log(`Segmented image: ${segmentedImageData.length} cell(s), ${w}×${h}.`);
+  const nBorder=paramValue('segExcludeBorder') ? segmentedImageData.filter(c=>c.id>0 && c.border).length : 0;
+  log(`Segmented image: ${segmentedImageData.length} cell(s), ${w}×${h}${nBorder ? `; ${nBorder} at the border left out (Exclude cells at the border)` : ''}.`);
   const alignment=segmentationAlignmentNote();
   if(alignment) log(alignment);
   segShowMode='image'; syncSegShowModeBtn();
@@ -24595,7 +24613,7 @@ function syncSegRows(){
 // as it is now; '' before the first run.
 function segLastRunText(m){
   const i=m.lastRunInfo, g=segAreaGate();
-  return m.lastRun=!i ? '' : `Last run: ${segCountText(segPassingIds(i.cells, g.lo, g.hi).length, i.nCells)} · ${segPathText(i.path, i.adapter)} ${Math.round(i.msNetwork)} ms · cell splitting ${Math.round(i.msPost)} ms`
+  return m.lastRun=!i ? '' : `Last run: ${segCountText(segPassingIds(i.cells, g.lo, g.hi, g.noBorder).length, i.nCells)} · ${segPathText(i.path, i.adapter)} ${Math.round(i.msNetwork)} ms · cell splitting ${Math.round(i.msPost)} ms`
     +(i.resampled?` · resampled ×${+i.f.toFixed(4)}`:'')+(i.flagged?' · out of range — see log':'');
 }
 // The selected model in words (the "Model:" log line); '' without one. The name is the file header's own text: the log shows it
@@ -24872,7 +24890,7 @@ async function segmentWithModel(){
     acceptSegmentation(r.labels, source.w, source.h, 'model');
     segModelMapCache={key:model.key, sourceRef:source.img, f:r.info.f, invert:inv, w:source.w, h:source.h, fg:r.maps.fg, dist:r.maps.dist, ood:r.ood, info:r.info};
     committed=true;
-    model.lastRunInfo={nCells:r.nCells, cells:segAreaRows(r.areas), path:r.info.path, adapter:r.info.adapter, msNetwork:r.info.msNetwork, msPost:r.info.msPost,
+    model.lastRunInfo={nCells:r.nCells, cells:segAreaRows(r.areas, segBorderIds(r.labels, source.w, source.h, segImageBounds(source.img, source.w, source.h))), path:r.info.path, adapter:r.info.adapter, msNetwork:r.info.msNetwork, msPost:r.info.msPost,
       resampled:r.info.resampled, f:r.info.f, flagged:r.ood.flagged};
   }catch(err){
     if(job===segJob){ const msg=err&&err.message!==undefined ? err.message : String(err); log(msg.startsWith('!!!') ? msg : `!!! Segmentation model failed: ${msg}`); }
@@ -25005,7 +25023,7 @@ async function segLivePost(p){
   finally{ segLive.posting--; syncSegModelInfo(); }
 }
 function segLiveSetShown(o, entry, r, stale){
-  segLive.shown={frame:o.frame, key:stale ? null : o.key, srcFrame:entry.frame, labels:r.labels, areas:r.areas, w:entry.w, h:entry.h, nCells:r.nCells,
+  segLive.shown={frame:o.frame, key:stale ? null : o.key, srcFrame:entry.frame, labels:r.labels, areas:r.areas, w:entry.w, h:entry.h, bounds:entry.bounds, nCells:r.nCells,
     canvas:null, stale, fgV:o.fgV, hV:o.hV, ood:entry.ood, path:entry.info.path, adapter:entry.info.adapter, msNetwork:entry.info.msNetwork, msPost:r.info.msPost};
   syncSegModelInfo(); segLiveRedraw();
 }
@@ -25037,7 +25055,7 @@ async function segLiveCompute(o, prefetch){
       onPath:busy.path, onProgress:busy.progress, residentBytes:st.resident+segModelsResidentBytes()+segLive.cache.bytes});
     if(r.cancelled || shouldStop()) return;
     ended=true;
-    const entry=segLiveEntry(o.frame, o.model.key, st.w, st.h, r);
+    const entry=segLiveEntry(o.frame, o.model.key, st.w, st.h, r); entry.bounds=segImageBounds(img, st.w, st.h);
     const stored=segLiveCachePut(segLive.cache, o.key, entry, segLiveBudget(), prefetch);
     if(prefetch){ syncSegModelInfo(); if(stored) segLiveSchedulePrefetch(o.seq); return; }
     segLive.pendingKey=null;
@@ -25136,8 +25154,8 @@ function drawSegLiveOverlay(ctx,DW,DH){
 function segLiveShownIds(s){
   const g=segAreaGate();
   if(s.shownFor!==g.key){
-    if(!s.cells) s.cells=segAreaRows(s.areas);
-    s.shownIds=new Set(segPassingIds(s.cells, g.lo, g.hi)); s.shownFor=g.key;
+    if(!s.cells) s.cells=segAreaRows(s.areas, segBorderIds(s.labels, s.w, s.h, s.bounds));
+    s.shownIds=new Set(segPassingIds(s.cells, g.lo, g.hi, g.noBorder)); s.shownFor=g.key;
   }
   return s.shownIds;
 }
@@ -25293,15 +25311,15 @@ function shuffledLabelColors(labels, seed=0){
 }
 // One pass over the label array: per nonzero label, pixel count + summed
 // x/y -> centre of mass. Output sorted by id, not raster/insertion order.
-function computeSegmentedImageData(labelArr,w,h){
-  const stats=new Map();
+function computeSegmentedImageData(labelArr,w,h,bounds){
+  const stats=new Map(), border=segBorderIds(labelArr,w,h,bounds);
   for(let y=0;y<h;y++) for(let x=0;x<w;x++){
     const v=Math.round(labelArr[y*w+x]); if(v===0) continue;
     let s=stats.get(v); if(!s){ s={count:0,sumX:0,sumY:0}; stats.set(v,s); }
     s.count++; s.sumX+=x; s.sumY+=y;
   }
   return [...stats.entries()]
-    .map(([id,s])=>({id, cx:s.sumX/s.count, cy:s.sumY/s.count, areaPx:s.count}))
+    .map(([id,s])=>({id, cx:s.sumX/s.count, cy:s.sumY/s.count, areaPx:s.count, border:border.has(id)}))
     .sort((a,b)=>a.id-b.id);
 }
 // Drawn through the rawFull/rawView frame machinery (pan/zoom, raster PNG
@@ -25315,7 +25333,8 @@ function segAreaMaxIsAuto(){ const v=$('segAreaMax').value; return v==='' || v==
 // uncrop) or when nothing was shown before.
 function drawSegmentedImage(labelArr,w,h,source='imported'){
   segmentedImageLabels={arr:labelArr,w,h,source};   // kept independently of the raw panel, for Show image and per-cell tracking
-  segmentedImageData=computeSegmentedImageData(labelArr,w,h);
+  const src=cachedSegDisplaySource();                // the image under the mask says where the camera's image ends
+  segmentedImageData=computeSegmentedImageData(labelArr,w,h, src && src.w===w && src.h===h ? segImageBounds(src.img,w,h) : undefined);
   if(segAreaMaxIsAuto() && segmentedImageData.length) $('segAreaMax').value=_segAreaMaxAuto=String(segmentedImageData.reduce((m,c)=>c.areaPx>m?c.areaPx:m,0));
   segmentedImageLabels.coversField=segmentedImageData.reduce((n,c)=>n+(c.id>0?c.areaPx:0),0)===w*h;
   segSourceShowing=false; segImageHeld=false;
@@ -25337,17 +25356,17 @@ function drawSegmentedImage(labelArr,w,h,source='imported'){
   $('rawInfo').textContent=segRawInfoText();
   syncSaveImg();
 }
-// The rule of the Min./Max. cell area gate (segAreaPasses()) as the display needs it: the gate's values now and a
+// The rule for the cells shown and tracked (segCellPasses()) as the display needs it: the gate's values now and a
 // key for the caches that depend on them. A blank Max is Infinity.
-function segAreaGate(){ const lo=paramValue('segAreaMin'), hi=paramValue('segAreaMax'); return {lo, hi, key:lo+'|'+hi}; }
+function segAreaGate(){ const lo=paramValue('segAreaMin'), hi=paramValue('segAreaMax'), noBorder=paramValue('segExcludeBorder'); return {lo, hi, noBorder, key:lo+'|'+hi+'|'+noBorder}; }
 // "N cells tracked of M found": N of the M cells pass the gate.
 function segCountText(nTracked, nFound){ return `${nTracked} cells tracked of ${nFound} found`; }
-// [{id, areaPx}] of the labels with pixels, from a segLabelAreas() table.
-function segAreaRows(areas){ const rows=[]; for(let id=1;id<areas.length;id++) if(areas[id]>0) rows.push({id, areaPx:areas[id]}); return rows; }
+// [{id, areaPx, border}] of the labels with pixels, from a segLabelAreas() table and the segBorderIds().
+function segAreaRows(areas, border){ const rows=[]; for(let id=1;id<areas.length;id++) if(areas[id]>0) rows.push({id, areaPx:areas[id], border:border.has(id)}); return rows; }
 // The committed mask's cells that pass the gate, cached on the mask object under the gate's key.
 function segCommittedShown(){
   const g=segAreaGate(), L=segmentedImageLabels;
-  if(L.shownFor!==g.key){ L.shownIds=new Set(segPassingIds(segmentedImageData, g.lo, g.hi)); L.shownFor=g.key; }
+  if(L.shownFor!==g.key){ L.shownIds=new Set(segPassingIds(segmentedImageData, g.lo, g.hi, g.noBorder)); L.shownFor=g.key; }
   return L.shownIds;
 }
 function segRawInfoText(){
@@ -25704,15 +25723,16 @@ function drawSegAreaHist(){
   const top=segAreaHistTop(areas), shown=areas.filter(v=>v<=top), max=segAreaGate().hi, larger=areas.length-shown.length;
   computeHist('Cell area', shown, 'px', null, false, larger && !segAreaMaxIsAuto() ? max : -Infinity);   // an entered Max. stays in view
   histData.n=areas.length; histData.larger=larger; histData.segCells=segmentedImageData;
-  segAreaHistGate(shown); histData.nKept=areas.filter(v=>segAreaPasses(v,segAreaGate().lo,max)).length;
+  const g=segAreaGate(), kept=segmentedImageData.filter(c=>segCellPasses(c, g.lo, g.hi, g.noBorder)).map(c=>c.areaPx);
+  segAreaHistGate(kept.filter(v=>v<=top)); histData.nKept=kept.length;
   if(zoom && zoom.x0<histData.hi) histView={x0:zoom.x0, x1:Math.min(zoom.x1,histData.hi)};   // same cells: a limit change keeps the x zoom
   drawHistogram();
 }
-// The bars of cells outside Min./Max. cell area are drawn
-// dimmed (histData.kept: per bin, the cells that pass segAreaPasses()) and the limits are dashed markers.
+// The bars of cells that are not tracked (segCellPasses()) are drawn dimmed (histData.kept: per bin, the tracked ones,
+// whose areas are given) and the limits are dashed markers.
 function segAreaHistGate(areas){
   const {lo,hi}=segAreaGate(), kept=new Float64Array(histData.nb);
-  for(const v of areas){ if(!segAreaPasses(v,lo,hi)) continue;
+  for(const v of areas){
     let b=((v-histData.lo)/histData.bw)|0; if(b<0)b=0; if(b>=histData.nb)b=histData.nb-1; kept[b]++; }
   histData.kept=kept; histData.segArea=true;
   histData.markers=[];
@@ -25815,7 +25835,7 @@ function updateSegOpacity(){
   if(segLive.shown) segLiveRedraw();
   if(srSegLayerOn() && srFull) drawView();
 }
-// Min./Max. cell area: the cells shown are the cells Track tracks (segAreaPasses()). Repaints whatever shows cells (the
+// Min./Max. cell area and Exclude cells at the border: the cells shown are the cells Track tracks (segCellPasses()). Repaints whatever shows cells (the
 // committed Segmented image, the SR overlay, the live mask) and the cell counts from the label areas already held: no
 // network and no watershed. The area histogram dims the cells outside and ends its axis near an entered Max.
 let _segAreaRaf=0;                                   // the pending typing repaint
@@ -25840,6 +25860,7 @@ $('segAreaMin').addEventListener('input', inputSegArea);
 $('segAreaMin').addEventListener('change', changeSegArea);
 $('segAreaMax').addEventListener('input', inputSegArea);
 $('segAreaMax').addEventListener('change', changeSegArea);
+$('segExcludeBorder').addEventListener('change', changeSegArea);
 $('applySegmentation').addEventListener('change', changeApplySegmentation);
 $('segApplyBtn').addEventListener('click', ()=>applySegmentationNow());
 $('segLiveEnabled').addEventListener('change', changeSegLiveEnabled);
@@ -30301,7 +30322,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.4-dev · build 2026-12-29a — a camera row or column that does not belong to the image is left blank in the segmentation source and no longer makes a false cell.`);
+log(`webSMLM v0.14.4-dev · build 2026-12-29b — a camera row or column that does not belong to the image is left blank in the segmentation source and no longer makes a false cell; cells cut by the image border are left out of tracking.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -30668,7 +30689,7 @@ function tableFiltersCore(locs, px, exprList, segCtx=null){
       const axis=cm[1].toLowerCase(), val=/^inf/i.test(cm[3])?Infinity:parseFloat(cm[3]);
       cluster[axis]=val;   // one active threshold per axis — replace, don't stack, same as commitFilter()
       base = (cluster.xy||cluster.z) ? clusterEvents(locs, cluster.xy, cluster.z, px, cluster.memory) : locs;
-      if(segCtx && base!==locs) markCells(base, segCtx.labels, cellAreaMap(segCtx.cells||computeSegmentedImageData(segCtx.labels.arr, segCtx.labels.w, segCtx.labels.h), segCtx.areaMin, segCtx.areaMax));
+      if(segCtx && base!==locs) markCells(base, segCtx.labels, cellAreaMap(segCtx.cells||computeSegmentedImageData(segCtx.labels.arr, segCtx.labels.w, segCtx.labels.h, segCtx.labels.bounds), segCtx.areaMin, segCtx.areaMax, segCtx.noBorder));
       info = tableColumnInfo(base, base!==locs, px);
       continue;
     }
@@ -31370,7 +31391,7 @@ async function analyze(config){
     segmentation={method:'model', model:{name:model.name, version:model.version, key:model.key, file:mf.name||null}, w:sw, h:sh, nCells:res.nCells, labels:res.labels,
       ood:{score:res.ood.score, threshold:res.ood.threshold, flagged:res.ood.flagged},
       resample:info.resampled ? {fromNm:cfg.pxnm, toNm:info.pT, f:info.f} : null, path:info.path, msNetwork:info.msNetwork, msPost:info.msPost};
-    segLabels={arr:res.labels, w:sw, h:sh};
+    segLabels={arr:res.labels, w:sw, h:sh, bounds:segImageBounds(img, sw, sh)};
     if(cfg.onRecord){
       // segmentation.tif: uint16 labels, streamed like the other binary records.
       if(res.nCells>65535) onLog(`!!! segmentation.tif: ${res.nCells} cells do not fit a 16-bit TIFF (at most 65,535) — not written.`);
@@ -31389,13 +31410,13 @@ async function analyze(config){
         onLog(`The segmentation image (${segStack.w}×${segStack.h}) is the size of the uncropped movie: cut with the crop to x ${cropRect.x0}–${cropRect.x1}, y ${cropRect.y0}–${cropRect.y1} (${mw}×${mh}).`);
       }
       if(mw!==r.w || mh!==r.h) onLog(`!!! Segmentation image size (${mw}×${mh}) doesn't match the loaded movie (${r.w}×${r.h}) — pixel correspondence will be off.`);
-      segCtx = { labels:{arr:segImg,w:mw,h:mh}, areaMin:cfg.segAreaMin, areaMax:cfg.segAreaMax };
+      segCtx = { labels:{arr:segImg,w:mw,h:mh}, areaMin:cfg.segAreaMin, areaMax:cfg.segAreaMax, noBorder:cfg.segExcludeBorder };
     }
-    else if(segLabels) segCtx = { labels:segLabels, areaMin:cfg.segAreaMin, areaMax:cfg.segAreaMax };
+    else if(segLabels) segCtx = { labels:segLabels, areaMin:cfg.segAreaMin, areaMax:cfg.segAreaMax, noBorder:cfg.segExcludeBorder };
   }
   if(segCtx && !cfg.sptTrack){
-    segCtx.cells=computeSegmentedImageData(segCtx.labels.arr, segCtx.labels.w, segCtx.labels.h);
-    const n=markCells(locs, segCtx.labels, cellAreaMap(segCtx.cells, segCtx.areaMin, segCtx.areaMax));
+    segCtx.cells=computeSegmentedImageData(segCtx.labels.arr, segCtx.labels.w, segCtx.labels.h, segCtx.labels.bounds);
+    const n=markCells(locs, segCtx.labels, cellAreaMap(segCtx.cells, segCtx.areaMin, segCtx.areaMax, segCtx.noBorder));
     onLog(`${n.toLocaleString()}/${locs.length.toLocaleString()} localization(s) lie in a cell (cell_id; -1 = none).`);
   }
   if(cfg.sptTrack && locs.length){

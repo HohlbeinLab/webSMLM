@@ -18,7 +18,7 @@ from . import metrics
 
 def cli_command(csv_path, mask_path, out_dir):
     return ["node", "tools/webSMLM-cli.mjs", "--file", str(csv_path), "--pxnm", "119", "--sptTrack",
-            "--segmentation", str(mask_path), "--segAreaMin", "50", "--segAreaMax", "500", "--out", str(out_dir),
+            "--segmentation", str(mask_path), "--segAreaMin", "50", "--segAreaMax", "500", "--segExcludeBorder", "false", "--out", str(out_dir),
             "--frametime", "0.01", "--sptLocError", "35", "--sptSearchRange", "800", "--sptMemory", "0", "--sptTrackLenMin", "2", "--exportTrackData"]
 
 
