@@ -577,6 +577,11 @@ what makes GUI and command-line use interchangeable.
     bit: never reorder bias → ci → ky → kx or sum in f32 (`tests/cpu/test-segmodel-conv-exact.mjs`).
   - The training kit slices pure functions out of `webSMLM.html` by name (`APP_FUNCTIONS` in
     `tools/segmodel/node/websmlm-bridge.mjs`): keep them pure, never rename, split or port them.
+  - **Missing pixels are NaN in a segmentation source**: `segMarkBadEdges()` sets an outermost camera row/column that does not
+    belong to the image (`segBadEdges()`) to NaN in a copy, on every path (loaded source, Data projection `segSource.img`, live
+    frame, `analyze()`); the movie and the projection as recorded (`segSource.raw`, which **Fix bead x,y** detects in) stay. NaN
+    is drawn blank, is no cell, and gets the median only for the calculation (`segFillMissing()`): a black or white line there
+    makes a false cell. Code that reads a source image must expect NaN. Test: `tests/cpu/test-seg-bad-edge.mjs`.
   - Refusals are logged verbatim with `!!!`, other failures as `!!! Segmentation model failed: <reason>`;
     header text is shown only via `textContent`.
   - **GPU or CPU is never silent**: `segNetwork()` (runStage's `segModel` stage) logs one `!!! … Use GPU acceleration is on,

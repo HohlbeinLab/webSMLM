@@ -252,7 +252,7 @@ try {
     const rnd = mulberry32(11);
     const rod = new Float32Array(1600);
     for (let y = 0; y < 40; y++) for (let x = 0; x < 40; x++) rod[y * 40 + x] = ((x - 20) / 12) ** 2 + ((y - 20) / 4) ** 2 < 1 ? 200 : 100;
-    const nan = Float32Array.from(input); nan[5] = NaN;
+    const nan = Float32Array.from(input); nan[5] = Infinity;   // NaN = a pixel without data (test-seg-bad-edge.mjs)
     const i32 = Int32Array.from(input); i32[0] = 2 ** 25;
     const wide = await run(i32, nat.w, nat.h, { pxnm: nat.pxnm });
     const tiny = await run(Float32Array.from({ length: 16 }, () => Math.floor(1000 * rnd())), 4, 4, { pxnm: 100 });

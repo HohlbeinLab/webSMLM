@@ -635,8 +635,8 @@ the output maps back (only if resampled) → OOD → post-processing on the nati
 
    8-bit, 16-bit, 32-bit integer and float frames from `loadTiffFile()` are converted to
    `Float32Array` once. That is exact for integers below 2^24; wider integers are rounded, and
-   the conversion is logged. Non-finite pixels are refused, as `loadSegmentationSource()` already
-   does. Contract 1 takes `channels = 1`; RGB sources arrive as whatever single plane
+   the conversion is logged. Infinite pixels are refused. NaN means no data (an outermost camera line that
+   does not belong to the image, `segMarkBadEdges()`): it gets the median before step 2, and both output maps are 0 there. Contract 1 takes `channels = 1`; RGB sources arrive as whatever single plane
    `loadTiffFile()` delivers.
 2. **Percentiles** (`segPercentile`). Computed over all W×H native pixels. The order statistics
    s[i] and s[i+1] come from quickselect on a `Float32Array` copy (the values a full sort gives);

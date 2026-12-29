@@ -101,11 +101,11 @@
     sSMLM           19314  spectral SMLM pairing (distance/angle fit, pairCore())
     smFRET          19961  sites of interest, time traces, pairing, E(S) (experimental)
     segmodel        22056  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23197  single-particle tracking and diffusion coefficients
-    pipeline        25844  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26813  Micro-Manager/pycromanager bridge (experimental)
-    table           30366  localizations table, filters, histograms, clustering
-    headless API    31010  window.webSMLM.analyze()/analyzeBatch()
+    spt             23240  single-particle tracking and diffusion coefficients
+    pipeline        25891  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26860  Micro-Manager/pycromanager bridge (experimental)
+    table           30413  localizations table, filters, histograms, clustering
+    headless API    31057  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1769,7 +1769,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.3 · proof-of-concept</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.4-dev · build 2026-12-29a</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2630,7 +2630,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         <button type="button" class="infobtn">more info…</button>
         <div class="hint" hidden id="hint-segmentation"><span class="pill">module: spt</span>
           <p>The <b>Segmentation</b> section makes a labelled cell mask (0 = background, 1, 2, 3, … = cells) from a bright-field image or the loaded data, with <b>Watershed</b> or a learned model; <b>Single-particle tracking</b> can then track each cell separately. Choose the method and its settings, load a source image if you have one, then click <b>Apply segmentation</b>. After that, a changed setting segments again by itself, and clicking <b>Apply segmentation</b> again segments at once. Loading another dataset or rotating clears the source image and the mask (a crop cuts them with the region).</p>
-          <p><b>Load source image</b> loads a separate image to segment, e.g. bright field, even while localizations come from the movie or CSV; its width and height must match a loaded movie. A stack is averaged into its projection (as the Data projection), shown in the left panel and used for all further segmentation; a red Caution line in the log says so. A separate image always takes priority. <b>Load segm. image</b>, beside it, loads an integer-labelled mask (0 = background, positive integers = cells) instead of segmenting; it is used at once. Changing a watershed control segments the selected source again. Replacing the mask clears earlier Track results; click <b>Track</b> again.</p>
+          <p><b>Load source image</b> loads a separate image to segment, e.g. bright field, even while localizations come from the movie or CSV; its width and height must match a loaded movie. A stack is averaged into its projection (as the Data projection), shown in the left panel and used for all further segmentation; a red Caution line in the log says so. An outermost camera row or column that differs strongly from the rest is left blank and belongs to no cell (the log names it); the movie itself is not changed. A separate image always takes priority. <b>Load segm. image</b>, beside it, loads an integer-labelled mask (0 = background, positive integers = cells) instead of segmenting; it is used at once. Changing a watershed control segments the selected source again. Replacing the mask clears earlier Track results; click <b>Track</b> again.</p>
           <p><b>Segmentation method</b> chooses what makes the mask: <b>Watershed</b> or a learned model. <b>Load model…</b>, the last entry of the menu (also <b>Load data</b>), opens the file picker and adds a <code>.safetensors</code> model file written by <code>tools/segmodel</code> to the list and selects it (the menu keeps the previous method if you cancel), without touching the loaded movie or any result. At most 4 stay loaded (the least recently selected is unloaded). The bundled model is in <a href="https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation" target="_blank">models/segmentation</a> of the repository; on the web page a <b>Download</b> button below the menu fetches it from the same site, but only after a warning that this is a network request and you accept it. <b>Remember loaded models</b> (on by default; shown once a model is loaded or remembered) keeps a loaded model in this browser, so after a reload it is listed as <i>(saved)</i> and loaded when chosen; switching it off deletes the remembered models. What a model segments is automatic (see below) and gives an ordinary mask that the preview, <b>Show image</b>, the area limits and per-cell <b>Track</b> use as before; its rows replace the watershed rows, right below the menu. <b>Foreground threshold</b> is the probability from which a pixel belongs to a cell and <b>Seed dynamics (distance)</b> merges (larger) or splits (smaller) touching cells; 0 or blank uses the model's own value, shown as the placeholder, and changing them re-runs only the post-processing, in a background worker (the mask on screen stays until the new one is ready, and the page keeps responding). <b>Invert intensity</b> flips the image before the network, for cells brighter than their surroundings (the opposite of the training images): it can help or hurt, and the out-of-range warning may not notice a wrong polarity, so judge the mask by eye. A model is trained across a range of pixel sizes: inside it the image is used as it is, outside it is resampled to the nearer bound of the range (logged), and a <b>Pixel size (nm)</b> more than 4× outside is refused. When the image's features lie far from the model's training images a <code>!!!</code> line warns that the masks may be wrong; the result is never blocked or changed. The log shows the model and its last run (cells tracked of cells found, GPU with its adapter name / CPU workers / main thread, times: the network, and <b>cell splitting</b>, the model's own step that cuts touching cells apart; it is not the Watershed method).</p>
           <p><b>Seed dynamics (H)</b> suppresses shallow peaks; larger values tend to merge cells. <b>Intensity threshold</b> excludes dim pixels in the source's own units. <b>Peak flooding</b> sets how far peaks grow toward that threshold (100% reaches it). <b>Invert intensity</b> makes dark cells bright peaks; the image is shown inverted too (Source image, the grey under the cells, Show image, the overlay), as is a model's own Invert intensity while that model is selected. Each source starts with H at 10% of its intensity range, threshold at its minimum (rounded down to a whole number), flooding at 100%, and inversion off. The − and + buttons (and the arrow keys) move in steps that fit the source: about 2% of its intensity range for H and 5% for the threshold (5 and 10 for an 8-bit image); any value can be typed. At that minimum, watershed may assign visible background to cells; raise the threshold or load a mask with 0-valued background if it should be excluded from Track. Changing a control regenerates the mask without rereading the source.</p>
           <p><b>What Apply segmentation segments</b> follows one rule, and the log says what, right now (a <i>Segmenting: …</i> line each time it changes). <b>Watershed</b> segments a loaded source image, else the Data projection. A <b>model</b> segments a loaded source image (once); else, for one-frame data, the frame (once, committed: <b>Track</b>, <b>Show segm.</b> and the histogram use it); else, for a movie of several frames, the frame shown, live, while <b>Live segmentation (movies)</b> is ticked (the default), or the Data projection, once, while it is unticked. Live mode segments the frame while you move the <b>Frame</b> slider, with no source image; it needs <b>Apply segmentation</b>, <b>Live segmentation (movies)</b>, a model and a movie of several frames, or a live-streaming session (then it segments the newest streamed frame as the chunks arrive). Loading a source image or a mask ends it with one log line. The live mask is only a display layer on the raw panel, at <b>Segmentation opacity</b>: it is never the mask used for the reconstruction overlay or <b>Track</b> (to track from a model on a movie, load a source image of the same size or a mask, or untick <b>Live segmentation (movies)</b> to segment the Data projection). Each frame's network output is cached (up to 512 MiB, 64 MiB on a memory-constrained device; the Mem readout counts it), so going back to a frame or changing the model rows or <b>Use GPU acceleration</b> runs no network again, and the four frames on each side are computed when the browser is idle; a frame still being computed shows the nearest cached mask, named in the `Live:` log line. Turning each displayed frame's maps into labels (cell splitting) runs in a background worker, so the page keeps responding. The older <code>segSourceMode</code> setting is ignored with one info line; <code>analyze()</code> has no live mode.</p>
@@ -22990,9 +22990,51 @@ function segChainRunner(runners, shouldStop, onTileDone){
 // a non-finite pixel is refused.
 function segSourceFloat32(img, onLog){
   const out=img instanceof Float32Array ? img : Float32Array.from(img);
-  for(let i=0;i<out.length;i++) if(!Number.isFinite(out[i])) throw new Error('!!! Segmentation model: the source image contains a non-finite pixel — choose another image.');
+  for(let i=0;i<out.length;i++) if(Math.abs(out[i])===Infinity) throw new Error('!!! Segmentation model: the source image contains a non-finite pixel — choose another image.');
   if((img instanceof Int32Array || img instanceof Uint32Array) && img.some(v=>Math.abs(v)>=16777216))
     onLog('Segmentation model: the source image has integer values above 2^24 — converted to float32 with rounding.');
+  return out;
+}
+// A pixel without data is NaN in a segmentation source (segMarkBadEdges()): it is drawn blank, left out of the grey range
+// and belongs to no cell. For the calculation it gets the median of the others: a NaN would spread through the network's
+// filters, and a black or white line is an edge the network draws a cell along.
+// → {img (the same array when nothing is missing), missing: the pixels' indices}
+function segFillMissing(img){
+  const missing=[]; for(let i=0;i<img.length;i++) if(img[i]!==img[i]) missing.push(i);
+  if(!missing.length) return {img, missing};
+  const ok=img.filter(v=>v===v).sort(), med=ok.length ? ok[ok.length>>1] : 0, out=img.slice();
+  for(const i of missing) out[i]=med;
+  return {img:out, missing};
+}
+// Some cameras write an outermost row or column that does not belong to the image (another level, partly saturated). An
+// outermost line is taken for one when its median is further from its neighbour's than SEG_BAD_EDGE_MULT times what is
+// usual between adjacent lines of this image, and further than the neighbour's own interquartile range.
+// → the names of such lines ('top row', …)
+const SEG_BAD_EDGE_MULT=30, SEG_BAD_EDGE_PAIRS=31;
+function segBadEdges(img, w, h){
+  const out=[];
+  const sides=(count, len, lineStep, pxStep, names)=>{
+    if(count<16 || len<16) return;
+    const line=k=>{ const a=new Float32Array(len); for(let i=0;i<len;i++) a[i]=img[k*lineStep+i*pxStep]; return a.sort(); };
+    const med=k=>line(k)[len>>1], d=new Float32Array(SEG_BAD_EDGE_PAIRS);
+    for(let j=0;j<d.length;j++){ const k=1+Math.floor(j*(count-3)/d.length); d[j]=Math.abs(med(k)-med(k+1)); }
+    const usual=d.sort()[d.length>>1]; if(!(usual>0)) return;
+    for(const [k, next, name] of [[0, 1, names[0]], [count-1, count-2, names[1]]]){
+      const n=line(next), jump=Math.abs(med(k)-n[len>>1]);
+      if(jump>SEG_BAD_EDGE_MULT*usual && jump>n[Math.floor(0.75*(len-1))]-n[Math.floor(0.25*(len-1))]) out.push(name);
+    }
+  };
+  sides(h, w, w, 1, ['top row', 'bottom row']); sides(w, h, 1, w, ['left column', 'right column']);
+  return out;
+}
+// A segmentation source with such lines set to NaN, in a copy (the movie and its projection keep the recorded pixels);
+// the image itself when it has none.
+function segMarkBadEdges(img, w, h, onLog=()=>{}){
+  const bad=segBadEdges(img, w, h); if(!bad.length) return img;
+  const out=Float32Array.from(img);
+  for(let x=0;x<w;x++){ if(bad.includes('top row')) out[x]=NaN; if(bad.includes('bottom row')) out[(h-1)*w+x]=NaN; }
+  for(let y=0;y<h;y++){ if(bad.includes('left column')) out[y*w]=NaN; if(bad.includes('right column')) out[y*w+w-1]=NaN; }
+  onLog(`Segmentation source: the ${bad.join(' and the ')} of pixels ${bad.length>1 ? 'differ' : 'differs'} strongly from the rest of the image (a camera artefact) — left blank and out of the segmentation.`);
   return out;
 }
 // Workers and tile size for the network on the CPU (§4.5). capBytes: the per-worker budget without memory
@@ -23093,7 +23135,7 @@ async function segmentWithModelCore(model, img, w, h, {pxnm, useGpu=false, fgThr
     if(!(f<=SEG_MAX_RESAMPLE && f>=1/SEG_MAX_RESAMPLE)) refuse(`Pixel size ${pxnm} nm is more than 4× outside ${range} — check Pixel size (nm).`);
     if(w*h>SEG_MAX_PIXELS || W2*H2>SEG_MAX_PIXELS) refuse(`the image is ${w}×${h} px (${W2}×${H2} px at ${pT} nm/px), over the 16.8-megapixel limit — crop the source image.`);
     if(W2<P || H2<P) refuse(`the image is ${W2}×${H2} px at ${pT} nm/px, smaller than the ${P}-px minimum — use a larger image.`);
-    const src=segSourceFloat32(img, onLog), [lo, hi]=segPercentile(src, [norm.lo, norm.hi]);
+    const {img:src, missing}=segFillMissing(segSourceFloat32(img, onLog)), [lo, hi]=segPercentile(src, [norm.lo, norm.hi]);
     if(hi-lo<=1e-6*Math.max(1,Math.abs(hi))) refuse(`the source image is flat (no contrast between the ${norm.lo}th and ${norm.hi}th percentiles) — choose another image.`);
     let x=segNormalise(src, lo, hi, norm);
     if(f!==1){
@@ -23111,6 +23153,7 @@ async function segmentWithModelCore(model, img, w, h, {pxnm, useGpu=false, fgThr
       return f!==1 ? segResample(o, W2, H2, w, h) : o;
     };
     fg=plane('foreground'); dist=plane('distance');
+    for(const i of missing) fg[i]=dist[i]=0;       // no cell where there is no image
     const msNetwork=performance.now()-t0, l=c.featLevel;
     const features=segOodWindows(net.feat, c.featCh, Wp>>l, Hp>>l, l, W2, H2, d.ood.window_px);
     const sc=segOodScore(features, model.ood.mean, model.ood.std, model.ood.ref, model.ood.nRef, model.ood.k);
@@ -24220,7 +24263,7 @@ function setSegmentationDefaults(img,key){
   for(const v of img){ if(v<lo)lo=v; if(v>hi)hi=v; }
   const every=Math.max(1,Math.floor(img.length/50000)), v=new Float32Array(Math.ceil(img.length/every));
   for(let i=0;i<v.length;i++) v[i]=img[i*every];
-  v.sort(); const range=v[Math.floor(0.999*(v.length-1))]-v[Math.floor(0.001*(v.length-1))];
+  const ok=v.filter(x=>x===x).sort(), at=q=>ok[Math.floor(q*(ok.length-1))], range=at(0.999)-at(0.001);
   $('segHMin').dataset.step=segNiceStep(range*0.02); $('segThreshold').dataset.step=segNiceStep(range*0.05);
   $('segHMin').value=String(Math.floor((hi-lo)*0.1));   // whole levels: a fraction gives the same mask
   $('segThreshold').value=String(Math.floor(lo));   // down, not nearest: above the minimum it drops pixels and splits the base level into fragments
@@ -24240,7 +24283,8 @@ async function ensureSegSource(st){
   const promise=(async()=>{
     const r=await computeStackProjection(st);
     if(!r || stack!==st || currentSegSourceKey(st)!==key) return null;
-    const source={stack:st,key,img:r.img,used:r.used,w:st.w,h:st.h};
+    // raw: the projection as recorded, for the panel and "Fix bead x,y"; img: what is segmented.
+    const source={stack:st,key,img:segMarkBadEdges(r.img, st.w, st.h, log),raw:r.img,used:r.used,w:st.w,h:st.h};
     segSource=source;
     if(!segSourceImage) setSegmentationDefaults(source.img,st);
     return source;
@@ -24427,11 +24471,13 @@ async function runAutoSegmentation(){
   try{
     const source=await segResolveSource(st,shouldStop);
     if(!source) return;
-    const ws=await segPostRun('ws',{img:source.img, w:source.w, h:source.h,
+    const {img:filled, missing}=segFillMissing(source.img);
+    const ws=await segPostRun('ws',{img:filled, w:source.w, h:source.h,
       hMin:paramValue('segHMin'), threshold:paramValue('segThreshold'),
       peakFlooding:paramValue('segPeakFlooding'), invert:paramValue('segInvert')}, 'oneshot');
     if(!ws || shouldStop() || source.key!==currentWatershedSourceKey(st)) return;   // null: a newer run superseded this one
     const img=ws.labels;
+    for(const i of missing) img[i]=0;
     acceptSegmentation(img,source.w,source.h,'watershed');
     committed=true;
   }catch(err){ if(job===segJob) log(`!!! Watershed failed: ${err.message}`); }
@@ -24982,7 +25028,7 @@ async function segLiveCompute(o, prefetch){
     if(shouldStop()) return;
     const pxProblem=segPixelSizeProblem(o.pxnm);
     if(pxProblem) throw new Error(pxProblem);
-    const img=await st.frame(o.frame);
+    const raw=await st.frame(o.frame), img=raw && segMarkBadEdges(raw, st.w, st.h);
     if(shouldStop()) return;
     if(!img){ ended=true; segLive.pendingKey=null; syncSegModelInfo(); return; }   // a streamed frame that has left the ring: nothing to segment
     if(!prefetch) busy=segBusyStart(`Segmenting frame ${o.frame+1} with ${o.model.name}`);
@@ -25333,13 +25379,13 @@ function paintSegmentedMask(){
 // press, while the slider controls the resting segmentation overlay.
 // The source image as it is shown: its own min–max mapped to 0–255, flipped while the selected method's Invert intensity is
 // ticked (segInvert for Watershed, segModelInvert for a model), so the image shown is the image the method segments.
-// Display only: the source pixels are never changed.
+// Display only: the source pixels are never changed. A pixel without data (NaN) is blank: black, white when flipped.
 function segDisplayInverted(){ return $('segMethod').value==='watershed' ? !!paramValue('segInvert') : !!segSelectedModel() && !!paramValue('segModelInvert'); }
 function segGreyMap(img){
   let lo=Infinity, hi=-Infinity;
   for(const v of img){ if(v<lo)lo=v; if(v>hi)hi=v; }
   const scale=hi>lo ? 255/(hi-lo) : 0;
-  return segDisplayInverted() ? v=>Math.max(0,Math.min(255,255-(v-lo)*scale)) : v=>Math.max(0,Math.min(255,(v-lo)*scale));
+  return segDisplayInverted() ? v=>v===v ? Math.max(0,Math.min(255,255-(v-lo)*scale)) : 255 : v=>v===v ? Math.max(0,Math.min(255,(v-lo)*scale)) : 0;
 }
 // Repaints whatever shows the source image after the invert setting (or the method) changed: the Source image view, the
 // Segmented image's grey, the 'source' step, the Show image hold and the SR overlay. No segmentation runs here.
@@ -25577,13 +25623,14 @@ async function loadSegmentationSource(file){
   try{
     const image=await loadTiffFile(file,log);
     const proj=image.n>1 ? await segSourceProjection(image, paramValue('stackProjCap')) : null;
-    const img=proj ? proj.img : (await image.getFrames(0,1))[0];
+    let img=proj ? proj.img : (await image.getFrames(0,1))[0];
     if(job!==segJob || stack!==sourceStack) return;
     const live=!!(liveStreamState && liveStreamState.active);
     const refW=live ? liveStreamState.w : sourceStack&&sourceStack.w, refH=live ? liveStreamState.h : sourceStack&&sourceStack.h;
     if(refW && (image.w!==refW || image.h!==refH))
       throw new Error(`image is ${image.w}×${image.h}, but the ${live?'live stream':'loaded movie'} is ${refW}×${refH}. Use an image of the same pixel dimensions.`);
     for(const v of img) if(!Number.isFinite(v)) throw new Error('image contains a non-finite pixel.');
+    img=segMarkBadEdges(img, image.w, image.h, log);
     segLiveEndsFor('a source image was loaded; the model segments it once');
     segSourceImage={name:file.name,img,w:image.w,h:image.h, projection:proj ? {used:proj.used, n:image.n} : null};
     setSegmentationDefaults(img,segSourceImage);
@@ -27312,8 +27359,8 @@ async function showStackProjection(){
   if(!r) return;
   if(stack!==st || srFull || srIsPlot || lastResult || calib) return;   // SR panel already claimed by something else
   // An ALEX parity average is not the whole-stack overview: don't cache it.
-  _projCache = alex ? null : {stack:st, first, last, cap:paramValue('stackProjCap'), img:r.img, used:r.used};
-  const {w,h}=st, {img:proj,used}=r;
+  _projCache = alex ? null : {stack:st, first, last, cap:paramValue('stackProjCap'), img:r.raw, used:r.used};
+  const {w,h}=st, {raw:proj,used}=r;
   srFull=renderSrCompositeForChannel(proj, w, h); srFull._projection=true;
   srIsPlot=false; srSpots=null; srLocs=null; setSrRecon(false); fitView(); clampView(); drawView();
   $('srTitle').textContent='Data projection';
@@ -30254,7 +30301,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.3 · proof-of-concept — a Localize with temporal median filtering no longer hangs when you scrub, spots on a dark background are kept, and z from the elliptical fits is more accurate.`);
+log(`webSMLM v0.14.4-dev · build 2026-12-29a — a camera row or column that does not belong to the image is left blank in the segmentation source and no longer makes a false cell.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -31304,6 +31351,7 @@ async function analyze(config){
       const pr=await segSourceProjection(src, cfg.stackProjCap ?? paramValue('stackProjCap')); img=pr.img;
       onLog(`!!! Caution: segmentationSource ${cfg.segmentationSource.name||''} is a stack of ${src.n} frames — it is segmented as its Data projection (average of ${segProjUsedText(pr.used,src.n)} frames), not a single frame.`);
     }else img=(await src.getFrames(0,1))[0];
+    img=segMarkBadEdges(img, sw, sh, onLog);
     // A source image of the uncropped movie's size is cut with the crop, as the interactive crop does; any other size is used as it is.
     if(cropRect && sw===cropRect.ow && sh===cropRect.oh){
       img=segCutToRect(img, sw, cropRect); sw=cropRect.x1-cropRect.x0; sh=cropRect.y1-cropRect.y0;
