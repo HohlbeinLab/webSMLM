@@ -2275,7 +2275,9 @@ the D histogram above and the track-length one: it plots the distribution
 of every linked track's length (regardless of whether it met **SPT min
 track length**) with a log-scaled count axis — track counts fall off
 steeply with length, so a linear axis would flatten the useful range into
-a sliver — overlaid with an exponential decay fit (a photobleaching-limited
+a sliver. There is one bar per length (several lengths per bar when the
+longest track has more than about 75 localizations), and a length that occurs
+once still has a small bar — overlaid with an exponential decay fit (a photobleaching-limited
 survival model, count ~ e<sup>−L/τ</sup>) whose lifetime τ is logged and
 shown on the plot in both localizations and seconds (via **Frame time** —
 an approximation once **Memory** &gt; 0, since a bridged gap still counts

@@ -366,6 +366,8 @@ what makes GUI and command-line use interchangeable.
     two decades), short unlabelled ticks at every other 1–9 × 10ⁿ.
   - `setupPlot(cv, isPlot, ratio)` letterboxes plots (default 4:3; square for the polar plot;
     `null` = whole canvas, the smFRET trace); `canvas#sr,#raw{min-height:320px}` keeps plots usable at extreme frame aspects.
+  - Column histograms (`computeHist()`): data of whole numbers get whole-number bin widths with edges at half numbers (any
+    other width gives gaps); the log count axis starts at 0.5. Test: `tests/cpu/test-histogram-bins.mjs`.
   - SVG export: `SvgRecordingContext` duck-types the Canvas2D subset the vector plots use. `arc()`
     only fills (stroke circles as polygons); a method it lacks throws only on export, so a plot that uses a new one
     needs it there too (`tests/cpu/test-plot-svg.mjs`); `save()`/

@@ -105,7 +105,7 @@
     pipeline        25931  *Core()/wrapper orchestration, Run, hotkeys, terminal
     liveStreaming   26892  Micro-Manager/pycromanager bridge (experimental)
     table           30445  localizations table, filters, histograms, clustering
-    headless API    31089  window.webSMLM.analyze()/analyzeBatch()
+    headless API    31092  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1769,7 +1769,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.4-dev · build 2026-12-30a</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.4-dev · build 2026-12-30b</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -30333,7 +30333,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.4-dev · build 2026-12-30a — a camera row or column that does not belong to the image is left blank in the segmentation source and no longer makes a false cell; cells cut by the image border are left out of tracking; new option Noise estimate = Median for the detection threshold, which finds more dim spots in crowded frames.`);
+log(`webSMLM v0.14.4-dev · build 2026-12-30b — a camera row or column that does not belong to the image is left blank in the segmentation source and no longer makes a false cell; cells cut by the image border are left out of tracking; new option Noise estimate = Median for the detection threshold, which finds more dim spots in crowded frames; histograms of whole numbers (track length, frame, cell area) no longer show gaps.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -30784,14 +30784,17 @@ function plotColumnHistogram(col){
   drawHistogram();
   $('tableModal').classList.remove('open');   // reveal the raw panel where the histogram is drawn
 }
-// Bins values over the full range (lo = min(0, data min)). markers: optional
+// Bins values over the full range (from min(0, data min)). Whole numbers (track length, frame, cell area) get bins a whole
+// number wide with edges at half numbers: any other width leaves some bins without a value or gives them unequal shares.
+// markers: optional
 // [{x,label}] reference lines (e.g. sSMLM's distance window). reach: a value the axis includes even without data there.
 function computeHist(col, vals, unit, markers, logY, reach=-Infinity){
-  let dmin=Infinity, dmax=reach; for(const v of vals){ if(v<dmin)dmin=v; if(v>dmax)dmax=v; }
-  const lo=Math.min(0,dmin); let hi=dmax; if(hi<=lo) hi=lo+1;
+  let dmin=Infinity, dmax=reach, whole=true; for(const v of vals){ if(v<dmin)dmin=v; if(v>dmax)dmax=v; if(whole && !Number.isInteger(v)) whole=false; }
+  let lo=Math.min(0,dmin), hi=dmax, nb=Math.max(10,Math.min(80,Math.round(Math.sqrt(vals.length)*1.5))), bw;
   // 5% right headroom so an extreme bin doesn't merge with the axis.
-  hi = lo + (hi-lo)*1.05;
-  const nb=Math.max(10,Math.min(80,Math.round(Math.sqrt(vals.length)*1.5))), bw=(hi-lo)/nb, hist=new Float64Array(nb);
+  if(whole){ const span=(Math.max(hi,lo)+1-lo)*1.05; bw=Math.ceil(span/nb); nb=Math.ceil(span/bw); lo-=0.5; hi=lo+nb*bw; }
+  else{ if(hi<=lo) hi=lo+1; hi=lo+(hi-lo)*1.05; bw=(hi-lo)/nb; }
+  const hist=new Float64Array(nb);
   for(const v of vals){ let b=((v-lo)/bw)|0; if(b<0)b=0; if(b>=nb)b=nb-1; hist[b]++; }
   let ymax=0; for(const c of hist) if(c>ymax)ymax=c; ymax*=1.08;
   histData={col,unit,n:vals.length,lo,hi,nb,bw,hist,ymax,markers:markers||[],logY:!!logY,curve:null}; histView={x0:lo,x1:hi};
@@ -30811,10 +30814,10 @@ function drawHistogram(){
   ctx.fillStyle=C.bg; ctx.fillRect(0,0,W,H);
   const mL=HIST_ML,mR=HIST_MR,mT=30,mB=48, pw=W-mL-mR, ph=H-mT-mB, xr=Math.max(1e-9,x1-x0), decX=(x1-x0)<10?2:0;
   const X=v=>mL+pw*(v-x0)/xr, xText=v=>logX?String(+Math.pow(10,v).toPrecision(2)):v.toFixed(decX);
-  // logY: bars/ticks via log10(count); a 0 bin sits at the floor.
+  // logY: bars/ticks via log10(count). The axis starts at half a count, so that a bin with one value has a bar.
   let trueMax=0; for(const c of hist) if(c>trueMax) trueMax=c;
-  const logTop=Math.max(1,Math.ceil(Math.log10(Math.max(1,trueMax))));
-  const Y = logY ? (c=>mT+ph*(1-Math.log10(Math.max(1,c))/logTop)) : (c=>mT+ph*(1-c/Math.max(1,ymax)));
+  const logTop=Math.max(1,Math.ceil(Math.log10(Math.max(1,trueMax)))), logBot=Math.log10(0.5);
+  const Y = logY ? (c=>mT+ph*(1-(Math.log10(Math.max(0.5,c))-logBot)/(logTop-logBot))) : (c=>mT+ph*(1-c/Math.max(1,ymax)));
   const logT = logY ? logAxisTicks(0,logTop) : null;
   const yticks = logY ? logT.major.map(v=>Math.round(Math.pow(10,v))) : niceTicks(0,ymax,5);
   // log mode's own tick values (powers of ten, ≤logTop digits) never need scaling;
@@ -30873,7 +30876,7 @@ function drawHistogram(){
   // undo the transform inside fmt instead of teaching them a Y-scale option.
   const xHover=v=>logX?String(+Math.pow(10,v).toPrecision(3)):v.toFixed(decX);
   registerPlotHover('raw', logY
-    ? {mL,mT,pw,ph,xA:x0,xB:x1,yTop:logTop,yBot:0, fmt:(vx,vy)=>`${xHover(vx)}${unit?' '+unit:''} · ${Math.round(Math.pow(10,vy)).toLocaleString()} count`}
+    ? {mL,mT,pw,ph,xA:x0,xB:x1,yTop:logTop,yBot:logBot, fmt:(vx,vy)=>`${xHover(vx)}${unit?' '+unit:''} · ${Math.round(Math.pow(10,vy)).toLocaleString()} count`}
     : {mL,mT,pw,ph,xA:x0,xB:x1,yTop:ymax,yBot:0, fmt:(vx,vy)=>`${xHover(vx)}${unit?' '+unit:''} · ${vy.toFixed(0)} count`});
   _replotRaw=drawHistogram;
   syncSaveImg();
