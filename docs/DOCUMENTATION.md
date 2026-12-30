@@ -2884,9 +2884,11 @@ memory is over the hard limit, the model is refused at load or the run before it
 On the CPU the hard limit is the memory budget (**Total memory budget**, or 80 % of the browser's reported heap limit) less what is in
 use: the weights held by the workers, and the larger of the used JavaScript heap and the movie and models that webSMLM
 holds. A browser that does not report its heap (Firefox, Safari) has a limit only when **Total memory budget** is set, and
-only what webSMLM holds is subtracted from it. Below the hard limit, a large tile means fewer workers at a time, not another
-result. On the GPU the limit is 1 GiB for a tile, with every single buffer inside the
-device's limit; a model over it runs on the CPU, in the same tiles.
+only what webSMLM holds is subtracted from it. On a page opened as a file, Chrome's heap figure can be out of date: the limit
+then rests on webSMLM's own estimate, and if a model is refused although there is memory, raise **Total memory
+budget**. Below the hard limit, a large tile means fewer workers at a time, not another result. On the GPU the
+limit is 1 GiB for a tile, with every single buffer inside the device's limit; a model over it runs on the CPU, in the
+same tiles.
 
 **On the GPU.** The weights are spread over as many buffers as needed, so their total size does not
 matter. The CPU takes over, with one `!!!` line that gives the reason, when the weights of a single op exceed
@@ -2896,7 +2898,8 @@ one buffer (128 MiB at WebGPU's default limits), when an attention head has more
 **Several frames on one image.** Segmentation in webSMLM works on one image: **Apply segmentation**,
 the live mode and `analyze()` run a model of several frames with the current frame as the only
 available one. `tattn` then averages over that frame alone, which is the same as the model's
-one-frame version.
+one-frame version. **Load model…** and `analyze()` say so once, in a `!!!` line with the number of frames the model reads.
+A frame that does not have the size of its tile stops the run with an error that names the frame and both lengths.
 
 **Self-test at load.** It runs all frames of `selftest.input` in a segmentation worker and has no limit
 on its duration; a line in the log says that it runs. If another action starts in the meantime (a movie load, **Localize**),
@@ -2906,8 +2909,9 @@ self-test it began. `analyze()` runs the self-test on the main thread.
 **Accuracy.** webSMLM's tests hold every operation and example file, on each path, to the reference (PyTorch)
 and to the other paths within 1e-4 on
 sigmoid maps (99 % of the pixels within 2e-5) and within 1e-4 + 1e-3·|value| on the others. Rounding grows with
-the depth of a network, so a very deep one without `add` operations can differ more on the GPU; above the file's `parity`
-tolerance it fails the GPU self-test and runs on the CPU. The CPU workers and
+the depth of a network, so a very deep one without `add` operations can differ more on the GPU. The GPU self-test
+holds the outputs to the file's `parity` tolerance and the feature map to 1e-4 + 1e-3·|value|, whatever `parity`
+says; a model that misses either runs on the CPU. The CPU workers and
 the main thread give the same bits; GPU and CPU do not. With an `instance_norm` or an `attn` in the graph, a result in
 tiles differs from one in a single large tile, which is why the tile size is part of the file.
 
@@ -2921,7 +2925,7 @@ tiles differs from one in a single large tile, which is why the tile size is par
 | R7 | the op is unknown to this build (the line lists the ops it runs) |
 | R8 | also: `add`, `mul` or `tattn` without exactly two inputs; an unsupported `act`, `heads`, `window` or `radius` |
 | R9 | the graph breaks a rule above or a channel count does not fit, or a level is above 16 |
-| R11 | also: a tensor of `instance_norm` or `tattn` is missing or has the wrong shape or dtype (I8 is refused); an op without weights has one; the self-test image is larger than `canonical_tile` (the line names both) |
+| R11 | also: a tensor of `instance_norm` or `tattn` is missing or has the wrong shape or dtype (I8 is refused); an op without weights has one; the self-test image is larger than `canonical_tile` (the line names both). The line ends with what contract 2 accepts for that tensor |
 | R13 (memory) | the canonical tile needs more working memory than the hard limit, or the weights do not fit the memory budget |
 
 `python tools/segmodel/segmodel.py fixtures --contract2 --out DIR` writes seven small example files with random

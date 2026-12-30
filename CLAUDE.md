@@ -528,10 +528,12 @@ what makes GUI and command-line use interchangeable.
     256 ops, 4096 channels, level 6); memory (R13m/R13w) and level 16 bound it. It is a branch beside contract 1, whose files must
     keep their exact outputs, refusals and limits (the regression oracle below). Rules:
     - **No silent fall-through where a graph is checked or run.** `segCompileGraph()`, `segForwardTile()`, `segGpuCacheFor()`,
-      `segGpuEncodeTile()`, `segTileHalo()` (contract-1 graphs only) and the kit's `run_graph`, `proxy32.forward`, `fold_bn`, `check_modules`,
-      `mac_per_px` and `receptive_halo` throw on an op they do not know. The helpers that size, pack or pick kernels skip it instead
+      `segGpuEncodeTile()`, `segTileHalo()` (contract-1 graphs only) and the kit's `run_graph`, `proxy32.forward`, `fold_bn`,
+      `mac_per_px` and `receptive_halo` throw on an op they do not know; the kit's `check_modules` refuses an unknown module, so an op without a
+      module of its own passes it. The helpers that size, pack or pick kernels skip an unknown op instead
       (`segAttnScratchMax()`, `segConvScratchLen()`, `segWeightSpans()`, `segGpuPipelines()`), so a new op forgotten there raises no error of its own:
-      a scratch that is too small only gives NaN. Work through the whole checklist "Adding an op" in `docs/SEGMENTATION_DEV.md`.
+      an attention scratch that is too small only gives NaN (a conv allocates its own when `scr.pad` is too short). Work through the whole
+      checklist "Adding an op" in `docs/SEGMENTATION_DEV.md`.
     - **The tile belongs to the model.** `instance_norm` and `attn` take statistics over a tile, so every device runs the file's
       `canonical_tile` and `halo` (`segCanonicalPlan()`). Too little memory means fewer workers or a refusal, never a smaller tile.
       The hard limit on the CPU is `segCpuHardBudget()`: budget − max(used heap, resident − worker copies) − worker copies, because Chrome's
@@ -539,8 +541,9 @@ what makes GUI and command-line use interchangeable.
       `SEG_GPU_HARD_ARENA_BYTES` (1 GiB); over it the CPU runs the same tiles. `halo` is used as given, so the kit must count every spatial
       stencil in it, the `radius` of a `tattn` included. The self-test must fit one canonical tile (R11).
     - **Frames.** `segTileClip()` is the one rule for a model of T frames on the CPU and the GPU: without a clip the image is the
-      current frame and the only one available. `segmentWithModelCore()` takes one image, so Apply segmentation, live and `analyze()` run
-      it that way. An unavailable frame is never read.
+      current frame and the only one available; an available frame that is not the tile's cin·EW·EH values long throws, an unavailable one is
+      never read. `segmentWithModelCore()` takes one image, so Apply segmentation, live and `analyze()` run with the current frame only,
+      which `loadSegModel()` and `analyze()` say in one `!!!` line per load or run (`segFramesCaveat()`), never per tile or live frame.
     - **Self-test.** It has no bound on its work, so `loadSegModel()` runs it after the other checks in a segmentation worker, with a log line. A
       newer session epoch drops the result and the model; the worker finishes its job.
     - **GPU limits**, each with its reason in the log and the CPU as fallback: one op's weights over one buffer (`segGpuWeightPlan()` spreads whole ops over
@@ -1092,11 +1095,11 @@ gitignored; distribute jars via a GitHub Release asset (`npm --prefix tools run 
 - **In-app "more info…" popups** (`.hint` divs, `id="hint-<name>"`) are synced from
   `<!-- HINT:<name> --> … <!-- /HINT:<name> -->` markers in `DOCUMENTATION.md` (raw HTML, after each
   §2 PARAMS table). Edit only the marker, then run `node tools/sync_hints.mjs` (`--check` for a
-  drift check). The `module: X` pill is fixed markup. The 16 hints: `hint-memory` (incl. live
+  drift check). The `module: X` pill is fixed markup. The 17 hints: `hint-memory` (incl. live
   streaming), `hint-simulation` (top-level rows + overview) + five sub-group hints (`-type` = Sample
   incl. the NPC model, `-fluorophore`, `-background`, `-camera`, `-psf`; each covers the rows below its
   sub-group's divider too), `hint-pcfo`, `hint-calibration`, `hint-detectfit` (incl. gain/offset),
   `hint-render`, `hint-drift` (incl. NeNA/FRC), `hint-validation`, `hint-sSMLM`, `hint-smfret`,
-  `hint-spt`. A popup's paragraph order follows its sidebar's field order.
+  `hint-segmentation`, `hint-spt`. A popup's paragraph order follows its sidebar's field order.
 - **Quick guide** (`helpBtn`) is thin, hand-authored UI copy: intro, the 5-step Guided workflow,
   Acknowledgements, Licence & author. `README.md`'s Guided workflow is a copy; update both together.

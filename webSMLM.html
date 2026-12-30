@@ -119,11 +119,11 @@
     sSMLM           19265  spectral SMLM pairing (distance/angle fit, pairCore())
     smFRET          19870  sites of interest, time traces, pairing, E(S) (experimental)
     segmodel        21975  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23531  single-particle tracking and diffusion coefficients
-    pipeline        26092  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   27104  Micro-Manager/pycromanager bridge (experimental)
-    table           30594  localizations table, filters, histograms, clustering
-    headless API    31217  window.webSMLM.analyze()/analyzeBatch()
+    spt             23546  single-particle tracking and diffusion coefficients
+    pipeline        26114  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   27126  Micro-Manager/pycromanager bridge (experimental)
+    table           30616  localizations table, filters, histograms, clustering
+    headless API    31239  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -15100,7 +15100,7 @@ function segGpuCacheFor(engine, model, E, limits=engine.limits){
 // clip, with the same rule without one (segTileClip()), and runs as it does: the frame-scope ops on each earlier frame that
 // is available, then every op on the current one. An unavailable frame is not uploaded and has no dispatch.
 function segGpuEncodeTile(engine, cache, pipes, c, tile, EW, EH, TX, TY, s, clip){
-  const {frames, avail}=segTileClip(c, tile, clip), T=frames.length;
+  const {frames, avail}=segTileClip(c, tile, clip, EW, EH), T=frames.length;
   const lv=j=>j<0 ? 0 : c.ops[j].level, slot=b=>c.bufs[b].slots ? segBufLen(c.bufs[b], EW, EH)/T : 0;     // floats from one frame's slot to the next
   const at=(j,t)=>j<0 ? {buf:0, off:0} : {buf:c.loc[j].buf, off:t*slot(c.loc[j].buf)+c.loc[j].ch*(EW>>lv(j))*(EH>>lv(j))};
   const enc=engine.device.createCommandEncoder({label:'seg:tile'}), pass=enc.beginComputePass({label:'seg:tile'});
@@ -21972,7 +21972,7 @@ $('smfretTraceScrubNum').addEventListener('change',e=>{ if(!smfretTraces) return
 })();
 
 /* ===========================================================================
-   MODULE: segmodel — learned cell-segmentation models (contract 1): file validation, graph
+   MODULE: segmodel — learned cell-segmentation models (contracts 1 and 2): file validation, graph
    compiler, CPU interpreter, tiling, input pipeline, distance-watershed post-processing and the
    out-of-range score. The design is docs/design/live-segmentation.md (§ numbers below refer to it).
    Everything here is DOM-free. The pure functions (no module state) are also sliced by name into
@@ -22272,7 +22272,8 @@ function segOodScore(windows, mean, std, ref, nRef, k){
 function segFail(code, ...args){ const e=new Error(code+': '+args.join(' | ')); e.segCode=code; e.segArgs=args; throw e; }
 // The refusal texts of §3.9 in one place (R7 with a third value: a contract-2 op this build does not run, the value listing
 // those it runs; R10p: unknown post-processing parameter; R10o: an output flow-tracking
-// reads is missing; R13c/R13m/R13w: the operations, working-memory and weights checks of R13). Substituted values
+// reads is missing; R11 with a third value: a contract-2 file's, the value from segTensorAccepts(); R13c/R13m/R13w: the
+// operations, working-memory and weights checks of R13). Substituted values
 // are header text, so each is cut at 120 characters, has its control characters blanked (a model file cannot start
 // a line of its own in the log) and any run of three or more "!" spread out (the log marks every "!!!" as a warning).
 // R6's problem text (its second value) is the app's own and passes through: it may be the fixed phrase
@@ -22299,7 +22300,7 @@ function segRefusal(code, file, ...a){
     case 'R10': return `${m} asks for post-processing "${a[0]}", which this build does not have (known: distance-watershed, flow-tracking) — update webSMLM.`;
     case 'R10p':return `${m} post-processing parameter "${a[0]}" is not known for ${a[1]} — re-export it with tools/segmodel.`;
     case 'R10o':return `${m} has no output named "${a[0]}", which post-processing flow-tracking needs — re-export it with tools/segmodel.`;
-    case 'R11': return `${m} tensor ${a[0]}: ${a[1]}; contract 1 accepts F32, F16, and I8 with <op>.weight_scale — re-export it.`;
+    case 'R11': return `${m} tensor ${a[0]}: ${a[1]}; ${a[2]===undefined ? 'contract 1 accepts F32, F16, and I8 with <op>.weight_scale' : 'contract 2 accepts '+a[2]} — re-export it.`;
     case 'R12': return `${m} contains non-finite values in ${a[0]} — re-export it.`;
     case 'R13': return `${m} has ${a[0]} M parameters, over the 33.5 M limit of this runtime — use a smaller model.`;
     case 'R13c':return `${m} needs ${a[0]} M operations per pixel, over the ${a[1]} M limit of this runtime — use a smaller model.`;
@@ -22472,6 +22473,15 @@ function segCheckPostprocess(desc, contract='1'){
   else if(!['foreground','distance'].every(n=>desc.graph.outputs.some(q=>q.name===n)))
     bad('graph.outputs','distance-watershed needs outputs named foreground and distance');
 }
+// What contract 2 accepts for tensor n, for its R11 text: the dtypes of a tensor the file may hold, else the names an op's
+// tensors may have. At most 120 characters (segRefusal() cuts there).
+function segTensorAccepts(desc, n){
+  const dot=n.lastIndexOf('.'), o=desc.graph.ops.find(o=>o.id===n.slice(0,dot)), half='F32 and F16';
+  return new Map([['conv2d.weight','F32, F16, and I8 with <op>.weight_scale'], ['conv2d.bias',half], ['conv2d.weight_scale',half],
+    ['instance_norm.weight',half], ['instance_norm.bias',half], ['tattn.bias_t','F32'], ['ood.reference',half],
+    ...['ood.mean','ood.std','selftest.input','selftest.output'].map(k=>[k,'F32'])]).get(o ? o.op+n.slice(dot) : n)
+    ?? '<op>.weight and <op>.bias (conv2d, instance_norm), <op>.weight_scale (conv2d) and <op>.bias_t (tattn)';
+}
 // R11 before anything is decoded (§3.6): names, dtypes and the scale pairing, from the safetensors header.
 function segCheckTensorTable(desc, T, names, contract='1'){
   const bad=(n,why)=>segFail('R11',n,why);
@@ -22479,7 +22489,7 @@ function segCheckTensorTable(desc, T, names, contract='1'){
   const fixed=['selftest.input','selftest.output','ood.mean','ood.std','ood.reference'], allowed=new Set(fixed);
   for(const o of desc.graph.ops) for(const s of ['weight','bias','weight_scale']) allowed.add(o.id+'.'+s);
   const biasT=new Set(contract==='1' ? [] : desc.graph.ops.filter(o=>o.op==='tattn').map(o=>o.id+'.bias_t'));
-  for(const n of names) if(!allowed.has(n) && !biasT.has(n)) bad(n,'is not a contract-1 tensor name');
+  for(const n of names) if(!allowed.has(n) && !biasT.has(n)) bad(n,`is not a contract-${contract} tensor name`);
   for(const n of names){
     const t=T[n];
     if(t.dtype!=='F32' && t.dtype!=='F16' && t.dtype!=='I8') bad(n,`dtype ${t.dtype} is not allowed`);
@@ -22544,7 +22554,9 @@ function segSelfTestDiff(c, out, ref, parity){
 // R13 and R13c bound contract 1 only.
 async function parseSegModel(buf, name, {onLog=()=>{}, maxFileBytes=SEG_MAX_FILE_BYTES, maxParams=SEG_MAX_PARAMS, cpuArenaBudget=Infinity, cpuHardBudget=Infinity, availBytes=Infinity, copies=1, runSelfTest=null, deferSelfTest=false}={}){
   const refuse=(code,...a)=>{ const e=new Error(segRefusal(code,name,...a)); e.refusal=code; throw e; };
-  const guard=f=>{ try{ return f(); }catch(e){ if(e.segCode) refuse(e.segCode,...e.segArgs); throw e; } };
+  const guard=f=>{ try{ return f(); }catch(e){
+    if(e.segCode==='R11' && !c1) refuse('R11',...e.segArgs,segTensorAccepts(desc,e.segArgs[0]));
+    if(e.segCode) refuse(e.segCode,...e.segArgs); throw e; } };
   let st; try{ st=parseSafetensors(buf); }catch(e){ refuse('R1',e.message); }
   const meta=st.metadata, contract=meta.contract, c1=contract==='1';
   if(meta.format!==SEG_FORMAT) refuse('R2');
@@ -23153,11 +23165,14 @@ function segAllocArena(c, EW, EH){
   return {EW, EH, bufs, scr:{pad:new Float64Array(segConvScratchLen(c, EW, EH)), attn:new Float64Array(segAttnScratchMax(c, EW, EH))}};
 }
 // The frames and availability flags of one tile's run, on the CPU and on the GPU: the clip's, checked, or without a clip the
-// tile as the current frame and the only one available.
-function segTileClip(c, tile, clip){
+// tile as the current frame and the only one available. A frame of another length than the EW×EH tile throws: the input
+// buffers outlive a tile, so a short one would run on what an earlier tile left, a long one on the wrong pixels.
+function segTileClip(c, tile, clip, EW, EH){
   const T=c.frames.count, frames=clip ? clip.frames : [...new Array(T-1).fill(null), tile], avail=clip ? clip.avail : frames.map((_,t)=>t===T-1);
   if(frames.length!==T || avail.length!==T) throw new Error(`segTileClip: the model takes ${T} frames, but the clip has ${frames.length} frames and ${avail.length} availability flags`);
   if(!avail[T-1]) throw new Error('segTileClip: the current (last) frame of a clip must be available');
+  if(clip || T>1) frames.forEach((f,t)=>{ const len=f ? f.length : 0, want=c.cin*EW*EH;
+    if(avail[t] && len!==want) throw new Error(`segTileClip: frame ${t} has ${len} values, but a tile of ${EW}×${EH} px takes ${want}`); });
   return {frames, avail};
 }
 // Runs the whole graph on one tile (tile: cin×EW×EH), yielding after every op so the main thread
@@ -23168,7 +23183,7 @@ function segTileClip(c, tile, clip){
 // run on it, then every op on the current frame; tattn reads the slots those passes left. An unavailable frame is never
 // read (it may be null). Without a clip the tile is the current frame and the only one available.
 function* segForwardTile(c, wts, tile, EW, EH, arena, clip){
-  const {frames, avail}=segTileClip(c, tile, clip), T=frames.length;
+  const {frames, avail}=segTileClip(c, tile, clip, EW, EH), T=frames.length;
   if(!arena || arena.EW<EW || arena.EH<EH) arena=segAllocArena(c, EW, EH);
   const B=arena.bufs, stride=b=>c.bufs[b].slots ? segBufLen(c.bufs[b], EW, EH)/T : 0;     // floats from one frame's slot to the next, for this tile's size
   const at=(j, t=T-1)=>j<0 ? {buf:0, off:0} : {buf:c.loc[j].buf, off:t*stride(c.loc[j].buf)+c.loc[j].ch*(EW>>c.ops[j].level)*(EH>>c.ops[j].level)};
@@ -23368,7 +23383,7 @@ async function segForwardCpu(model, input, Wp, Hp, {shouldStop=()=>false, onLog=
 // self-test and a tile fits the limits; otherwise, or when the GPU path throws (a lost device), segForwardCpu().
 // cpuOnly skips the stage. o: segmentWithModelCore's options, passed on unchanged. With Use GPU acceleration on, a run that
 // still ends up on the CPU says why in a `!!!` line before it starts (the reasons that log their own line, a failed
-// self-test and an unsupported graph, are not said twice), so a slow CPU run is not mistaken for a hang. o.onPath(text)
+// self-test and an unsupported graph shape, are not said twice), so a slow CPU run is not mistaken for a hang. o.onPath(text)
 // gets the engine the run uses ("GPU (adapter)" or "CPU — why") as it is decided, for the busy panel.
 // → {maps, feat, tiles, path} | {cancelled:true}
 async function segNetwork(model, input, Wp, Hp, o={}){
@@ -25008,6 +25023,7 @@ async function loadSegModel(file){
   model.fileName=file.name; segModels.set(model.key, model); model.lastUsed=++_segUseClock; segEvictModels();
   const d=model.desc, r=d.input.pixel_size_nm, t=`${model.name} ${model.version}`;
   log(`Segmentation model loaded: ${t} (${model.key}), ${(model.paramCount/1e6).toFixed(2)} M parameters, ${model.dtypes}, trained at ${r.min}–${r.max} nm/px for ${d.input.modality.join(', ')}; self-test passed on CPU (max difference ${model.selftest.maxDiff.toExponential(2)}).`);
+  const caveat=segFramesCaveat(model); if(caveat) log(caveat);
   // GPU warm-up and self-test in the background; a run that needs it meanwhile waits for it (segGpuEligibility(), which
   // also says why a model skipped here stays on the CPU).
   if(paramValue('useGpu')) getGpuEngine().then(e=>{ if(e && e.available && model.gpuOk===null && !model.gpuSelfTest && !segGpuShapeProblem(model.compiled) && !segGpuAttnProblem(model.compiled) && segGpuWeightPlan(model, segGpuLimits(e)))
@@ -25021,6 +25037,12 @@ async function loadSegModel(file){
   selectSegMethod('model:'+model.key);
   saveSegModelFile(model, file);   // Remember loaded models (no await: the model is usable now)
   return model;
+}
+// The caveat of a model that reads several frames, said once by loadSegModel() and by analyze(), or '' for a one-frame model:
+// segmentWithModelCore() takes one image, so the earlier frames count as unavailable (segTileClip()).
+function segFramesCaveat(model){
+  const n=model.frames.count;
+  return n>1 ? `!!! Segmentation model: ${model.name} reads ${n} frames, but this build segments one image at a time, so it runs with the current frame only — check the result, or load a model for single images.` : '';
 }
 // The checks the core leaves to its callers (segmentWithModel(), analyze()): the refusal text, or '' when fine.
 function segPixelSizeProblem(pxnm){
@@ -31505,6 +31527,7 @@ async function analyze(config){
         availBytes:Math.max(0,effectiveMemBudgetBytes(cfg.memBudgetGB).bytes-resident),
         copies:1+(pool?pool.length:0), runSelfTest:workerTest && ((m,...a)=>m.contract==='1' ? workerTest(m,...a) : segLocalSelfTest(m))});
     }catch(e){ throw segErr(e); }
+    const caveat=segFramesCaveat(model); if(caveat) onLog(caveat);
     const src=await loadTiffFile(cfg.segmentationSource, onLog);
     let img, sw=src.w, sh=src.h;
     if(src.n>1){   // a stack is averaged as Load source image does (segSourceProjection())

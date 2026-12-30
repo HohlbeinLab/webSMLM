@@ -2,7 +2,7 @@
 // Contract-2 segmentation model files (webSMLM.html, MODULE: segmodel; design v3 §4.1, §4.5, §4.7; rulings RP1, RP2):
 //   1. fixtures A and B relabelled as contract 2 load and run bit for bit as their contract-1 files (forward, feature map,
 //      buffer plan); G2a: every c2 fixture's forward matches the selftest.output PyTorch computed for it
-//   2. the contract-2 header refusals (R3, R6, R7, R7f) by id and offending value, and a self-test larger than the canonical
+//   2. the contract-2 header refusals (R3, R6, R7) by id and offending value, and a self-test larger than the canonical
 //      tile (R11, ruling RP11); contract 1 still refuses input.frames (R6) and an op's scope (R8)
 //   3. the caps that are contract-1 only: op count, parameters, channels, level (contract 2: at most 16), file size
 //      (parseSegModel and Load model); a 20,000-op graph compiles in < 2 s
@@ -20,12 +20,14 @@
 //   9. the workers = this thread bit for bit on every c2 fixture; the ping names a helper missing from the worker source;
 //      the GPU runs models with instance_norm, add, mul and attn, and leaves an attn whose head dimension is above 128 to the
 //      CPU (tests/gpu/test-segmodel-c2-gpu.mjs)
-//  10. the compile rules of the five ops: each refusal by id, naming the op, next to a control that loads
+//  10. the compile rules of the five ops: each refusal by id, naming the op, next to a control that loads; the whole R11
+//      text, which names the file's own contract and what that accepts for the tensor
 //  11. several frames (design v3 §4.4, §4.5; RP3, RP7, RP8): c2-tattn against PyTorch for three availability cases, which frames
 //      its output depends on, unavailable frames and slots never read, one frame = the T = 1 model bit for bit, the slots in
 //      the buffer plan, clips in the workers, one image through segmentWithModelCore, on the GPU as well; the GPU leaves a tattn
-//      whose head dimension is above 128, and a clip of more than 32 frames, to the CPU
-//  12. G2e: a model of 33.87 M parameters, above contract 1's cap, loads, self-tests and runs one tile; only with
+//      whose head dimension is above 128, and a clip of more than 32 frames, to the CPU; a frame, or the one image, of another
+//      length than the tile throws; Load model and analyze() say once that such a model runs with the current frame only
+//  12. G2e: a model of 33.88 M parameters, above contract 1's cap, loads, self-tests and runs one tile; only with
 //      WEBSMLM_C2_BIG=1 (some GB of memory), otherwise its command is printed
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -635,8 +637,8 @@ try {
 
   const ld = await page.evaluate(async files => {
     const out = {}; segModels.clear(); syncSegMethodOptions();
-    for (const [name, b] of files) { let n = 0; const m = await __spy('segForwardTile', f => (...a) => { n++; return f(...a); }, () => loadSegModel(__file(b, name + '.safetensors')));
-      out[name] = { loaded: !!m && segModels.has(m.key), pending: m && m.selfTest.pending, maxDiff: m && m.selftest.maxDiff, here: n }; segModels.clear(); syncSegMethodOptions(); }
+    for (const [name, b] of files) { let n = 0; const n0 = logHistory.length, m = await __spy('segForwardTile', f => (...a) => { n++; return f(...a); }, () => loadSegModel(__file(b, name + '.safetensors')));
+      out[name] = { loaded: !!m && segModels.has(m.key), pending: m && m.selfTest.pending, maxDiff: m && m.selftest.maxDiff, here: n, says: logHistory.slice(n0).filter(e => e.type === 'log' && /current frame/.test(e.text)).map(e => e.text) }; segModels.clear(); syncSegMethodOptions(); }
     return out;
   }, ALL).catch(e => ({ err: e.message }));
   record('Load model: every c2 fixture, c2-tattn with its three frames included, passes its self-test in the worker (no forward pass on this thread)',
@@ -756,6 +758,29 @@ try {
     ['the key/value source of a tattn as an output', setOut(temporal()), 'R9', ['node kv', 'output "foreground"']],
     ['a frame-scope output', synth('2', { frames: 2, ops: [fr(conv('a', 'input', 1, 3)), fr(conv('head', 'a', 3, 2))] }), 'R9', ['node head', 'output "foreground"', 'clip-scope']],
   ]) refused(label, await parse(buf), code, parts);
+  // R11, the whole text: a contract-2 file's names contract 2 and what that accepts for the tensor
+  const names2 = '<op>.weight and <op>.bias (conv2d, instance_norm), <op>.weight_scale (conv2d) and <op>.bias_t (tattn)', I8S = 'F32, F16, and I8 with <op>.weight_scale';
+  const plain = (c, extra) => synth(c, { ops: [conv('a', 'input', 1, 3), conv('head', 'a', 3, 2)], extra });
+  const asI8 = (c, name) => { const m = readSegModel(plain(c)), x = m.tensors.find(t => t.name === name); x.dtype = 'I8'; x.bytes = Buffer.alloc(x.bytes.length / 4); return writeSegModel(m); };
+  for (const [label, buf, contract, name, why, accepts] of [
+    ['a stray bias_t on a conv2d', temporal({}, { extra: t => [...bt()(t), t('q.bias_t', [2, 2], [0, 0, 0, 0])] }), 2, 'q.bias_t', 'is not a contract-2 tensor name', names2],
+    ['an unknown tensor name', plain('2', t => [t('a.zero_point', [1], [0])]), 2, 'a.zero_point', 'is not a contract-2 tensor name', names2],
+    ['a tensor name of the JavaScript prototype', plain('2', t => [t('constructor', [1], [0])]), 2, 'constructor', 'is not a contract-2 tensor name', names2],
+    ['bias_t in F16', temporal({}, { extra: raw('x.bias_t', 'F16', [2, 2], 8) }), 2, 'x.bias_t', 'belongs to a tattn op, so it must be F32', 'F32'],
+    ['a weight on a tattn', temporal({}, { extra: t => [...bt()(t), t('x.weight', [2, 2], [0, 0, 0, 0])] }), 2, 'x.weight', 'belongs to a tattn op, which has only a bias_t', names2],
+    ['an I8 instance_norm weight', synth('2', { ops: one(3, 3, norm), extra: typed('I8', Int8Array.of(1, 2, 3)) }), 2, 'x.weight', 'belongs to an instance_norm op, so it must be F32 or F16', 'F32 and F16'],
+    ['instance_norm without bias', synth('2', { ops: one(3, 3, norm), extra: t => gb()(t).slice(0, 1) }), 2, 'x.bias', 'missing (an instance_norm op needs its weight and bias)', 'F32 and F16'],
+    ['an I8 conv weight without its scale', asI8('2', 'a.weight'), 2, 'a.weight', 'I8 needs a.weight_scale', I8S],
+    ['an I8 ood.reference', asI8('2', 'ood.reference'), 2, 'ood.reference', 'must be F16 or F32', 'F32 and F16'],
+    ['a self-test over the canonical tile', await st11(32, 64, 32), 2, 'selftest.input', 'shape [1,1,32,64] is larger than the canonical tile of 32 px, which the self-test must fit', 'F32'],
+    ['a stray bias_t', plain('1', t => [t('a.bias_t', [1], [0])]), 1, 'a.bias_t', 'is not a contract-1 tensor name', I8S],
+    ['an unknown tensor name', plain('1', t => [t('a.zero_point', [1], [0])]), 1, 'a.zero_point', 'is not a contract-1 tensor name', I8S],
+    ['an I8 conv weight without its scale', asI8('1', 'a.weight'), 1, 'a.weight', 'I8 needs a.weight_scale', I8S],
+    ['an I8 ood.reference', asI8('1', 'ood.reference'), 1, 'ood.reference', 'must be F16 or F32', I8S],
+  ]) {
+    const r = await parse(buf), want = `!!! Load model: v.safetensors tensor ${name}: ${why}; contract ${contract} accepts ${accepts} — re-export it.`;
+    record(`R11 text, contract ${contract}, ${label}: "…${why}; contract ${contract} accepts ${accepts} — re-export it."`, !r.ok && r.code === 'R11' && r.msg === want, json({ ...r, want }));
+  }
 
   // 11. Several frames. m1: the same model for one frame (bias_t's column 0, the current frame, the [0,0,1] case as its self-test).
   // cat: its key/value conv split into two convs and a concat. tif: a 48x40 image for analyze().
@@ -780,12 +805,19 @@ try {
     out.dep = [[1, 1, 1], [0, 1, 1], [1, 0, 1], [0, 0, 1]].flatMap(a => { const r = run(frames, a);
       return [0, 1, 2].map(t => ({ a: a.join(''), t, avail: !!a[t], changed: !__eq(r.out, run(frames.map((x, i) => (i === t ? x.map((v, k) => v + 0.3 * Math.sin(k)) : x)), a).out) })); });
     out.throws = { avail: thrown(() => run(frames, [1, 1, 0])), short: thrown(() => run(frames.slice(1), [1, 1])), flags: thrown(() => run(frames, [1, 1])) };
+    // lengths: a short frame, one frame too many, the whole [T, 1, H, W] tensor as the tile; the arena is larger than the tile, so its buffers would take all of them
+    const roomy = segAllocArena(c, 64, 64), cut = frames[1].subarray(1), long3 = Float32Array.from([...frames[0], 0]);
+    out.lengths = { n, short: thrown(() => run([frames[0], cut, frames[2]], [1, 1, 1], roomy)), over: thrown(() => run([long3, frames[1], frames[2]], [1, 1, 1], roomy)),
+      none: thrown(() => run([null, frames[1], frames[2]], [1, 1, 1], roomy)), tile: thrown(() => segRunSync(segForwardTile(c, m.wts, input, W, H, roomy))),
+      unread: same(run([cut, frames[1], frames[2]], [0, 1, 1], roomy), cur[1]), good: same(run(frames, [1, 1, 1], roomy), cur[0]) && same(segRunSync(segForwardTile(c, m.wts, frames[2], W, H, roomy)), cur[2]) };
     // the feature tap is the frame-scope bott: its map is the current frame's
     out.featCur = __eq(cur[0].feat, cur[2].feat) && !__eq(cur[0].feat, run([frames[2], frames[1], frames[0]], [1, 1, 1]).feat);
     const pool = await getSegWorkerPool(), work = segWorkerRunners([pool[0]], m)[0]; out.workers = [];
     for (let i = 0; i < 3; i++) out.workers.push(same(await work(null, W, H, { frames, avail: avails[i] }), cur[i]));
     out.workersKeep = frames.every(f => f.length === n);                             // the caller's frames are copied, not transferred
     out.workerThrows = await __err(work(null, W, H, { frames, avail: [1, 1, 0] }));
+    out.workerLengths = { short: await __err(work(null, W, H, { frames: [frames[0], cut, frames[2]], avail: [1, 1, 1] })), tile: await __err(work(input, W, H)),
+      good: same(await work(null, W, H, { frames, avail: [1, 1, 1] }), cur[0]) && same(await work(frames[2], W, H), cur[2]) };
     // one frame: the T = 1 file; the split key/value source
     const m1 = await __ld(b1), mc = await __ld(bc);
     out.one = { r14: m1.selftest.maxDiff, frames: m1.frames, same: same(segRunSync(segForwardTile(m1.compiled, m1.wts, frames[2], W, H)), cur[2]) };
@@ -804,7 +836,7 @@ try {
     // one image through the core: the network input is the current self-test frame (segNormalise() replaced)
     const core = opts => { const lines = []; return __spy('segNormalise', () => () => frames[2].slice(), () => segmentWithModelCore(m, frames[2], W, H, { pxnm: 100, onLog: s => lines.push(s), ...opts }))
       .then(r => ({ out: Float32Array.from([...r.maps.fg, ...r.maps.dist]), path: r.info.path, lines })); };
-    const cpu = await core({}); out.core = Array.from(cpu.out); out.corePath = cpu.path;
+    const cpu = await core({}); out.core = Array.from(cpu.out); out.corePath = cpu.path; out.coreSays = cpu.lines.filter(l => /frame/.test(l));
     const engine = await getGpuEngine();
     if (engine && engine.available) { const r1 = await core({ useGpu: true }), r2 = await core({ useGpu: true });
       out.gpu = { gpuOk: m.gpuOk, paths: [r1.path, r2.path], out: Array.from(r1.out), same: __eq(r1.out, r2.out), lines: [...r1.lines, ...r2.lines].filter(l => l.startsWith('!!!') && l.includes('GPU')) };
@@ -814,8 +846,10 @@ try {
         out.beyond[k] = { el: await segGpuEligibility(w, segGpuPlan(engine, w, W, H), engine, () => {}), path: g.r.info.path, same: __eq(g.r.maps.fg, d.r.maps.fg) && __eq(g.r.maps.dist, d.r.maps.dist), lines: g.lines.filter(l => l.startsWith('!!!') && l.includes('GPU')), selfTest: w.gpuOk !== null || w.gpuSelfTest !== null }; }
       out.gpu.alive = engine.available;
     } else out.gpuSkip = (engine && engine.reason) || 'no WebGPU adapter or device';
-    const an = await window.webSMLM.analyze({ file: __file(tif, 'movie.tif'), segmentationModel: __file(b, 'c2-tattn.safetensors'), segmentationSource: __file(tif, 'source.tif'), pxnm: 100, useGpu: false, onLog: () => {} });
-    out.analyze = [an.segmentation.path, an.segmentation.w];
+    out.says = {};
+    for (const [k, f] of [['c2-tattn', b], ['c2-conv', __cc]]) { const lines = [], an = await window.webSMLM.analyze({ file: __file(tif, 'movie.tif'), segmentationModel: __file(f, k + '.safetensors'), segmentationSource: __file(tif, 'source.tif'), pxnm: 100, useGpu: false, onLog: s => lines.push(s) });
+      if (k === 'c2-tattn') out.analyze = [an.segmentation.path, an.segmentation.w];
+      out.says[k] = lines.filter(l => /current frame/.test(l)); }
     return out;
   }, { b: TATTN, b1: b64(writeSegModel(M1)), bc: b64(writeSegModel(MC)), bt: b64(writeSegModel(MT)), avails: TC.cases.map(k => k.avail), tif, wide: beyond(130, 2), long: beyond(4, 33) }).catch(e => ({ err: e.message }));
   const kit = TC.cases.map(k => { const u = Uint8Array.from(Buffer.from(k.output, 'base64')); return new Float32Array(u.buffer); });
@@ -828,6 +862,10 @@ try {
   row('dependence set: changing a frame changes the output exactly when that frame is available', () => tp.dep.length === 12 && tp.dep.every(d => d.changed === d.avail));
   row('one image without a clip = the clip with only the current frame available, bit for bit', () => tp.single);
   row('a clip without its current frame, or with the wrong number of frames or flags, throws', () => /current/.test(tp.throws.avail) && /3 frames/.test(tp.throws.short) && /3 frames/.test(tp.throws.flags));
+  const wrong = (t, i, len) => typeof t === 'string' && t.includes(`frame ${i} `) && t.includes(`${len} values`) && t.includes(`${TW * TH}`);
+  row('a frame that is short, too long or absent, or a three-frame tensor given as the one image, throws naming the frame and both lengths; an unavailable one is not looked at, and the right lengths still run',
+    () => wrong(tp.lengths.short, 1, TW * TH - 1) && wrong(tp.lengths.over, 0, TW * TH + 1) && wrong(tp.lengths.none, 0, 0) && wrong(tp.lengths.tile, 2, 3 * TW * TH) && tp.lengths.unread && tp.lengths.good);
+  row('the same in a worker, which then runs a right clip and a right image as this thread does, bit for bit', () => wrong(tp.workerLengths.short, 1, TW * TH - 1) && wrong(tp.workerLengths.tile, 2, 3 * TW * TH) && tp.workerLengths.good);
   row('the feature map of a frame-scope tap is the current frame\'s', () => tp.featCur);
   row('clips in a worker = this thread bit for bit in the three cases; the frames are copied, a clip without its current frame is an error there too', () => tp.workers.length === 3 && tp.workers.every(Boolean) && tp.workersKeep && /current/.test(tp.workerThrows));
   row('all past frames unavailable = the same model for one frame (count 1, bias_t [heads, 1]), bit for bit', () => tp.one.same && tp.one.r14 <= 1e-4 && tp.one.frames.count === 1);
@@ -842,6 +880,10 @@ try {
   row('a one-frame model has no slots and no frame-scope ops', () => json(tp.static) === '[1,0,0]');
   row(`segmentWithModelCore on one image = the [0,0,1] case (max |Δ| ${coreGate.max?.toExponential(2)} ≤ 1e-4), in the workers`, () => coreGate.max <= 1e-4 && tp.corePath === 'cpu-workers');
   row('analyze() with c2-tattn segments one image', () => json(tp.analyze) === '["cpu-workers",48]');
+  const caveat = l => l.length === 1 && l[0].startsWith('!!! ') && /reads 3 frames/.test(l[0]) && /one image at a time/.test(l[0]) && /current frame only/.test(l[0]);
+  row(`analyze() says once that c2-tattn reads 3 frames and runs with the current one only, the core itself does not, a one-frame model has no such line: ${tp.says?.['c2-tattn'][0]}`,
+    () => caveat(tp.says['c2-tattn']) && tp.says['c2-conv'].length === 0 && tp.coreSays.length === 0);
+  record('Load model says the same once for c2-tattn, and nothing of the kind for the one-frame fixtures', !ld.err && caveat(ld['c2-tattn'].says) && ALL.every(([k]) => k === 'c2-tattn' || ld[k].says.length === 0), json(ld));
   if (tp.gpuSkip) { gpuSkip = gpuSkip || tp.gpuSkip; results.push({ id: 'a tattn model on the GPU, and what the GPU leaves to the CPU', skipped: true, detail: tp.gpuSkip }); console.log(`  SKIP the tattn GPU rows NOT checked: ${tp.gpuSkip}`); }
   else {
     const gg = tp.err ? {} : gate2a(tp.gpu.out, tp.core, { sigmoid: true });
@@ -855,10 +897,10 @@ try {
   // 12. G2e, the heavy run (WEBSMLM_C2_BIG=1: a 135 MB file and some GB of memory): a 3x3 conv of 1940 -> 1940 channels between two
   // 1x1 convs, more parameters than contract 1's cap. Every weight is a product and none is 0, so the outputs have a closed form,
   // sigmoid(±gain · (kernel * image)), which is wrong as soon as part of the weights is.
-  const bigId = 'G2e: a model of 33.87 M parameters loads, passes its self-test and runs one tile';
+  const bigId = 'G2e: a model of 33.88 M parameters loads, passes its self-test and runs one tile';
   if (process.env.WEBSMLM_C2_BIG !== '1') {
     // not "SKIP": run-suite.mjs would report the whole test as skipped
-    console.log('  --   G2e heavy run (33.87 M parameters) not done; to do it: WEBSMLM_C2_BIG=1 node tests/cpu/test-segmodel-c2.mjs');
+    console.log('  --   G2e heavy run (33.88 M parameters) not done; to do it: WEBSMLM_C2_BIG=1 node tests/cpu/test-segmodel-c2.mjs');
     results.push({ id: bigId, skipped: true, detail: 'set WEBSMLM_C2_BIG=1' });
   } else {
     const C = 1940, draw = (s => () => (s = (s * 1103515245 + 12345) >>> 0) / 4294967296)(23), K = [0.02, 0.1, 0.05, 0.12, 0.4, 0.08, 0.06, 0.1, 0.07];
