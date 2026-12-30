@@ -12022,7 +12022,7 @@ function segWorkerSource(){
   const body=[segAct.toString(), segConvScratchNeed.toString(), segConvScratchLen.toString(), segConv2dCHW.toString(),
     segConvRow3.toString(), segConvRow1.toString(), segMaxPool2.toString(), segUpsample2.toString(),
     segInstanceNorm.toString(), segAdd.toString(), segMul.toString(), segAttn.toString(), segTAttn.toString(), segAttnScratchLen.toString(), segAttnScratchMax.toString(),
-    segBufLen.toString(), segAllocArena.toString(), segForwardTile.toString(), segRunSync.toString(),
+    segBufLen.toString(), segAllocArena.toString(), segTileClip.toString(), segForwardTile.toString(), segRunSync.toString(),
     segPostDistanceWatershed.toString(), hWatershedLabels.toString(), segLabelAreas.toString(), `const SEG_DW_SCALE=${SEG_DW_SCALE};`,
     segPostFlowTracking.toString(), `const SEG_FLOW_SCALE=${SEG_FLOW_SCALE};`,
     `onmessage=function(e){
@@ -14890,21 +14890,30 @@ fn main(@builtin(workgroup_id) wid:vec3u, @builtin(local_invocation_index) li:u3
 // logit rescales both, so no exp overflows and nothing is stored per token. Both sums are compensated (Kahan; sLost and lost
 // hold the rounding errors): plain f32 sums over a 128×128 window of a flat image miss the CPU by more than §4.6 allows.
 // window is ≥ 1 here (segGpuEncodeTile() turns 0, the whole tile, into its longer side). acc has a fixed size because WGSL
-// sizes only workgroup arrays by an override.
+// sizes only workgroup arrays by an override. WGSL_SEG_SOFTMAX and WGSL_SEG_TOKEN (add token j, of logit l, whose values start
+// at src[v]) are the parts WGSL_SEG_TATTN shares.
 const SEG_GPU_MAX_HEAD_DIM=128;
-const WGSL_SEG_ATTN=`
-struct P { C:u32, heads:u32, window:u32, W:u32, H:u32, srcOff:u32, dstOff:u32, strideX:u32 }
-@group(0) @binding(0) var<uniform> p:P;
-@group(0) @binding(1) var<storage,read> src:array<f32>;
-@group(0) @binding(2) var<storage,read_write> dst:array<f32>;
-override WG:u32=64u;
+const WGSL_SEG_SOFTMAX=`override WG:u32=64u;
 override D:u32=1u;
 var<private> acc:array<f32,${SEG_GPU_MAX_HEAD_DIM}>;      // both start at zero
 var<private> lost:array<f32,${SEG_GPU_MAX_HEAD_DIM}>;
 fn logSigmoid(g:f32) -> f32 {
   if(g>=0.0){ return -log(1.0+exp(-g)); }
   return g-log(1.0+exp(g));
-}
+}`;
+const WGSL_SEG_TOKEN=`if(s==0.0){ m=l; }                               // the first token; s >= 1 from then on
+    let r=exp(-abs(l-m)); let up=l>m;
+    let a=select(1.0, r, up); let w=select(r, 1.0, up);
+    let s0=s*a; let ys=w-sLost*a; s=s0+ys; sLost=(s-s0)-ys; m=max(m,l);
+    for(var e=0u; e<D; e++){
+      let b=acc[e]*a; let y=w*src[v+e*n+j]-lost[e]*a; let u=b+y; lost[e]=(u-b)-y; acc[e]=u;
+    }`;
+const WGSL_SEG_ATTN=`
+struct P { C:u32, heads:u32, window:u32, W:u32, H:u32, srcOff:u32, dstOff:u32, strideX:u32 }
+@group(0) @binding(0) var<uniform> p:P;
+@group(0) @binding(1) var<storage,read> src:array<f32>;
+@group(0) @binding(2) var<storage,read_write> dst:array<f32>;
+${WGSL_SEG_SOFTMAX}
 @compute @workgroup_size(WG)
 fn main(@builtin(global_invocation_id) id:vec3u){
   let t=id.x+id.y*p.strideX; let n=p.W*p.H; if(t>=p.heads*n){ return; }
@@ -14918,14 +14927,42 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     let j=ky*p.W+kx;
     var d=0.0; for(var e=0u; e<D; e++){ d+=src[q+e*n+i]*src[k+e*n+j]; }
     let l=d*inv+logSigmoid(src[g+j]);
-    if(s==0.0){ m=l; }                               // the first token; s >= 1 from then on
-    let r=exp(-abs(l-m)); let up=l>m;
-    let a=select(1.0, r, up); let w=select(r, 1.0, up);
-    let s0=s*a; let ys=w-sLost*a; s=s0+ys; sLost=(s-s0)-ys; m=max(m,l);
-    for(var e=0u; e<D; e++){
-      let b=acc[e]*a; let y=w*src[v+e*n+j]-lost[e]*a; let u=b+y; lost[e]=(u-b)-y; acc[e]=u;
-    }
+    ${WGSL_SEG_TOKEN}
   }}
+  for(var e=0u; e<D; e++){ dst[p.dstOff+(h*D+e)*n+i]=acc[e]/s; }
+}`;
+// segTAttn(): one thread per (query pixel, head) over the tokens (f, ky, kx) of its neighbourhood, cut at the tile's edge, in the
+// frames whose bit in avail is set (bit f = frame f, oldest first; the current frame, T-1, is always set, so s ends above 0).
+// src = k, v, g of frame f at kvOff + f*slot. The other frames' slots are not read: they hold whatever an earlier tile left there.
+const SEG_GPU_MAX_FRAMES=32;      // the bits of avail
+const WGSL_SEG_TATTN=`
+struct P { C:u32, heads:u32, radius:u32, W:u32, H:u32, T:u32, qOff:u32, kvOff:u32,
+           slot:u32, btOff:u32, dstOff:u32, strideX:u32, avail:u32, p0:u32, p1:u32, p2:u32 }
+@group(0) @binding(0) var<uniform> p:P;
+@group(0) @binding(1) var<storage,read> query:array<f32>;
+@group(0) @binding(2) var<storage,read> src:array<f32>;
+@group(0) @binding(3) var<storage,read> wts:array<f32>;
+@group(0) @binding(4) var<storage,read_write> dst:array<f32>;
+${WGSL_SEG_SOFTMAX}
+@compute @workgroup_size(WG)
+fn main(@builtin(global_invocation_id) id:vec3u){
+  let t=id.x+id.y*p.strideX; let n=p.W*p.H; if(t>=p.heads*n){ return; }
+  let h=t/n; let i=t-h*n; let qy=i/p.W; let qx=i-qy*p.W;
+  let x0=qx-min(qx,p.radius); let x1=min(qx+p.radius, p.W-1u);
+  let y0=qy-min(qy,p.radius); let y1=min(qy+p.radius, p.H-1u);
+  let q=p.qOff+h*D*n; let inv=1.0/sqrt(f32(D));
+  var m=0.0; var s=0.0; var sLost=0.0;
+  for(var f=0u; f<p.T; f++){
+    if(((p.avail>>f)&1u)==0u){ continue; }
+    let at=p.kvOff+f*p.slot; let k=at+h*D*n; let v=k+p.C*n; let g=at+2u*p.C*n;
+    let bias=wts[p.btOff+h*p.T+(p.T-1u-f)];             // by age: column 0 = the current frame
+    for(var ky=y0; ky<=y1; ky++){ for(var kx=x0; kx<=x1; kx++){
+      let j=ky*p.W+kx;
+      var d=0.0; for(var e=0u; e<D; e++){ d+=query[q+e*n+i]*src[k+e*n+j]; }
+      let l=d*inv+logSigmoid(src[g+j])+bias;
+      ${WGSL_SEG_TOKEN}
+    }}
+  }
   for(var e=0u; e<D; e++){ dst[p.dstOff+(h*D+e)*n+i]=acc[e]/s; }
 }`;
 function segGpuArenaBudget(){ return isMemoryConstrainedDevice() ? 128*1048576 : SEG_GPU_ARENA_BYTES; }
@@ -14973,8 +15010,8 @@ function segGpuWeightProblem(model, limits){
   return `op ${model.compiled.ops[s.i].id} has ${(4*(s.end-s.start)).toLocaleString()} bytes of weights, over the ${segGpuMaxBuffer(limits).toLocaleString()} bytes one buffer can hold on this GPU`;
 }
 // Explicit layouts, cached on the engine: conv = uniform + two read-only inputs + dst (conv and instance_norm: src and
-// weights; add and mul: their two inputs); elem = uniform + src + dst (pool, upsample, attn). Shared by every pipeline of a
-// kind, so one bind group per op serves each workgroup-size variant.
+// weights; add and mul: their two inputs); elem = uniform + src + dst (pool, upsample, attn); tattn = uniform + query, key/value
+// source and weights + dst. Shared by every pipeline of a kind, so one bind group per op serves each workgroup-size variant.
 function segGpuLayouts(engine){
   if(engine._segLayouts) return engine._segLayouts;
   const mk=(name, nRead)=>{
@@ -14984,46 +15021,55 @@ function segGpuLayouts(engine){
     const bgl=engine.device.createBindGroupLayout({label:'seg-bgl-'+name, entries});
     return {bgl, layout:engine.device.createPipelineLayout({label:'seg-pl-'+name, bindGroupLayouts:[bgl]})};
   };
-  return engine._segLayouts={conv:mk('conv',2), elem:mk('elem',1)};
+  return engine._segLayouts={conv:mk('conv',2), elem:mk('elem',1), tattn:mk('tattn',3)};
 }
 // The pipelines for workgroup tile TX×TY: 3×3 convs (8 input channels per chunk, or 1 when cin < 8), 1×1 convs, max-pool
 // and upsample, plus those of the contract-2 ops the compiled graph c has. Keys encode every template parameter
 // (gpuCompilePipeline() caches by key). instance_norm has one workgroup for a whole channel, so it takes the largest the
-// device allows, not wg1D (tuned on the fit kernel). attn: one pipeline per head dimension, {D: pipeline}; throws on one the
-// kernel cannot hold.
+// device allows, not wg1D (tuned on the fit kernel). attn and tattn: one pipeline per head dimension, {D: pipeline}; throws on
+// one the kernels cannot hold.
 async function segGpuPipelines(engine, TX, TY, c=null){
   const wide=c && segGpuAttnProblem(c); if(wide) throw new Error(wide);
-  const dims=c ? [...new Set(c.ops.filter(o=>o.op==='attn').map(o=>o.ch/o.heads))] : [];
+  const perDim=async (op, code, layout)=>{
+    const dims=c ? [...new Set(c.ops.filter(o=>o.op===op).map(o=>o.ch/o.heads))] : [];
+    if(!dims.length) return undefined;
+    const made=await Promise.all(dims.map(D=>engine.compilePipeline('seg-'+op, code, 'main', {D, WG:engine.wg1D}, layout)));
+    return Object.fromEntries(dims.map((D,i)=>[D, made[i]]));
+  };
   const L=segGpuLayouts(engine), wgMem=engine.limits.maxComputeWorkgroupStorageSize, has=op=>!!c && c.ops.some(o=>o.op===op);
   const conv=(K, CIB)=>engine.compilePipeline(`seg-conv-k${K}-co8-ci${CIB}-${TX}x${TY}`, wgslSegConv(K,8,CIB,TX,TY,wgMem), 'main', undefined, L.conv.layout);
   const maxWG=Math.min(engine.limits.maxComputeWorkgroupSizeX, engine.limits.maxComputeInvocationsPerWorkgroup);
-  const [k3, k3c1, k1, pool, up, inorm, add, mul, ...attn]=await Promise.all([conv(3,8), conv(3,1), conv(1,8),
+  const [k3, k3c1, k1, pool, up, inorm, add, mul, attn, tattn]=await Promise.all([conv(3,8), conv(3,1), conv(1,8),
     engine.compilePipeline('seg-pool', WGSL_SEG_POOL, 'main', {WG:engine.wg1D}, L.elem.layout),
     engine.compilePipeline('seg-up', WGSL_SEG_UP, 'main', {WG:engine.wg1D}, L.elem.layout),
     has('instance_norm') ? engine.compilePipeline('seg-inorm', WGSL_SEG_INORM, 'main', {WG:maxWG}, L.conv.layout) : undefined,
     has('add') ? engine.compilePipeline('seg-add', WGSL_SEG_ADD, 'main', {WG:engine.wg1D}, L.conv.layout) : undefined,
     has('mul') ? engine.compilePipeline('seg-mul', WGSL_SEG_MUL, 'main', {WG:engine.wg1D}, L.conv.layout) : undefined,
-    ...dims.map(D=>engine.compilePipeline('seg-attn', WGSL_SEG_ATTN, 'main', {D, WG:engine.wg1D}, L.elem.layout))]);
-  return {k3, k3c1, k1, pool, up, inorm, add, mul, attn:dims.length ? Object.fromEntries(dims.map((D,i)=>[D, attn[i]])) : undefined};
+    perDim('attn', WGSL_SEG_ATTN, L.elem.layout), perDim('tattn', WGSL_SEG_TATTN, L.tattn.layout)]);
+  return {k3, k3c1, k1, pool, up, inorm, add, mul, attn, tattn};
 }
 // One model at one tile size E on the device: the arena (one buffer per c.bufs entry, sized for E×E; a
 // smaller edge tile uses the front of each), the weights (written once, one buffer per segGpuWeightPlan() chunk), a 256-B
-// uniform slot and a bind group per non-concat op, and two readback staging buffers. Rebuilt when the model, E, the
-// chunk limit or the device changes.
+// uniform slot and a bind group per non-concat op of a pass, and two readback staging buffers. passes[t], one per frame (one
+// in all for a one-frame model): {input: its IN buffer, u0: its first uniform slot, ops: the indices it runs, bindGroups}; an
+// earlier frame's runs the frame-scope ops, the last, the current frame's, every op. Each has its own IN (the last one's is
+// the plan's) and uniforms, since all passes of a tile go into one submit. Rebuilt when the model, E, the chunk limit or the
+// device changes.
 let _segGpuCache=null;
 function destroySegGpuCache(){
   const k=_segGpuCache; _segGpuCache=null;
-  if(k) [...k.weightBufs, k.uniformBuf, ...k.bufs, ...k.staging].forEach(b=>{ try{ b.destroy(); }catch(_){} });
+  if(k) [...k.weightBufs, k.uniformBuf, ...k.bufs, ...k.passes.slice(0,-1).map(p=>p.input), ...k.staging].forEach(b=>{ try{ b.destroy(); }catch(_){} });
 }
 function segGpuCacheFor(engine, model, E, limits=engine.limits){
   const old=_segGpuCache, maxBuf=segGpuMaxBuffer(limits);
   if(old && old.key===model.key && old.E===E && old.maxBuf===maxBuf && old.device===engine.device) return old;
   destroySegGpuCache();
-  const c=model.compiled, U=GPUBufferUsage, L=segGpuLayouts(engine);
+  const c=model.compiled, T=c.frames.count, U=GPUBufferUsage, L=segGpuLayouts(engine);
   const ops=[]; c.ops.forEach((o,i)=>{       // checked before any buffer is made
     if(o.op==='concat') return;
-    if(!['conv2d','maxpool2d','upsample2d','instance_norm','add','mul','attn'].includes(o.op)) throw new Error('segGpuCacheFor: unknown op '+o.op);
+    if(!['conv2d','maxpool2d','upsample2d','instance_norm','add','mul','attn','tattn'].includes(o.op)) throw new Error('segGpuCacheFor: unknown op '+o.op);
     ops.push(i); });
+  const early=c.frameOps.filter(i=>c.ops[i].op!=='concat');       // what an earlier frame's pass runs
   const plan=segGpuWeightPlan(model, limits);
   if(!plan) throw new Error(segGpuWeightProblem(model, limits));
   const bufs=c.bufs.map((b,i)=>engine.mkBuf(4*segBufLen(b,E,E), U.STORAGE|U.COPY_SRC|U.COPY_DST, `seg:${b.kind}${i}`));
@@ -15031,32 +15077,35 @@ function segGpuCacheFor(engine, model, E, limits=engine.limits){
     const b=engine.mkBuf(byteLength, U.STORAGE|U.COPY_DST, 'seg:weights'+k);
     engine.write(b, 0, model.wts.subarray(byteOffset/4, (byteOffset+byteLength)/4));
     return b; });
-  const uniformBuf=engine.mkBuf(256*ops.length, U.UNIFORM|U.COPY_DST, 'seg:uniforms');
-  const buf=j=>bufs[j<0 ? 0 : c.loc[j].buf];
-  const bindGroups=ops.map((i,u)=>{
-    const o=c.ops[i], src=buf(o.ins[0]), dst=buf(i);
-    const list=o.op==='conv2d' || o.op==='instance_norm' ? [src, weightBufs[plan.opChunk[i]], dst]
-      : o.op==='add' || o.op==='mul' ? [src, buf(o.ins[1]), dst] : [src, dst];
-    return engine.bindGroup({label:'seg:'+o.id, layout:(list.length===3 ? L.conv : L.elem).bgl,
-      entries:[{binding:0, resource:{buffer:uniformBuf, offset:u*256, size:64}}, ...list.map((buffer,k)=>({binding:k+1, resource:{buffer}}))]});
+  const uniformBuf=engine.mkBuf(256*((T-1)*early.length+ops.length), U.UNIFORM|U.COPY_DST, 'seg:uniforms');
+  const passes=Array.from({length:T}, (_,t)=>{
+    const last=t===T-1, run=last ? ops : early, u0=t*early.length, input=last ? bufs[0] : engine.mkBuf(4*segBufLen(c.bufs[0],E,E), U.STORAGE|U.COPY_DST, 'seg:in-frame'+t);
+    const buf=j=>j<0 ? input : bufs[c.loc[j].buf];
+    return {input, u0, ops:run, bindGroups:run.map((i,u)=>{
+      const o=c.ops[i], src=buf(o.ins[0]), dst=buf(i), wt=weightBufs[plan.opChunk[i]];
+      const list=o.op==='tattn' ? [src, buf(o.ins[1]), wt, dst] : o.op==='conv2d' || o.op==='instance_norm' ? [src, wt, dst]
+        : o.op==='add' || o.op==='mul' ? [src, buf(o.ins[1]), dst] : [src, dst];
+      return engine.bindGroup({label:'seg:'+o.id, layout:(o.op==='tattn' ? L.tattn : list.length===3 ? L.conv : L.elem).bgl,
+        entries:[{binding:0, resource:{buffer:uniformBuf, offset:(u0+u)*256, size:64}}, ...list.map((buffer,k)=>({binding:k+1, resource:{buffer}}))]});
+    })};
   });
   // readback: each distinct output op's whole slice, then the feature op's, back to back
   const outOps=[...new Set(c.outputs.map(q=>q.op))], fl=c.featLevel;
   const stagingBytes=4*(outOps.reduce((s,j)=>s+c.ops[j].ch*E*E, 0)+c.featCh*(E>>fl)*(E>>fl));
   const staging=[0,1].map(s=>engine.mkBuf(stagingBytes, U.MAP_READ|U.COPY_DST, 'seg:readback'+s));
-  return _segGpuCache={device:engine.device, key:model.key, E, maxBuf, weightBufs, weightOff:plan.opLocalOff, bufs, uniformBuf, bindGroups, staging, outOps};
+  return _segGpuCache={device:engine.device, key:model.key, E, maxBuf, weightBufs, weightOff:plan.opLocalOff, bufs, uniformBuf, passes, staging, outOps};
 }
 // One tile EW×EH: IN, the uniforms, every op in one compute pass (op order; element offsets as
-// segForwardTile()), then the readback slices into staging[s], and submit.
-function segGpuEncodeTile(engine, cache, pipes, c, tile, EW, EH, TX, TY, s){
-  const lv=j=>j<0 ? 0 : c.ops[j].level;
-  const at=j=>j<0 ? {buf:0, off:0} : {buf:c.loc[j].buf, off:c.loc[j].ch*(EW>>lv(j))*(EH>>lv(j))};
-  engine.write(cache.bufs[0], 0, tile);
+// segForwardTile()), then the readback slices into staging[s], and submit. A model of several frames takes segForwardTile()'s
+// clip, with the same rule without one (segTileClip()), and runs as it does: the frame-scope ops on each earlier frame that
+// is available, then every op on the current one. An unavailable frame is not uploaded and has no dispatch.
+function segGpuEncodeTile(engine, cache, pipes, c, tile, EW, EH, TX, TY, s, clip){
+  const {frames, avail}=segTileClip(c, tile, clip), T=frames.length;
+  const lv=j=>j<0 ? 0 : c.ops[j].level, slot=b=>c.bufs[b].slots ? segBufLen(c.bufs[b], EW, EH)/T : 0;     // floats from one frame's slot to the next
+  const at=(j,t)=>j<0 ? {buf:0, off:0} : {buf:c.loc[j].buf, off:t*slot(c.loc[j].buf)+c.loc[j].ch*(EW>>lv(j))*(EH>>lv(j))};
   const enc=engine.device.createCommandEncoder({label:'seg:tile'}), pass=enc.beginComputePass({label:'seg:tile'});
-  let u=0;
-  c.ops.forEach((o,i)=>{
-    if(o.op==='concat') return;
-    const src=at(o.ins[0]), dst=at(i), w=EW>>lv(o.ins[0]), h=EH>>lv(o.ins[0]);    // the input's level
+  const step=(i, t, u, bindGroup)=>{                       // op i on frame t, uniform slot u
+    const o=c.ops[i], src=at(o.ins[0],t), dst=at(i,t), w=EW>>lv(o.ins[0]), h=EH>>lv(o.ins[0]);    // the input's level
     const raw=new ArrayBuffer(64), U=new Uint32Array(raw), I=new Int32Array(raw), wt=cache.weightOff[i];
     const act=o.act==='relu' ? 1 : o.act==='sigmoid' ? 2 : 0;
     let g, pipe;
@@ -15078,7 +15127,7 @@ function segGpuEncodeTile(engine, cache, pipes, c, tile, EW, EH, TX, TY, s){
       pipe=pipes.inorm;
       g=[d.gx, d.gy, 1];
     } else if(o.op==='add' || o.op==='mul'){
-      const add=o.op==='add', b=at(o.ins[1]), bC=o.ins[1]<0 ? c.cin : c.ops[o.ins[1]].ch, d=gpuDispatch2D(engine, o.ch*w*h);
+      const add=o.op==='add', b=at(o.ins[1],t), bC=o.ins[1]<0 ? c.cin : c.ops[o.ins[1]].ch, d=gpuDispatch2D(engine, o.ch*w*h);
       U.set([w, h, o.ch, src.off, b.off, dst.off, d.strideX, add ? act : bC]);
       pipe=add ? pipes.add : pipes.mul;
       g=[d.gx, d.gy, 1];
@@ -15087,16 +15136,26 @@ function segGpuEncodeTile(engine, cache, pipes, c, tile, EW, EH, TX, TY, s){
       U.set([o.ch, o.heads, o.window>0 ? Math.min(o.window, side) : side, w, h, src.off, dst.off, d.strideX]);
       pipe=pipes.attn && pipes.attn[o.ch/o.heads];
       g=[d.gx, d.gy, 1];
+    } else if(o.op==='tattn'){
+      const kv=at(o.ins[1],0), mask=avail.reduce((m,a,f)=>a ? m|1<<f : m, 0)>>>0, d=gpuDispatch2D(engine, o.heads*w*h);
+      U.set([o.ch, o.heads, Math.min(o.radius, Math.max(w, h)), w, h, T, src.off, kv.off, slot(kv.buf), wt.btOff, dst.off, d.strideX, mask]);     // a radius past the tile = the whole tile, and fits a u32
+      pipe=pipes.tattn && pipes.tattn[o.ch/o.heads];
+      g=[d.gx, d.gy, 1];
     } else throw new Error('segGpuEncodeTile: unknown op '+o.op);
     if(!pipe) throw new Error('segGpuEncodeTile: no pipeline for op '+o.op);
     pass.setPipeline(pipe);
     engine.write(cache.uniformBuf, u*256, raw);
-    pass.setBindGroup(0, cache.bindGroups[u++]);
+    pass.setBindGroup(0, bindGroup);
     pass.dispatchWorkgroups(g[0], g[1], g[2]);
+  };
+  cache.passes.forEach((q,t)=>{
+    if(!avail[t]) return;
+    engine.write(q.input, 0, frames[t]);
+    q.ops.forEach((i,k)=>step(i, t, q.u0+k, q.bindGroups[k]));
   });
   pass.end();
   let off=0;
-  const copy=(j, P)=>{ const n=4*c.ops[j].ch*P; enc.copyBufferToBuffer(cache.bufs[c.loc[j].buf], 4*c.loc[j].ch*P, cache.staging[s], off, n); off+=n; };
+  const copy=(j, P)=>{ const q=at(j,T-1), n=4*c.ops[j].ch*P; enc.copyBufferToBuffer(cache.bufs[q.buf], 4*q.off, cache.staging[s], off, n); off+=n; };     // the feature may sit in a slotted key/value concat
   for(const j of cache.outOps) copy(j, EW*EH);
   copy(c.featOp, (EW>>c.featLevel)*(EH>>c.featLevel));
   engine.submit([enc.finish()]);
@@ -15117,15 +15176,17 @@ async function segGpuReadTile(cache, c, EW, EH, s){
 let _segGpuTileHook=null;   // test hook: called (tileIndex, engine) before each GPU tile is submitted
 // The network on the GPU (§7.6), in tiles of segGpuPlan()'s E. → {maps, feat, tiles} (segForwardTiled()'s
 // result) | {cancelled:true}; throws Error('GPU device lost during segmentation'), or when no tile fits.
-// limitsOverride, arenaBytes, wg2D: test options. A failed run drops the cache, so the next one rebuilds it
-// instead of reusing buffers in an unknown state.
+// limitsOverride, arenaBytes, wg2D: test options. clip: segForwardTile()'s, for an image of one tile (the GPU self-test), run in place of input;
+// without it a model of several frames has the current frame only, as on the CPU. A failed run drops the cache, so the next
+// one rebuilds it instead of reusing buffers in an unknown state.
 function segForwardGpu(engine, model, input, Wp, Hp, opts={}){
   return runGpuExclusive(()=>withGpuErrorScopes(engine.device, 'GPU segmentation', ()=>segForwardGpuNow(engine, model, input, Wp, Hp, opts))
     .catch(err=>{ destroySegGpuCache(); throw err; }));
 }
-async function segForwardGpuNow(engine, model, input, Wp, Hp, {shouldStop=()=>false, limitsOverride, arenaBytes, wg2D}={}){
+async function segForwardGpuNow(engine, model, input, Wp, Hp, {shouldStop=()=>false, limitsOverride, arenaBytes, wg2D, clip}={}){
   const c=model.compiled, E=segGpuPlan(engine, model, Wp, Hp, {limitsOverride, arenaBytes});
   if(!E) throw new Error('no GPU tile fits the limits');
+  if(clip && E<Math.max(Wp,Hp)) throw new Error('segForwardGpu: a clip must fit one tile');
   const [TX, TY]=wg2D || engine.wg2D, pipes=await segGpuPipelines(engine, TX, TY, c), cache=segGpuCacheFor(engine, model, E, segGpuLimits(engine, limitsOverride));
   // Tile k+1 is submitted while tile k is read back; staging slot k&1 is reused only after its readback.
   // After a failed tile the rest resolve null without touching the device.
@@ -15138,7 +15199,7 @@ async function segForwardGpuNow(engine, model, input, Wp, Hp, {shouldStop=()=>fa
       if(_segGpuTileHook) _segGpuTileHook(k, engine);
       if(!engine.available) throw new Error('GPU device lost during segmentation');
       if(failed || shouldStop()) return null;
-      segGpuEncodeTile(engine, cache, pipes, c, tile, EW, EH, TX, TY, s);
+      segGpuEncodeTile(engine, cache, pipes, c, tile, EW, EH, TX, TY, s, clip);
       return s;
     });
     submitTail=submitted.catch(()=>{});
@@ -15161,21 +15222,23 @@ function segGpuShapeProblem(c){
   }
   return null;
 }
-// The first attn op whose heads are wider than the kernel's accumulator → why the GPU cannot run it, or null.
+// Why the GPU's attention kernels cannot run the graph, or null: an attn or tattn op whose heads are wider than their
+// accumulator, or a tattn over more frames than its availability mask has bits.
 function segGpuAttnProblem(c){
-  const o=c.ops.find(o=>o.op==='attn' && o.ch/o.heads>SEG_GPU_MAX_HEAD_DIM);
-  return o ? `op ${o.id} has an attention head dimension of ${o.ch/o.heads}, over the ${SEG_GPU_MAX_HEAD_DIM} the GPU path supports` : null;
+  const o=c.ops.find(o=>(o.op==='attn' || o.op==='tattn') && o.ch/o.heads>SEG_GPU_MAX_HEAD_DIM), T=c.frames.count;
+  if(o) return `op ${o.id} has an attention head dimension of ${o.ch/o.heads}, over the ${SEG_GPU_MAX_HEAD_DIM} the GPU path supports`;
+  return c.tSlotted.length && T>SEG_GPU_MAX_FRAMES ? `its temporal attention takes ${T} frames, over the ${SEG_GPU_MAX_FRAMES} the GPU path supports` : null;
 }
 // GPU self-test (§7.6), started at load (warm-up: pipelines, weights) or by the first GPU-eligible run: the file's
 // selftest.input on the GPU, every output against selftest.output (segSelfTestDiff) and the feature map against
 // R14's (selftest.feat), so a difference in either keeps the model on the CPU. A model without selftest.feat
-// (not built by parseSegModel's R14) gets it from one CPU forward on this thread. Of a clip the GPU gets the current frame,
-// all it can use: it has no tattn kernel, so a graph with that op fails here. Sets model.gpuOk; never throws.
+// (not built by parseSegModel's R14) gets it from one CPU forward on this thread. A model of several frames runs the whole
+// clip, as R14 does: selftest.output is for all frames. Sets model.gpuOk; never throws.
 async function segGpuSelfTest(model, engine, onLog=log){
-  const s=model.selftest, c=model.compiled, clip=segSelfTestClip(c, s.input, s.W, s.H), image=clip ? clip.frames[clip.frames.length-1] : s.input, fail=why=>{ model.gpuOk=false;
+  const s=model.selftest, c=model.compiled, clip=segSelfTestClip(c, s.input, s.W, s.H), fail=why=>{ model.gpuOk=false;
     onLog(`!!! Segmentation model: the GPU path failed ${model.name}'s self-test (${why}) — using the CPU for this model.`); };
   try{
-    const r=await segForwardGpu(engine, model, image, s.W, s.H);             // maps: n_out×H×W, as selftest.output
+    const r=await segForwardGpu(engine, model, s.input, s.W, s.H, {clip});             // maps: n_out×H×W, as selftest.output
     const ref=s.feat || (await segRunAsync(segForwardTile(c, model.wts, s.input, s.W, s.H, null, clip))).feat;
     const o=segSelfTestDiff(c, r.maps, s.output, model.desc.parity);
     // the feature map at §4.6's own GPU tolerance, whatever parity the file declares
@@ -15189,7 +15252,7 @@ async function segGpuSelfTest(model, engine, onLog=log){
 // buffers (segGpuWeightPlan()); only an op too large for one is over the limits, which is said before the self-test it would
 // fail. Waits for the model's GPU self-test (starting it if needed). limitsOverride: the test option of segForwardGpu().
 // → true | {eligible:false, reason:'unsupported'|'self-test'|'limits', why?}
-// `why` is set only where nothing else has said it yet (no engine, a head dimension over the kernel's, limits): a self-test failure and an unsupported graph shape log their own line, and segNetwork() warns from `why`.
+// `why` is set only where nothing else has said it yet (no engine, a head dimension or frame count over the kernels', limits): a self-test failure and an unsupported graph shape log their own line, and segNetwork() warns from `why`.
 async function segGpuEligibility(model, E, engine, onLog=log, {limitsOverride}={}){
   if(!engine || !engine.available) return {eligible:false, reason:'unsupported', why:(engine && engine.reason) || 'no GPU is available'};
   const shape=segGpuShapeProblem(model.compiled);
@@ -22846,11 +22909,12 @@ function segBufLen(b, EW, EH){
   let m=0; for(const [ch,lv] of b.uses) m=Math.max(m, ch*(EW>>lv)*(EH>>lv));
   return m*(b.slots||1);
 }
-// Bytes of the buffer plan for a tile EW×EH; the CPU adds the conv scratch and the attention scratch.
+// Bytes of the buffer plan for a tile EW×EH; the CPU adds the conv scratch and the attention scratch, the GPU an IN buffer
+// per earlier frame (segGpuCacheFor()).
 function segArenaBytes(c, EW, EH, cpu){
   let s=0;
   for(const b of c.bufs) s+=4*segBufLen(b, EW, EH);
-  return cpu ? s+8*segConvScratchLen(c, EW, EH)+8*segAttnScratchMax(c, EW, EH) : s;
+  return s+(cpu ? 8*segConvScratchLen(c, EW, EH)+8*segAttnScratchMax(c, EW, EH) : 4*(c.frames.count-1)*segBufLen(c.bufs[0], EW, EH));
 }
 // Largest tile E (multiple of 2^D) with arena(E) within budget and E ≤ max(Wp, Hp); null when even
 // 2h + 2^D does not fit. maxBuf: the largest single buffer allowed (GPU), else Infinity. Contract 2: the canonical tile (the
@@ -23088,6 +23152,14 @@ function segAllocArena(c, EW, EH){
   const bufs=c.bufs.map(b=>new Float32Array(segBufLen(b, EW, EH)));
   return {EW, EH, bufs, scr:{pad:new Float64Array(segConvScratchLen(c, EW, EH)), attn:new Float64Array(segAttnScratchMax(c, EW, EH))}};
 }
+// The frames and availability flags of one tile's run, on the CPU and on the GPU: the clip's, checked, or without a clip the
+// tile as the current frame and the only one available.
+function segTileClip(c, tile, clip){
+  const T=c.frames.count, frames=clip ? clip.frames : [...new Array(T-1).fill(null), tile], avail=clip ? clip.avail : frames.map((_,t)=>t===T-1);
+  if(frames.length!==T || avail.length!==T) throw new Error(`segTileClip: the model takes ${T} frames, but the clip has ${frames.length} frames and ${avail.length} availability flags`);
+  if(!avail[T-1]) throw new Error('segTileClip: the current (last) frame of a clip must be available');
+  return {frames, avail};
+}
 // Runs the whole graph on one tile (tile: cin×EW×EH), yielding after every op so the main thread
 // can keep painting. Returns {out: the outputs after their activations, n_out×EW×EH; feat: the
 // feature op's map at its level}, both of the current frame.
@@ -23096,9 +23168,7 @@ function segAllocArena(c, EW, EH){
 // run on it, then every op on the current frame; tattn reads the slots those passes left. An unavailable frame is never
 // read (it may be null). Without a clip the tile is the current frame and the only one available.
 function* segForwardTile(c, wts, tile, EW, EH, arena, clip){
-  const T=c.frames.count, frames=clip ? clip.frames : [...new Array(T-1).fill(null), tile], avail=clip ? clip.avail : frames.map((_,t)=>t===T-1);
-  if(frames.length!==T || avail.length!==T) throw new Error(`segForwardTile: the model takes ${T} frames, but the clip has ${frames.length} frames and ${avail.length} availability flags`);
-  if(!avail[T-1]) throw new Error('segForwardTile: the current (last) frame of a clip must be available');
+  const {frames, avail}=segTileClip(c, tile, clip), T=frames.length;
   if(!arena || arena.EW<EW || arena.EH<EH) arena=segAllocArena(c, EW, EH);
   const B=arena.bufs, stride=b=>c.bufs[b].slots ? segBufLen(c.bufs[b], EW, EH)/T : 0;     // floats from one frame's slot to the next, for this tile's size
   const at=(j, t=T-1)=>j<0 ? {buf:0, off:0} : {buf:c.loc[j].buf, off:t*stride(c.loc[j].buf)+c.loc[j].ch*(EW>>c.ops[j].level)*(EH>>c.ops[j].level)};

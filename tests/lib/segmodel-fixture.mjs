@@ -175,6 +175,35 @@ export function asContract2(m, { canonicalTile, halo }) {
   return c;
 }
 
+// A several-frame model as a one-frame one: bias_t's column 0 (the current frame), the clip's last frame as selftest.input and
+// output (bytes: the kit's result with only the current frame available) as selftest.output.
+export function oneFrameModel(m, output) {
+  const c = cloneSegModel(m), T = c.model.input.frames.count;
+  c.model.input.frames = { count: 1, interval_s: null };
+  for (const t of c.tensors) {
+    if (t.name.endsWith('.bias_t')) { t.bytes = Buffer.concat(Array.from({ length: t.shape[0] }, (_, h) => t.bytes.subarray(4 * h * T, 4 * h * T + 4))); t.shape = [t.shape[0], 1]; }
+    if (t.name === 'selftest.input') { t.bytes = t.bytes.subarray((T - 1) * t.bytes.length / T); t.shape = [1, ...t.shape.slice(1)]; }
+    if (t.name === 'selftest.output') t.bytes = Buffer.from(output);
+  }
+  return c;
+}
+
+// c2-tattn with its key/value conv split into two, bott.kv (k and v) and bott.g (the gate), joined by a concat: the same maps.
+// tapKv: bott.kv, a member of that concat, is the OOD feature instead of bott.
+export function splitKeyValueModel(m, { tapKv = false } = {}) {
+  const c = cloneSegModel(m), ops = c.model.graph.ops, of = name => c.tensors.find(t => t.name === name), w = of('bott.kvg.weight'), b = of('bott.kvg.bias');
+  const conv = (id, cout) => ({ id, op: 'conv2d', in: ['bott'], cin: 8, cout, k: 1, act: 'none', scope: 'frame' });
+  ops.splice(ops.findIndex(o => o.id === 'bott.kvg'), 1, conv('bott.kv', 16), conv('bott.g', 1), { id: 'bott.kvg', op: 'concat', in: ['bott.kv', 'bott.g'], scope: 'frame' });
+  c.tensors = c.tensors.filter(t => t !== w && t !== b).concat([['bott.kv', 0, 16], ['bott.g', 16, 17]].flatMap(([id, a, z]) => [
+    { name: id + '.weight', dtype: 'F16', shape: [z - a, 8, 1, 1], bytes: w.bytes.subarray(16 * a, 16 * z) }, { name: id + '.bias', dtype: 'F32', shape: [z - a], bytes: b.bytes.subarray(4 * a, 4 * z) }]));
+  if (tapKv) {
+    const F = 16, n = c.model.ood.n_reference;
+    c.model.ood.feature = 'bott.kv';
+    for (const [name, shape, v] of [['ood.mean', [F], 0], ['ood.std', [F], 1], ['ood.reference', [n, F], 0]]) Object.assign(of(name), { dtype: 'F32', shape, bytes: Buffer.from(new Float32Array(shape.reduce((a, d) => a * d)).fill(v).buffer) });
+  }
+  return c;
+}
+
 // rehash: sync model.tensors with the new layout and recompute both hashes. rehash=false keeps the old
 // hashes. The stored model text is opts.modelText when given (written as is; hashed when rehash), else
 // JSON.stringify of the (possibly edited) model. order 'width' (writer order: wider dtypes first, then

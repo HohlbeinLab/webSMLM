@@ -22,13 +22,14 @@
 //  10. the compile rules of the five ops: each refusal by id, naming the op, next to a control that loads
 //  11. several frames (design v3 §4.4, §4.5; RP3, RP7, RP8): c2-tattn against PyTorch for three availability cases, which frames
 //      its output depends on, unavailable frames and slots never read, one frame = the T = 1 model bit for bit, the slots in
-//      the buffer plan, clips in the workers, one image through segmentWithModelCore, the CPU fall-back from the GPU
+//      the buffer plan, clips in the workers, one image through segmentWithModelCore, on the GPU as well; the GPU leaves a tattn
+//      whose head dimension is above 128, and a clip of more than 32 frames, to the CPU
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { launchPage } from '../lib/launch.mjs';
 import { writeResults } from '../lib/report.mjs';
 import { encodeMultiFrameTiff16 } from '../lib/mini-tiff.mjs';
-import { FIXTURES, C2_FIXTURES, C2_TEMPORAL, b64, gate2a, readSegModel, writeSegModel, cloneSegModel, asContract2, readLogLines } from '../lib/segmodel-fixture.mjs';
+import { FIXTURES, C2_FIXTURES, C2_TEMPORAL, b64, gate2a, readSegModel, writeSegModel, cloneSegModel, oneFrameModel, splitKeyValueModel, asContract2, readLogLines } from '../lib/segmodel-fixture.mjs';
 
 const fileA = readFileSync(FIXTURES.A.model), fileB = readFileSync(FIXTURES.B.model);
 const A = readSegModel(fileA), B = readSegModel(fileB);
@@ -595,7 +596,7 @@ try {
       r.length === 3 && r.every(q => q.maps && q.feat && q.finite && q.paths === 'cpu-workers,cpu-main' && q.used === q.tiles && q.same) && r[0].W < r[0].halo && r[0].H <= r[0].halo && r[2].tiles > 1, json(wt.err || r));
   }
 
-  const HELPERS = ['segAct', 'segInstanceNorm', 'segAdd', 'segMul', 'segAttn', 'segTAttn', 'segAttnScratchLen', 'segAttnScratchMax', 'segBufLen', 'segAllocArena', 'segForwardTile'];
+  const HELPERS = ['segAct', 'segInstanceNorm', 'segAdd', 'segMul', 'segAttn', 'segTAttn', 'segAttnScratchLen', 'segAttnScratchMax', 'segBufLen', 'segAllocArena', 'segTileClip', 'segForwardTile'];
   const pg = await page.evaluate(async names => {
     const src = segWorkerSource(), out = { missing: {} };
     const ping = async s => { const u = URL.createObjectURL(new Blob([s], { type: 'text/javascript' })), w = new Worker(u); try { return await pingWorker(w); } finally { w.terminate(); URL.revokeObjectURL(u); } };
@@ -737,18 +738,13 @@ try {
 
   // 11. Several frames. m1: the same model for one frame (bias_t's column 0, the current frame, the [0,0,1] case as its self-test).
   // cat: its key/value conv split into two convs and a concat. tif: a 48x40 image for analyze().
-  const TC = JSON.parse(readFileSync(C2_TEMPORAL['c2-tattn'].cases, 'utf8')), TM = readSegModel(Buffer.from(TATTN, 'base64')), TW = 40, TH = 32, frameBytes = 4 * TW * TH;
-  const tensorOf = (m, name) => m.tensors.find(t => t.name === name);
-  const M1 = cloneSegModel(TM), bias3 = tensorOf(M1, 'bott.tattn.bias_t'), in3 = tensorOf(M1, 'selftest.input');
-  M1.model.input.frames = { count: 1, interval_s: null };
-  bias3.shape = [2, 1]; bias3.bytes = Buffer.concat([bias3.bytes.subarray(0, 4), bias3.bytes.subarray(12, 16)]);
-  in3.shape = [1, 1, TH, TW]; in3.bytes = in3.bytes.subarray(2 * frameBytes);
-  tensorOf(M1, 'selftest.output').bytes = Buffer.from(TC.cases[2].output, 'base64');
-  const MC = cloneSegModel(TM), kvi = MC.model.graph.ops.findIndex(o => o.id === 'bott.kvg'), kvw = tensorOf(MC, 'bott.kvg.weight'), kvb = tensorOf(MC, 'bott.kvg.bias');
-  MC.model.graph.ops.splice(kvi, 1, fr({ ...conv('bott.kv', 'bott', 8, 16) }), fr({ ...conv('bott.g', 'bott', 8, 1) }), fr({ id: 'bott.kvg', op: 'concat', in: ['bott.kv', 'bott.g'] }));
-  MC.tensors = MC.tensors.filter(t => t !== kvw && t !== kvb).concat([['bott.kv', 0, 16], ['bott.g', 16, 17]].flatMap(([id, a, z]) => [
-    { name: id + '.weight', dtype: 'F16', shape: [z - a, 8, 1, 1], bytes: kvw.bytes.subarray(16 * a, 16 * z) }, { name: id + '.bias', dtype: 'F32', shape: [z - a], bytes: kvb.bytes.subarray(4 * a, 4 * z) }]));
-  const tp = await page.evaluate(async ({ b, b1, bc, avails, tif }) => {
+  const TC = JSON.parse(readFileSync(C2_TEMPORAL['c2-tattn'].cases, 'utf8')), TM = readSegModel(Buffer.from(TATTN, 'base64')), TW = 40, TH = 32;
+  const M1 = oneFrameModel(TM, Buffer.from(TC.cases[2].output, 'base64'));
+  const MC = splitKeyValueModel(TM), MT = splitKeyValueModel(TM, { tapKv: true });
+  // what the GPU's tattn kernel cannot run: 130 channels in one head, 33 frames (its availability mask has 32 bits)
+  const beyond = (C, frames) => b64(synth('2', { frames, feature: 'f', extra: t => [t('x.bias_t', [1, frames], new Array(frames).fill(0))],
+    ops: [conv('f', 'input', 1, 2), ...tops({ q: fr(conv('q', 'input', 1, C)), kv: fr(conv('kv', 'input', 1, 2 * C + 1)), x: { heads: 1 }, rest: [conv('head', 'x', C, 2)] })] }));
+  const tp = await page.evaluate(async ({ b, b1, bc, bt, avails, tif, wide, long }) => {
     const m = await __ld(b), c = m.compiled, { input, W, H } = m.selftest, n = W * H, frames = [0, 1, 2].map(t => input.slice(t * n, (t + 1) * n)), nan = new Float32Array(n).fill(NaN);
     const at = (mm, fr, avail, arena) => segRunSync(segForwardTile(mm.compiled, mm.wts, null, W, H, arena, { frames: fr, avail })), run = (...a) => at(m, ...a);
     const same = (p, q) => __eq(p.out, q.out) && __eq(p.feat, q.feat), thrown = f => { try { f(); return null; } catch (e) { return e.message; } }, id = i => c.ops[i].id, nameOf = b0 => c.ops.map(o => o.id).filter((_, i) => c.loc[i].buf === b0);
@@ -773,6 +769,11 @@ try {
     const m1 = await __ld(b1), mc = await __ld(bc);
     out.one = { r14: m1.selftest.maxDiff, frames: m1.frames, same: same(segRunSync(segForwardTile(m1.compiled, m1.wts, frames[2], W, H)), cur[2]) };
     out.split = avails.every((a, i) => same(at(mc, frames, a), cur[i])) && mc.compiled.tSlotted.length === 1;
+    // the feature is bott.kv, a member of the slotted concat. The reference: its 1x1 conv applied here to bott's map of that frame
+    const mt = await __ld(bt), ct = mt.compiled, kv = ct.ops[ct.featOp], alone = [0, 1, 2].map(t => segRunSync(segForwardTile(c, m.wts, frames[t], W, H)).feat);
+    const kvOf = f => { const d = new Float32Array(16 * n / 4); segConv2dCHWNaive(f, 0, 8, W / 2, H / 2, mt.wts, kv.wOff, kv.bOff, 16, 1, 'none', d, 0); return d; }, taps = avails.map(a => at(mt, frames, a));
+    out.tap = { feature: kv.id, slots: ct.bufs[ct.loc[ct.featOp].buf].slots, cur: taps.every(r => __eq(r.feat, kvOf(alone[2]))), image: __eq(segRunSync(segForwardTile(ct, mt.wts, frames[2], W, H)).feat, kvOf(alone[2])),
+      maps: taps.every((r, i) => __eq(r.out, cur[i].out)), old: kvOf(alone[0]).reduce((d, v, i) => Math.max(d, Math.abs(v - taps[0].feat[i])), 0) };
     // the plan: kvg alone holds T slots; the same graph for one frame is the measure of the growth
     const c1 = m1.compiled, grow = cpu => segArenaBytes(c, 64, 64, cpu) - segArenaBytes(c1, 64, 64, cpu), made = segAllocArena(c, 64, 64);
     out.plan = { T: c.frames.count, frameOps: c.frameOps.map(id), slotted: c.tSlotted.map(nameOf), qOwn: nameOf(c.loc[c.ops.findIndex(o => o.id === 'bott.q')].buf), gpu: grow(false), cpu: grow(true),
@@ -785,14 +786,19 @@ try {
     const cpu = await core({}); out.core = Array.from(cpu.out); out.corePath = cpu.path;
     const engine = await getGpuEngine();
     if (engine && engine.available) { const r1 = await core({ useGpu: true }), r2 = await core({ useGpu: true });
-      out.gpu = { gpuOk: m.gpuOk, paths: [r1.path, r2.path], same: __eq(r1.out, cpu.out) && __eq(r2.out, cpu.out), lines: [...r1.lines, ...r2.lines].filter(l => l.startsWith('!!!') && l.includes('GPU')), alive: engine.available };
+      out.gpu = { gpuOk: m.gpuOk, paths: [r1.path, r2.path], out: Array.from(r1.out), same: __eq(r1.out, r2.out), lines: [...r1.lines, ...r2.lines].filter(l => l.startsWith('!!!') && l.includes('GPU')) };
+      out.beyond = {};
+      for (const [k, f] of [['wide', wide], ['long', long]]) { const w = await __ld(f), run1 = async o => { const lines = [], r = await segmentWithModelCore(w, frames[2], W, H, { pxnm: 100, onLog: s => lines.push(s), ...o }); return { r, lines }; };
+        const g = await run1({ useGpu: true }), d = await run1({ cpuOnly: true });
+        out.beyond[k] = { el: await segGpuEligibility(w, segGpuPlan(engine, w, W, H), engine, () => {}), path: g.r.info.path, same: __eq(g.r.maps.fg, d.r.maps.fg) && __eq(g.r.maps.dist, d.r.maps.dist), lines: g.lines.filter(l => l.startsWith('!!!') && l.includes('GPU')), selfTest: w.gpuOk !== null || w.gpuSelfTest !== null }; }
+      out.gpu.alive = engine.available;
     } else out.gpuSkip = (engine && engine.reason) || 'no WebGPU adapter or device';
     const an = await window.webSMLM.analyze({ file: __file(tif, 'movie.tif'), segmentationModel: __file(b, 'c2-tattn.safetensors'), segmentationSource: __file(tif, 'source.tif'), pxnm: 100, useGpu: false, onLog: () => {} });
     out.analyze = [an.segmentation.path, an.segmentation.w];
     return out;
-  }, { b: TATTN, b1: b64(writeSegModel(M1)), bc: b64(writeSegModel(MC)), avails: TC.cases.map(k => k.avail), tif }).catch(e => ({ err: e.message }));
+  }, { b: TATTN, b1: b64(writeSegModel(M1)), bc: b64(writeSegModel(MC)), bt: b64(writeSegModel(MT)), avails: TC.cases.map(k => k.avail), tif, wide: beyond(130, 2), long: beyond(4, 33) }).catch(e => ({ err: e.message }));
   const kit = TC.cases.map(k => { const u = Uint8Array.from(Buffer.from(k.output, 'base64')); return new Float32Array(u.buffer); });
-  const row = (id, fn) => { let ok = false; try { ok = !tp.err && !!fn(); } catch { /* a missing part fails the row */ } record(id, ok, json({ ...tp, cases: undefined, core: undefined })); };
+  const row = (id, fn) => { let ok = false; try { ok = !tp.err && !!fn(); } catch { /* a missing part fails the row */ } record(id, ok, json({ ...tp, cases: undefined, core: undefined, gpu: { ...tp.gpu, out: undefined } })); };
   const gates = tp.err ? [] : tp.cases.map((o, i) => gate2a(o, kit[i], { sigmoid: true })), coreGate = tp.err ? {} : gate2a(tp.core, kit[2], { sigmoid: true });
   row(`c2-tattn loads: R14 runs its three frames against selftest.output (max |Δ| ${tp.r14?.toExponential(2)} ≤ 1e-4)`, () => tp.r14 > 0 && tp.r14 <= 1e-4 && tp.sigmoid && tp.W === TW && tp.H === TH);
   row('the cases file covers all frames, two frames and the current frame alone', () => json(TC.cases.map(k => k.avail)) === '[[1,1,1],[0,1,1],[0,0,1]]' && kit.every(k => k.length === 2 * TW * TH));
@@ -805,16 +811,25 @@ try {
   row('clips in a worker = this thread bit for bit in the three cases; the frames are copied, a clip without its current frame is an error there too', () => tp.workers.length === 3 && tp.workers.every(Boolean) && tp.workersKeep && /current/.test(tp.workerThrows));
   row('all past frames unavailable = the same model for one frame (count 1, bias_t [heads, 1]), bit for bit', () => tp.one.same && tp.one.r14 <= 1e-4 && tp.one.frames.count === 1);
   row('a key/value source that is a concat of two convs: the same bits in the three cases', () => tp.split);
+  row(`a feature that is a member of that concat, whose buffer holds three frames: the map is the current frame's in the three cases and on one image, bit for bit (the oldest frame's is ${tp.tap?.old.toExponential(2)} off)`,
+    () => tp.tap.feature === 'bott.kv' && tp.tap.slots === 3 && tp.tap.cur && tp.tap.image && tp.tap.maps && tp.tap.old > 0.1);
   row('T slots for the key/value source only: c.tSlotted is bott.kvg\'s buffer, bott.q has one of its own, c.frameOps = the frame-scope ops in graph order',
     () => tp.plan.T === 3 && json(tp.plan.slotted) === '[["bott.kvg"]]' && json(tp.plan.qOwn) === '["bott.q"]' && json(tp.plan.frameOps) === json(TM.model.graph.ops.filter(o => o.scope === 'frame').map(o => o.id)));
-  row('segArenaBytes grows by two slots of 17x32x32 floats (CPU: and 18 token logits) over the one-frame model, and is what segAllocArena allocates', () => tp.plan.gpu === 2 * 4 * 17 * 32 * 32 && tp.plan.cpu === tp.plan.gpu + 8 * 18 && tp.plan.made);
+  row('segArenaBytes grows by two slots of 17x32x32 floats over the one-frame model (GPU: and two more 64x64 input buffers; CPU: and 18 token logits), and is what segAllocArena allocates',
+    () => tp.plan.gpu === 2 * 4 * (17 * 32 * 32 + 64 * 64) && tp.plan.cpu === 2 * 4 * 17 * 32 * 32 + 8 * 18 && tp.plan.made);
   row('segPickTile holds a buffer with its T slots against the single-buffer limit', () => json(tp.maxBuf) === '[64,null]');
   row('a one-frame model has no slots and no frame-scope ops', () => json(tp.static) === '[1,0,0]');
   row(`segmentWithModelCore on one image = the [0,0,1] case (max |Δ| ${coreGate.max?.toExponential(2)} ≤ 1e-4), in the workers`, () => coreGate.max <= 1e-4 && tp.corePath === 'cpu-workers');
   row('analyze() with c2-tattn segments one image', () => json(tp.analyze) === '["cpu-workers",48]');
-  if (tp.gpuSkip) { gpuSkip = gpuSkip || tp.gpuSkip; results.push({ id: 'a tattn model falls back from the GPU to the CPU', skipped: true, detail: tp.gpuSkip }); console.log(`  SKIP the tattn GPU fall-back NOT checked: ${tp.gpuSkip}`); }
-  else row('until the GPU has a tattn kernel: two runs with Use GPU acceleration on give the CPU result, one !!! line names the op', () => tp.gpu.gpuOk === false && json(tp.gpu.paths) === '["cpu-workers","cpu-workers"]'
-    && tp.gpu.same && tp.gpu.alive && tp.gpu.lines.length === 1 && tp.gpu.lines[0].includes('tattn') && tp.gpu.lines[0].includes('using the CPU for this model'));
+  if (tp.gpuSkip) { gpuSkip = gpuSkip || tp.gpuSkip; results.push({ id: 'a tattn model on the GPU, and what the GPU leaves to the CPU', skipped: true, detail: tp.gpuSkip }); console.log(`  SKIP the tattn GPU rows NOT checked: ${tp.gpuSkip}`); }
+  else {
+    const gg = tp.err ? {} : gate2a(tp.gpu.out, tp.core, { sigmoid: true });
+    row(`c2-tattn, two runs on one image with Use GPU acceleration on: both on the GPU without a warning, = the CPU within §4.6 (max |Δ| ${gg.max?.toExponential(2)})`,
+      () => tp.gpu.gpuOk === true && json(tp.gpu.paths) === '["gpu","gpu"]' && tp.gpu.same && gg.pass && tp.gpu.lines.length === 0 && tp.gpu.alive);
+    for (const [k, label, parts] of [['wide', 'a tattn of head dimension 130', ['op x ', '130', '128']], ['long', 'a tattn over 33 frames', ['33 frames', '32']]])
+      row(`${label} still falls back from the GPU to the CPU: unsupported, the CPU's result, one !!! line with the reason, no GPU self-test`, () => { const q = tp.beyond[k], says = t => parts.every(s => t.includes(s));
+        return q.el.eligible === false && q.el.reason === 'unsupported' && says(q.el.why) && q.path === 'cpu-workers' && q.same && q.lines.length === 1 && says(q.lines[0]) && !q.selfTest; });
+  }
 } finally { await browser.close(); }
 
 writeResults('test-segmodel-c2', { results });

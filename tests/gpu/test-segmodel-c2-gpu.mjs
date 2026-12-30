@@ -15,12 +15,18 @@
 //      'unsupported', one line naming the op, no GPU self-test (at load neither)
 //   6. G2c: segGpuCacheFor and segGpuEncodeTile throw on an op they do not know and on one whose pipeline is absent; the core
 //      runs a model with every static op (c2-mix) on the GPU without a warning
+//   7. several frames (tattn; design v3 §4.4, ruling RP7): the clip of c2-tattn = the CPU's = PyTorch's for three availability
+//      cases; only the current frame available = one image without a clip = the one-frame model, bit for bit; unavailable slots
+//      full of NaN are not read; radius 0, 1, 3 and past the tile on 1x1, 5x7, 9x6 and 33x17 images; logits of ±80 and ±1000, gates
+//      of ±240, 24,576 tokens a query, 32 frames; the ops in the CPU's order in one submit; the slots in the tile plan; what the
+//      GPU leaves to the CPU (head dimension 130, 33 frames); the self-test runs the whole clip; an OOD feature inside a slotted
+//      buffer is read from the current frame's slot
 // Needs WebGPU; prints SKIP with the remediation without it.
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { launchPage, checkGpu } from '../lib/launch.mjs';
 import { writeResults } from '../lib/report.mjs';
-import { FIXTURES, C2_FIXTURES, asContract2, b64, gate2a, p99, readSegModel, writeSegModel } from '../lib/segmodel-fixture.mjs';
+import { FIXTURES, C2_FIXTURES, C2_TEMPORAL, asContract2, b64, gate2a, oneFrameModel, p99, readSegModel, splitKeyValueModel, writeSegModel } from '../lib/segmodel-fixture.mjs';
 
 const json = v => JSON.stringify(v), exp = v => (typeof v === 'number' ? v.toExponential(2) : String(v));
 const out = (name, from, channel, act) => ({ name, from, channel, act });
@@ -30,11 +36,13 @@ const norm = (id, from, act = 'none') => ({ id, op: 'instance_norm', in: [from],
 const add = (id, a, b, act = 'none') => ({ id, op: 'add', in: [a, b], act });
 const mul = (id, a, b) => ({ id, op: 'mul', in: [a, b] });
 const attn = (id, from, heads, window) => ({ id, op: 'attn', in: [from], heads, window });
+const tattn = (id, q, kvg, heads, radius) => ({ id, op: 'tattn', in: [q, kvg], heads, radius });
+const fr = o => ({ ...o, scope: 'frame' });
 
 // A contract-2 file of the given graph with seeded random weights (set: tensors by name instead). Its self-test is a 32x32
-// random image; real() writes the CPU interpreter's output for it into the file. feature: a conv that is no sigmoid output (the
+// random image per frame; real() writes the CPU interpreter's output for it into the file. feature: a conv that is no sigmoid output (the
 // GPU leaves such a graph to the CPU).
-function build({ ops, outputs = HEADS, feature, D = 0, halo = 2 ** D, tile = 64, set = {} }) {
+function build({ ops, outputs = HEADS, feature, D = 0, halo = 2 ** D, tile = 64, frames = 1, set = {} }) {
   const m = asContract2(readSegModel(readFileSync(FIXTURES.A.model)), { canonicalTile: tile, halo }), md = m.model, ch = { input: 1 };
   let s = 7; const rnd = a => a * (2 * ((s = (Math.imul(s, 1103515245) + 12345) >>> 0) / 4294967296) - 1), fill = (n, a) => Array.from({ length: n }, () => rnd(a));
   const t = (name, shape, a) => ({ name, dtype: 'F32', shape, bytes: Buffer.from(Float32Array.from(set[name] || a).buffer) });
@@ -42,14 +50,16 @@ function build({ ops, outputs = HEADS, feature, D = 0, halo = 2 ** D, tile = 64,
     ch[o.id] = o.op === 'conv2d' ? o.cout : o.op === 'concat' ? o.in.reduce((n, i) => n + ch[i], 0) : o.op === 'attn' ? (ch[o.in[0]] - 1) / 3 : ch[o.in[0]];
     const C = ch[o.id], n = o.op === 'conv2d' ? o.cin * o.k * o.k : 0;
     return o.op === 'conv2d' ? [t(o.id + '.weight', [C, o.cin, o.k, o.k], fill(C * n, 1.5 / Math.sqrt(n))), t(o.id + '.bias', [C], fill(C, 0.3))]
-      : o.op === 'instance_norm' ? [t(o.id + '.weight', [C], fill(C, 1.5)), t(o.id + '.bias', [C], fill(C, 1))] : [];
+      : o.op === 'instance_norm' ? [t(o.id + '.weight', [C], fill(C, 1.5)), t(o.id + '.bias', [C], fill(C, 1))]
+      : o.op === 'tattn' ? [t(o.id + '.bias_t', [o.heads, frames], fill(o.heads * frames, 1))] : [];
   });
   const F = ch[feature];
   md.id = 'synth'; md.name = 'Synthetic'; md.input.pad.multiple = 2 ** D;
+  if (frames > 1) md.input.frames = { count: frames, interval_s: { min: 1, max: 2 } };
   md.graph = { ops, outputs };
   md.ood = { ...md.ood, feature, window_px: 64, n_reference: 8 };
   m.tensors = [...weights, t('ood.mean', [F], new Array(F).fill(0)), t('ood.std', [F], new Array(F).fill(1)), t('ood.reference', [8, F], new Array(8 * F).fill(0)),
-    t('selftest.input', [1, 1, 32, 32], fill(1024, 2)), t('selftest.output', [1, outputs.length, 32, 32], new Array(outputs.length * 1024).fill(0))];
+    t('selftest.input', [frames, 1, 32, 32], fill(frames * 1024, 2)), t('selftest.output', [1, outputs.length, 32, 32], new Array(outputs.length * 1024).fill(0))];
   return writeSegModel(m);
 }
 // instance_norm, add and mul as members of concats (non-zero destination offsets) and reading single members of one (non-zero
@@ -77,13 +87,29 @@ const BUSY_ATTN = { D: 1, halo: 8, feature: 'k', ops: [
   conv('c', 'input', 1, 4, 3, 'relu'), attn('t', 'qa', 3, 4), { id: 'cat2', op: 'concat', in: ['c', 't'] }, { id: 'p', op: 'maxpool2d', in: ['cat2'] },
   conv('k', 'p', 10, 13, 3), conv('m', 'p', 10, 4, 3, 'relu'), attn('u', 'k', 1, 0), { id: 'cat3', op: 'concat', in: ['m', 'u'] }, { id: 'up', op: 'upsample2d', in: ['cat3'], mode: 'nearest' },
   conv('d', 'cat1', 23, 4, 3, 'relu'), { id: 'cat4', op: 'concat', in: ['d', 'up'] }, conv('head', 'cat4', 12, 2)] };
+const PROBES = ['pa', 'pb', 'pc', 'pd', 'pe', 'pf'].map((n, i) => out(n, 'probe', i, 'none'));
 // One attn of C channels at level 0, so an image of any size is a legal tile. q, k, v and g come from a 3x3 conv's 8 features, or
 // with set (the weights of that 1x1 conv) straight from the input. The probe's 6 outputs mix the op's C channels.
-const attnGraph = (C, heads, window, set) => ({ halo: 1, feature: 'a', set, outputs: [...HEADS, ...['pa', 'pb', 'pc', 'pd', 'pe', 'pf'].map((n, i) => out(n, 'probe', i, 'none'))],
+const attnGraph = (C, heads, window, set) => ({ halo: 1, feature: 'a', set, outputs: [...HEADS, ...PROBES],
   ops: [conv('a', 'input', 1, 8, 3), conv('qkv', set ? 'input' : 'a', set ? 1 : 8, 3 * C + 1), attn('t', 'qkv', heads, window), conv('probe', 't', C, 6), conv('head', 't', C, 2)] });
 // Logits of L·x_i·x_j in head 0 and -L·x_i·x_j in head 1 (C = 4: q = ±αx, k = αx with 2α²/√2 = L), plus log σ(G·x_j).
 const logitGraph = (L, window, G = 3) => { const a = Math.sqrt(L / Math.SQRT2);
   return attnGraph(4, 2, window, { 'qkv.weight': [a, a, -a, -a, a, a, a, a, 1, -0.5, 0.7, 2, G],'qkv.bias': [0, 0, 0, 0, 0, 0, 0, 0, 0.1, 0.2, -0.3, 0.4, 0] }); };
+// One tattn of C channels at level 0. q, k, v and g come from a 3x3 conv's 8 features, or with set (the weights of these 1x1
+// convs) straight from the frame.
+const tattnGraph = (C, heads, radius, { set, ...more } = {}) => ({ frames: 3, halo: 1, feature: 'a', set, outputs: [...HEADS, ...PROBES],
+  ops: [fr(conv('a', 'input', 1, 8, 3)), ...[['q', C], ['kvg', 2 * C + 1]].map(([id, n]) => fr(conv(id, set ? 'input' : 'a', set ? 1 : 8, n))), tattn('t', 'q', 'kvg', heads, radius),
+    conv('probe', 't', C, 6), conv('head', 't', C, 2)], ...more });
+// logitGraph()'s logits, values and gates with the keys of every frame.
+const tattnLogits = (L, radius, G = 3, more = {}) => { const a = Math.sqrt(L / Math.SQRT2);
+  return tattnGraph(4, 2, radius, { set: { 'q.weight': [a, a, -a, -a], 'q.bias': [0, 0, 0, 0], 'kvg.weight': [a, a, a, a, 1, -0.5, 0.7, 2, G], 'kvg.bias': [0, 0, 0, 0, 0.1, 0.2, -0.3, 0.4, 0] }, ...more }); };
+// Two tattn ops of head dimensions 2 and 4 at level 1. The first one's key/value source is a concat of two convs that a clip-scope and
+// a frame-scope op read as well (they get the current frame's), and its query source is the second one's key/value source.
+const BUSY_TATTN = { frames: 3, D: 1, halo: 8, feature: 'k', ops: [
+  fr(conv('e', 'input', 1, 6, 3)), fr(norm('n', 'e', 'relu')), fr({ id: 'p', op: 'maxpool2d', in: ['n'] }), fr(conv('k', 'p', 6, 6, 3)),
+  fr(conv('v1', 'k', 6, 11)), fr(conv('v2', 'k', 6, 8)), fr({ id: 'kv', op: 'concat', in: ['v1', 'v2'] }), fr(conv('r', 'kv', 19, 9)), tattn('t', 'r', 'kv', 3, 1),
+  fr(conv('w', 'r', 9, 4)), tattn('u', 'w', 'r', 1, 2), conv('y', 'kv', 19, 5), { id: 'cat', op: 'concat', in: ['t', 'u', 'y'] },
+  { id: 'up', op: 'upsample2d', in: ['cat'], mode: 'nearest' }, { id: 'cat2', op: 'concat', in: ['n', 'up'] }, conv('head', 'cat2', 24, 2)] };
 
 const { browser, page } = await launchPage();
 const results = [], failures = [], measured = {};
@@ -101,6 +127,10 @@ try {
       window.__eq = (a, b) => !!a && !!b && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
       window.__rnd = (n, seed, a = 2) => { const r = mulberry32(seed); return Float32Array.from({ length: n }, () => a * (2 * r() - 1)); };
       window.__cpu = (m, x, W, H) => segForwardTiled(m.compiled, x, W, H, Math.max(W, H), (t, w, h) => segRunSync(segForwardTile(m.compiled, m.wts, t, w, h)));
+      // the network on a one-tile clip, oldest frame first
+      window.__clipCpu = (m, frames, avail, W, H) => { const r = segRunSync(segForwardTile(m.compiled, m.wts, null, W, H, null, { frames, avail })); return { maps: r.out, feat: r.feat }; };
+      window.__clipGpu = async (m, frames, avail, W, H, o) => segForwardGpu(await getGpuEngine(), m, frames[frames.length - 1], W, H, { clip: { frames, avail }, ...o });
+      window.__same = (a, b) => __eq(a.maps, b.maps) && __eq(a.feat, b.feat);
       window.__cmp = (m, a, ref) => { const outs = m.compiled.outputs, n = ref.maps.length / outs.length;
         const g = outs.map((q, k) => gate2a(a.maps.subarray(k * n, (k + 1) * n), ref.maps.subarray(k * n, (k + 1) * n), { sigmoid: q.act === 'sigmoid' })), f = gate2a(a.feat, ref.feat, { sigmoid: false });
         return { pass: g.every(r => r.pass) && f.pass, max: Math.max(...g.map(r => r.max)), p99: Math.max(...g.map(r => r.p99)), feat: f.max, tiles: a.tiles, outs: g }; };
@@ -112,7 +142,7 @@ try {
       return { adapter: [i.vendor, i.architecture, i.device, i.description].filter(Boolean).join(' / ') || '(not reported)', limits: e.limits, wg2D: e.wg2D, wg1D: e.wg1D }; });
     console.log(`  adapter: ${env.adapter}; wg2D ${env.wg2D.join('x')}, wg1D ${env.wg1D}`);
     const real = async spec => {
-      const buf = build(spec), o = await page.evaluate(async b => { const m = await __ld(b, { deferSelfTest: true }), s = m.selftest; return Array.from(segRunSync(segForwardTile(m.compiled, m.wts, s.input, s.W, s.H)).out); }, b64(buf));
+      const buf = build(spec), o = await page.evaluate(async b => { const m = await __ld(b, { deferSelfTest: true }), s = m.selftest; return Array.from(segRunSync(segForwardTile(m.compiled, m.wts, s.input, s.W, s.H, null, segSelfTestClip(m.compiled, s.input, s.W, s.H))).out); }, b64(buf));
       const m = readSegModel(buf); m.tensors.find(t => t.name === 'selftest.output').bytes = Buffer.from(Float32Array.from(o).buffer);
       return b64(writeSegModel(m));
     };
@@ -326,7 +356,7 @@ try {
     record('Load model with head dimension 130: loaded, no GPU self-test started, no warning', !wide.err && wide.load.loaded && !wide.load.selfTest && wide.load.warn.length === 0, json(wide));
 
     // 6. G2c.
-    const g2c = await run(async ({ b, mix }) => {
+    const g2c = await run(async ({ b, mix, temporal }) => {
       const engine = await getGpuEngine(), m = await __ld(b), s = m.selftest, E = Math.max(s.W, s.H), [TX, TY] = engine.wg2D, res = { absent: {} };
       const msg = f => { try { f(); return null; } catch (e) { return e.message; } };
       const pipes = await segGpuPipelines(engine, TX, TY, m.compiled), cache = segGpuCacheFor(engine, m, E), c1 = await segGpuPipelines(engine, TX, TY);
@@ -346,13 +376,182 @@ try {
       try { const p = await segGpuPipelines(engine, TX, TY, mx.compiled), k = segGpuCacheFor(engine, mx, Math.max(q.W, q.H));
         res.absent.attn = !!p.attn && msg(() => segGpuEncodeTile(engine, k, { ...p, attn: undefined }, mx.compiled, q.input, q.W, q.H, TX, TY, 0)); }
       catch (e) { res.absent.attn = e.message; } finally { destroySegGpuCache(); }
+      try { const mt = await __ld(temporal), t = mt.selftest, p = await segGpuPipelines(engine, TX, TY, mt.compiled), k = segGpuCacheFor(engine, mt, Math.max(t.W, t.H));
+        res.absent.tattn = !!p.tattn && msg(() => segGpuEncodeTile(engine, k, { ...p, tattn: undefined }, mt.compiled, t.input.subarray(2 * t.W * t.H), t.W, t.H, TX, TY, 0)); }
+      catch (e) { res.absent.tattn = e.message; } finally { destroySegGpuCache(); }
       return res;
-    }, { b: busy, mix: fx('c2-mix') });
+    }, { b: busy, mix: fx('c2-mix'), temporal: b64(readFileSync(C2_TEMPORAL['c2-tattn'].model)) });
     record('G2c: an unknown op throws, naming it, in segGpuEncodeTile and segGpuCacheFor; the unchanged graph encodes', !g2c.err && g2c.control === null && /unknown op bogus/.test(g2c.unknown || '') && /unknown op bogus/.test(g2c.cache || ''), json(g2c));
-    record('G2c: an op whose pipeline is absent throws, naming it (instance_norm, add, mul, conv2d, attn)', !g2c.err && Object.keys(g2c.absent).length === 5 && Object.entries(g2c.absent).every(([op, t]) => typeof t === 'string' && t.startsWith('segGpuEncodeTile: ') && t.includes('no pipeline for op ' + op)), json(g2c));
+    record('G2c: an op whose pipeline is absent throws, naming it (instance_norm, add, mul, conv2d, attn, tattn)', !g2c.err && Object.keys(g2c.absent).length === 6 && Object.entries(g2c.absent).every(([op, t]) => typeof t === 'string' && t.startsWith('segGpuEncodeTile: ') && t.includes('no pipeline for op ' + op)), json(g2c));
     record('a contract-1 run compiles the five contract-1 pipelines only', !g2c.err && json(g2c.c1) === json(['k1', 'k3', 'k3c1', 'pool', 'up']), json(g2c));
     record(`c2-mix (every static op, attn included): the core runs it on the GPU without a warning, = the CPU's maps within gate 2a (max ${exp(g2c.mix?.fg.max)}, ${exp(g2c.mix?.dist.max)})`,
       !g2c.err && g2c.mix.path === 'gpu' && g2c.mix.warn.length === 0 && g2c.mix.fg.pass && g2c.mix.dist.pass && g2c.mix.alive, json(g2c));
+    // 7. Several frames. c2-tattn's cases file holds the kit's PyTorch output for each availability.
+    const T3 = C2_TEMPORAL['c2-tattn'], TC = JSON.parse(readFileSync(T3.cases, 'utf8')), temporal = b64(readFileSync(T3.model)), kit = TC.cases.map(k => k.output);
+    const one = b64(writeSegModel(oneFrameModel(readSegModel(readFileSync(T3.model)), Buffer.from(kit[2], 'base64'))));
+    const AV = [...TC.cases.map(k => k.avail), [1, 0, 1]], worst = (r, k = 'max') => exp(r.rows && Math.max(...r.rows.map(q => q[k])));
+    for (const [i, avail] of TC.cases.map((k, i) => [i, k.avail])) {
+      const r = await run(async ({ b, avail, kit }) => {
+        const m = await __ld(b), { input, W, H } = m.selftest, n = W * H, frames = [0, 1, 2].map(t => input.slice(t * n, (t + 1) * n)), g = await __clipGpu(m, frames, avail, W, H);
+        return { cpu: __cmp(m, g, __clipCpu(m, frames, avail, W, H)), torch: __cmp(m, g, { maps: new Float32Array(__buf(kit)), feat: g.feat }) };
+      }, { b: temporal, avail, kit: kit[i] });
+      measured['c2-tattn ' + avail.join('')] = r;
+      record('c2-tattn, frames available ' + json(avail) + ': the GPU clip = the CPU clip (max ' + exp(r.cpu?.max) + ' p99 ' + exp(r.cpu?.p99) + ' feat ' + exp(r.cpu?.feat) + ') and = PyTorch (max ' + exp(r.torch?.max) + '), within gate 2a',
+        !r.err && r.cpu.pass && r.torch.pass, json(r));
+    }
+    const alone1 = await run(async ({ b, one }) => {
+      const engine = await getGpuEngine(), m = await __ld(b), m1 = await __ld(one), { input, W, H } = m.selftest, n = W * H, frames = [0, 1, 2].map(t => input.slice(t * n, (t + 1) * n)), cur = frames[2], a = [0, 0, 1];
+      const g = await __clipGpu(m, frames, a, W, H), all = await __clipGpu(m, frames, [1, 1, 1], W, H), again = await __clipGpu(m, [null, null, cur], a, W, H), image = await segForwardGpu(engine, m, cur, W, H), g1 = await segForwardGpu(engine, m1, cur, W, H);
+      return { again: __same(g, again), image: __same(g, image), one: __same(g, g1), T: [m.compiled.frames.count, m1.compiled.frames.count], differs: !__eq(g.maps, all.maps) };
+    }, { b: temporal, one });
+    record('c2-tattn with only the current frame available: a second run, one image without a clip and the one-frame model give the same bits', !alone1.err && alone1.again && alone1.image && alone1.one && json(alone1.T) === '[3,1]' && alone1.differs, json(alone1));
+    const nan = await run(async b => {
+      const engine = await getGpuEngine(), m = await __ld(b), c = m.compiled, { input, W, H } = m.selftest, n = W * H, frames = [0, 1, 2].map(t => input.slice(t * n, (t + 1) * n)), none = new Float32Array(n).fill(NaN);
+      const cur = await __clipGpu(m, frames, [0, 0, 1], W, H), two = await __clipGpu(m, frames, [0, 1, 1], W, H), k = _segGpuCache, buf = k.bufs[c.tSlotted[0]];
+      const poison = () => engine.write(buf, 0, new Float32Array(buf.size / 4).fill(NaN)), run = async (...a) => { poison(); return __clipGpu(m, ...a, W, H); }, fin = r => r.maps.every(Number.isFinite) && r.feat.every(Number.isFinite);
+      const p1 = await run([none, none, frames[2]], [0, 0, 1]), p2 = await run([none, frames[1], frames[2]], [0, 1, 1]), kept = _segGpuCache === k;
+      // the control: the same run with the availability mask (word 12 of tattn's uniforms) opened reads the poisoned slots
+      const ran = c.ops.filter(o => o.op !== 'concat'), at = k.uniformBuf.size - 256 * (ran.length - ran.findIndex(o => o.op === 'tattn')), write = engine.write; let was = null, open;
+      engine.write = (q, off, data) => { if (q === k.uniformBuf && off === at) { const u = new Uint32Array(data.slice(0)); was = u[12]; u[12] = 7; data = u.buffer; } write(q, off, data); };
+      try { open = await run([none, none, frames[2]], [0, 0, 1]); } finally { engine.write = write; }
+      return { slots: c.bufs[c.tSlotted[0]].slots, kept, one: __same(p1, cur) && fin(p1), two: __same(p2, two) && fin(p2), was, seen: !__eq(open.maps, cur.maps) };
+    }, temporal);
+    record('unavailable frames and their slots, full of NaN, are never read: finite, and the same bits as with clean slots; opening the availability mask shows them', !nan.err && nan.slots === 3 && nan.kept && nan.one && nan.two && nan.was === 4 && nan.seen, json(nan));
+
+    // Tokens past the tile's edge are left out, not clamped: at radius 3 most of a 5x7 tile's queries have some.
+    const odd = [[1, 1], [5, 7], [9, 6], [33, 17]];
+    for (const [radius, other] of [[0, 1], [1, 2], [3, 2], [2 ** 40, 5]]) {
+      const r = await run(async ({ b, other, odd, AV }) => {
+        const m = await __ld(b), mo = await __ld(other), rows = [];
+        for (const [W, H] of odd) for (const avail of AV) { const frames = [21, 22, 23].map(s => __rnd(W * H, s)), cpu = __clipCpu(m, frames, avail, W, H), o = __clipCpu(mo, frames, avail, W, H);
+          rows.push({ W, H, avail, ...__cmp(m, await __clipGpu(m, frames, avail, W, H), cpu), other: cpu.maps.reduce((d, v, i) => Math.max(d, Math.abs(v - o.maps[i])), 0) }); }
+        return { rows };
+      }, { b: await real(tattnGraph(6, 3, radius)), other: await real(tattnGraph(6, 3, other)), odd, AV });
+      measured['tattn radius ' + radius] = r;
+      record('tattn, radius ' + (radius > 99 ? '2^40 (the whole tile)' : radius) + ', on 1x1, 5x7, 9x6 and 33x17 images, four availabilities: = CPU within gate 2a (max ' + worst(r) + ')',
+        !r.err && r.rows.length === 16 && r.rows.every(q => q.pass && (q.W < 9 || q.other > 1e-3)), json(r));
+    }
+    for (const [name, spec, sizes] of [['c2-tattn', null, [[2, 2], [10, 6], [34, 48]]], ['two tattn ops, a key/value source that is a concat with other readers', BUSY_TATTN, [[2, 2], [10, 6], [34, 48]]]]) {
+      const r = await run(async ({ b, sizes, AV }) => {
+        const engine = await getGpuEngine(), m = await __ld(b), rows = [], images = [];
+        for (const [W, H] of sizes) for (const avail of AV) { const frames = [31, 32, 33].map(s => __rnd(W * H, s)); rows.push({ W, H, avail, ...__cmp(m, await __clipGpu(m, frames, avail, W, H), __clipCpu(m, frames, avail, W, H)) }); }
+        for (const [W, H] of [[34, 48], [132, 100]]) { const x = __rnd(W * H, 34); images.push({ W, H, ...__cmp(m, await segForwardGpu(engine, m, x, W, H), await __cpu(m, x, W, H)) }); }
+        return { rows, images, slotted: m.compiled.tSlotted.length };
+      }, { b: spec ? await real(spec) : temporal, sizes, AV });
+      measured[name + ', random clips'] = r;
+      record(name + ': random clips of 2x2, 10x6 and 34x48, four availabilities, = CPU within gate 2a (max ' + worst(r) + ', feat ' + worst(r, 'feat') + ')', !r.err && r.rows.length === 12 && r.rows.every(q => q.pass) && r.slotted === (spec ? 2 : 1), json(r));
+      record(name + ' on one image, 34x48 and 132x100 (' + r.images?.[1].tiles + ' tiles): = the CPU, which has only the current frame available too, within gate 2a (max ' + exp(r.images && Math.max(...r.images.map(q => q.max))) + ')',
+        !r.err && r.images.every(q => q.pass) && r.images[1].tiles > 1, json(r));
+    }
+    // The OOD feature is a conv in tattn's key/value concat, so it lives in a buffer with a slot per frame: bott.kv at channel 0, v2 at 11.
+    for (const [name, b] of [['c2-tattn tapping bott.kv', b64(writeSegModel(splitKeyValueModel(readSegModel(readFileSync(T3.model)), { tapKv: true })))], ['the two-tattn graph tapping v2', await real({ ...BUSY_TATTN, feature: 'v2' })]]) {
+      const r = await run(async ({ b, AV }) => {
+        const engine = await getGpuEngine(), m = await __ld(b), c = m.compiled, { input, W, H } = m.selftest, n = W * H, frames = [0, 1, 2].map(t => input.slice(t * n, (t + 1) * n)), rows = [], loc = c.loc[c.featOp];
+        const old = __clipCpu(m, [null, null, frames[0]], [0, 0, 1], W, H).feat, far = f => f.reduce((d, v, i) => Math.max(d, Math.abs(v - old[i])), 0);
+        for (const avail of AV) { const g = await __clipGpu(m, frames, avail, W, H), cpu = __clipCpu(m, frames, avail, W, H); rows.push({ avail, ...__cmp(m, g, cpu), old: far(cpu.feat) }); }
+        const image = __cmp(m, await segForwardGpu(engine, m, frames[2], W, H), await __cpu(m, frames[2], W, H));     // slot 0 still holds an earlier run's frame
+        const k = logHistory.length; $('useGpu').checked = true;
+        const l = await loadSegModel(new File([__buf(b)], 'tap.safetensors')); if (l.gpuSelfTest === null) await new Promise(r => setTimeout(r, 300)); await l.gpuSelfTest;
+        return { rows, image, slots: c.bufs[loc.buf].slots, ch: loc.ch, gpuOk: l.gpuOk, lines: logHistory.slice(k).filter(e => e.type === 'log' && e.text.includes('GPU')).map(e => e.text) };
+      }, { b, AV });
+      measured[name] = r;
+      record(name + ', a feature in a buffer of ' + r.slots + ' slots: the GPU feature map = the CPU\'s, the current frame\'s, at four availabilities and on one image (feat max ' + worst(r, 'feat') + ', ' + exp(r.image?.feat) + '; the oldest frame\'s is ' + exp(r.rows?.[0].old) + ' off)',
+        !r.err && r.slots === 3 && r.rows.length === 4 && r.rows.every(q => q.pass && q.old > 0.1) && r.image.pass, json(r));
+      record(name + ': Load model passes the GPU self-test without a warning', !r.err && r.gpuOk === true && r.lines.length === 1 && r.lines[0].startsWith('Segmentation model: GPU self-test passed for '), json({ gpuOk: r.gpuOk, lines: r.lines, err: r.err }));
+    }
+    for (const [L, radius] of [[80, 1], [80, 40], [1000, 1], [1000, 40]]) {
+      const r = await run(async ({ b, L }) => {
+        const m = await __ld(b), W = 33, H = 17, n = W * H, u = __rnd(3 * n, 24, 1), rows = [];
+        const f = { signs: i => Math.sign(u[i]) * (L > 100 ? 1 : 1 - 0.1 * Math.abs(u[i])), rising: i => 0.1 + 0.9 * i / (3 * n), falling: i => 1 - 0.9 * i / (3 * n) };
+        for (const k in f) { const frames = [0, 1, 2].map(t => Float32Array.from({ length: n }, (_, i) => f[k](t * n + i))), g = await __clipGpu(m, frames, [1, 1, 1], W, H); rows.push({ k, ...__cmp(m, g, __clipCpu(m, frames, [1, 1, 1], W, H)), finite: g.maps.every(Number.isFinite) }); }
+        return { rows };
+      }, { b: await real(tattnLogits(L, radius)), L });
+      measured['tattn logits ' + L + ' radius ' + radius] = r;
+      record('tattn, logits up to ±' + L + ', radius ' + radius + ': no NaN or Inf, = CPU within gate 2a (max ' + worst(r) + ')', !r.err && r.rows.length === 3 && r.rows.every(q => q.pass && q.finite), json(r));
+    }
+    const gates = await run(async b => {
+      const m = await __ld(b), rows = [];
+      for (const s of [-1, 1]) { const frames = [25, 26, 27].map(k => __rnd(54, k, 1).map(v => s * (1.5 + 0.5 * v))), g = await __clipGpu(m, frames, [1, 1, 1], 6, 9); rows.push({ s, ...__cmp(m, g, __clipCpu(m, frames, [1, 1, 1], 6, 9)), finite: g.maps.every(Number.isFinite) }); }
+      return { rows };
+    }, await real(tattnLogits(0.5, 2, 120)));
+    measured['tattn gates of ±240'] = gates;
+    record('tattn, every gate logit between -120 and -240, or between 120 and 240: no NaN or Inf, = CPU within gate 2a (max ' + worst(gates) + ')', !gates.err && gates.rows.every(q => q.pass && q.finite), json(gates));
+    // As attn's 16,384-token row: each frame holds two pixel values in equal numbers, so its 2-pixel clip on the CPU is the reference.
+    const many = await run(async b => {
+      const m = await __ld(b), W = 128, H = 64, n = W * H, rows = [];
+      for (const [id, pairs, at] of [['flat fields', [[0.7, 0.7], [0.7, 0.7], [0.7, 0.7]], i => i & 1], ['two flat halves', [[0.1, 0.7], [0.3, 0.9], [0.1, 0.7]], i => (i < n / 2 ? 0 : 1)]]) {
+        const two = __clipCpu(m, pairs.map(q => Float32Array.from(q)), [1, 1, 1], 2, 1), t0 = performance.now(), g = await __clipGpu(m, pairs.map(q => Float32Array.from({ length: n }, (_, i) => q[at(i)])), [1, 1, 1], W, H), ms = performance.now() - t0;
+        const outs = m.compiled.outputs.map((q, k) => gate2a(g.maps.subarray(k * n, (k + 1) * n), Float32Array.from({ length: n }, (_, i) => two.maps[2 * k + at(i)]), { sigmoid: q.act === 'sigmoid' }));
+        rows.push({ id, pass: outs.every(q => q.pass), max: Math.max(...outs.map(q => q.max)), p99: Math.max(...outs.map(q => q.p99)), ms }); }
+      return { rows };
+    }, await real(tattnLogits(4, 200, 3, { tile: 128 })));
+    measured['tattn, 24,576 tokens'] = many;
+    record('tattn, 24,576 tokens a query (three 128x64 frames): = the same tokens\' 2-pixel clip on the CPU within gate 2a (' + many.rows?.map(q => q.id + ' max ' + exp(q.max)).join(', ') + '; ' + many.rows?.[0].ms.toFixed(0) + ' ms on the GPU)', !many.err && many.rows.length === 2 && many.rows.every(q => q.pass), json(many));
+
+    // The passes: every op of the CPU's forward in its order, one submit, each available frame uploaded once; and the slots in the plan.
+    const order = await run(async b => {
+      const engine = await getGpuEngine(), m = await __ld(b), c = m.compiled, W = 10, H = 6, frames = [41, 42, 43].map(s => __rnd(W * H, s)), rows = [], proto = GPUComputePassEncoder.prototype, set = proto.setBindGroup, submit = engine.submit;
+      for (const avail of [[1, 1, 1], [0, 1, 1], [1, 0, 1], [0, 0, 1]]) {
+        const want = [...segForwardTile(c, m.wts, null, W, H, null, { frames, avail })].map(i => 'seg:' + c.ops[i].id), got = []; let submits = 0;
+        proto.setBindGroup = function (i, g, ...a) { got.push(g.label); return set.call(this, i, g, ...a); }; engine.submit = q => { submits++; submit(q); };
+        try { await __clipGpu(m, frames.map((f, t) => (avail[t] ? f : null)), avail, W, H); } finally { proto.setBindGroup = set; engine.submit = submit; }
+        rows.push({ avail, n: want.length, same: JSON.stringify(want) === JSON.stringify(got), submits });
+      }
+      const err = async (...a) => __clipGpu(m, ...a).then(() => null, e => e.message), f = frames;
+      const made = [], mk = engine.mkBuf; let gone = 0; destroySegGpuCache();
+      engine.mkBuf = (...a) => { const q = mk(...a), d = q.destroy.bind(q); made.push(a[2]); q.destroy = () => { gone++; d(); }; return q; };
+      try { await __clipGpu(m, f, [1, 1, 1], W, H); destroySegGpuCache(); } finally { engine.mkBuf = mk; }
+      return { rows, made: made.length, gone, noCurrent: await err(f, [1, 1, 0], W, H), short: await err(f.slice(1), [1, 1], W, H), tiles: await err([51, 52, 53].map(s => __rnd(132 * 100, s)), [1, 1, 1], 132, 100), alive: engine.available };
+    }, await real(BUSY_TATTN));
+    record('the encoder runs the frame-scope ops once per available earlier frame, then every op, in the CPU\'s order and in one submit (' + order.rows?.map(q => q.n).join(', ') + ' dispatches)', !order.err && order.rows.every(q => q.same && q.submits === 1) && new Set(order.rows.map(q => q.n)).size === 3, json(order));
+    record('a clip without its current frame, of two frames, or on an image of several tiles throws; every buffer is destroyed with the cache', !order.err && /current/.test(order.noCurrent) && /3 frames/.test(order.short) && /one tile/.test(order.tiles) && order.alive && order.made > 0 && order.gone === order.made, json(order));
+    // kvg holds 13 channels x 3 slots x 2x2 floats = 624 bytes, more than any other buffer or op.
+    const slots = await run(async b => {
+      const engine = await getGpuEngine(), m = await __ld(b), c = m.compiled, i = c.ops.findIndex(o => o.op === 'tattn'), lim = v => ({ limitsOverride: { maxStorageBufferBindingSize: v } }), W = 2, H = 2, frames = [61, 62, 63].map(s => __rnd(4, s));
+      const plan = segGpuWeightPlan(m, segGpuLimits(engine, lim(624).limitsOverride)), a = await __clipGpu(m, frames, [1, 1, 1], W, H, lim(624)), d = await __clipGpu(m, frames, [1, 1, 1], W, H), over = segGpuPlan(engine, m, W, H, lim(620)), el = await segGpuEligibility(m, over, engine, () => {}, lim(620));
+      return { fits: segGpuPlan(engine, m, W, H, lim(624)), over, el, chunk: plan.opChunk[i], chunks: plan.chunks.length, local: plan.opLocalOff[i].btOff, global: c.ops[i].btOff, eq: __same(a, d), cpu: __cmp(m, a, __clipCpu(m, frames, [1, 1, 1], W, H)) };
+    }, await real(tattnGraph(6, 3, 1)));
+    record('the tile plan holds the slotted key/value buffer (624 bytes) against the one-buffer limit: 624 fits, 620 does not, reason limits', !slots.err && slots.fits === 2 && slots.over === null && slots.el.eligible === false && slots.el.reason === 'limits', json(slots));
+    record('bias_t in weight chunk ' + slots.chunk + ' of ' + slots.chunks + ' at offset ' + slots.local + ' (' + slots.global + ' in model.wts): the bits of the one-chunk run, = CPU within gate 2a', !slots.err && slots.chunk > 0 && slots.local !== slots.global && slots.eq && slots.cpu.pass, json(slots));
+    const rows2 = await run(async b => {
+      const engine = await getGpuEngine(), m = await __ld(b), L = engine.limits, keep = L.maxComputeWorkgroupsPerDimension, frames = [71, 72, 73].map(s => __rnd(33 * 17, s)), one = await __clipGpu(m, frames, [1, 1, 1], 33, 17), groups = Math.ceil(3 * 33 * 17 / engine.wg1D), max = Math.ceil(Math.sqrt(groups)) + 1; let many;
+      destroySegGpuCache();
+      try { L.maxComputeWorkgroupsPerDimension = max; many = await __clipGpu(m, frames, [1, 1, 1], 33, 17); } finally { L.maxComputeWorkgroupsPerDimension = keep; }
+      return { max, groups, eq: __same(one, many) };
+    }, await real(tattnGraph(6, 3, 1)));
+    record('tattn dispatched in two dimensions (' + rows2.groups + ' workgroups, ' + rows2.max + ' per dimension) = in one, bit for bit', !rows2.err && rows2.groups > rows2.max && rows2.eq, json(rows2));
+
+    // What fits the kernel: 128 channels a head (RP6), 32 frames (one bit each in the availability mask).
+    for (const [label, spec] of [['256 channels in 2 heads', tattnGraph(256, 2, 1)], ['32 frames', tattnGraph(6, 3, 1, { frames: 32 })]]) {
+      const r = await run(async b => {
+        const engine = await getGpuEngine(), m = await __ld(b), T = m.compiled.frames.count, W = 9, H = 7, frames = Array.from({ length: T }, (_, t) => __rnd(W * H, 80 + t)), rows = [];
+        const el = await segGpuEligibility(m, segGpuPlan(engine, m, W, H), engine, () => {});
+        for (const f of [() => 1, t => t % 3 === 1, t => t === 0, () => 0]) { const avail = frames.map((_, t) => t === T - 1 || !!f(t)); rows.push(__cmp(m, await __clipGpu(m, frames, avail, W, H), __clipCpu(m, frames, avail, W, H))); }
+        return { el, rows };
+      }, await real(spec));
+      measured['tattn, ' + label] = r;
+      record('tattn, ' + label + ': eligible, = CPU within gate 2a at four availabilities (max ' + worst(r) + ')', !r.err && r.el === true && r.rows.every(q => q.pass), json(r));
+    }
+    for (const [label, spec, parts] of [['a head dimension of 130', tattnGraph(130, 1, 1), ['op t ', '130', '128']], ['33 frames', tattnGraph(6, 3, 1, { frames: 33 }), ['33 frames', '32']]]) {
+      const r = await run(async b => {
+        const engine = await getGpuEngine(), m = await __ld(b), img = __rnd(40 * 40, 28), el = await segGpuEligibility(m, segGpuPlan(engine, m, 40, 40), engine, () => {});
+        const direct = await segForwardGpu(engine, m, img, 40, 40).then(() => null, e => e.message), g = await __core(m, img, 40, 40, { useGpu: true }), cpu = await __core(m, img, 40, 40, { cpuOnly: true });
+        return { el, direct, path: g.path, reasons: g.reasons, warn: g.warn, eq: __eq(g.r.maps.fg, cpu.r.maps.fg) && __eq(g.r.maps.dist, cpu.r.maps.dist), selfTest: m.gpuSelfTest !== null || m.gpuOk !== null };
+      }, await real(spec)), says = t => parts.every(s => (t || '').includes(s));
+      record('tattn with ' + label + ': not eligible (unsupported), no GPU self-test, the core runs on the CPU after one line: ' + r.warn?.[0],
+        !r.err && r.el.eligible === false && r.el.reason === 'unsupported' && says(r.el.why) && says(r.direct) && r.path !== 'gpu' && json(r.reasons) === '["unsupported"]' && r.warn.length === 1 && says(r.warn[0]) && r.eq && !r.selfTest, json(r));
+    }
+    // The self-test's expected output needs all three frames: the current one alone is far off it.
+    const load = await run(async b => {
+      const n = logHistory.length; $('useGpu').checked = true;
+      const m = await loadSegModel(new File([__buf(b)], 'c2-tattn.safetensors')); if (m.gpuSelfTest === null) await new Promise(r => setTimeout(r, 300)); await m.gpuSelfTest;
+      const { input, output, W, H } = m.selftest, x = __rnd(40 * 40, 29), cur = __clipCpu(m, [null, null, input.subarray(2 * W * H)], [0, 0, 1], W, H).maps, sg = { sigmoid: true };
+      const res = { gpuOk: m.gpuOk, lines: logHistory.slice(n).filter(e => e.type === 'log' && e.text.includes('GPU')).map(e => e.text), alone: cur.reduce((d, v, i) => Math.max(d, Math.abs(v - output[i])), 0) };
+      const g = await __core(m, x, 40, 40, { useGpu: true }), cpu = await __core(m, x, 40, 40, { cpuOnly: true });
+      return { ...res, path: g.path, warn: g.warn, fg: gate2a(g.r.maps.fg, cpu.r.maps.fg, sg), dist: gate2a(g.r.maps.dist, cpu.r.maps.dist, sg) };
+    }, temporal);
+    record('Load model with c2-tattn: the GPU self-test runs the whole clip and passes (the current frame alone is ' + exp(load.alone) + ' off): ' + load.lines?.[0], !load.err && load.gpuOk === true && load.alone > 0.01 && load.lines.length === 1 && load.lines[0].startsWith('Segmentation model: GPU self-test passed for '), json(load));
+    record('segmentWithModelCore with c2-tattn on one image: on the GPU without a warning, = the CPU\'s maps within gate 2a (max ' + exp(load.fg?.max) + ', ' + exp(load.dist?.max) + ')', !load.err && load.path === 'gpu' && load.warn.length === 0 && load.fg.pass && load.dist.pass, json(load));
     writeResults('test-segmodel-c2-gpu', { env, results, measured });
   }
 } finally { await browser.close(); }
