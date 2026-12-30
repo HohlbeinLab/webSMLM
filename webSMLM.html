@@ -14880,6 +14880,49 @@ fn main(@builtin(workgroup_id) wid:vec3u, @builtin(local_invocation_index) li:u3
     dst[p.outOff+c*n+i]=y;
   }
 }`;
+// segAttn(): one thread per (query pixel, head) of D = C/heads channels, over the tokens of the query's window. The softmax is
+// taken online: m is the largest logit so far, s and acc are the sums of exp(logit − m) and of that times v, and a new largest
+// logit rescales both, so no exp overflows and nothing is stored per token. Both sums are compensated (Kahan; sLost and lost
+// hold the rounding errors): plain f32 sums over a 128×128 window of a flat image miss the CPU by more than §4.6 allows.
+// window is ≥ 1 here (segGpuEncodeTile() turns 0, the whole tile, into its longer side). acc has a fixed size because WGSL
+// sizes only workgroup arrays by an override.
+const SEG_GPU_MAX_HEAD_DIM=128;
+const WGSL_SEG_ATTN=`
+struct P { C:u32, heads:u32, window:u32, W:u32, H:u32, srcOff:u32, dstOff:u32, strideX:u32 }
+@group(0) @binding(0) var<uniform> p:P;
+@group(0) @binding(1) var<storage,read> src:array<f32>;
+@group(0) @binding(2) var<storage,read_write> dst:array<f32>;
+override WG:u32=64u;
+override D:u32=1u;
+var<private> acc:array<f32,${SEG_GPU_MAX_HEAD_DIM}>;      // both start at zero
+var<private> lost:array<f32,${SEG_GPU_MAX_HEAD_DIM}>;
+fn logSigmoid(g:f32) -> f32 {
+  if(g>=0.0){ return -log(1.0+exp(-g)); }
+  return g-log(1.0+exp(g));
+}
+@compute @workgroup_size(WG)
+fn main(@builtin(global_invocation_id) id:vec3u){
+  let t=id.x+id.y*p.strideX; let n=p.W*p.H; if(t>=p.heads*n){ return; }
+  let h=t/n; let i=t-h*n; let qy=i/p.W; let qx=i-qy*p.W;
+  let x0=qx-qx%p.window; let x1=min(x0+p.window, p.W);
+  let y0=qy-qy%p.window; let y1=min(y0+p.window, p.H);
+  let q=p.srcOff+h*D*n; let k=q+p.C*n; let v=k+p.C*n; let g=p.srcOff+3u*p.C*n;
+  let inv=1.0/sqrt(f32(D));
+  var m=0.0; var s=0.0; var sLost=0.0;
+  for(var ky=y0; ky<y1; ky++){ for(var kx=x0; kx<x1; kx++){
+    let j=ky*p.W+kx;
+    var d=0.0; for(var e=0u; e<D; e++){ d+=src[q+e*n+i]*src[k+e*n+j]; }
+    let l=d*inv+logSigmoid(src[g+j]);
+    if(s==0.0){ m=l; }                               // the first token; s >= 1 from then on
+    let r=exp(-abs(l-m)); let up=l>m;
+    let a=select(1.0, r, up); let w=select(r, 1.0, up);
+    let s0=s*a; let ys=w-sLost*a; s=s0+ys; sLost=(s-s0)-ys; m=max(m,l);
+    for(var e=0u; e<D; e++){
+      let b=acc[e]*a; let y=w*src[v+e*n+j]-lost[e]*a; let u=b+y; lost[e]=(u-b)-y; acc[e]=u;
+    }
+  }}
+  for(var e=0u; e<D; e++){ dst[p.dstOff+(h*D+e)*n+i]=acc[e]/s; }
+}`;
 function segGpuArenaBudget(){ return isMemoryConstrainedDevice() ? 128*1048576 : SEG_GPU_ARENA_BYTES; }
 // engine.limits, lowered by a test-only override (never raised).
 function segGpuLimits(engine, override){ const L={...engine.limits}; for(const k in override||{}) L[k]=Math.min(L[k], override[k]); return L; }
@@ -14925,7 +14968,7 @@ function segGpuWeightProblem(model, limits){
   return `op ${model.compiled.ops[s.i].id} has ${(4*(s.end-s.start)).toLocaleString()} bytes of weights, over the ${segGpuMaxBuffer(limits).toLocaleString()} bytes one buffer can hold on this GPU`;
 }
 // Explicit layouts, cached on the engine: conv = uniform + two read-only inputs + dst (conv and instance_norm: src and
-// weights; add and mul: their two inputs); elem = uniform + src + dst (pool, upsample). Shared by every pipeline of a
+// weights; add and mul: their two inputs); elem = uniform + src + dst (pool, upsample, attn). Shared by every pipeline of a
 // kind, so one bind group per op serves each workgroup-size variant.
 function segGpuLayouts(engine){
   if(engine._segLayouts) return engine._segLayouts;
@@ -14941,18 +14984,22 @@ function segGpuLayouts(engine){
 // The pipelines for workgroup tile TX×TY: 3×3 convs (8 input channels per chunk, or 1 when cin < 8), 1×1 convs, max-pool
 // and upsample, plus those of the contract-2 ops the compiled graph c has. Keys encode every template parameter
 // (gpuCompilePipeline() caches by key). instance_norm has one workgroup for a whole channel, so it takes the largest the
-// device allows, not wg1D (tuned on the fit kernel).
+// device allows, not wg1D (tuned on the fit kernel). attn: one pipeline per head dimension, {D: pipeline}; throws on one the
+// kernel cannot hold.
 async function segGpuPipelines(engine, TX, TY, c=null){
+  const wide=c && segGpuAttnProblem(c); if(wide) throw new Error(wide);
+  const dims=c ? [...new Set(c.ops.filter(o=>o.op==='attn').map(o=>o.ch/o.heads))] : [];
   const L=segGpuLayouts(engine), wgMem=engine.limits.maxComputeWorkgroupStorageSize, has=op=>!!c && c.ops.some(o=>o.op===op);
   const conv=(K, CIB)=>engine.compilePipeline(`seg-conv-k${K}-co8-ci${CIB}-${TX}x${TY}`, wgslSegConv(K,8,CIB,TX,TY,wgMem), 'main', undefined, L.conv.layout);
   const maxWG=Math.min(engine.limits.maxComputeWorkgroupSizeX, engine.limits.maxComputeInvocationsPerWorkgroup);
-  const [k3, k3c1, k1, pool, up, inorm, add, mul]=await Promise.all([conv(3,8), conv(3,1), conv(1,8),
+  const [k3, k3c1, k1, pool, up, inorm, add, mul, ...attn]=await Promise.all([conv(3,8), conv(3,1), conv(1,8),
     engine.compilePipeline('seg-pool', WGSL_SEG_POOL, 'main', {WG:engine.wg1D}, L.elem.layout),
     engine.compilePipeline('seg-up', WGSL_SEG_UP, 'main', {WG:engine.wg1D}, L.elem.layout),
     has('instance_norm') ? engine.compilePipeline('seg-inorm', WGSL_SEG_INORM, 'main', {WG:maxWG}, L.conv.layout) : undefined,
     has('add') ? engine.compilePipeline('seg-add', WGSL_SEG_ADD, 'main', {WG:engine.wg1D}, L.conv.layout) : undefined,
-    has('mul') ? engine.compilePipeline('seg-mul', WGSL_SEG_MUL, 'main', {WG:engine.wg1D}, L.conv.layout) : undefined]);
-  return {k3, k3c1, k1, pool, up, inorm, add, mul};
+    has('mul') ? engine.compilePipeline('seg-mul', WGSL_SEG_MUL, 'main', {WG:engine.wg1D}, L.conv.layout) : undefined,
+    ...dims.map(D=>engine.compilePipeline('seg-attn', WGSL_SEG_ATTN, 'main', {D, WG:engine.wg1D}, L.elem.layout))]);
+  return {k3, k3c1, k1, pool, up, inorm, add, mul, attn:dims.length ? Object.fromEntries(dims.map((D,i)=>[D, attn[i]])) : undefined};
 }
 // One model at one tile size E on the device: the arena (one buffer per c.bufs entry, sized for E×E; a
 // smaller edge tile uses the front of each), the weights (written once, one buffer per segGpuWeightPlan() chunk), a 256-B
@@ -14970,7 +15017,7 @@ function segGpuCacheFor(engine, model, E, limits=engine.limits){
   const c=model.compiled, U=GPUBufferUsage, L=segGpuLayouts(engine);
   const ops=[]; c.ops.forEach((o,i)=>{       // checked before any buffer is made
     if(o.op==='concat') return;
-    if(!['conv2d','maxpool2d','upsample2d','instance_norm','add','mul'].includes(o.op)) throw new Error('segGpuCacheFor: unknown op '+o.op);
+    if(!['conv2d','maxpool2d','upsample2d','instance_norm','add','mul','attn'].includes(o.op)) throw new Error('segGpuCacheFor: unknown op '+o.op);
     ops.push(i); });
   const plan=segGpuWeightPlan(model, limits);
   if(!plan) throw new Error(segGpuWeightProblem(model, limits));
@@ -15030,6 +15077,11 @@ function segGpuEncodeTile(engine, cache, pipes, c, tile, EW, EH, TX, TY, s){
       const add=o.op==='add', b=at(o.ins[1]), bC=o.ins[1]<0 ? c.cin : c.ops[o.ins[1]].ch, d=gpuDispatch2D(engine, o.ch*w*h);
       U.set([w, h, o.ch, src.off, b.off, dst.off, d.strideX, add ? act : bC]);
       pipe=add ? pipes.add : pipes.mul;
+      g=[d.gx, d.gy, 1];
+    } else if(o.op==='attn'){
+      const side=Math.max(w, h), d=gpuDispatch2D(engine, o.heads*w*h);      // a window past the tile = the whole tile, and fits a u32
+      U.set([o.ch, o.heads, o.window>0 ? Math.min(o.window, side) : side, w, h, src.off, dst.off, d.strideX]);
+      pipe=pipes.attn && pipes.attn[o.ch/o.heads];
       g=[d.gx, d.gy, 1];
     } else throw new Error('segGpuEncodeTile: unknown op '+o.op);
     if(!pipe) throw new Error('segGpuEncodeTile: no pipeline for op '+o.op);
@@ -15105,6 +15157,11 @@ function segGpuShapeProblem(c){
   }
   return null;
 }
+// The first attn op whose heads are wider than the kernel's accumulator → why the GPU cannot run it, or null.
+function segGpuAttnProblem(c){
+  const o=c.ops.find(o=>o.op==='attn' && o.ch/o.heads>SEG_GPU_MAX_HEAD_DIM);
+  return o ? `op ${o.id} has an attention head dimension of ${o.ch/o.heads}, over the ${SEG_GPU_MAX_HEAD_DIM} the GPU path supports` : null;
+}
 // GPU self-test (§7.6), started at load (warm-up: pipelines, weights) or by the first GPU-eligible run: the file's
 // selftest.input on the GPU, every output against selftest.output (segSelfTestDiff) and the feature map against
 // R14's (selftest.feat), so a difference in either keeps the model on the CPU. A model without selftest.feat
@@ -15127,7 +15184,7 @@ async function segGpuSelfTest(model, engine, onLog=log){
 // buffers (segGpuWeightPlan()); only an op too large for one is over the limits, which is said before the self-test it would
 // fail. Waits for the model's GPU self-test (starting it if needed). limitsOverride: the test option of segForwardGpu().
 // → true | {eligible:false, reason:'unsupported'|'self-test'|'limits', why?}
-// `why` is set only where nothing else has said it yet (no engine, limits): a self-test failure and an unsupported graph log their own line, and segNetwork() warns from `why`.
+// `why` is set only where nothing else has said it yet (no engine, a head dimension over the kernel's, limits): a self-test failure and an unsupported graph shape log their own line, and segNetwork() warns from `why`.
 async function segGpuEligibility(model, E, engine, onLog=log, {limitsOverride}={}){
   if(!engine || !engine.available) return {eligible:false, reason:'unsupported', why:(engine && engine.reason) || 'no GPU is available'};
   const shape=segGpuShapeProblem(model.compiled);
@@ -15135,6 +15192,8 @@ async function segGpuEligibility(model, E, engine, onLog=log, {limitsOverride}={
     if(!model.gpuShapeLogged) onLog(`Segmentation model: ${model.name} runs on the CPU — ${shape}, which the GPU path does not support.`);
     model.gpuShapeLogged=true;
     return {eligible:false, reason:'unsupported'}; }
+  const wide=segGpuAttnProblem(model.compiled);
+  if(wide) return {eligible:false, reason:'unsupported', why:wide};
   const limits=segGpuLimits(engine, limitsOverride);
   if(!segGpuWeightPlan(model, limits)) return {eligible:false, reason:'limits', why:segGpuWeightProblem(model, limits)};
   if(model.gpuOk===null) await (model.gpuSelfTest ??= segGpuSelfTest(model, engine, onLog));
@@ -24782,7 +24841,7 @@ async function loadSegModel(file){
   log(`Segmentation model loaded: ${t} (${model.key}), ${(model.paramCount/1e6).toFixed(2)} M parameters, ${model.dtypes}, trained at ${r.min}–${r.max} nm/px for ${d.input.modality.join(', ')}; self-test passed on CPU (max difference ${model.selftest.maxDiff.toExponential(2)}).`);
   // GPU warm-up and self-test in the background; a run that needs it meanwhile waits for it (segGpuEligibility(), which
   // also says why a model skipped here stays on the CPU).
-  if(paramValue('useGpu')) getGpuEngine().then(e=>{ if(e && e.available && model.gpuOk===null && !model.gpuSelfTest && !segGpuShapeProblem(model.compiled) && segGpuWeightPlan(model, segGpuLimits(e)))
+  if(paramValue('useGpu')) getGpuEngine().then(e=>{ if(e && e.available && model.gpuOk===null && !model.gpuSelfTest && !segGpuShapeProblem(model.compiled) && !segGpuAttnProblem(model.compiled) && segGpuWeightPlan(model, segGpuLimits(e)))
     model.gpuSelfTest=segGpuSelfTest(model, e, log); });
   const cites=(Array.isArray(d.citation) ? d.citation : []).map(c=>c.text+(typeof c.doi==='string' && /^10\.\d{4,9}\/\S+$/.test(c.doi) ? ` (doi:${c.doi})` : ''));
   if(cites.length) log(`Segmentation model ${t} cites: ${cites.join('; ')}.`);

@@ -17,7 +17,8 @@
 //   8. segInstanceNorm, segAdd, segMul, segAttn against naive loops written here (odd sizes, 1x1, a constant channel, partial
 //      windows, logits far beyond exp's range); the attention scratch; the destination offset of a concat member
 //   9. the workers = this thread bit for bit on every c2 fixture; the ping names a helper missing from the worker source;
-//      the GPU runs models with instance_norm, add and mul, and leaves one with attn to the CPU (tests/gpu/test-segmodel-c2-gpu.mjs)
+//      the GPU runs models with instance_norm, add, mul and attn, and leaves an attn whose head dimension is above 128 to the
+//      CPU (tests/gpu/test-segmodel-c2-gpu.mjs)
 //  10. the compile rules of the four ops: each refusal by id, naming the op, next to a control that loads
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
@@ -565,21 +566,24 @@ try {
   record('Load model: every c2 fixture passes its self-test in the worker (no forward pass on this thread)',
     !ld.err && FILES.every(([k]) => ld[k].loaded && ld[k].pending === false && ld[k].maxDiff <= 1e-4 && ld[k].here === 0), json(ld));
 
+  // C = 130 in one head; its OOD feature is a conv of its own, since the GPU leaves a graph that taps the sigmoid head to the CPU anyway
+  const wideHead = readSegModel(synth('2', { ops: [conv('f', 'input', 1, 2), conv('a', 'input', 1, 391), { id: 'x', op: 'attn', in: ['a'], heads: 1, window: 4 }, conv('head', 'x', 130, 2)] }));
+  wideHead.model.ood.feature = 'f';
   const gp = await page.evaluate(async files => {
     const engine = await getGpuEngine(), out = {};
     if (!engine || !engine.available) return { skip: (engine && engine.reason) || 'no WebGPU adapter or device' };
     for (const [name, b] of files) { const m = await __ld(b), lines = [], el = await segGpuEligibility(m, segGpuPlan(engine, m, 64, 64), engine, s => lines.push(s));
       out[name] = { el, gpuOk: m.gpuOk, lines, alive: engine.available }; }
     return out;
-  }, FILES.filter(([k]) => k !== 'c2-conv')).catch(e => ({ err: e.message }));
+  }, [...FILES.filter(([k]) => k !== 'c2-conv'), ['wide', b64(writeSegModel(wideHead))]]).catch(e => ({ err: e.message }));
   const gpuRow = (id, names, ok) => {
     if (gp.skip) { gpuSkip = gpuSkip || gp.skip; results.push({ id, skipped: true, detail: gp.skip }); console.log(`  SKIP ${id} NOT checked: ${gp.skip}`); }
-    else record(id, !gp.err && Object.keys(gp).length === 5 && names.every(k => gp[k].alive && gp[k].lines.length === 1 && ok(gp[k])), json(gp));
+    else record(id, !gp.err && Object.keys(gp).length === 6 && names.every(k => gp[k].alive && ok(gp[k])), json(gp));
   };
-  gpuRow('the GPU runs models with instance_norm, add and mul (c2-norm, c2-addmul): eligible after a passing self-test', ['c2-norm', 'c2-addmul'],
-    r => r.el === true && r.gpuOk === true && r.lines[0].startsWith('Segmentation model: GPU self-test passed for '));
-  gpuRow('the GPU does not run a model with attn (c2-attn, c2-attn-global, c2-mix): its self-test fails naming the op, and the CPU is used', ['c2-attn', 'c2-attn-global', 'c2-mix'],
-    r => r.el.eligible === false && r.el.reason === 'self-test' && r.gpuOk === false && r.lines[0].startsWith('!!! ') && r.lines[0].includes('unknown op attn') && r.lines[0].includes('using the CPU'));
+  gpuRow('the GPU runs models with instance_norm, add, mul and attn (c2-norm, c2-addmul, c2-attn, c2-attn-global, c2-mix): eligible after a passing self-test', ['c2-norm', 'c2-addmul', 'c2-attn', 'c2-attn-global', 'c2-mix'],
+    r => r.el === true && r.gpuOk === true && r.lines.length === 1 && r.lines[0].startsWith('Segmentation model: GPU self-test passed for '));
+  gpuRow('an attn model of head dimension 130 still falls back to the CPU: unsupported, the reason names the op and both sizes, and no GPU self-test runs', ['wide'],
+    r => r.el.eligible === false && r.el.reason === 'unsupported' && ['op x ', '130', '128'].every(s => (r.el.why || '').includes(s)) && r.gpuOk === null && r.lines.length === 0);
 
   // 10. Compile rules. x is the op under test; two(b) reads a 3-channel and a b-channel conv, one(cin) a cin-channel conv.
   const two = (b, x) => [conv('a', 'input', 1, 3), conv('b', 'input', 1, b), { id: 'x', in: ['a', 'b'], ...x }, conv('head', 'x', 3, 2)];
