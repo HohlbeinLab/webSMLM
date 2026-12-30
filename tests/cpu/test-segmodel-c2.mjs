@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // Contract-2 segmentation model files (webSMLM.html, MODULE: segmodel; design v3 §4.1, §4.5, §4.7; rulings RP1, RP2):
 //   1. fixtures A and B relabelled as contract 2 load and run bit for bit as their contract-1 files (forward, feature map,
-//      buffer plan); c2-conv's forward matches its own selftest.output; the c2 fixtures with ops this build lacks are refused
-//      naming the op (R7)
+//      buffer plan); G2a: every c2 fixture's forward matches the selftest.output PyTorch computed for it
 //   2. the contract-2 header refusals (R3, R6, R7, R7f) by id and offending value; contract 1 still refuses input.frames
 //      (R6) and an op's scope (R8)
 //   3. the caps that are contract-1 only: op count, parameters, channels, level (contract 2: at most 16), file size
@@ -14,22 +13,28 @@
 //      adapts, the tile never does; over the hard budget the run and the load are refused (R13m) before any tile runs
 //   6. R14 (RP9): deferred by parseSegModel, run in a segmentation worker by Load model with a progress line, dropped when a
 //      newer action started; on this thread without workers and in analyze()
+//   7. what the callers of the hard budget pass as worker copies
+//   8. segInstanceNorm, segAdd, segMul, segAttn against naive loops written here (odd sizes, 1x1, a constant channel, partial
+//      windows, logits far beyond exp's range); the attention scratch; the destination offset of a concat member
+//   9. the workers = this thread bit for bit on every c2 fixture; the ping names a helper missing from the worker source;
+//      a model with these ops does not run on the GPU
+//  10. the compile rules of the four ops: each refusal by id, naming the op, next to a control that loads
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { launchPage } from '../lib/launch.mjs';
 import { writeResults } from '../lib/report.mjs';
 import { encodeMultiFrameTiff16 } from '../lib/mini-tiff.mjs';
-import { FIXTURES, C2_FIXTURES, b64, readSegModel, writeSegModel, cloneSegModel, asContract2, readLogLines } from '../lib/segmodel-fixture.mjs';
+import { FIXTURES, C2_FIXTURES, b64, gate2a, readSegModel, writeSegModel, cloneSegModel, asContract2, readLogLines } from '../lib/segmodel-fixture.mjs';
 
 const fileA = readFileSync(FIXTURES.A.model), fileB = readFileSync(FIXTURES.B.model);
 const A = readSegModel(fileA), B = readSegModel(fileB);
-const OLD_OPS = ['conv2d', 'maxpool2d', 'upsample2d', 'concat'];
 const HEADS = [{ name: 'foreground', from: 'head', channel: 0, act: 'sigmoid' }, { name: 'distance', from: 'head', channel: 1, act: 'sigmoid' }];
 const json = v => JSON.stringify(v);
 
 // A model with fixture A's header and the given graph (every tensor F32; head = the output conv and the OOD feature).
 // weight(op, i): the i-th weight of a conv (biases 0). Self-test output defaults to sigmoid(0) = 0.5 (zero head weights).
-function synth(contract, { ops, weight = () => 0, D = 0, halo = 2 ** D, tile, W = 32, H = 32, input, output, windowPx }) {
+// extra(t): more tensors, t(name, shape, values) making an F32 one.
+function synth(contract, { ops, weight = () => 0, D = 0, halo = 2 ** D, tile, W = 32, H = 32, input, output, windowPx, extra = () => [] }) {
   const P = 2 ** D, m = contract === '2' ? asContract2(A, { canonicalTile: tile ?? 2 * halo + P, halo }) : cloneSegModel(A), md = m.model;
   md.id = 'synth'; md.name = 'Synthetic';
   md.input.pad.multiple = P;
@@ -42,6 +47,7 @@ function synth(contract, { ops, weight = () => 0, D = 0, halo = 2 ** D, tile, W 
       t(o.id + '.bias', [o.cout], new Array(o.cout).fill(0))]),
     t('ood.mean', [2], [0, 0]), t('ood.std', [2], [1, 1]), t('ood.reference', [8, 2], new Array(16).fill(0)),
     t('selftest.input', [1, 1, H, W], input ?? new Array(n).fill(0)), t('selftest.output', [1, 2, H, W], output ?? new Array(2 * n).fill(0.5)),
+    ...extra(t),
   ];
   return writeSegModel(m);
 }
@@ -104,10 +110,16 @@ try {
   }, { b: b64(readFileSync(C2_FIXTURES['c2-conv'].model)) }).catch(e => ({ err: e.message, d: NaN, tiling: {} }));
   record(`c2-conv: forward = its selftest.output within 1e-4 (max |Δ| ${conv2.d.toExponential(2)}), tiling ${json(conv2.tiling)}`,
     conv2.n === conv2.want && conv2.d <= 1e-4 && conv2.tiling.canonicalTile === 64 && conv2.halo === conv2.tiling.halo, json(conv2));
+  // G2a: every fixture's outputs (all sigmoid) against the kit's PyTorch, as one tile.
   for (const [name, f] of Object.entries(C2_FIXTURES)) {
-    if (name === 'c2-conv') continue;
-    const o = readSegModel(readFileSync(f.model)).model.graph.ops.find(x => !OLD_OPS.includes(x.op));
-    refused(`${name} (needs ${o.op}, which this build does not run yet)`, await parse(readFileSync(f.model)), 'R7', [`"${o.op}"`, o.id, 'conv2d, maxpool2d, upsample2d, concat']);
+    const r = await page.evaluate(async b => {
+      const m = await parseSegModel(Uint8Array.from(atob(b), c => c.charCodeAt(0)).buffer, 'c2.safetensors'), s = m.selftest;
+      const t = segRunSync(segForwardTile(m.compiled, m.wts, s.input, s.W, s.H));
+      return { out: Array.from(t.out), want: Array.from(s.output), sigmoid: m.compiled.outputs.every(q => q.act === 'sigmoid'), r14: m.selftest.maxDiff };
+    }, b64(readFileSync(f.model))).catch(e => ({ err: e.message, out: [], want: [] }));
+    const g = r.err ? {} : gate2a(r.out, r.want, { sigmoid: true });
+    record(`G2a: ${name} loads (R14) and its forward = PyTorch's selftest.output (max |Δ| ${g.max?.toExponential(2)} ≤ 1e-4, p99 ${g.p99?.toExponential(2)} ≤ 2e-5)`,
+      g.pass === true && r.sigmoid && r.want.length > 0 && r.out.length === r.want.length && r.r14 === g.max, json({ err: r.err, ...g, r14: r.r14 }));
   }
 
   // 2. Header refusals. hA: fixture A's halo; P = 4.
@@ -413,6 +425,200 @@ try {
     cp.first > 0 && cp.second > 0 && cp.first !== cp.second && cp.liveOn === true && passes(cp.load, cp.first) && passes(cp.oneShot, cp.second) && passes(cp.live, cp.second), json(cp));
   record('analyze(): the selected model\'s copies at load, its own model\'s for the run, exchanged in the resident bytes',
     !!cp.analyze && cp.analyze.length === 2 && cp.analyze[0][1] === cp.second && cp.analyze[1][1] === cp.first && cp.analyze[1][0] === cp.analyze[0][0] - cp.second + cp.first, json(cp));
+
+  // 8. The new kernels against naive loops that share no code with them (tools/segmodel/tests/test_ops.py's oracles). Every
+  // call reads at offset 3 and writes at offset 5 of a guarded buffer, so a wrong offset or a write outside shows.
+  const mic = await page.evaluate(() => {
+    const act = (v, a) => (a === 'relu' ? Math.max(v, 0) : a === 'sigmoid' ? 1 / (1 + Math.exp(-v)) : v);
+    const logsig = g => (g >= 0 ? -Math.log1p(Math.exp(-g)) : g - Math.log1p(Math.exp(g)));
+    const naiveNorm = (x, C, g, b, a) => { const n = x.length / C, y = [];
+      for (let c = 0; c < C; c++) { const v = x.slice(c * n, (c + 1) * n), m = v.reduce((s, q) => s + q, 0) / n, s2 = v.reduce((s, q) => s + (q - m) ** 2, 0) / n;
+        for (const q of v) y.push(act(g[c] * (q - m) / Math.sqrt(s2 + 1e-5) + b[c], a)); }
+      return y; };
+    const naiveAttn = (x, C, heads, window, W, H) => {
+      const at = (ch, y, xx) => x[(ch * H + y) * W + xx], d = C / heads, ww = window || Math.max(H, W), y = new Array(C * W * H).fill(0);
+      for (let y0 = 0; y0 < H; y0 += ww) for (let x0 = 0; x0 < W; x0 += ww) {
+        const toks = []; for (let r = y0; r < Math.min(y0 + ww, H); r++) for (let q = x0; q < Math.min(x0 + ww, W); q++) toks.push([r, q]);
+        for (let h = 0; h < heads; h++) for (const [qy, qx] of toks) {
+          const ch = Array.from({ length: d }, (_, e) => h * d + e);
+          const logit = toks.map(([ky, kx]) => ch.reduce((s, c) => s + at(c, qy, qx) * at(C + c, ky, kx), 0) / Math.sqrt(d) + logsig(at(3 * C, ky, kx)));
+          const m = Math.max(...logit), e = logit.map(l => Math.exp(l - m)), s = e.reduce((p, q) => p + q, 0);
+          toks.forEach(([ky, kx], j) => { for (const c of ch) y[(c * H + qy) * W + qx] += e[j] / s * at(2 * C + c, ky, kx); });
+        } }
+      return y; };
+    const rnd = mulberry32(21), uni = (n, a) => Float32Array.from({ length: n }, () => a * (2 * rnd() - 1)), SIZES = [[5, 7], [1, 1], [6, 9], [33, 17]];
+    const pad = a => { const s = new Float32Array(a.length + 6).fill(777); s.set(a, 3); return s; };
+    const run = (n, f) => { const d = new Float32Array(n + 9).fill(777); f(d); return { y: d.slice(5, 5 + n), guard: [...d.slice(0, 5), ...d.slice(5 + n)].every(v => v === 777) }; };
+    const max = (y, want) => y.reduce((m, v, i) => { const e = Math.abs(v - want[i]); return e <= m || Number.isNaN(m) ? m : e; }, 0);     // a NaN stays
+    const out = { norm: [], attn: [], large: [], elem: [], len: [] };
+    for (const [W, H] of SIZES) {
+      const n = W * H, C = 3, x = uni(C * n, 2); x.fill(0.1, n, 2 * n);                    // channel 1 constant
+      const g = uni(C, 1.5), b = uni(C, 1), wts = new Float32Array(12).fill(777); wts.set(g, 2); wts.set(b, 7);
+      for (const a of ['none', 'relu', 'sigmoid']) {
+        const r = run(C * n, d => segInstanceNorm(pad(x), 3, C, W, H, wts, 2, 7, a, d, 5)), beta = c => Math.fround(act(b[c], a));
+        out.norm.push({ W, H, a, d: max(r.y, naiveNorm(Array.from(x), C, g, b, a)), guard: r.guard,
+          beta: r.y.slice(n, 2 * n).every(v => v === beta(1)) && (n > 1 || [0, 2].every(c => r.y[c] === beta(c))) });
+      }
+      const C4 = 4, q = uni((3 * C4 + 1) * n, 2); for (let i = 3 * C4 * n; i < q.length; i++) q[i] *= 5;     // gate logits to ±10
+      for (const w of [0, 2, 4, 8]) for (const heads of [1, 2, 4]) {
+        const r = run(C4 * n, d => segAttn(pad(q), 3, C4, heads, w, W, H, d, 5, new Float64Array(segAttnScratchLen(C4, heads, w, W, H))));
+        out.attn.push({ W, H, w, heads, d: max(r.y, naiveAttn(Array.from(q), C4, heads, w, W, H)), guard: r.guard });
+      }
+      const p = uni(C * n, 2), one = uni(n, 2), elem = (id, f, want) => { const r = run(C * n, f); out.elem.push({ W, H, id, exact: r.y.every((v, i) => Object.is(v, Math.fround(want(i)))), guard: r.guard }); };
+      elem('add', d => segAdd(pad(x), 3, pad(p), 3, C, W, H, 'none', d, 5), i => x[i] + p[i]);
+      elem('add relu', d => segAdd(pad(x), 3, pad(p), 3, C, W, H, 'relu', d, 5), i => (x[i] + p[i] > 0 ? x[i] + p[i] : 0));
+      elem('mul', d => segMul(pad(x), 3, C, pad(p), 3, C, W, H, d, 5), i => x[i] * p[i]);
+      elem('mul by 1 channel', d => segMul(pad(x), 3, C, pad(one), 3, 1, W, H, d, 5), i => x[i] * one[i % n]);
+    }
+    // |q·k| = 80, then logits of ±1000 (exp(1000) = Infinity, and a sum of exp(-1000) is 0), then all of them -1000
+    for (const [id, dot, sign] of [['80', 80, () => (rnd() < 0.5 ? -1 : 1)], ['±1000', 1000 * Math.SQRT2, () => (rnd() < 0.5 ? -1 : 1)], ['-1000', 1000 * Math.SQRT2, i => (i < 4 * 54 ? 1 : -1)]]) {
+      const W = 6, H = 9, C = 4, x = uni(13 * 54, 1); for (let i = 0; i < 8 * 54; i++) x[i] = Math.sqrt(dot / 2) * sign(i);
+      for (const w of [0, 4]) { const r = run(C * 54, d => segAttn(pad(x), 3, C, 2, w, W, H, d, 5, new Float64Array(segAttnScratchLen(C, 2, w, W, H))));
+        out.large.push({ id, w, d: max(r.y, naiveAttn(Array.from(x), C, 2, w, W, H)), finite: r.y.every(Number.isFinite), guard: r.guard }); }
+    }
+    out.len = [[8, 2, 4, 16, 12], [8, 1, 0, 32, 20], [8, 2, 8, 6, 9], [8, 2, 2 ** 40, 6, 9]].map(a => segAttnScratchLen(...a));
+    return out;
+  }).catch(e => ({ err: e.message, norm: [], attn: [], large: [], elem: [], len: [] }));
+  const worst = l => Math.max(...l.map(r => (r.d === null ? NaN : r.d))).toExponential(2), near = r => r.d !== null && r.d <= 1e-6 && r.guard;
+  record(`segInstanceNorm = the naive loops within 1e-6 at 5x7, 1x1, 6x9, 33x17 with act none, relu, sigmoid (max |Δ| ${worst(mic.norm)})`, mic.norm.length === 12 && mic.norm.every(near), json(mic));
+  record('segInstanceNorm: a constant channel, and every channel of a 1x1 tile, gives exactly act(β)', mic.norm.length === 12 && mic.norm.every(r => r.beta), json(mic));
+  record(`segAttn = the naive loops within 1e-6 at the same sizes, windows 0, 2, 4, 8 (partial ones included), heads 1, 2, 4 (max |Δ| ${worst(mic.attn)})`, mic.attn.length === 48 && mic.attn.every(near), json(mic));
+  record(`segAttn with |q·k| = 80 and with logits of ±1000 stays finite and = the naive loops (max |Δ| ${worst(mic.large)})`, mic.large.length === 6 && mic.large.every(r => near(r) && r.finite), json(mic));
+  record('segAdd (none, relu) and segMul (equal channels, one broadcast channel) = the f32 of the f64 sum or product', mic.elem.length === 16 && mic.elem.every(r => r.exact && r.guard), json(mic));
+  record('segAttnScratchLen: window² or W·H, never more than the tokens of the tile', json(mic.len) === json([16, 640, 48, 54]), json(mic.len));
+
+  const FILES = Object.entries(C2_FIXTURES).map(([name, f]) => [name, b64(readFileSync(f.model))]);
+  const ar = await page.evaluate(async files => {
+    const out = {};
+    for (const [name, b] of files) { const { compiled: c } = await __ld(b), without = { ...c, ops: c.ops.filter(o => o.op !== 'attn') };
+      out[name] = { counted: segArenaBytes(c, 64, 64, true) - segArenaBytes(without, 64, 64, true), gpu: segArenaBytes(c, 64, 64, false) - segArenaBytes(without, 64, 64, false),
+        made: 8 * segAllocArena(c, 64, 64).scr.attn.length, attn: c.ops.filter(o => o.op === 'attn').map(o => 8 * (o.window > 0 ? o.window ** 2 : (64 >> o.level) ** 2)) }; }
+    return out;
+  }, FILES).catch(e => ({ err: e.message }));
+  record('segArenaBytes counts 8·(window² or W·H at the op\'s level) bytes of attention scratch for the CPU, none for the GPU, and segAllocArena makes it',
+    !ar.err && Object.values(ar).every(r => r.counted === Math.max(0, ...r.attn) && r.made === r.counted && r.gpu === 0) && ar['c2-attn'].counted === 128 && ar['c2-attn-global'].counted === 8192, json(ar));
+
+  // instance_norm, add, mul and attn side by side in one concat, in two orders with the head's weights permuted to match: the
+  // same function, unless an op ignores its channel offset in the shared buffer.
+  const member = order => synth('2', {
+    ops: [conv('c', 'input', 1, 4), conv('g', 'input', 1, 1, 'sigmoid'), conv('q', 'input', 1, 13), { id: 'n', op: 'instance_norm', in: ['c'], act: 'relu' }, { id: 's', op: 'add', in: ['c', 'c'], act: 'relu' },
+      { id: 'm', op: 'mul', in: ['c', 'g'] }, { id: 't', op: 'attn', in: ['q'], heads: 2, window: 4 }, { id: 'cat', op: 'concat', in: order }, conv('head', 'cat', 16, 2)],
+    weight: (o, i) => (o.id === 'head' ? Math.sin(1 + 'nsmt'.indexOf(order[(i % 16) >> 2]) * 4 + (i % 4) + 16 * (i >> 4)) : Math.cos(1 + i)),
+    extra: t => [t('n.weight', [4], [1, -2, 0.5, 1.5]), t('n.bias', [4], [0.1, 0.2, -0.3, 0.4])] });
+  const cat = await page.evaluate(async ([a, b]) => {
+    const rnd = mulberry32(9), x = Float32Array.from({ length: 36 * 28 }, () => 4 * rnd() - 2), ms = [await __ld(a, { deferSelfTest: true }), await __ld(b, { deferSelfTest: true })];
+    const [p, q] = ms.map(m => segRunSync(segForwardTile(m.compiled, m.wts, x, 36, 28)).out);
+    return { d: p.reduce((m, v, i) => Math.max(m, Math.abs(v - q[i])), 0), spread: Math.max(...p) - Math.min(...p), off: ms.map(m => m.compiled.ops.filter(o => 'nsmt'.includes(o.id)).map(o => m.compiled.loc[m.compiled.ops.indexOf(o)].ch)) };
+  }, [member(['n', 's', 'm', 't']), member(['t', 'm', 's', 'n'])].map(b64)).catch(e => ({ err: e.message }));
+  record(`a concat of instance_norm, add, mul and attn outputs: two member orders, the same maps (max |Δ| ${cat.d?.toExponential(2)})`,
+    cat.d <= 1e-6 && cat.spread > 0.1 && json(cat.off) === json([[0, 4, 8, 12], [12, 8, 4, 0]]), json(cat));
+
+  // 9. Workers = this thread, the ping, and the GPU.
+  const wt = await page.evaluate(async files => {
+    const pool = await getSegWorkerPool(), out = {};
+    for (const [name, b] of files) {
+      // sizes on the 2^D grid, as the callers pad them: below the halo, one tile with odd level-2 grids, several tiles
+      const m = await __ld(b), P = 1 << m.compiled.D, up = v => Math.ceil(v / P) * P, rnd = mulberry32(31), rows = out[name] = [];
+      for (const [W, H] of [[P, 2 * P], [up(36), up(44)], [up(132), up(100)]]) {
+        const x = Float32Array.from({ length: W * H }, () => 4 * rnd() - 2), t0 = pool.tilesRun, a = await segForwardCpu(m, x, W, H), used = pool.tilesRun - t0;
+        let d; _segMaxWorkers = 0; try { d = await segForwardCpu(m, x, W, H); } finally { _segMaxWorkers = Infinity; }
+        rows.push({ W, H, halo: m.compiled.halo, tiles: a.tiles, used, paths: [a.path, d.path].join(), same: pool.tilesRun === t0 + used, maps: __eq(a.maps, d.maps), feat: __eq(a.feat, d.feat), finite: a.maps.every(Number.isFinite) });
+      }
+    }
+    return out;
+  }, FILES).catch(e => ({ err: e.message }));
+  for (const [name] of FILES) {
+    const r = wt[name] || [];
+    record(`${name}: the workers = this thread bit for bit at ${r.map(q => `${q.W}x${q.H}`).join(', ')} (halo ${r[0]?.halo}); tilesRun +${r.map(q => q.used).join(', +')}`,
+      r.length === 3 && r.every(q => q.maps && q.feat && q.finite && q.paths === 'cpu-workers,cpu-main' && q.used === q.tiles && q.same) && r[0].W < r[0].halo && r[0].H <= r[0].halo && r[2].tiles > 1, json(wt.err || r));
+  }
+
+  const HELPERS = ['segAct', 'segInstanceNorm', 'segAdd', 'segMul', 'segAttn', 'segAttnScratchLen', 'segAttnScratchMax', 'segAllocArena', 'segForwardTile'];
+  const pg = await page.evaluate(async names => {
+    const src = segWorkerSource(), out = { missing: {} };
+    const ping = async s => { const u = URL.createObjectURL(new Blob([s], { type: 'text/javascript' })), w = new Worker(u); try { return await pingWorker(w); } finally { w.terminate(); URL.revokeObjectURL(u); } };
+    out.full = await ping(src);
+    for (const n of names) { const f = window[n].toString(); out.missing[n] = { had: src.includes(f), ...await ping(src.replace(f, () => '')) }; }
+    const keep = _segPool, n0 = logHistory.length; _segPool = undefined;
+    try { out.pool = await __spy('segWorkerSource', f => () => f().replace(segAttn.toString(), () => ''), () => getSegWorkerPool()); } finally { _segPool = keep; }
+    out.lines = logHistory.slice(n0).filter(e => e.type === 'log').map(e => e.text);
+    return out;
+  }, HELPERS).catch(e => ({ err: e.message, missing: {} }));
+  record('the segmentation worker answers its ping', pg.full?.pong === 1, json(pg));
+  record(`a worker source without ${HELPERS.join(', ')}: the ping fails naming the missing one`,
+    HELPERS.every(n => pg.missing[n]?.had && pg.missing[n].pong === 0 && pg.missing[n].err.includes(n + ' is not defined')), json(pg));
+  record('such a pool does not start, and the log names the helper', pg.pool === null && pg.lines?.some(l => l.includes('segmentation workers unavailable') && l.includes('segAttn is not defined')), json(pg));
+
+  const ld = await page.evaluate(async files => {
+    const out = {}; segModels.clear(); syncSegMethodOptions();
+    for (const [name, b] of files) { let n = 0; const m = await __spy('segForwardTile', f => (...a) => { n++; return f(...a); }, () => loadSegModel(__file(b, name + '.safetensors')));
+      out[name] = { loaded: !!m && segModels.has(m.key), pending: m && m.selfTest.pending, maxDiff: m && m.selftest.maxDiff, here: n }; segModels.clear(); syncSegMethodOptions(); }
+    return out;
+  }, FILES).catch(e => ({ err: e.message }));
+  record('Load model: every c2 fixture passes its self-test in the worker (no forward pass on this thread)',
+    !ld.err && FILES.every(([k]) => ld[k].loaded && ld[k].pending === false && ld[k].maxDiff <= 1e-4 && ld[k].here === 0), json(ld));
+
+  const gp = await page.evaluate(async files => {
+    const engine = await getGpuEngine(), out = {};
+    if (!engine || !engine.available) return { skip: (engine && engine.reason) || 'no WebGPU adapter or device' };
+    for (const [name, b] of files) { const m = await __ld(b), lines = [], el = await segGpuEligibility(m, segGpuPlan(engine, m, 64, 64), engine, s => lines.push(s));
+      out[name] = { el, gpuOk: m.gpuOk, lines, alive: engine.available }; }
+    return out;
+  }, FILES.filter(([k]) => k !== 'c2-conv')).catch(e => ({ err: e.message }));
+  const gpuId = 'the GPU does not run a model with these ops: its self-test fails naming the op, and the CPU is used';
+  if (gp.skip) { gpuSkip = gpuSkip || gp.skip; results.push({ id: gpuId, skipped: true, detail: gp.skip }); console.log(`  SKIP ${gpuId} NOT checked: ${gp.skip}`); }
+  else record(gpuId, !gp.err && Object.values(gp).length === 5 && Object.values(gp).every(r => r.el.eligible === false && r.el.reason === 'self-test' && r.gpuOk === false && r.alive
+    && r.lines.length === 1 && /unknown op (instance_norm|add|mul|attn)\b/.test(r.lines[0]) && r.lines[0].includes('using the CPU')), json(gp));
+
+  // 10. Compile rules. x is the op under test; two(b) reads a 3-channel and a b-channel conv, one(cin) a cin-channel conv.
+  const two = (b, x) => [conv('a', 'input', 1, 3), conv('b', 'input', 1, b), { id: 'x', in: ['a', 'b'], ...x }, conv('head', 'x', 3, 2)];
+  const one = (cin, cout, x) => [conv('a', 'input', 1, cin), { id: 'x', in: ['a'], ...x }, conv('head', 'x', cout, 2)];
+  const add = { op: 'add', act: 'none' }, mul = { op: 'mul' }, attn = { op: 'attn', heads: 2, window: 4 }, norm = { op: 'instance_norm', act: 'relu' };
+  const gb = (g = [3], b = [3]) => t => [t('x.weight', g, new Array(g[0]).fill(1)), t('x.bias', b, new Array(b[0]).fill(0))];
+  const typed = (dtype, arr, scale) => t => [{ name: 'x.weight', dtype, shape: [3], bytes: Buffer.from(arr.buffer) }, t('x.bias', [3], [0, 0, 0]), ...(scale ? [t('x.weight_scale', [3], [1, 1, 1])] : [])];
+  const xx = Array.from({ length: 1024 }, (_, i) => Math.fround(Math.sin(i))), sq = xx.map(v => 1 / (1 + Math.exp(-3 * v * v)));
+  for (const [label, spec] of [
+    ['add of 3 + 3 channels', { ops: two(3, add) }], ['add of a tensor with itself', { ops: two(3, { ...add, in: ['a', 'a'] }).filter(o => o.id !== 'b') }],
+    ['mul of 3 by 3 channels', { ops: two(3, mul) }], ['mul of 3 by 1 channel', { ops: two(1, mul) }],
+    ['mul by the input (the self-test expects 3x²)', { ops: two(3, { ...mul, in: ['a', 'input'] }).filter(o => o.id !== 'b'), weight: () => 1, input: xx, output: [...sq, ...sq] }],
+    ['attn of 13 channels, heads 2, window 4', { ops: one(13, 4, attn) }], ['attn, heads 4, window 0', { ops: one(13, 4, { ...attn, heads: 4, window: 0 }) }], ['attn, window 1', { ops: one(13, 4, { ...attn, window: 1 }) }],
+    ['instance_norm, F32', { ops: one(3, 3, norm), extra: gb() }], ['instance_norm, act sigmoid, F16 weight', { ops: one(3, 3, { ...norm, act: 'sigmoid' }), extra: typed('F16', Uint16Array.of(0x3c00, 0x3c00, 0x3c00)) }],
+  ]) { const r = await parse(synth('2', spec)); record(`control, ${label}: loads`, r.ok, json(r)); }
+  const pool2 = [conv('a', 'input', 1, 3), { id: 'p', op: 'maxpool2d', in: ['a'] }, { id: 'x', in: ['a', 'p'], ...add }, conv('head', 'x', 3, 2)];
+  for (const [label, spec, code, parts] of [
+    ['add of 3 and 2 channels', { ops: two(2, add) }, 'R9', ['node x', 'add', '3', '2']],
+    ['add at two levels', { ops: pool2, D: 1 }, 'R9', ['node x', 'add', 'level']],
+    ['add with one input', { ops: one(3, 3, add) }, 'R8', ['node x', 'add', 'two inputs']],
+    ['add with act sigmoid', { ops: two(3, { ...add, act: 'sigmoid' }) }, 'R8', ['node x', 'act="sigmoid"', 'add']],
+    ['add with a heads key', { ops: two(3, { ...add, heads: 2 }) }, 'R8', ['node x', 'heads=2']],
+    ['mul of 3 by 2 channels', { ops: two(2, mul) }, 'R9', ['node x', 'mul', '3', '2']],
+    ['mul of 1 by 3 channels', { ops: [conv('a', 'input', 1, 3), conv('b', 'input', 1, 1), { id: 'x', ...mul, in: ['b', 'a'] }, conv('head', 'x', 1, 2)] }, 'R9', ['node x', 'mul']],
+    ['mul with an act', { ops: two(3, { ...mul, act: 'relu' }) }, 'R8', ['node x', 'act="relu"']],
+    ['attn of 3C = 12 channels', { ops: one(12, 4, attn) }, 'R9', ['node x', 'attn', '3C+1', '12']],
+    ['attn of 1 channel (C = 0)', { ops: one(1, 1, attn) }, 'R9', ['node x', 'attn', '3C+1']],
+    ['attn, C 4 with heads 3', { ops: one(13, 4, { ...attn, heads: 3 }) }, 'R9', ['node x', 'attn', 'heads 3', '4']],
+    ['attn, heads 0', { ops: one(13, 4, { ...attn, heads: 0 }) }, 'R8', ['node x', 'heads=0', 'attn']],
+    ['attn without window', { ops: one(13, 4, { op: 'attn', heads: 2 }) }, 'R8', ['node x', 'window', 'attn']],
+    ['attn, window 3', { ops: one(13, 4, { ...attn, window: 3 }) }, 'R8', ['node x', 'window=3', 'attn']],
+    ['attn, window 2^52 + 1', { ops: one(13, 4, { ...attn, window: 2 ** 52 + 1 }) }, 'R8', ['node x', 'window=', 'attn']],
+    ['attn, window -2', { ops: one(13, 4, { ...attn, window: -2 }) }, 'R8', ['node x', 'window=-2', 'attn']],
+    ['instance_norm with act swish', { ops: one(3, 3, { ...norm, act: 'swish' }), extra: gb() }, 'R8', ['node x', 'act="swish"', 'instance_norm']],
+    ['instance_norm without bias', { ops: one(3, 3, norm), extra: t => gb()(t).slice(0, 1) }, 'R11', ['x.bias', 'missing', 'instance_norm']],
+    ['instance_norm, 2 weights for 3 channels', { ops: one(3, 3, norm), extra: gb([2]) }, 'R11', ['x.weight', '[2]', '[3]', 'instance_norm']],
+    ['instance_norm, 2 biases for 3 channels', { ops: one(3, 3, norm), extra: gb([3], [2]) }, 'R11', ['x.bias', '[2]', '[3]', 'instance_norm']],
+    ['instance_norm with an I8 weight and its scale', { ops: one(3, 3, norm), extra: typed('I8', Int8Array.of(1, 2, 3), true) }, 'R11', ['x.weight', 'instance_norm', 'F32 or F16']],
+    ['instance_norm with an I8 weight alone', { ops: one(3, 3, norm), extra: typed('I8', Int8Array.of(1, 2, 3)) }, 'R11', ['x.weight', 'instance_norm', 'F32 or F16']],
+    ['a weight tensor on an add', { ops: two(3, add), extra: t => [t('x.weight', [3], [1, 1, 1])] }, 'R11', ['x.weight', 'an add op']],
+    ['a bias tensor on a mul', { ops: two(3, mul), extra: t => [t('x.bias', [3], [1, 1, 1])] }, 'R11', ['x.bias', 'a mul op']],
+    ['a weight tensor on an attn', { ops: one(13, 4, attn), extra: t => [t('x.weight', [3], [1, 1, 1])] }, 'R11', ['x.weight', 'an attn op']],
+    ['tattn', { ops: two(3, { op: 'tattn', heads: 1, radius: 0 }) }, 'R7', ['"tattn"', 'node x', 'conv2d, maxpool2d, upsample2d, concat, instance_norm, add, mul, attn']],
+    ['a concat of the input', { ops: [conv('a', 'input', 1, 3), { id: 'x', op: 'concat', in: ['a', 'input'] }, conv('head', 'x', 4, 2)] }, 'R9', ['node x', 'concat']],
+  ]) refused(label, await parse(synth('2', spec)), code, parts);
+  for (const [name, spec] of [['instance_norm', { ops: one(3, 3, norm), extra: gb() }], ['add', { ops: two(3, add) }], ['mul', { ops: two(3, mul) }], ['attn', { ops: one(13, 4, attn) }]])
+    refused(`contract 1 with ${name}`, await parse(synth('1', spec)), 'R7', [`"${name}"`, 'node x', 'which contract 1 does not have']);
+  const edited = (name, fn) => { const m = readSegModel(readFileSync(C2_FIXTURES[name].model)); fn(m); return writeSegModel(m); };
+  refused('ood.feature on an instance_norm', await parse(edited('c2-norm', m => { m.model.ood.feature = 'enc0.norm'; })), 'R9', ['enc0.norm', 'ood.feature', 'conv2d']);
+  refused('an output from an add', await parse(edited('c2-addmul', m => { m.model.graph.outputs[0].from = 'dec0.add'; })), 'R9', ['dec0.add', 'conv2d']);
 } finally { await browser.close(); }
 
 writeResults('test-segmodel-c2', { results });
