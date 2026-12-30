@@ -15,8 +15,8 @@
 // 'cpu' in the GPU run has no kernel; one with gpuFailed:true has a broken one.
 // Those two look identical in a wall-clock number and mean opposite things.
 //
-// Runs the full post-processing pipeline (drift + NeNA + FRC) on purpose: FRC
-// is adaptive WebGPU now, while drift/NeNA stay CPU baselines for future work.
+// Runs the full post-processing pipeline (drift + NeNA + FRC) on purpose, as CPU
+// baselines for future work.
 //
 // Skips (does not fail) if the file isn't present — real, git-ignored data.
 //
@@ -34,8 +34,7 @@ const BASE_CONFIG = {
   ...DATASETS.storm3d.parameters, method: 'gaussmle', psf: 1.3, winr: 4,
   detFilter: 'wave', detection_wavelet_thr: 2,
   fitFirstFrame: 1, fitLastFrame: FULL ? Infinity : 2000,
-  // Post-processing on: FRC should route through the adaptive stage policy when
-  // eligible; drift/NeNA stay CPU baselines.
+  // Post-processing on, as CPU baselines.
   correctDrift: true, computeNeNA: true, computeFRC: true,
 };
 

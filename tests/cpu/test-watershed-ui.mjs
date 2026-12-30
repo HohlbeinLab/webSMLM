@@ -32,7 +32,7 @@ try {
     filterTracks: $('segFilterTracks').checked,
   }));
   // Segmentation section: the load buttons work before any segmentation; Apply segmentation is enabled with data loaded.
-  assert.deepEqual(initial, { method: 'watershed', hMin: 4.5, threshold: 10,
+  assert.deepEqual(initial, { method: 'watershed', hMin: 9, threshold: 10,
     peak: 100, invert: false, applied: false, sourceDisabled:false, applyDisabled:false, filterTracks:false });
   assert.equal(await page.locator('#segMethod').getAttribute('class'), 'sel');
   assert.deepEqual(await page.evaluate(() => ({
@@ -48,13 +48,42 @@ try {
   await page.evaluate(() => $('segApplyBtn').click());
   await page.waitForFunction(() => segmentedImageLabels?.w === 32);
   assert.equal(await page.evaluate(() => $('segSourceBtn').disabled), false);
+  // an entered Max. cell area survives Apply segmentation; an emptied one follows the mask again and is saved as "no limit"
+  const maxKept = await page.evaluate(async () => {
+    const run = async () => { const old = segmentedImageLabels; $('segApplyBtn').click(); while (segPending || segmentedImageLabels === old) await new Promise(r => setTimeout(r, 20)); return $('segAreaMax').value; };
+    const enter = v => { $('segAreaMax').value = v; $('segAreaMax').dispatchEvent(new Event('input')); $('segAreaMax').dispatchEvent(new Event('change')); };
+    const saved = async () => { let o; const real = window.showSaveFilePicker; window.showSaveFilePicker = async () => ({ name: 's.json', createWritable: async () => ({ write: async b => { o = JSON.parse(await b.text()); }, close: async () => {} }) });
+      await saveSettingsJson(); window.showSaveFilePicker = real; return o.values.segAreaMax; };
+    enter('77'); const typed = await run(), typedSaved = await saved(); enter(''); const auto = await run(), autoSaved = await saved();
+    return { typed, typedSaved, follows: +auto === Math.max(...segmentedImageData.map(c => c.areaPx)), autoSaved };
+  });
+  assert.deepEqual(maxKept, { typed: '77', typedSaved: 77, follows: true, autoSaved: null });
+  // the +/- buttons: 1-2-5 steps from the intensity range, landing on multiples; a blank model field starts from its placeholder
+  const steps = await page.evaluate(() => {
+    const click = (id, plus, v) => { const e = $(id), old = e.value, ph = e.placeholder; if (id.startsWith('segModel')) e.placeholder = '0.50'; e.value = v;
+      e.closest('.numstep').querySelectorAll('button')[plus ? 1 : 0].click(); const r = e.value; e.value = old; e.placeholder = ph; e.dispatchEvent(new Event('change')); return r; };
+    const saved = [$('segHMin').dataset.step, $('segThreshold').dataset.step], flat = segDefaultsFor;
+    const forRange = hi => { const img = Float32Array.from({ length: 1000 }, (_, i) => hi * i / 999); segDefaultsFor = null; const v = ['segHMin', 'segThreshold'].map(i => $(i).value); setSegmentationDefaults(img, {}); segDefaultsFor = flat;
+      const r = [+$('segHMin').dataset.step, +$('segThreshold').dataset.step]; ['segHMin', 'segThreshold'].forEach((i, k) => { $(i).value = v[k]; }); return r; };
+    const ranges = [1, 255, 4095, 65535].map(forRange);
+    const r8 = (forRange(255), [click('segHMin', 1, '12.75'), click('segHMin', 0, '12.75'), click('segHMin', 0, '3'), click('segThreshold', 1, '20'), click('segPeakFlooding', 0, '100'), click('segModelFgThreshold', 1, ''), click('segModelHMin', 0, '0.35'), click('segAreaMin', 1, '50')]);
+    [$('segHMin').dataset.step, $('segThreshold').dataset.step] = saved;
+    const v = ['segHMin', 'segThreshold'].map(i => $(i).value); segDefaultsFor = null; setSegmentationDefaults(Float32Array.from({ length: 100 }, (_, i) => 98.7 + i), {});
+    const avg = $('segThreshold').value; segDefaultsFor = flat; ['segHMin', 'segThreshold'].forEach((i, k) => { $(i).value = v[k]; });
+    [$('segHMin').dataset.step, $('segThreshold').dataset.step] = saved;
+    return { ranges, r8, avg };
+  });
+  assert.equal(steps.avg, '98', 'an averaged source starts at a whole threshold, not above its minimum');
+  assert.deepEqual(steps.ranges, [[1, 1], [5, 10], [100, 200], [1000, 2000]]);
+  assert.deepEqual(steps.r8, ['15', '10', '0', '30', '95', '0.6', '0.30', '60'].map(String));
+  await page.waitForFunction(() => !segPending && segmentedImageLabels?.w === 32);
   const generated = await page.evaluate(() => {
     const settings=buildSettingsJson(buildConfigFromParams()).values;
     return { cells:segmentedImageData.length, visible:rawSegView,
       settings:Object.fromEntries(['segMethod','segHMin','segThreshold','segPeakFlooding','segInvert','segOpacity'].map(id=>[id,settings[id]])) };
   });
   assert.ok(generated.cells > 0 && generated.visible, JSON.stringify(generated));
-  assert.deepEqual(generated.settings, {segMethod:'watershed',segHMin:4.5,segThreshold:10,segPeakFlooding:100,segInvert:false,segOpacity:50});
+  assert.deepEqual(generated.settings, {segMethod:'watershed',segHMin:9,segThreshold:10,segPeakFlooding:100,segInvert:false,segOpacity:50});
   const views = await page.evaluate(() => {
     const overlayWidth=buildSegOverlayCanvas().width;
     segShowMode='hist'; drawSegShow();
@@ -87,7 +116,7 @@ try {
   const reset = await page.evaluate(() => ({ applied: $('applySegmentation').checked,
     mask: segmentedImageLabels, w: stack.w, hMin: +$('segHMin').value,
     sourceDisabled:$('segSourceBtn').disabled }));
-  assert.deepEqual(reset, { applied: false, mask: null, w: W, hMin: 2.25, sourceDisabled:false });
+  assert.deepEqual(reset, { applied: false, mask: null, w: W, hMin: 4, sourceDisabled:false });
   await page.evaluate(() => { $('applySegmentation').checked = true; $('applySegmentation').dispatchEvent(new Event('change')); });
   await page.waitForFunction(() => segmentedImageLabels?.w === 32);
   const projection = await page.evaluate(() => {
@@ -131,7 +160,7 @@ try {
     areaMax:+$('segAreaMax').value,
   }));
   assert.ok(separate.peak>0 && separate.localizationFrames===2 && separate.areaMax===1024, JSON.stringify(separate));
-  assert.deepEqual([separate.hMin,separate.threshold], [4.5,10]);
+  assert.deepEqual([separate.hMin,separate.threshold], [9,10]);
   await page.evaluate(() => { $('segThreshold').value='11'; $('segThreshold').dispatchEvent(new Event('change')); });
   await page.waitForFunction(() => !segPending);
   assert.ok(await page.evaluate(() => segmentedImageLabels.arr[15*32+16]>0 && segmentedImageLabels.arr[8*32+8]===0));
@@ -250,7 +279,7 @@ try {
 
   // Apply segmentation to filter tracks: ticking it opens Segmentation and greys Track out until a mask is there.
   const gate = await page.evaluate(() => {
-    $('segBox').open=false; setSptTrackHasLocs(true);
+    $('segBox').open=false; lastResult={locs:[{x:5,y:5,frame:0}],px:100};
     $('segFilterTracks').checked=true; $('segFilterTracks').dispatchEvent(new Event('change'));
     return { opened:$('segBox').open, trackDisabled:$('sptTrackBtn').disabled, waits:/Waiting for a segmentation/.test($('sptTrackBtn').title) };
   });
@@ -509,7 +538,7 @@ try {
     const publishedMask=await resolveDatasetFile(dataset,'mask');
     const locFile=await resolveDatasetFile(dataset,'localizationsPart1');
     if(!brightfield || !publishedMask || !locFile) continue;
-    await page.evaluate(() => { $('pxnm').value='100'; });
+    await page.evaluate(() => { $('pxnm').value='100'; $('segAreaMax').value=''; });   // the limit entered above would stay and hide the large cells
     await page.setInputFiles('#file',locFile);
     await page.waitForFunction(n => lastResult?.fromCsv && lastResult.locs.length===n,count);
     await page.evaluate(() => { $('applySegmentation').checked=true; $('applySegmentation').dispatchEvent(new Event('change')); });

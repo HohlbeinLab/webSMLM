@@ -60,12 +60,12 @@ coverage with larger inputs and can consume much more time and memory.
 
 ## Coverage
 
-- Correctness: foundation behavior, GPU fit parity, GPU FRC, candidate auditing,
+- Correctness: foundation behavior, GPU fit parity, candidate auditing,
   PCFO, simulator output, simulated-movie memory accounting, shape testing,
   frame-cache integrity, 3D view transforms, GPU viewport sampling, the GPU
   point-cloud display, and FRC
   pixel-size recomputation (`gpu:test:*`).
-- Core performance: fitting, rendering, FRC, detection, and live rendering.
+- Core performance: fitting, rendering, detection, and live rendering.
 - Simulation performance: bounded and `--full` simulator workloads through
   `gpu:bench:simulation`; simulator-vs-ground-truth validation remains available
   through `validation:compare:simulator`.

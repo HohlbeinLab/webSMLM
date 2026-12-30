@@ -32,7 +32,7 @@ try {
       const pcfo = await time(() => pcfoCore({ pcfoFrames: 10, pcfoK: paramValue('pcfoK'), pcfoRnstd: paramValue('pcfoRnstd'), useGpu: false }, stack));
       const fit = await time(() => run());
       const render = await time(() => rerender(false, false));
-      const frc = await time(() => runFrcStage({ useGpu: false, stageTimings: newStageTimings(), onLog: () => {} }, lastResult.locs, lastResult.px, lastResult.mag, () => {}, () => {}));
+      const frc = await time(() => frcResolution(lastResult.locs, lastResult.px, lastResult.mag, () => {}, () => {}));
       runs.push({ pcfoMs: pcfo.ms, fitMs: _lastStageRun.cpu?.fit?.ms, runMs: fit.ms, renderMs: render.ms, frcMs: frc.ms, locs: lastResult.locs.length, frcError: frc.value?.err || null, pcfoPoints: pcfo.value?.pts?.length || 0 });
     }
     return { hash, frames: stack.n, width: stack.w, height: stack.h, runs };

@@ -69,9 +69,12 @@ what makes GUI and command-line use interchangeable.
   `syncParamControls()`, `loadSettingsJson()`, `runAutorun()`) handles all four. Excluded: display/layout (CSS) and per-dataset working
   state (`calFirst`/`calLast`/`zmin`/`zmax`).
   - `addNumberSteppers()` wraps every `input.num` in `.numstep` with always-visible −/+ buttons
-    (native spinners hidden), reading each field's own min/max/step and dispatching real events.
+    (native spinners hidden), reading each field's own min/max/step and dispatching real events. `data-step` = a coarser
+    step for the buttons and arrow keys (multiples of it); the Watershed's follow the source's intensity range
+    (`setSegmentationDefaults()`).
   - `pxnm` and `frametime` are pinned at the top of the sidebar (per-dataset acquisition properties);
-    `gain`/`camoffset`/**Get estimate** sit at the top of **Localisation**.
+    `gain`/`camoffset`/**Get estimate** sit at the top of **Localisation**; **Get estimate** and PCFO's
+    **Estimate** are one function (`estimateGainOffset()`: fresh estimate, fills both fields, plots).
   - No control label ends in "?". A disabled `select.sel` needs its explicit
     `{opacity:.45;cursor:not-allowed}` rule (its `color:var(--fg)` defeats native dimming).
   - Memory defaults: `memBudgetGB` (Total memory budget) is an opt-in ceiling (default Infinity),
@@ -86,10 +89,15 @@ what makes GUI and command-line use interchangeable.
   `0x0ABECEDA`) → TIFF (require `t256`/`t257`: UTIF returns one empty IFD for non-TIFF bytes) →
   whole-file (`file.arrayBuffer()`) or streamed (`loadMultiIfdStreaming()`), split at
   `effSliceMin = min(~1.5 GB, readBudget())` (so `memgb=0` streams everything).
-  - Uncompressed frames are decoded by one function on every path, `makeFrameDecoder()`.
+  - Uncompressed frames are decoded by one function on every path, `makeFrameDecoder()`; other pages by
+    `decodeTiffPage()` + `ifdToFloat()`. Both, and FITS, fill NaN/infinite pixels with the frame's median (`fillMissingPixels()`):
+    one NaN makes the detection threshold NaN. **Never call `UTIF.decodeImage()` directly**: it returns zeros or wrong values for what it
+    can't decode, which `checkTiffFormat()` refuses. `tiffFramePages()` leaves out previews and refuses pages of another size.
+    The bundled UTIF carries two local corrections (LZW stays at 12 bits, deflate code 32946): keep them when updating it.
+    Test: `tests/io/test-odd-movie-files.mjs` (writes its own files).
   - **BigTIFF** (magic 43, UTIF can't read it) always takes `loadMultiIfdStreaming()`, which reads
-    both formats (8-byte offsets/counts, 20-byte entries); frame strips must be contiguous (checked
-    on the first and last frame). Test: `tests/io/test-bigtiff.mjs`.
+    both formats (8-byte offsets/counts, 20-byte entries). Every page's layout is compared with the first's; a frame is a
+    number (one block) or `{so,sb}` (strips apart or out of order). Test: `tests/io/test-bigtiff.mjs`.
   - **Rotate movie** (`rotateMovie`, 0/90/180/270° clockwise, in "Memory, rotation, GPU & streaming"):
     `makeRotatedStack()` wraps the loaded stack like the crop wrapper (getFrames() only, no cache,
     90/270 swap w/h). `rotateNewStack()` applies the setting to every new load/simulation
@@ -97,9 +105,9 @@ what makes GUI and command-line use interchangeable.
     and clears all results (`clearAnalysisOutputs()`, then `presentStack()`, both shared with
     `loadMovieFiles()`). `analyze()` rotates before its crop. Live-streamed chunks aren't rotated.
     Test: `tests/io/test-rotate-movie.mjs`.
-  - Multi-file selection (`loadTiffFilesAuto()`): first file has 1 frame → `loadTiffSequence()`
-    (file per frame, natural-sorted); more → `makeConcatStack()` (one recording split by size). Files
-    are filtered by magic bytes, not extension. The same path serves the file input, calibration and
+  - Multi-file selection (`loadMovieFilesAuto()`; all TIFF, all ND2 or all FITS, a mix is refused): TIFFs with 1 frame
+    each → `loadTiffSequence()` (natural-sorted; much larger files are looked into first); otherwise → `makeConcatStack()` (one recording split over files). Files
+    are filtered by magic bytes (`movieFileKind()`), not extension; test `tests/io/test-multi-file-formats.mjs`. The same path serves the file input, calibration and
     headless `files`/`calibrationFiles`.
   - **Segmentation model files** are safetensors: `stSniff()` (u64 header length + a JSON header starting
     with `{`; disjoint from the TIFF/BigTIFF/ND2/FITS/JSON/CSV magics), `parseSafetensors()` and
@@ -119,19 +127,28 @@ what makes GUI and command-line use interchangeable.
     only those frames may be *transferred* to workers (a cached stack returns the same array every
     call; transferring it would detach the cache). Guarded by `tests/gpu/test-frame-cache-integrity.mjs`.
   - **Localization files** (Load data, headless `file`): `parseLocTableFile()` dispatches `.csv`
-    (`parseCsvLocs()`), `.hdf5`/`.h5` (Picasso) and `.smlm` (`parseSmlmLocs()`: ZIP + `manifest.json` + binary tables, rows stored
+    (`parseCsvFile()`, in pieces: Chrome returns an empty string above ~0.5 GB; `parseCsvLocs()` for a string, same `csvLocReader()`), `.hdf5`/`.h5` (Picasso) and `.smlm` (`parseSmlmLocs()`: ZIP + `manifest.json` + binary tables, rows stored
     one after another, little-endian; streamed through `DecompressionStream`, pako fallback; frames
     1-based). Both go through `makeLocColumnMapper()` (`LOC_COLUMNS`: header aliases incl. ShareLoc's
     `sigma_nm_` renaming, unit conversion as `v*mul/div` so a CSV value gives exactly `v/px`). `LOC_COLUMNS` is the one
     list of localization columns, for reading, the CSV, the `.smlm`, the Picasso names and the table: a new loc field
     or format alias is one entry there (plus its place in `TABLE_COLUMN_ORDER`/`SMLM_COLUMN_ORDER`). Picasso `.hdf5` (`parsePicassoLocs()`): `readHdf5Table()`
     is a minimal HDF5 reader (superblock v0/v1, symbol-table groups, v1 object headers, contiguous
-    compound table, `/metadata` JSON string); structure is read through 64 KiB pages fetched on demand
+    compound table, `/metadata` JSON string, root attribute); structure is read through 64 KiB pages fetched on demand
     (the parse throws `{hdf5Page}`, the page is read and the parse retried), the table in 32 MB slices.
-    Positions stay in camera px (`lastResult.coordsInPx`: `rescaleLoadedCsv()` only records the new
+    **Units**: with the root attribute `picasso_format` (Picasso ≥ 1.0; major > 1 is refused) every length is in nm
+    and divided by the file's `Pixelsize`, without it x/y/sx/sy/lpx/lpy are camera px; webSMLM writes the latter,
+    which both open. Positions stay in camera px (`lastResult.coordsInPx`: `rescaleLoadedCsv()` only records the new
     Pixel size); `Pixelsize` from `/metadata` or a `.yaml` picked with the file (`parsePicassoYaml()`)
-    sets Pixel size. Tests: `tests/io/test-picasso-hdf5.mjs`,
-    `tests/io/test-loc-formats.mjs`.
+    sets Pixel size.
+  - **`channel_id`** (multicolour): only loaded files set it so far (columns `channel_id`/`channel`, or the table's
+    index in a multi-table `.smlm`), numbers as in the file, −1 = none. Localizations of different channels are never
+    merged (`clusterEventSteps()`, hence FRC linking) nor linked (`linkTracks()`); pairing carries it through. Test:
+    `tests/cpu/test-channel-column.mjs`. Reader tests: `tests/io/test-picasso-hdf5.mjs`,
+    `tests/io/test-loc-formats.mjs`, `tests/io/test-odd-loc-files.mjs`.
+  - A result from a localization file carries `fromCsv` and `pixelEdge` (false for Picasso: its nm count from the first pixel's
+    centre), which `rescaleLoadedCsv()` reads; a terminal `analyze()` passes them on as `result.locSource`. `dropMovie()` is
+    what every load without frames uses to let go of the movie, its crop and rotation wrappers and the raw image.
   - `makeCroppedStack()` (raw-panel crop) replaces `stack` with a sliced wrapper (original kept in
     `originalStack`), so nothing downstream needs offsets; crop bounds ride on the stack for logged
     commands (`cropCmdFields()`). A crop or uncrop does not start the segmentation over: the segmentation stays on and
@@ -139,7 +156,7 @@ what makes GUI and command-line use interchangeable.
     headless, `analyze({crop*})` cuts a `segmentationSource`/`segmentationFile` of the uncropped size with the crop.
   - **Play** (`rawPlayBtn`, left of the raw crop tool; `toggleMoviePlayback()`/`playMovie()`/`stopMovie()`):
     a rAF loop shows the frame due at **Frame time (s)** (frames skipped when `showFrame()` is slower), stops at
-    the last frame or on scrubbing. Its enabled state mirrors `rawCropBtn`'s (a MutationObserver). Every panel
+    the last frame or on scrubbing. It is usable whenever `rawCropBtn` is (same `BUTTON_RULES` entry). Every panel
     claim (`setRawPlot(true)`, PSF preview, segmentation view) bumps `_rawPanelClaim` and stops playback;
     `showFrame()` drops a frame whose read finished after a claim, so it never draws over the plot.
   - **FTM** (temporal median; controls in Localisation): scrub preview per frame
@@ -202,7 +219,8 @@ what makes GUI and command-line use interchangeable.
     SIMD, no f32 sums), so a change to a filter goes into both. Source `tools/detect-wasm/detect.ts` (AssemblyScript);
     `node tools/detect-wasm/build.mjs` compiles it (compiler through `npx`, pinned) and writes the generated
     `detection WebAssembly block`: **never hand-edit the block**, `--check` verifies it. Keep the module under 4 KB
-    (older Chrome refuses to compile more synchronously on the main thread). A flat frame has no spots. Test:
+    (older Chrome refuses to compile more synchronously on the main thread). A flat frame has no spots; of equal neighbouring maxima (saturation) only the first in
+    reading order counts (`isLocalMax()`). Test:
     `tests/cpu/test-detect-wasm.mjs`.
 
 - **fit** — phasor (closed form), least-squares Gaussian, and Poisson-MLE spherical (default)/
@@ -213,12 +231,16 @@ what makes GUI and command-line use interchangeable.
     `mleFisherSeparable()` (pixel-integrated; the Fisher matrix from products of 1D sums, n = 5 spherical is folded
     from n = 6 elliptical) or `mleFisherRotated()` (point-sampled, as Picasso; moment sums, n = 6 fixed angle, 7
     free). LSQ `gaussianFit()` is separate, with a separable normal matrix. Test: `tests/cpu/test-fitters.mjs`
-    (optimum of the own model, CRLB = numerical Fisher, phasor = direct sums).
+    (optimum of the own model, CRLB = numerical Fisher, phasor = direct sums, dark background). GPU = CPU for all nine
+    kernels: `tests/gpu/test-fit-parity.mjs`; `runGpuFitBatch()` raises `eps` to what 32-bit positions resolve.
   - Convergence: x,y within `eps` (`PARAMS.mleEps`) **and** Newton decrement `λ² = g·d <
     MLE_CONV_DECREMENT_TOL` (0.05), from the raw pre-clamp step. The fit constants are defined once
     and interpolated into the GPU kernels and `WORKER_PRELUDE`.
   - `fixed`: indices pinned by zeroing their Fisher row/column and gradient (reduced-system CRLB);
     used for the anchored background and the pinned angle, identically on the GPU.
+  - Background at its bound: `mleFit()` holds a background at 0 that wants to go lower and solves the other parameters
+    without it (GPU: `wgslNewtonStep(n)`, the one Newton-step block of the four kernels); counting the forbidden step in λ²
+    rejects half of the good spots on a dark background (FTM, crowding).
   - Rejection: not converged; amplitude at its floor; σ pinned at `MLE_MIN_SIGMA`/`MLE_MAX_SIGMA`
     (0.5/6 px); position beyond `FIT_MAX_DRIFT_SIGMA_MULT` (2) × the *seed* σ_PSF (not the window
     radius). `mleFitAccepted()` is the one rule for the four CPU MLE fitters and the four GPU wrappers (smFRET's
@@ -249,15 +271,15 @@ what makes GUI and command-line use interchangeable.
   - `winr2d`/`winr3d` are the visible fields; hidden `winr` mirrors the active one
     (`applyWinrDefault()`, non-clobbering; dispatches `change` only on a real change).
   - The **Use GPU acceleration** checkbox sits in "Memory, rotation, GPU & streaming" (shared by fit, render,
-    FRC).
+    PCFO, COMET/DME, simulation).
 
   - **Excess noise F²** (`cameraExcessNoise`): `runCore()` hands every fitter `gain/F²` (fitting in
     F²-photon units, where EMCCD data is Poisson again) and `applyExcessNoise()` scales
     photons/bg/bgstd back by F²; positions are untouched, the CRLB widens by exactly F. `fitCandidate()`
     applies it, the one "which fitter" function of every CPU path (worker, serial loop, live preview, shape-test probe, GPU
     fallback; `addFitZ()` is the one z step), and the GPU result loop does (`makeGpuFitAccumulator()`; its seeds are packed
-    with the already-divided gain). **A new fit dispatch path uses these two functions.** PCFO measures gain·F² on EMCCD data and warns instead of
-    dividing.
+    with the already-divided gain). **A new fit dispatch path uses these two functions.** PCFO's slope gives gain (photons/ADU) ÷ F²;
+    `pcfoCore()` multiplies the F² setting back in (`fit.gain` stays the raw slope).
   - PSF-model fitting (`psfmle`) and `detection_mergeRadius` live on the `psf_fitting` branch.
 
 - **render** — accumulates locs into `srFull` (dense, O(W·H)); `view` is zoom/pan (zoom = CSS px
@@ -340,7 +362,8 @@ what makes GUI and command-line use interchangeable.
   - `setupPlot(cv, isPlot, ratio)` letterboxes plots (default 4:3; square for the polar plot;
     `null` = whole canvas, the smFRET trace); `canvas#sr,#raw{min-height:320px}` keeps plots usable at extreme frame aspects.
   - SVG export: `SvgRecordingContext` duck-types the Canvas2D subset the vector plots use. `arc()`
-    only fills (stroke circles as polygons); no `closePath()` (close with `lineTo`); `save()`/
+    only fills (stroke circles as polygons); a method it lacks throws only on export, so a plot that uses a new one
+    needs it there too (`tests/cpu/test-plot-svg.mjs`); `save()`/
     `translate()`/`rotate()` push a fresh `<g>`.
   - UI theme (`applyTheme()`, dark/light/contrast, localStorage in try/catch) drives CSS variables;
     image overlays and the LUT list are theme-independent. `plotColors()` reads live theme colours;
@@ -354,7 +377,8 @@ what makes GUI and command-line use interchangeable.
   `min(12, hardwareConcurrency)` workers, 2 on a memory-constrained device (each holds a cloned batch).
   A separate single render worker (`getRenderWorker()`, OffscreenCanvas) runs `renderSuperResPixels()`
   with its own `RENDER_WORKER_PRELUDE`. Every worker family starts through `startWorkers()`
-  (startup self-test, worker count, log line and banner; concurrent calls share one start) and falls back to the main thread.
+  (startup self-test, worker count, log line and banner; concurrent calls share one start) and falls back to the main thread:
+  for the session (null), or until the next action when the worker was only late (undefined, `WORKER_START_MS`).
   Two more pools serve the simulator (both capped at 2 on a memory-constrained device: each worker holds kernel planes): the PSF pool (`psfWorkerSource()`/`getPsfWorkerPool()`: kernel
   planes, and `widthFit` for `psfUsableZRange()`) and the simulation pool (`simWorkerSource()`/
   `SIM_WORKER_PRELUDE`/`getSimWorkerPool()`: `simInit`/`simBatch` for movies, `calibInit`/`calibBatch`
@@ -362,15 +386,16 @@ what makes GUI and command-line use interchangeable.
   detect/fit pool, 1 worker on a memory-constrained device), plus one post-processing worker
   (`segPostRun()`, labels equal to the main thread's bit for bit); details in `docs/SEGMENTATION_DEV.md`.
 
-- **gpu** — WebGPU engine (experimental; probed once, disabled for the session on failure or device
+- **gpu** — WebGPU engine (probed once, disabled for the session on failure or device
   loss). `runStage()` picks CPU/GPU per stage and times both for the A/B table (`logStageTable()`).
-  Fit batching: `makeGpuFitAccumulator()` (in `runCore()`) and `makeGpuFitSlotPool()` (lazy
+  Fit batching: `makeGpuFitAccumulator()` (in `runCore()`; results are taken in the order the batches were sent, and
+  detection waits at its `ready()` while `2 × gpuInflight` batches are on their way) and `makeGpuFitSlotPool()` (lazy
   persistent slots); pipelines are cached as promises with explicit layouts. The device is requested with
   **no `requiredLimits`** on purpose (reason at `initGpuEngine()`): every stage is sized against WebGPU's
   defaults (128 MiB per storage binding, 256 MiB per buffer, 256 invocations/workgroup, 8 storage
   buffers/stage). `tuneGpuWorkgroup()` measures the best workgroup size once per session, except where a
   readback takes longer than `GPU_TUNE_MAX_READBACK_MS` (Firefox, ~100 ms; `engine.readbackMs` is measured
-  at start-up). `WGSL_FRC_BIN` dispatches 2D (more than 65,535 workgroups). PCFO's tile FFTs
+  at start-up). PCFO's tile FFTs
   (`pcfoTilePointsGpu()`) match the CPU to ~1e-7; `pcfoGpuEligible()` takes the GPU only when its readbacks
   cost less than the CPU's FFTs. Test: `tests/gpu/test-pcfo.mjs`. The simulator's two GPU stages (frames,
   PSF planes) are described under **Simulation**. Functions several kernels need are interpolated into the
@@ -380,38 +405,46 @@ what makes GUI and command-line use interchangeable.
   `WGSL_SEG_ADD`, `WGSL_SEG_MUL`, `WGSL_SEG_INORM`, `WGSL_SEG_ATTN`, `WGSL_SEG_TATTN`, compiled only for a graph that has the op;
   stage `segModel`), sized to the default limits too, with the weights in buffers of at most one binding each; see **segmodel**.
 
-- **export** — **Save localisations** (`saveLocalisations()`: one dialog, the chosen extension picks the
-  writer; `exportCSV()`/`exportSmlm()`/`exportPicasso()` skip the choice, all through `exportLocs(format)`).
+- **export** — **Save localisations** (`saveLocalisations()` asks for the format in the page, `#saveLocsModal`:
+  a browser's save dialog has no type choice everywhere; its buttons call `exportCSV()`/`exportSmlm()`/`exportPicasso()`,
+  all through `exportLocs(format)`, which locks the buttons and saves nothing when `_posMoves`, counted by `pcForgetIndex()`, shows
+  that positions changed while the table was written).
   `.smlm` (`buildSmlmBlob()`: ZIP via `zipEntryWriter()`/`zipBlob()`, pako raw deflate, CRC-32, no ZIP64;
   columns from `smlmTableColumns()`, the CSV's set in nm with `LOC_PX_EDGE`, names `LOC_COLUMNS` reads
   back) and Picasso `.hdf5` (`buildPicassoBlob()`: `hdf5LocsHead()` writes a minimal h5py-style file,
-  superblock v0 + v1 object headers + symbol-table group, `/locs` compound of 4-byte columns, `/metadata`
+  superblock v0 + v1 object headers + symbol-table group, `/locs` compound of 4-byte columns (`channel` int32), `/metadata`
   a fixed-length JSON string; `picassoTableColumns()`: Picasso's names, px, frames from 0, no pixel-edge
   shift, a column missing for some locs is left out because Picasso drops rows with NaN). The columns of all three
   come from `LOC_COLUMNS` (MODULE: pipeline) through `locOutColumns()`, with compiled per-column accessors (a generic
   `L[key]` lookup is several times slower). Test:
   `tests/io/test-save-loc-formats.mjs` (h5py, and Picasso when `PICASSO_PYTHON`/python3 has it).
-  ThunderSTORM-compatible CSV (`buildCsvText()` returns ~5000-row `parts`, never one
-  string). Every save (`saveBlob()`, `savePlotEither()`, `pickLocSaveTarget()`/`writeLocSave()`) uses the File System Access
-  picker where it exists, else `downloadBlob()` (Firefox/Safari: CSV unless a format button was used; a plot downloads both
-  PNG and SVG); one hint, `logNoPickerHint()`. Test: `tests/io/test-browser-fallbacks.mjs`. Optional columns appear only when a loc carries the field (`sigma_x/y`, `angle`, `x2/y2/
-  pairAngle`, `sx0th…`, `sx_AA/sy_AA`, `cell_id/cell_area`, `track_id/D_coeff`, `llr`). `analyze()` returns
+  ThunderSTORM-compatible CSV (`buildCsvText()`, whose `uncertainty` stays even if some cells are empty, with a warning; returns ~5000-row `parts`, never one
+  string). Every save (`saveBlob()`, `pickLocSaveTarget()`/`writeLocSave()`) uses the File System Access
+  picker where it exists, else `downloadBlob()` (Firefox/Safari); a file type is
+  therefore always asked in the page, one click = one file (**Save plot/image**: `saveImageClicked()`, `#saveImgModal`, a row per
+  window, `exportPanel(which, 'png'|'svg')`); one hint, `logNoPickerHint()`. Test: `tests/io/test-browser-fallbacks.mjs`. Optional columns appear only when a loc carries the field (`sigma_x/y`, `angle`, `x2/y2/
+  pairAngle`, `sx0th…`, `sx_AA/sy_AA`, `channel_id`, `cell_id/cell_area`, `track_id/D_coeff`, `llr`). `analyze()` returns
   `csvParts` always and `csvText` only below `CSV_TEXT_MAX_CHARS`; `config.exportCsvRows` streams
   chunks via `onRecord('csv', …)` (the CLI always sets it). **A new per-loc field from the
   workers goes into `packFit()`, `unpackFit()` and `FIT_RECORD`** (MODULE: fit; the candidate audit appends one more
   number), or it is silently lost on the worker path only.
 
 - **3D calibration** — astigmatic σx/σy-vs-z bead curves plus the phasor magnitude-ratio model, JSON
-  save/load; `calibrationCore()`/`runCalibration()` split, Stop discards everything (a partial
+  save/load; the widths come from `gaussianMLEelliptic()`, the fit used on the data (`cal3dW.mle`, `sigma_fit` in the file):
+  least-squares widths differ on a real PSF and shift z by tens of nm. The rotated fit is point-sampled, so `addFitZ()`
+  takes 1/12 px² off its variances. Test: `tests/cpu/test-calibration-z.mjs`; `calibrationCore()`/`runCalibration()` split, Stop discards everything (a partial
   z-range would bias the fit). "Fix bead x,y" (`locateBeadsForCalib()`) freezes positions from one
   composite.
 
 - **drift** — AIM (point-based, 2D + z) or cross correlation (image-based, raw movie, no Localize
   needed), `driftMethod`; `driftCore()` restores raw coordinates (`x0/y0/z0`) before every estimate
   and applies corrections in place. Both support Stop (partial curve previewed, never applied).
-  - AIM round 2 is **leave-one-out** (`subFrom`/`addTo`; deliberately differs from Picasso's
-    `aim.py`), with `bestShift()`'s `best ≤ 0 → no shift` guard; segments are relative to `frame0`
+  - AIM round 2 is **leave-one-out** (`subFrom`/`addTo`), with `bestShift()`'s `best ≤ 0 → no shift` guard; segments are relative to `frame0`
     (the first frame present). The reference histogram is a dense grid (Map fallback, bit-identical).
+    The z pass (`aimDriftZ()`) counts in x/y/z voxels with the x/y drift removed: **never a histogram of z alone**,
+    which saturates and returns a flat line. Segments below `AIM_SPARSE_FRAC` (25 %) of the median count are pooled
+    with their neighbours (`aimPoolSparse()`; the arrays keep their length, smFRET merges them by index). Test:
+    `tests/cpu/test-aim-z-drift.mjs`.
   - `samplePct` ("Sampling (AIM & NeNA) %") is one shared control; AIM and NeNA each use their own
     seeded stream (`subsampleArray()`), floored at `AIM_SAMPLE_FLOOR`. FRC never subsamples (its
     resolution depends on density itself).
@@ -440,16 +473,35 @@ what makes GUI and command-line use interchangeable.
     on a laptop CPU); bench: `tests/gpu/bench-dme-drift.mjs`.
   - `drawDriftCurve()`'s green/magenta/blue palette is the app's reference pairing for two-curve plots.
 
-- **locprecision** — NeNA (Endesfelder fit, `nenaPrecision()`) and FRC (`prepareFrc()`,
-  `fft1d()` radix-4 port of indutny/fft.js, cached per N, power-of-two only, N 256–2048).
-  Experimental. FRC pixel size: NeNA σ/2, else the mode of per-loc precision, else px/mag. `lastNena`
-  feeds spt's "from NeNA" and resets on every load/crop.
+- **locprecision** — NeNA (Endesfelder fit, `nenaPrecision()`) and FRC (`frcResolution()`; `fft1d()` is a radix-4
+  port of indutny/fft.js, cached per N, power-of-two only). Experimental. `lastNena` feeds spt's "from NeNA" and
+  resets on every load/crop.
+  - FRC is **tiled**, so the field size limits neither the sampling pixel nor the memory: `frcTilePass()` cuts the
+    field into half-overlapping Hann-windowed tiles (256–1024 px, ≥ 2.5 µm where possible) and adds the ring sums
+    (`frcTileSums()`, on the PSF pool: no GPU path). Above `FRC_TILE_BUDGET` a density-weighted sample of the tiles
+    is used, all localizations of a tile always. First pixel: NeNA σ/2 (when over 10 × the
+    per-loc precision only if the positions support it, `frcWhichPrecision()`: a wrong Gain, not molecule spacing or
+    motion), else the mode of per-loc precision, else px/mag; `frcResolution()` then refines it (resolution < 4 px) or coarsens it (resolution > tile/10). Test:
+    `tests/cpu/test-frc.mjs` (known answer).
+  - `frcSplit` (**FRC halves**): `'blocks'` (default; `frcHalves()`, 500-frame blocks as Nieuwenhuizen et al. 2013,
+    shorter below 10,000 frames, one of each neighbouring pair per half) or `'random'` localizations, which counts a
+    molecule's repeats in consecutive frames as resolution.
+  - `frcLink` (**Link repeats for FRC**, default on): `frcLinkEvents()` merges repeats with `clusterEvents()` before the
+    split (3 × median lpx/lpy, or NeNA when that is missing or over 2 × larger, as with Gain 1; 3 dark frames), as Nieuwenhuizen et al. and Picasso do. Blocks alone don't
+    help against molecules that stay on: a few of them hold the curve above 1/7. As a function argument it is off.
+  - `stagedProgress()` maps all stages and passes onto one progress that never goes back; a new stage needs a weight there.
+  - Results with z (`frc3d`, default on, row shown with z): `frcResolution3D()` → `r.z3 = {axial, shell, zRangeNm}` or
+    `{err}` from cubes of 128³ voxels (`frcCubeSums()`, ≤ `FRC_CUBE_MAX` cubes, 17 MB per worker): axial = frequencies
+    within 20° of z, shell = all directions (FSC). The lateral value stays the 2D one. `zClamped` locs are left out;
+    axial is NaN above a third of the z range. The plot then has a log frequency axis.
 
 - **sSMLM** ("(Advanced) Pairing for sSMLM or FRET") — pairs 0th/1st-order grating images (Martens et
   al., Nano Lett. 2022; port of HohlbeinLab/sSMLMAnalyzer). Roles by **direction**, not brightness:
   `sSmlmAngleCenter` is a signed bearing; a 0th-order candidate has an outgoing match on that bearing
   and none on the opposite one. Position = the 0th order's own; distance in `dist` (colour-by-
-  distance). 2-point pairs only.
+  distance). 2-point pairs only. `pairNeighbourFilter()` (`sSmlmMinNeighbours`, 0 = off; within `sSmlmNeighbourDist`)
+  drops stray pairs at the end of `pairCore()`; smFRET's configs leave it out (single sites have no neighbours). Test:
+  `tests/cpu/test-ssmlm-stray-pairs.mjs`.
   - **Preview pairs** scans wide (0 to max(6000 nm, Distance max), angle 0±90°) and auto-fits:
     distance first (background PDF of random points in the locs' bounding box — rectangle, Philip
     2007 TRITA-MAT-07-MA-10 §4, often mis-cited as 1991; or disk, Solomon 1978 — plus a Gaussian,
@@ -469,7 +521,9 @@ what makes GUI and command-line use interchangeable.
   - Pairing methods: **Via distances and angles** (`getSmfretPairingFromDonor()`, sSMLM Preview +
     Pair on the donor-excitation composite, reading that section's Distance/Angle fields — the note
     `smfretDistAngleNote` under Pairing method links there, `openSSmlmSection()`; **Position donor**
-    picks which of the two bearings points D→A) and **Via channel matching** (`alignSmfretChannels()`: x-gap split, displacement search,
+    (`applySmfretDonorAngle()`, needs no ALEX) picks which of the two bearings points D→A; every such re-pairing ends in
+    `smfretFinishDistAnglePairing()`, since AA widths and PSF estimate belong to the pairs; test
+    `tests/cpu/test-smfret-position-donor.mjs`) and **Via channel matching** (`alignSmfretChannels()`: x-gap split, displacement search,
     affine ICP; its matches are the pairing; shows a green/magenta alignment overlay). Paired sites are
     marked (never hidden) dark orange, AA-sourced matches gold. `smfretEnrichPairedWithAA()` adds
     AA widths (`sxAA/syAA`).
@@ -598,8 +652,18 @@ what makes GUI and command-line use interchangeable.
   `HUNGARIAN_MAX`=120), D per track `= MSD/(4·frametime) − locError²/frametime` from 1-step
   displacements (as the authors' sptPALM-Python pipeline), MSD cached so frametime/locError rescale
   without re-linking; ensemble MSD-vs-lag plot.
+  - **Colour tracks/graphs by mean D** (`sptTracksColorByD`) and **Colour map (tracking)** (`sptLut`): `sptDColors()` is the one D
+    scale (log10 over D plot min/max, ends held) for the tracks overlay, the D histogram's bars (`histData.logX`: x is
+    log10, labels the value) and the MSD dots; `refreshTrackColors()` repaints. The reconstruction itself is never coloured by
+    D: a second switch for that was confusing. Test: `tests/cpu/test-track-colors.mjs`.
   - Tracks overlay: line width = `view.zoom` (one srFull pixel, never `mag·view.zoom`), clamped;
     the % sample draws once per track id over the full list (stable subsets).
+  - **Cell number of every loc** (`cell_id` = the mask's label (> 0), −1 = none as in `track_id`, and `cell_area`; `syncCellIds()`/`markCells()`):
+    written when something reads it (table, filters, exports, track data), never by whatever changes the mask or the locs, so
+    **a new reader calls `syncCellIds()` first**. A changed mask, limits or positions (`pcForgetIndex()` resets the marks)
+    calls `refreshCellIds()`, which applies committed `cell_id` filters again. After a per-cell Track the numbers stay as linked;
+    without a mask a file's own stay. The live per-frame mask numbers nothing. One mask per movie: lineage or generation would
+    be new columns, not another meaning of `cell_id`. Test: `tests/cpu/test-cell-column.mjs`.
   - **Per-cell tracking** (`linkTracksPerCell()`, `segLabels` passed in, headless-safe). A mask stays in
     its own camera-pixel coordinates (`segIndexForLoc()` floors `x + LOC_PX_EDGE`): never stretch it to
     the CSV bounds or the canvas, never edit its labels to fit the localizations. Min./Max. cell area is
@@ -613,13 +677,14 @@ what makes GUI and command-line use interchangeable.
     drops source and mask on new data, except that a movie or localization-file load first carries a loaded source image, the
     mask made from it or an imported mask (same pixel size) over to the new data (`segLoadCarry()`/`segLoadRestore()`).
   - **Sidebar**: its own section, **(Advanced) Segmentation** (`segBox`, above `sptBox`; the code stays in MODULE: spt):
-    the load buttons first, the method menu, then the method's own rows indented (padding-left:40px).
-    The **Apply segmentation** button (`applySegmentationNow()`, greyed out by `syncSegApplyBtn()` with nothing to segment)
+    the load buttons first, the method menu, **Remember loaded models** (shown only with a loaded or remembered model), then the
+    method's own rows indented (padding-left:40px), then what every method has: Invert intensity, Min./Max. cell area.
+    The **Apply segmentation** button (`applySegmentationNow()`, greyed out with nothing to segment, `segApplyPossible()`)
     switches the segmentation on; that state is the hidden checkbox `applySegmentation` (every reader and the tests use it;
     new data clears it, a loaded mask sets it without a run). Once on, a changed setting segments again. **Apply
     segmentation to filter tracks** (`segFilterTracks`, default off, first row of `sptBox`; `segFiltersTracks()`) is what
-    Track reads to track per cell: ticking it opens `segBox`, and `syncSptTrackBtn()` keeps Track greyed out until a mask
-    exists (Track's enabled state goes only through `setSptTrackHasLocs()`/`syncSptTrackBtn()`). Headless, giving a
+    Track reads to track per cell: ticking it opens `segBox`, and Track stays greyed out until a mask
+    exists. Headless, giving a
     segmentation file or model is what makes `analyze()` track per cell. **Load model…** is the method menu's last entry (`SEG_LOAD_MODEL_OPTION`,
     `pickSegModelFile()`: the menu keeps the previous method; never a `segMethod` value, `segMethodAvailable()` refuses it).
   - **Segmentation method** (`segMethod`: `watershed`, `model:<key>`, or `saved:<key>` for a remembered
@@ -643,15 +708,26 @@ what makes GUI and command-line use interchangeable.
     calculated reserve: budget − the following render − in-flight worker frame batches − the stack
     cache. It works through a shadowed `shouldStop`, so every existing stop check applies (also
     headlessly). Called wherever a Run reports progress and after each GPU fit batch.
-  - A worker that fails during a Run counts as finished (`inflight--` in its `onerror`), so the Run ends with the error
-    instead of waiting for it, and `resetPool()` drops the pool; the next Run starts a fresh one.
+  - A worker that fails during a Run ends it with the error (`runPoolBatches()`, `withPool()`), and the next Run starts a
+    fresh pool.
+  - An error in the frame loop carries what was found (`err.partial`, sorted by frame): `run()` shows it with
+    `lastResult.incomplete` and says so (also when it is saved); `analyze()` fails. `run()` checks its refusals (no movie, no
+    calibration) before it clears anything, and Pixel size and Magnification are read live, so a change during a Run applies.
+    Test: `tests/gpu/test-run-guards.mjs`.
   - Never `delete` a property from hot, large loc arrays (V8 dictionary mode ~doubles memory); set
     `undefined`.
   - Raw preview during GPU-fit runs keeps a small ring of recent frames, each collecting its fits as they arrive,
     and shows the newest one whose fits are back.
   - `_sessionEpoch`: every long action captures `myEpoch = newEpoch()` and checks
-    `staleEpoch(myEpoch)` before later writes (especially after an await); button re-enabling is not
-    epoch-guarded.
+    `staleEpoch(myEpoch)` before later writes (especially after an await).
+  - **Buttons**: `BUTTON_RULES` (next to `newEpoch()`; button id → why it can't be used now, `''` when it can) is the only
+    place that decides whether an action button is enabled. `syncButtons()` applies it and puts the reason in front of the
+    tooltip. **Never set `.disabled` on a ruled button**: change the state the rule reads and call `syncButtons()` (or one of
+    the chokepoints that do). A new action button is one entry. A long action holds `const busy=busyStart(label,
+    {stop, load})` and calls `busyEnd(busy)` in its `finally` (not epoch-guarded): meanwhile only Stop (with `stop:true`), the
+    `BTN_ALWAYS` buttons and those without a rule stay usable; with `load:true` Load data does too. Settings are not
+    dimmed. `clearPairingState()`/`clearTrackState()`/`clearSmfretState()` drop those results wherever localizations are replaced. Test:
+    `tests/cpu/test-button-states.mjs`.
   - Log: `log()` prose is marked `// ` (or `# ` in CLI style) and wrapped at 80 columns
     (`wrapCommentLine()`); multi-line messages use one `onLog()` with `"\n"` and a 2-space indent.
     `logCmd(config, jsOverride)` logs runnable commands (`jsOverride` for actions whose `analyze()`
@@ -671,8 +747,9 @@ what makes GUI and command-line use interchangeable.
   - **Load data** (`loadFiles()`): movie, CSV, or JSON routed by its `format` field
     (`loadJsonFile()`: smFRET traces, settings, calibration; older files by their keys). A segmentation
     model (`isSegModelFile()`, or any `*.safetensors` name) goes to `loadSegModel()` before
-    `loadMovieFiles()`, which clears the outputs first; a selection that mixes a model with other files is
-    refused, several models load the first.
+    `loadMovieFiles()`; a selection that mixes a model with other files is
+    refused, several models load the first. The current data and results are cleared only once the new file has been read,
+    so an unreadable file changes nothing.
   - **Drag-and-drop loading** (`DROP_TARGETS`, `dnd*()`, window-level drag listeners, file drags only): each
     Load button in the table is a target while enabled and visible (`dndLiveTargets()`: `elementFromPoint()` at its
     centre); a drop sets the target's hidden input's `files` and fires `change`, so the picker's handler runs. A new
@@ -688,13 +765,13 @@ what makes GUI and command-line use interchangeable.
     `result.segmentation` and feeds per-cell tracking; the CLI's `--segmentationModel`/`--segmentationSource`
     upload through two hidden inputs, and `segmentation.tif` (uint16, ≤ 65,535 cells) streams through
     `onRecord` as the binary record kind `segtif` (`onRecordBlob()`).
-  - Hotkeys (`wireHotkeys()`, matched by `e.code`): Alt+1..0 action buttons, Alt+Shift+1..0 and Alt+Shift+-
-    module sections in sidebar order (`HOTKEY_SECTIONS`: Localisation, Rendering, Drift, Memory, PCFO, 3D
+  - Hotkeys (`wireHotkeys()`, matched by `e.code`): Alt+1..0 action buttons, Alt+Shift+1..0
+    module sections in sidebar order (`HOTKEY_SECTIONS`: Localisation, Rendering, Drift, Memory, Gain/offset/3D
     calibration, Simulation, sSMLM, smFRET, Segmentation, SPT — reorder it with any section move), Alt+T terminal,
     Alt+P/F/S pixel size, frame time, panel layout (any Shift state).
   - `makeNavigator()` handles pan/zoom; click tools check `wasDrag()` so a pan doesn't plant points.
   - Mem readout (`updateMemReadout()`, polled): webSMLM's estimate (movie cache, locs, render, PSF kernel,
-    loaded segmentation models, live segmentation cache), plus real heap/device RAM where
+    loaded segmentation models with the workers' copies, the tile arenas of a segmentation going on, live segmentation cache), plus real heap/device RAM where
     the browser exposes them (not Safari). `maybeShowMemWarning()`: one pop-up per page load on
     constrained devices.
   - Open issue: a zoomed crop view sometimes reverts, cause unknown; `refitCanvases()` logs a temporary
@@ -744,8 +821,7 @@ on. User walk-through: `docs/DOCUMENTATION.md` §2, "Simulation guide".
 **Sidebar**: top level = Structure type, Frames to simulate (no maximum; `checkSimMovieSize()` counts frames and blinks and refuses over the
 memory budget — half of it on a memory-constrained device, `SIM_MOVIE_CONSTRAINED_SHARE` — and warns from 1 GB, naming the TIFF size), Emitter density preset, Physics detail preset,
 then a 2×3 `.btnrow` (`simToolsRow`: Preview PSF, Calib. 3D stack, Load/Save ground truth, View ground truth,
-Compare to GT — disabled, never hidden, when unavailable: `updatePsfModelUI()`, `setViewGtBtn()` →
-`syncGtFileBtns()`); sub-groups Sample (incl.
+Compare to GT — disabled, never hidden, when unavailable); sub-groups Sample (incl.
 Move view below Focus height, microtubules only) / Fluorophore / Background / Camera / Point spread
 function / Ground-truth comparison (headers upper case, accent triangle). Rarely changed settings sit
 in their own sub-group below a plain `.simsec` divider line (Sample, Background, Camera, Point spread
@@ -833,6 +909,8 @@ analysis-side label carry a "Simulated" prefix. The PSF phase-mask rows are hidd
   sums are Float32; only planes an emitter uses are prepared (`prepareSimKernelPlanes()`, sparse).
 - **Preview PSF** toggles (`previewPsf()`/`closePsfPreview()`): swaps the Frame slider for a z-plane
   slider and stashes the movie's contrast; any real frame draw, raw-panel plot or new stack leaves it.
+  While shown it follows the PSF settings (`refreshPsfPreview()`: same z, zoom and contrast mode). Test:
+  `tests/cpu/test-psf-preview.mjs`.
 
 **GPU frames**: `WGSL_SIM_FRAMES` fuses splat and noise, one thread per (pixel, frame), gathering the
 frame's emitters in list order (no atomics, the CPU's summation order); batches ≤ 64 MB, k+1 packed
@@ -915,7 +993,10 @@ numerics exist once. Consequences:
   `fft1d.toString()` alone (the sim and PSF pools do).
 - One pool, several message types (frame batches, FTM preview, FTM chunk, GPU detect), branched on a
   `d.<flag>`. A worker has one `onmessage`, not a queue: never put two job types on the pool at once
-  (hence FTM's barrier phases).
+  (hence FTM's barrier phases). **A job on the detect/fit pool runs inside `withPool()`**, which gives it the pool to
+  itself and drops the pool when the job fails; the FTM view's preview corrects its frame on the main thread while a
+  Run has the pool. Frame batches go through `runPoolBatches()` (Localize, simulator): any error, also a message that
+  can't be sent, ends the job instead of leaving it waiting. Test: `tests/gpu/test-worker-jobs.mjs`.
 - The worker source is a template literal: no backticks in comments inside it.
 - The same holds one layer up for **explicit field lists across a postMessage**: the PSF worker and
   `buildPsfPlanesParallel()` spell the optical parameters out by hand (not `cfg`), so a new PSF
@@ -1001,7 +1082,7 @@ settings-JSON code).
   `tests/gpu/bench-segmodel.mjs`, and the kit's `python tools/segmodel/segmodel.py test`). Log texts
   in these tests are read unwrapped from `logHistory`, never from the 80-column `#logText`.
 - `tests/{gpu,cpu,io,livestream,harness,validation}/*.mjs` (Node + Playwright, installed via `tools/`; see `tests/README.md`): correctness
-  tests (`test-*.mjs`, e.g. foundation, gpu-correctness, frame-cache-integrity, frc-gpu, smFRET) and
+  tests (`test-*.mjs`, e.g. foundation, gpu-correctness, frame-cache-integrity, frc, smFRET) and
   benchmarks (`bench-*.mjs`); `node tests/run-suite.mjs [--only=…]` or
   `npm --prefix tools run all`. Run the relevant ones after touching fit/render/GPU/smFRET code.
 - Test dashboard: `npm --prefix tools run dashboard`. It runs the same allowlisted
@@ -1032,7 +1113,8 @@ Editing a `.java` file does not update `target/webSMLM_Streaming.jar`; rebuild b
 mvn package -Dmm.install.dir="C:\path\to\your\Micro-Manager-install"
 ```
 
-(requirements in the plugin's README: MM 2.0, JDK 11+, Maven 3.6+; without `mvn`, use `javac`/`jar`
+(on macOS `ij.jar` sits in `ImageJ.app/Contents/Java/`: point `mm.install.dir` at a folder with links to it and to `plugins/`, then release with
+`--no-build`; requirements in the plugin's README: MM 2.0, JDK 11+, Maven 3.6+; without `mvn`, use `javac`/`jar`
 with the jars `pom.xml` lists). Confirm the jar contains the change (`jar tf`/`javap`). `target/` is
 gitignored; distribute jars via a GitHub Release asset (`npm --prefix tools run plugin:release`, see Branch & release workflow).
 
@@ -1042,6 +1124,10 @@ gitignored; distribute jars via a GitHub Release asset (`npm --prefix tools run 
   Zenodo). **`webSMLM_local`** is the dev branch — work there.
 - Push to `main`, merge or release **only when the user explicitly asks.** Release = commit on
   `webSMLM_local` → push → `git checkout main && git merge --ff-only webSMLM_local` → push main.
+- **Copilot review before a release** (`.github/copilot-instructions.md` is its brief; it doesn't read this file): with the
+  user's OK, open a draft pull request `webSMLM_local` → `main`; the user requests Copilot under Reviewers (their
+  credits). Reproduce every comment before fixing it; it is advice, not a gate, and may skip parts of `webSMLM.html`.
+  Pushing the fast-forwarded `main` then marks the pull request as merged.
 - Minor bumps (`0.x.0`): GitHub release + new Zenodo DOI. Patch releases (`0.x.y`): version bump +
   push to `main`, no DOI.
 - The version lives in the `.pill` in `<h1>`, the version `log()` line near `applyTheme()` (update
@@ -1095,10 +1181,10 @@ gitignored; distribute jars via a GitHub Release asset (`npm --prefix tools run 
 - **In-app "more info…" popups** (`.hint` divs, `id="hint-<name>"`) are synced from
   `<!-- HINT:<name> --> … <!-- /HINT:<name> -->` markers in `DOCUMENTATION.md` (raw HTML, after each
   §2 PARAMS table). Edit only the marker, then run `node tools/sync_hints.mjs` (`--check` for a
-  drift check). The `module: X` pill is fixed markup. The 17 hints: `hint-memory` (incl. live
+  drift check). The `module: X` pill is fixed markup. The 16 hints: `hint-memory` (incl. live
   streaming), `hint-simulation` (top-level rows + overview) + five sub-group hints (`-type` = Sample
   incl. the NPC model, `-fluorophore`, `-background`, `-camera`, `-psf`; each covers the rows below its
-  sub-group's divider too), `hint-pcfo`, `hint-calibration`, `hint-detectfit` (incl. gain/offset),
+  sub-group's divider too), `hint-calibration` (gain/offset estimate + 3D calibration), `hint-detectfit` (incl. gain/offset),
   `hint-render`, `hint-drift` (incl. NeNA/FRC), `hint-validation`, `hint-sSMLM`, `hint-smfret`,
   `hint-segmentation`, `hint-spt`. A popup's paragraph order follows its sidebar's field order.
 - **Quick guide** (`helpBtn`) is thin, hand-authored UI copy: intro, the 5-step Guided workflow,

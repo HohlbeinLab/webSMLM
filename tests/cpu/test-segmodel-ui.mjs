@@ -58,6 +58,8 @@ try {
     $('useGpu').checked = false; $('useGpu').dispatchEvent(new Event('change'));   // the path regexes below name the CPU paths
     $('segBox').open = true;
   });
+  const rememberRow = () => page.evaluate(() => $('segRememberRow').style.display !== 'none');
+  record('Remember loaded models is hidden before any model is loaded', !(await rememberRow()));
 
   // 1-2. The list before any model: Watershed and the Load model… entry, which opens the file picker and keeps the method.
   const o0 = await options();
@@ -320,11 +322,23 @@ try {
   // Remember loaded models (on by default) keeps the evicted model listed as "(saved)".
   record('after the eviction the list has Watershed, four models and the evicted one as (saved)', lru.value === 'model:' + keyA && lru.loaded === 4 && lru.saved.length === 1, json(lru));
 
+  // The row shows while there is a model; off forgets them all, on again keeps the ones loaded now.
+  const rem = await page.evaluate(async () => {
+    const o = { row: $('segRememberRow').style.display !== 'none' };
+    await setRememberSegModels(false); o.off = segSavedModels.size; o.rowOff = $('segRememberRow').style.display !== 'none';
+    { const p = setRememberSegModels(true), q = setRememberSegModels(false); await Promise.all([p, q]); o.quick = segSavedModels.size + (await segSavedTx('readonly', m => m.getAllKeys())).length;   // off while the files are being saved
+      setRememberSegModels(true); setRememberSegModels(false); await setRememberSegModels(true); o.again = (await segSavedTx('readonly', m => m.getAllKeys())).length - segModels.size; await setRememberSegModels(false); }
+    await setRememberSegModels(true); o.on = [...segSavedModels.keys()].sort().join() === [...segModels.keys()].sort().join();
+    o.pads = ['segInvertRow', 'segModelInvertRow', 'segAreaMinRow'].map(id => getComputedStyle($(id)).paddingLeft); return o;
+  });
+  record('Remember loaded models: shown with a model; off forgets, on again keeps the loaded models; Invert intensity is not indented',
+    rem.row && rem.rowOff && rem.off === 0 && rem.quick === 0 && rem.again === 0 && rem.on && new Set(rem.pads).size === 1, json(rem));
+
   // 11-12. No image; clearing for new data keeps the models.
   const n12 = await page.evaluate(() => segModels.size), o12 = await options();
   const g11 = await after(() => page.evaluate(async () => {
     clearSegmentationForNewData(); stack = null;
-    syncSegApplyBtn();
+    syncButtons();
     const afterClear = { apply: $('segApplyBtn').disabled, size: segModels.size, n: $('segMethod').options.length };
     $('applySegmentation').checked = true; $('applySegmentation').dispatchEvent(new Event('change'));
     await new Promise(r => setTimeout(r, 100));

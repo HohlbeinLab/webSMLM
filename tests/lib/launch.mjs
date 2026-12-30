@@ -12,7 +12,8 @@
 // exist to measure REAL GPU speed, and headless Chrome's GPU/WebGPU
 // compositing path has historically been the less-tested one — a real,
 // visible window removes that as a variable. Pass {headless:true} to force
-// headless anyway once you've confirmed it behaves the same on your machine.
+// headless anyway once you've confirmed it behaves the same on your machine, or set
+// WEBSMLM_HEADLESS=1 to keep every test and benchmark from opening a window.
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -50,7 +51,7 @@ async function serveApp(htmlFile = join(repoRoot, 'webSMLM.html')) {
 }
 
 // html: path of another copy of webSMLM.html to serve (a pinned `git show` copy); it implies http.
-export async function launchPage({ headless = false, args = [], http = false, html = null, highPerfGpu = process.env.WEBSMLM_HIGH_PERF_GPU === '1' } = {}) {
+export async function launchPage({ headless = process.env.WEBSMLM_HEADLESS === '1', args = [], http = false, html = null, highPerfGpu = process.env.WEBSMLM_HIGH_PERF_GPU === '1' } = {}) {
   const selected = process.env.WEBSMLM_BROWSER || 'chrome';
   if (!['chrome', 'firefox', 'webkit'].includes(selected)) {
     throw new Error(`WEBSMLM_BROWSER must be chrome, firefox or webkit (got ${selected})`);

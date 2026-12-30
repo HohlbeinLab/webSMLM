@@ -52,6 +52,7 @@ const CASES = [
 const { browser, page } = await launchPage();
 try {
   await page.setInputFiles('#analyzeFileInput', TARGET);
+  await page.evaluate(() => getGpuEngine());   // this movie is just below the size at which a GPU not yet started is chosen (GPU_FIT_CROSSOVER)
 
   const rows = [];
   for (const c of CASES) {

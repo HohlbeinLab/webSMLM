@@ -92,7 +92,6 @@ function renderGpuReport(latest, files) {
     ${commandsTable(run.commands || [])}
     ${fitTable(parsedOk)}
     ${renderTable(parsedOk)}
-    ${frcTable(parsedOk)}
     ${simulationTable(parsedOk)}
       ${truthTable(parsedOk)}
     ${realDataTable(parsedOk)}
@@ -157,25 +156,6 @@ function renderTable(files) {
     }
   }
     return rows.length ? sectionTable('Rendering: CPU compared with GPU', ['Result file', 'Case', 'Mode', 'CPU time (ms)', 'GPU time (ms)', 'Speedup', 'Relative mass error', 'Maximum byte difference', 'Correct', 'Verdict'], rows) : '';
-}
-
-function frcTable(files) {
-  const rows = [];
-  for (const file of files) {
-    const dataRows = Array.isArray(file.data.rows) ? file.data.rows : [];
-    for (const r of dataRows) {
-      if (r.cpuMedian == null && r.gpuMedian == null) continue;
-      rows.push([
-        escapeHtml(file.name),
-        escapeHtml(r.N ?? ''),
-        ms(r.cpuMedian),
-        ms(r.gpuMedian),
-        speed(r.speedup),
-        escapeHtml(r.pass == null ? '' : String(r.pass)),
-      ]);
-    }
-  }
-    return rows.length ? sectionTable('Fourier ring correlation: CPU compared with GPU', ['Result file', 'Fourier transform size', 'Median CPU time (ms)', 'Median GPU time (ms)', 'Speedup', 'Passed'], rows) : '';
 }
 
 // bench-simulation.mjs: each row times the splat+noise stage of a movie or calibration stack.

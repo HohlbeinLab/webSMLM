@@ -4,7 +4,9 @@
 //      of the Poisson likelihood of its own model, and the reported CRLB is the inverse of the numerically built Fisher matrix;
 //   2. every accepted least-squares fit sits at a minimum of the squared residuals;
 //   3. the phasor fit equals a direct Fourier sum, and its aperture photometry a plain loop, also where the annulus leaves the image;
-//   4. a fit does not depend on the fits before it (the fitters share scratch arrays, resized with the window).
+//   4. a fit does not depend on the fits before it (the fitters share scratch arrays, resized with the window);
+//   5. a spot on a dark background, where the fitted background ends at 0, is fitted like any other;
+//   6. least squares follows a wide PSF beyond 4 px.
 import { launchPage } from '../lib/launch.mjs';
 import { writeResults } from '../lib/report.mjs';
 
@@ -85,11 +87,22 @@ try {
       () => gaussianFit(img, W, H, x, y, win, SEED, GAIN, OFF), () => phasorFit(img, W, H, x, y, win, GAIN, OFF));
     const first = jobs.map(f => JSON.stringify(f())), again = Array(jobs.length);
     for (let i = 0; i < jobs.length; i++) { const k = (i * 379) % jobs.length; again[k] = JSON.stringify(jobs[k]()); }
+    // 5. dark background
+    const w5 = 21, one = (N, bg, s) => { const x = 10 + rnd() - 0.5, y = 10 + rnd() - 0.5, a = new Float32Array(w5 * w5); for (let j = 0; j < w5; j++) for (let i = 0; i < w5; i++) a[j * w5 + i] = pois(sep(i, j, [x, y, N, bg, s])); return { a, x }; };
+    const mle = { spherical: s => gaussianMLEspheric(s.a, w5, w5, 10, 10, 7, SEED), elliptical: s => gaussianMLEelliptic(s.a, w5, w5, 10, 10, 7, SEED), 'rotated, fixed angle': s => gaussianMLEellipticangled(s.a, w5, w5, 10, 10, 7, SEED, 1, 0, 0.001, 0.3) };
+    out.dark = [];
+    for (const [name, fit] of Object.entries(mle)) for (const N of [300, 3000]) for (const bg of [0, 0.1, 1]) { let n = 0, z2 = 0, at0 = 0; const T = 500;
+      for (let t = 0; t < T; t++) { const s = one(N, bg, 1.3), L = fit(s); if (!L) continue; n++; z2 += ((L.x - s.x) / L.lpx) ** 2; if (L.bg === 0) at0++; }
+      out.dark.push({ name, N, bg, kept: n / T, errOverCrlb: +Math.sqrt(z2 / n).toFixed(2), at0 }); }
+    // 6. wide PSF
+    { const w6 = 61, a = new Float32Array(w6 * w6); for (let j = 0; j < w6; j++) for (let i = 0; i < w6; i++) a[j * w6 + i] = 20000 * mleGInt(i, 30.2, 4.6) * mleGInt(j, 29.9, 4.6) + 10; const L = gaussianFit(a, w6, w6, 30, 30, 31, 4); out.wide = { sigma: L.sigma, photons: L.photons / 20000 }; }
     out.order = { n: jobs.length, same: first.every((v, i) => v === again[i]) };
     return out;
   });
   for (const [name, v] of Object.entries(r)) {
     if (name === 'order') record(`${v.n} fits give the same result in any order`, v.same);
+    else if (name === 'dark') { const bad = v.filter(q => !(q.kept > 0.95 && q.errOverCrlb > 0.85 && q.errOverCrlb < 1.2)); record('spots on a dark background are fitted, with the precision reported', !bad.length && v.some(q => q.at0 > 100), JSON.stringify(bad.length ? bad : v.slice(0, 2))); }
+    else if (name === 'wide') record('least squares fits a 4.6 px wide PSF', Math.abs(v.sigma - 4.6) < 0.05 && Math.abs(v.photons - 1) < 0.02, JSON.stringify(v));
     else if (name === 'phasor') record('phasor = direct Fourier sum and plain aperture loop', v.position < 1e-9 && v.photometry < 1e-9, JSON.stringify(v));
     // The Newton loop stops at a decrement λ² < MLE_CONV_DECREMENT_TOL (0.05), so no parameter may be left more than λ = 0.22 of its
     // CRLB from the optimum; the CRLB is compared to 1e-3 (numerical derivatives).

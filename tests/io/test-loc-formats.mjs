@@ -88,7 +88,7 @@ try {
     const a = oldFn(csvText), b = parseCsvLocs(csvText);
     for (const L of a.locs) for (const k of ['x', 'y', 'x2', 'y2']) if (L[k] !== undefined) L[k] -= LOC_PX_EDGE;
     // Property order differs (header order now); compare the values.
-    const canon = r => JSON.stringify({ ...r, locs: r.locs.map(L => Object.fromEntries(Object.keys(L).sort().map(k => [k, L[k]]))) });
+    const canon = r => JSON.stringify({ w: r.w, h: r.h, px: r.px, locs: r.locs.map(L => Object.fromEntries(Object.keys(L).sort().map(k => [k, L[k]]))) });
     return { a: canon(a), b: canon(b), n: b.locs.length };
   }, { csvText, oldParse });
   assert.equal(csv.b, csv.a, 'new CSV mapper differs from the old parser');
@@ -124,6 +124,17 @@ try {
       assert.ok(Math.abs(got[i][k] - truth[i][k]) < 1e-6, `${path} row ${i} ${k}: ${got[i][k]} vs ${truth[i][k]}`);
     console.log(`  .smlm (${path.includes('stored') ? 'stored' : 'deflate'}): ${N} rows, µm units, offset and skipped 2x2 column correct`);
   }
+
+  // Two tables = two channels: one list, each localization numbered by its table (channel_id from 0).
+  const two = join(dir, 'two-channels.smlm'), f0 = manifest.files[0];
+  const man2 = { ...manifest, files: [{ ...f0, channel: 'red' }, { ...f0, name: 'table2.bin', channel: 'green' }] };
+  writeFileSync(two, makeZip([{ name: 'manifest.json', data: Buffer.from(JSON.stringify(man2)) }, { name: 'table1.bin', data: bin }, { name: 'table2.bin', data: bin }]));
+  await page.setInputFiles('#file', two);
+  await page.waitForFunction(n => lastResult && lastResult.locs.length === n, 2 * N, { timeout: 30000 });
+  const ch = await page.evaluate(n => ({ ok: lastResult.locs.every((L, i) => L.channel_id === (i < n ? 0 : 1)), log: JSON.stringify(logHistory) }), N);
+  assert.ok(ch.ok, 'channel_id per table');
+  assert.match(ch.log, /0 = red, 1 = green/);
+  console.log('  .smlm with two tables: channel_id 0 and 1, names in the log');
 
   // Headless: analyze() takes a .smlm like a .csv.
   const head = await page.evaluate(async b64 => {

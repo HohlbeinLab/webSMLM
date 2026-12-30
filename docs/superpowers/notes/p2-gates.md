@@ -205,8 +205,13 @@ the NVIDIA GPU and 9.54e-7 on SwiftShader).
 **A PC with a slow integrated GPU**: the same command, for the driver's watchdog (Windows resets a GPU that is busy for about 2 s with one job). Watch the first two of these rows and the adapter in the first line of
 the output.
 
-**To do later: merge the main branch again.** It is at release v0.14.3, 51 commits past the merged v0.13.10. That is a separate step. The dev label `v0.13.11-dev` and the
-changelog row "0.13.11 (unreleased)" get their new number then.
+**The main branch was merged again after these gates were recorded** (release v0.14.3, 51 commits past v0.13.10; build
+`v0.14.4-dev · 2026-12-30b`, changelog row "0.14.4 (unreleased)"). Main had changed the segmentation workers (they give their
+memory back; the workers' copies are counted per worker), so `segWorkerCopyBytes()` now counts per worker the larger of the
+model asked for and the one the worker holds. On the merged tree, Chrome: 38 suites pass, among them the regression
+oracle 39 rows, `test-segmodel-c2` 226, `test-segmodel-c2-gpu` 96 (NVIDIA), and main's `test-worker-jobs`,
+`test-button-states`, `test-cell-column`, `test-resident-bytes` and `test-fit-parity`. Not repeated after the merge: the
+SwiftShader, Firefox and WebKit runs, the heavy row and the kit's tests.
 
 ## Open decisions for the owner
 

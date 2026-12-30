@@ -53,8 +53,8 @@ in-app, plus acknowledgements and licence.
    **Magnification**/**σ_render** to re-render instantly (no refit). Scroll
    or pinch to zoom, drag to pan, double-click/tap to reset.
 5. **Optional extras.** Each remaining sidebar section is a self-contained
-   add-on, opened as needed: **Gain & offset estimation** calibrates real
-   camera photon units; **3D calibration** fits an astigmatic width-vs-z
+   add-on, opened as needed: **Gain, offset & 3D calibration** calibrates
+   real camera photon units and fits an astigmatic width-vs-z
    curve for 3D localization; **Drift correction & precision** removes
    sample drift (AIM or cross correlation) and reports NeNA/FRC; **Pairing
    for sSMLM or FRET** pairs 0th/1st-order localizations from a diffraction

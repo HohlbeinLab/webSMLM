@@ -547,7 +547,7 @@ try {
 
   // 23. Worker arenas: a worker reuses its arena for a smaller tile (same result as this thread), every pool worker
   // frees its arena after a core run and after a load's self-test (the model stays), and the registry's resident
-  // bytes count each model's self-test feature map.
+  // bytes count each model's self-test feature map and the workers' copies.
   const ar = await wp.evaluate(async ({ bA, input }) => {
     const m = await parseSegModel(Uint8Array.from(atob(bA), ch => ch.charCodeAt(0)).buffer, 'm.safetensors'), c = m.compiled, pool = await getSegWorkerPool();
     const stat = () => Promise.all(pool.map(wk => dispatchSegWorker(wk, { segStat: 1 }).then(r => ({ key: r.key, arena: r.arena }))));
@@ -570,7 +570,23 @@ try {
     !!ar.afterSmall.arena && ar.afterSmall.arena.join() === ar.bigDims && ar.same, json(ar));
   record(`after a core run (${ar.path}) all ${ar.n} workers have freed their arenas`, ar.path === 'cpu-workers' && ar.afterRun.every(s => s.arena === null), json(ar.afterRun));
   record('after a load\'s self-test on worker 0 its arena is freed and the model stays', ar.afterLoad.arena === null && ar.afterLoad.key === ar.key, json(ar.afterLoad));
-  record('the registry\'s resident bytes count the self-test feature map', ar.feat > 0 && ar.sel === null && ar.resident === ar.bytes + ar.feat, json(ar));
+  record('the registry\'s resident bytes count the self-test feature map and every copy a worker holds', ar.feat > 0 && ar.sel === null && ar.resident === (1 + ar.n) * ar.bytes + ar.feat, json(ar));
+
+  // 24. The workers let go of a model that is no longer selected (segWorkersRelease()), a later run gets it back, and the
+  // Mem readout counts the tile arenas while a run is going and the copies the workers still hold.
+  const rel = await wp.evaluate(async ({ bA, input }) => {
+    const m = await parseSegModel(Uint8Array.from(atob(bA), ch => ch.charCodeAt(0)).buffer, 'm.safetensors'), pool = await getSegWorkerPool(), W = 160;
+    const keys = async () => (await Promise.all(pool.map(wk => dispatchSegWorker(wk, { segStat: 1 })))).map(r => r.key);
+    const img = Float32Array.from({ length: m.compiled.cin * W * W }, (_, i) => (i * 7919 % 101) / 101), E = 2 * m.compiled.halo + (1 << m.compiled.D), seen = [];
+    const run = () => segForwardCpu(m, img, W, W, { arenaBytes: segArenaBytes(m.compiled, E, E, true), onProgress: () => { updateMemReadout(); seen.push([_segArenasNow, /the segmentation running now/.test($('memReadout').title)]); } });
+    const a = await run(), held = await keys(), withCopies = segModelsResidentBytes();
+    segWorkersRelease(); const after = await keys(), without = segModelsResidentBytes(), during = seen[0];
+    const b = await run(); updateMemReadout();
+    return { path: a.path, tiles: a.tiles, held: held.filter(k => k === m.key).length, after, copies: (withCopies - without) / m.bytes, during, end: [_segArenasNow, /running now/.test($('memReadout').title)], same: a.maps.every((v, i) => v === b.maps[i]) };
+  }, { bA, input: null });
+  record('segWorkersRelease() frees the workers\' copies of a model that is not selected; the next run gets it back with the same result',
+    rel.path === 'cpu-workers' && rel.held >= 1 && rel.after.every(k => k === null) && rel.copies === rel.held && rel.same, json(rel));
+  record('the Mem readout counts the tile arenas while a run is going, and none after it', rel.during[0] > 0 && rel.during[1] && rel.end[0] === 0 && !rel.end[1], json(rel));
 
   // 19. Use GPU acceleration on but no GPU: the run says so, with the reason, before the CPU network starts, and still segments;
   // with it off there is no such line. initGpuEngine() names why it is unavailable. The busy panel shows only for a slow run.

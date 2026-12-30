@@ -5,14 +5,18 @@ type: software
 authors:
   - family-names: Hohlbein
     given-names: Johannes
+  - family-names: Rost
+    given-names: Florian
+  - family-names: Al Atiat
+    given-names: Aun
   - family-names: Martens
     given-names: Koen J. A.
   - family-names: Smith
     given-names: Carlas
   - family-names: Cnossen
     given-names: Jelmer
-version: 0.13.10
-date-released: "2026-12-23"
+version: 0.14.3
+date-released: "2026-12-28"
 license: MIT
 repository-code: "https://github.com/HohlbeinLab/webSMLM"
 url: "https://hohlbeinlab.github.io/webSMLM/"

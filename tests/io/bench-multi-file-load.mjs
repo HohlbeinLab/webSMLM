@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Multi-file TIFF-SEQUENCE loading — the one loading mode nothing else in
-// this suite exercises with real data (loadTiffFilesAuto() ->
+// this suite exercises with real data (loadMovieFilesAuto() ->
 // loadTiffSequence(), MODULE: in/out: one TIFF file per frame). Every other
 // real-data bench uses a single contiguous multi-frame stack file.
 //

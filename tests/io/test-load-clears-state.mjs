@@ -21,5 +21,17 @@ try {
   const after = await snap();
   assert.deepEqual(after, { locs: 0, renderLocs: null, filters: 0, tableData: false, rows: 0, open: false, note: 'none' });
   console.log(`  ${before.locs} locs, 1 filter, open table -> all cleared by the new load`);
+  // Localizations replace the movie: its smFRET sites, composites and traces go too, and their buttons turn grey.
+  for (const how of ['csv', 'analyze']) {
+    const s = await page.evaluate(async how => {
+      const csv = new File(['id,frame,x [nm],y [nm],sigma [nm],intensity [photon]\n1,1,1000,1000,130,500\n2,2,1500,1200,130,500\n'], 't.csv');
+      smfretSOI = [{ x: 5, y: 5 }]; smfretTraces = [{ x: 5, y: 5 }]; smfretDonorCompositeImg = {}; $('smfretTraceScrubRow').style.display = 'flex'; syncButtons();
+      const before = $('smfretPlotTracesBtn').disabled;
+      if (how === 'csv') await loadCsvFile(csv); else applyHeadlessResultToSession(await analyze({ file: csv }));
+      return { before, soi: smfretSOI, traces: smfretTraces, img: smfretDonorCompositeImg, row: $('smfretTraceScrubRow').style.display, off: ['smfretPairingBtn', 'smfretPlotTracesBtn', 'smfretExportTracesBtn'].every(id => $(id).disabled) };
+    }, how);
+    assert.deepEqual(s, { before: false, soi: null, traces: null, img: null, row: 'none', off: true }, how);
+  }
+  console.log('  smFRET sites and traces cleared by a localization file and by a terminal analyze()');
   console.log('Load clears state: PASS');
 } finally { await browser.close(); }

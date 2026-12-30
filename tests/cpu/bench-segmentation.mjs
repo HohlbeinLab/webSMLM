@@ -45,7 +45,7 @@ try {
       return {
         nLocs: run.locs.length,
         spt: run.spt,
-        nWithCell: run.locs.filter(loc => Number.isFinite(loc.cell_id) && loc.cell_id >= 0).length,
+        nWithCell: run.locs.filter(loc => Number.isFinite(loc.cell_id) && loc.cell_id > 0).length,
       };
     }, { locInputId: 'analyzeFileInput', segInputId: 'segmentationFileInput', parameters });
     result.durationMs = Date.now() - started;

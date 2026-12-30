@@ -53,6 +53,12 @@ Identical to what `tools/test_livestream_demo.py` implements and `webSMLM.html`'
 Currently only 8-bit and 16-bit grayscale cameras are supported (`Image.getBytesPerPixel()` of 1
 or 2) — RGB/32-bit frames are rejected with a logged error rather than silently mis-encoded.
 
+## Download
+
+A ready-built `webSMLM_Streaming.jar` is attached to the
+[v0.14.0 release](https://github.com/HohlbeinLab/webSMLM/releases/tag/v0.14.0) (built against Micro-Manager 2.0.3-20260828).
+Copy it into Micro-Manager's `mmplugins/` folder and restart Micro-Manager.
+
 ## Building
 
 Requires a local Micro-Manager 2.0 installation (for `MMJ_.jar`, `MMCoreJ.jar`, `ij.jar`, and

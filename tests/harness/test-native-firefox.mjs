@@ -109,6 +109,14 @@ try {
     assert.equal(result.noticeShown, false, `a healthy native Firefox shows no capability banner: ${JSON.stringify(result)}`);
     await waitFor(() => readdirSync(downloads).filter(x => /\.(png|csv)$/.test(x)).length >= (label === 'file' ? 3 : 6), 10000)
       .catch(() => { throw new Error(`Firefox downloads missing (${label}): ${JSON.stringify({ files: readdirSync(downloads), result })}`); });
+    if (label === 'localhost') {   // FRC in 2D and 3D, on the workers
+      result.frc3d = await evaluate(context, `(async()=>{
+        const r3=mulberry32(2), sites=Array.from({length:3000},()=>[5+30*r3(),5+30*r3(),800*r3()]), e=()=>r3()+r3()+r3()-1.5;
+        const locs3=Array.from({length:24000},(_,i)=>{const [x,y,z]=sites[i%3000]; return {x:x+0.2*e(),y:y+0.2*e(),z:z+60*e(),frame:(r3()*10000)|0,lpx:0.1,lpy:0.1,photons:1000,sigma:1.3,bgstd:1};});
+        const t3=performance.now(), f3=await frcResolution(locs3,100,10,()=>{},()=>{},"blocks",true), frc3d=[f3.res,f3.z3?.axial?.res,f3.z3?.shell?.res,performance.now()-t3]; return JSON.stringify(frc3d);
+      })()`);
+      assert.ok(result.frc3d.every(Number.isFinite), `lateral, axial, shell, ms: ${result.frc3d}`);
+    }
     if (label === 'localhost' && process.env.WEBSMLM_NATIVE_GPU === '1' && result.gpu) {
       result.gpuCheck = await evaluate(context, `(async()=>JSON.stringify(await (async()=>{
         const set=(id,value)=>{const el=document.getElementById(id);el.value=String(value);el.dispatchEvent(new Event('change'));};
@@ -144,11 +152,11 @@ try {
           const largePcfo={cpuMs,gpuMs:performance.now()-tGpu,path:stage.pcfo?.path,cpuGain:c?.gain,gpuGain:g?.gain,gpuTiming:g?.pts?.timing};
         await run();
         const fitPath=_lastStageRun.gpu?.fit?.path,renderPath=_renderStageTimings.render?.path;
-        const frcStages=newStageTimings(),frc=await runFrcStage({useGpu:true,stageTimings:frcStages,onLog:()=>{}},lastResult.locs,lastResult.px,lastResult.mag,()=>{},()=>{});
-        return {frames:stack.n,width:stack.w,locs:lastResult.locs.length,pcfoCpuMs,pcfoGpuMs,pcfoPath:pcfoStages.pcfo?.path,pcfoGpuTiming:gpu?.pts?.timing,pcfoGainCpu:cpu?.gain,pcfoGainGpu:gpu?.gain,fullPcfo,largePcfo,fitPath,renderPath,frcPath:frcStages.frc?.path,frcError:frc.err||null,logErrors:document.getElementById('logText').textContent.split('\\n').filter(x=>x.includes('!!!')&&/GPU|failed/i.test(x)).slice(-5)};
+        const frc=await frcResolution(lastResult.locs,lastResult.px,lastResult.mag,()=>{},()=>{});
+        return {frames:stack.n,width:stack.w,locs:lastResult.locs.length,pcfoCpuMs,pcfoGpuMs,pcfoPath:pcfoStages.pcfo?.path,pcfoGpuTiming:gpu?.pts?.timing,pcfoGainCpu:cpu?.gain,pcfoGainGpu:gpu?.gain,fullPcfo,largePcfo,fitPath,renderPath,frcError:frc.err||null,logErrors:document.getElementById('logText').textContent.split('\\n').filter(x=>x.includes('!!!')&&/GPU|failed/i.test(x)).slice(-5)};
       })()))()`);
       assert.ok(result.gpuCheck.locs > 0, JSON.stringify(result.gpuCheck));
-      for (const stage of ['fitPath', 'renderPath', 'frcPath'])
+      for (const stage of ['fitPath', 'renderPath'])
         assert.equal(result.gpuCheck[stage], 'gpu', `${stage}: ${JSON.stringify(result.gpuCheck)}`);
       // The PCFO path follows the measured readback latency (pcfoGpuEligible()), not a fixed browser rule.
       const expectGpu = await evaluate(context, `(async()=>{const ms=(await getGpuEngine()).readbackMs; return JSON.stringify([pcfoGpuEligible(20,9,128,ms), pcfoGpuEligible(100,16,256,ms)]);})()`);

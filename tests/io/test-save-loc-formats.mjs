@@ -111,10 +111,10 @@ print(json.dumps({'names': list(d.dtype.names), 'types': [str(d.dtype[n]) for n 
 import sys, json, numpy as np
 from picasso import io
 locs, info = io.load_locs(sys.argv[1]); io.export_thunderstorm(sys.argv[2], locs, info)
-print(json.dumps({'n': int(len(locs)), 'cols': list(locs.columns), 'x0': float(locs['x'].iloc[0]), 'px': info[0]['Pixelsize']}))`, h5Path, join(dir, `${k}_ts.csv`)));
+print(json.dumps({'n': int(len(locs)), 'nm': hasattr(io, 'FORMAT_VERSION'), 'cols': list(locs.columns), 'x0': float(locs['x'].iloc[0]), 'px': info[0]['Pixelsize']}))`, h5Path, join(dir, `${k}_ts.csv`)));
       const nNeg = r.locs.filter(L => L.x < 0 || L.y < 0).length;
       assert.equal(pc.n, r.locs.length - nNeg, `${k}: Picasso keeps every row but the negative positions`);
-      assert.equal(pc.px, PX); close(pc.x0, L0.x, 2e-6, `${k} Picasso x`);
+      assert.equal(pc.px, PX); close(pc.x0, pc.nm ? L0.x * PX : L0.x, 2e-6, `${k} Picasso x (nm from Picasso 1.0 on)`);
       console.log(`  ${k}: .hdf5 — h5py, Load data and Picasso io.load_locs() agree (${pc.n} rows kept${nNeg ? `, ${nNeg} negative dropped by Picasso` : ''}); columns ${pc.cols.join(', ')}`);
     } else console.log(`  ${k}: .hdf5 — h5py and Load data agree (Picasso not installed: set PICASSO_PYTHON to check with io.load_locs())`);
   }
@@ -163,7 +163,18 @@ print(json.dumps({'smlm_rows': n, 'h5_rows': int(len(d)), 'x0': float(d['x'][0])
     });
     const [dl] = await Promise.all([page.waitForEvent('download'), page.evaluate(f => ({ csv: exportCSV, smlm: exportSmlm, hdf5: exportPicasso })[f](), fmt)]);
     assert.equal(dl.suggestedFilename(), 'movie_locs' + ext);
+    // the button asks for the format; the choice gives that file
+    await page.evaluate(() => { $('saveBtn').disabled = false; });
+    await page.click('#saveBtn');
+    const [dl2] = await Promise.all([page.waitForEvent('download'), page.click({ csv: '#saveLocsCsv', smlm: '#saveLocsSmlm', hdf5: '#saveLocsHdf5' }[fmt])]);
+    assert.equal(dl2.suggestedFilename(), 'movie_locs' + ext);
+    assert.equal(await page.locator('#saveLocsModal').isVisible(), false);
+    // with a save dialog, it is opened for exactly that type
+    const asked = await page.evaluate(async f => { let o; window.showSaveFilePicker = async q => { o = q; throw new DOMException('', 'AbortError'); }; await exportLocs(f); return [o.suggestedName, o.types.length, Object.values(o.types[0].accept)[0][0]]; }, fmt);
+    assert.deepEqual(asked, ['movie_locs' + ext, 1, ext]);
   }
-  console.log('  exportCSV() / exportSmlm() / exportPicasso(): download as movie_locs.csv / .smlm / .hdf5');
+  await page.click('#saveBtn'); await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#saveLocsModal').isVisible(), false, 'Escape closes the format question');
+  console.log('  Save localisations asks for the format; exportCSV() / exportSmlm() / exportPicasso(): download as movie_locs.csv / .smlm / .hdf5');
   console.log('Save localisation formats: PASS');
 } finally { await browser.close(); }

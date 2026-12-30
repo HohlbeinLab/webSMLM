@@ -4,6 +4,10 @@
 //      its detect phase); the buttons come back and the next Run, on a fresh pool, gives the undisturbed result.
 //   2. The memory guard (Total memory budget) stops a Run whose localizations outgrow it, with CPU and with GPU fits.
 //   3. CPU and GPU fits share one accept rule: no fit pinned at a width bound or beyond the drift gate, near-equal counts.
+//   4. An MLE Run on a movie scaled to 0–1 says that its counts can't be photons; one in photons doesn't.
+//   5. A Run whose movie can't be read to the end keeps what it found, by frame, shown whole and marked as incomplete.
+//   6. A refused Run (3D method without calibration) leaves the current result alone; a Pixel size changed during a Run applies.
+//   7. The timing lines share one total, and FTM without Web Workers is reported as fitted on the CPU.
 // GPU parts are skipped without WebGPU.
 import { launchPage, checkGpu } from '../lib/launch.mjs';
 import { writeResults } from '../lib/report.mjs';
@@ -65,6 +69,46 @@ try {
       record(`${method}, fit radius ${winr}: CPU and GPU accept the same fits`, r.CPU.pinned === 0 && r.GPU.pinned === 0
         && r.CPU.n > 1000 && Math.abs(r.GPU.n - r.CPU.n) <= 0.001 * r.CPU.n, JSON.stringify(r));
     }
+  }
+
+  // ---- 4. counts that cannot be photons ----
+  await simulate({ frames: 40, dens: 0.1, phot: 2000, simbg: 10 });
+  const low = await page.evaluate(async () => { const out = {}, frames = await stack.getFrames(0, stack.n);
+    for (const [k, d] of [['photons', 1], ['scaled', 65535]]) { const said = [], st = { w: stack.w, h: stack.h, n: stack.n, px: stack.px, getFrames: async (a, b) => frames.slice(a, b).map(f => f.map(v => (v - 100) * 0.34 / d)) };
+      await runCore({ ...buildConfigFromParams(), method: 'gaussmle', gain: 1, camoffset: 0 }, st, {}, { onLog: m => said.push(m), onProgress: () => {} }); out[k] = /need photon counts/.test(said.join()); } return out; });
+  record('a movie scaled to 0–1 is reported, one in photons is not', low.scaled && !low.photons, JSON.stringify(low));
+
+  // ---- 5. unreadable movie ----
+  await simulate({ frames: 600, dens: 0.3, phot: 2000, simbg: 10 });
+  await set({ method: 'gaussmle', useGpu: false, srPreviewMs: 1 });
+  for (const [name, o] of [['CPU pool', { useGpu: false, workerMinFrames: 1 }], ['one thread', { useGpu: false, workerMinFrames: 1e9 }], ...(gpu ? [['GPU', { useGpu: true, workerMinFrames: 1 }]] : [])]) {
+    await set(o);
+    const r = await page.evaluate(async () => {
+      await run(); const want = lastResult.locs.length, read = stack.getFrames; logHistory.length = 0;
+      stack.getFrames = async (a, b) => { if (a >= 320) throw new Error('disk gone'); return read.call(stack, a, b); };
+      await run(); stack.getFrames = read; await _within(new Promise(r => setTimeout(r, 300)), 400);
+      const L = lastResult.locs, shown = $('srInfo').textContent.split(' ')[0].replace(/\D/g, '');
+      return { want, kept: L.length, shown: +shown, sorted: L.every((l, i) => !i || l.frame >= L[i - 1].frame), incomplete: lastResult.incomplete, said: /The result is incomplete: [^"]*?kept/.exec(_logText())?.[0], failed: /Run failed[^"]*disk gone/.test(_logText()), idle: !$('runBtn').disabled }; });
+    record(`${name}: a Run that can't read on keeps a marked, sorted, fully shown part`, r.failed && r.incomplete && r.sorted && r.kept > 100 && r.kept < r.want && r.shown === r.kept && !!r.said && r.idle, JSON.stringify(r));
+  }
+  await set({ useGpu: false, workerMinFrames: 1 });
+
+  // ---- 6. refusal, Pixel size ----
+  const keep = await page.evaluate(async () => { await run(); const L = lastResult; lastDrift = { fake: 1 }; $('zmin').value = 5; _set({ method: 'mle3d', localize3D: true });
+    await run(); const o = { same: lastResult === L, drift: !!lastDrift, zmin: $('zmin').value, idle: !$('runBtn').disabled }; lastDrift = null; $('zmin').value = ''; _set({ method: 'gaussmle' }); return o; });
+  record('a refused Run leaves the result alone', keep.same && keep.drift && keep.zmin === '5' && keep.idle, JSON.stringify(keep));
+  const px = await page.evaluate(async () => { const before = paramValue('pxnm'), p = run(); await new Promise(r => setTimeout(r, 60)); const during = $('runBtn').disabled; _set({ pxnm: 80 }); await p; const o = { during, px: lastResult.px }; _set({ pxnm: before }); return o; });
+  record('a Pixel size changed during a Run applies to its result', px.during && px.px === 80, JSON.stringify(px));
+
+  // ---- 7. timing lines ----
+  const share = await page.evaluate(async () => { const said = [], r = await runCore({ ...buildConfigFromParams(), useGpu: false }, stack, {}, { onLog: m => said.push(m), onProgress: () => {} });
+    const pct = k => +said.find(m => m.startsWith(k)).match(/(\d+)%/)[1], n = (await getPool()).length, t = r.timings; return { detect: pct('detect'), fit: pct('fit '), want: [100 * t.tDetect / n / t.dt, 100 * t.tFit / n / t.dt].map(Math.round) }; });
+  record('detect and fit are shares of the same wall time', Math.abs(share.detect - share.want[0]) <= 1 && Math.abs(share.fit - share.want[1]) <= 1, JSON.stringify(share));
+  if (gpu) {
+    const r = await page.evaluate(async () => { const ping = pingWorker, said = []; resetPool(); pingWorker = async () => ({ pong: 0, err: 'blocked' });
+      const x = await runCore({ ...buildConfigFromParams(), useGpu: true, ftmEnabled: true, ftmWindow: 50 }, stack, {}, { onLog: m => said.push(m), onProgress: () => {} }); pingWorker = ping; _pool = undefined;
+      return { n: x.locs.length, path: x.stageTimings.fit.path, ms: Math.round(x.stageTimings.fit.ms), said: said.some(m => /GPU fit not used/.test(m)) }; });
+    record('FTM without Web Workers is reported as fitted on the CPU', r.n > 100 && r.path === 'cpu' && r.ms > 0 && r.said, JSON.stringify(r));
   }
 
   // ---- 2. memory guard ----

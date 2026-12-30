@@ -20,7 +20,7 @@ the code changes.
   `concat`, its weights, a post-processing id (`distance-watershed`, or `flow-tracking` for a model with two more outputs) and an out-of-range reference; the app
   runs it with its own interpreter and kernels and never executes code from the file. Everything in the
   module is DOM-free. `loadFiles()` routes a sniffed model file to `loadSegModel()` before
-  `loadMovieFiles()` (which clears the outputs first). `segCompileGraph()` makes one buffer plan used by CPU
+  `loadMovieFiles()`. `segCompileGraph()` makes one buffer plan used by CPU
   and GPU; `segTileHalo()` computes the exact halo (level-aware, backward from the outputs and the OOD
   feature) so tiled = untiled bit for bit; `segmentWithModelCore()` is the one entry point (sizes and
   refusals, percentile normalisation, resampling into the trained pixel-size range, tiled network via
@@ -176,11 +176,11 @@ contract: a new op needs a new contract number (`docs/design/live-segmentation.m
   this family share `makeSeqChannel()` (a seq-keyed promise map, one persistent `onmessage`, per-worker
   errors). `segForwardTiled()` cuts at most `maxLive` (8) tiles ahead of the finished ones. A worker reuses its
   arena for any tile no larger than it and frees it after every run (`{segFree}` from `segForwardCpu()` and the
-  load's worker self-test, `segWorkerSelfTest()`); it keeps only the weights of the model it last ran, counted
-  while that model is selected. A `segTile` message carries a `clip` for a model of several frames, with copies of its available
-  frames. `pool.tilesRun` counts the tiles the pool finished in runs, so a test can tell that the workers were used. The `missing` check of
-  `segWorkerSource()` sees only module state (`_name`), not a missing function: the startup ping runs a small two-frame graph with every contract-2 op
-  through `segForwardTile()`, so a helper left out of the list fails there by name. One more worker of the family, outside the pool, runs the post-processing
+  load's worker self-test, `segWorkerSelfTest()`); the buffers are detached (`transfer(0)`), since an idle
+  worker's garbage collection takes ~10 s to give them back. It keeps only the weights of the model it last ran, and
+  `segWorkersRelease()` (another method chosen, a model unloaded, the end of a headless run) makes it drop those too unless
+  that model is selected. `segModelsResidentBytes()` counts the workers' copies (`segWorkerCopyBytes()`), the Mem readout also the arenas of a run
+  going on (`_segArenasNow`). A `segTile` message carries a `clip` for a model of several frames, with copies of its available frames. `pool.tilesRun` counts the tiles the pool finished in runs, so a test can tell that the workers were used. The `missing` check of `segWorkerSource()` sees only module state (`_name`), not a missing function: the startup ping runs a small two-frame graph with every contract-2 op through `segForwardTile()`, so a helper left out of the list fails there by name. One more worker of the family, outside the pool, runs the post-processing
   (`segPostRun(kind, p, tag)`, `getSegPostWorker()`): `segPost` = the model's distance-watershed (+ the label
   areas), `segFlow` = its flow-tracking (`segPostRun()` sends it for a job whose `p` carries `flowY`),
   `segWs` = the one-shot Watershed (`hWatershedLabels()`); all three stringified into `segWorkerSource()` with
@@ -243,12 +243,12 @@ contract: a new op needs a new contract number (`docs/design/live-segmentation.m
       Both bundled Cas12a cases fit at 119 nm/px. Min./Max. cell area (mask pixels, inclusive, blank Max =
      no limit) is one rule, `segAreaPasses()`, behind two things: the per-cell tracking gate in
      `linkTracksPerCell()` (headless `analyze()` too) and every cell overlay (committed Segmented image, SR
-     overlay, live raw-panel mask), so what is shown is what Track tracks. The area histogram keeps all cells
-     (the limits are chosen on it) and dims those outside them (`segAreaHistGate()`, redrawn by `changeSegArea()`); Track rejects Min. > Max. The counts read "N cells tracked of M found"
+     overlay, live raw-panel mask), so what is shown is what Track tracks. The area histogram dims the cells outside
+     them (`segAreaHistGate()`, redrawn by `changeSegArea()`); its axis ends at `segAreaHistTop()`, so a watershed's background does not stretch it; Track rejects Min. > Max. The counts read "N cells tracked of M found"
      (`segCountText()`). A limits change (`changeSegArea()`) repaints and recounts from the label areas held
      (`segmentedImageData`; the live mask's `areas`, which `segmentWithModelCore()` returns), never re-segments;
      the cached cell sets and the SR overlay canvas are keyed on the limits (`segAreaGate()`), the cells' hues on
-     all cells, so a cell keeps its colour. A new mask sets Max. to its largest cell before the first paint (also when the other method's mask was there).
+     all cells, so a cell keeps its colour. A new mask sets Max. to its largest cell before the first paint unless the user entered a value (`segAreaMaxIsAuto()`).
   - Interactive watershed is a 2D port of Fiji Interactive-H-Watershed (`hWatershedLabels()`;
     BSD-3-Clause notice in the HTML head banner). `Load source image` accepts one separate
      2D image for segmentation while localization keeps its movie or CSV; the button is
@@ -284,8 +284,8 @@ contract: a new op needs a new contract number (`docs/design/live-segmentation.m
     model is the method + no `segSourceImage` + (an active live-streaming session, else `stack.n > 1`); a model on a multi-frame
     movie has no average-projection mask any more, so tracking from it needs a source image (or LIVE-3), and Track says so when
     only a live mask exists. A source image or a mask loaded while live is on ends it with one line (`segLiveEndsFor()`), also in
-    a streaming session; live starting clears a committed Watershed/model mask (a loaded mask stays). A new mask from
-    another kind (a source image, an imported mask, the other method) sets Max. cell area to its largest cell. **Crop**: `applyCropToRaw()`/`uncropRaw()` keep Apply ticked and the method;
+    a streaming session; live starting clears a committed Watershed/model mask (a loaded mask stays). Max. cell area
+    follows every new mask's largest cell until the user enters a value (`segAreaMaxIsAuto()`). **Crop**: `applyCropToRaw()`/`uncropRaw()` keep Apply ticked and the method;
     `segCropCarry()` cuts a loaded source image or imported mask of the ORIGINAL movie's size with the same rectangle (the
     full plane rides along as `.full`, so a re-crop cuts from it and an uncrop restores it; any other size is dropped with a
     `!!!` line), `segRestoreAfterCrop()` puts that back synchronously (also the Watershed's settings, so they are not
@@ -432,6 +432,7 @@ contract: a new op needs a new contract number (`docs/design/live-segmentation.m
   `tests/cpu/test-segmodel-ui.mjs`, `tests/cpu/test-segmodel-headless.mjs` (`analyze()` and the CLI),
   `tests/cpu/test-segmodel-live.mjs` (the live source: cache units, live labels = one-shot labels bit for bit on CPU and
   GPU, scheduling, marker rule, retry, refusals, new-data clears, no detect/fit pool; GPU rows SKIP without WebGPU),
+  `tests/cpu/test-cell-column.mjs` (`cell_id` of every localization: table, filters, exports, events, tracks, headless),
   `tests/cpu/test-seg-area-gate.mjs` (Min./Max. cell area: display = tracking, repaint, counts, caches),
   `tests/cpu/test-seg-post-worker.mjs` (the post-processing worker: labels bit for bit, latest wins, no-worker fallback,
   the longest main-thread task on a 2048² mask, "computing…", the GPU name),
