@@ -606,7 +606,8 @@ what makes GUI and command-line use interchangeable.
   per-frame bipartite components via union-find, Hungarian assignment, greedy above
   `HUNGARIAN_MAX`=120), D per track `= MSD/(4·frametime) − locError²/frametime` from 1-step
   displacements (as the authors' sptPALM-Python pipeline), MSD cached so frametime/locError rescale
-  without re-linking; ensemble MSD-vs-lag plot.
+  without re-linking; ensemble MSD-vs-lag plot. `D_coeff` always belongs to the last Track: `withTrackD()` clears it
+  where a loc's track has none. Test: `tests/cpu/test-track-again.mjs`.
   - **Colour tracks/graphs by mean D** (`sptTracksColorByD`) and **Colour map (tracking)** (`sptLut`): `sptDColors()` is the one D
     scale (log10 over D plot min/max, ends held) for the tracks overlay, the D histogram's bars (`histData.logX`: x is
     log10, labels the value) and the MSD dots; `refreshTrackColors()` repaints. The reconstruction itself is never coloured by

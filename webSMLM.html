@@ -102,10 +102,10 @@
     smFRET          19993  sites of interest, time traces, pairing, E(S) (experimental)
     segmodel        22079  learned cell-segmentation models: file contract, graph, CPU/GPU inference
     spt             23275  single-particle tracking and diffusion coefficients
-    pipeline        25932  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26893  Micro-Manager/pycromanager bridge (experimental)
-    table           30431  localizations table, filters, histograms, clustering
-    headless API    31078  window.webSMLM.analyze()/analyzeBatch()
+    pipeline        25935  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26896  Micro-Manager/pycromanager bridge (experimental)
+    table           30434  localizations table, filters, histograms, clustering
+    headless API    31081  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1769,7 +1769,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.4-dev · build 2026-12-30e</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.4-dev · build 2026-12-30f</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -23547,6 +23547,9 @@ async function trackDiffusionCoeffs(trackedLocs, px, config, onProgress=()=>{}){
   return {trackIds, diffCoeffs, trackLengths, dOfTrack, trackMSD};
 }
 
+// The locs with their track's D. A loc whose track has none loses the D_coeff of an earlier Track (or of its file).
+const withTrackD=(locs, dOfTrack)=>locs.map(L=>{ const D=dOfTrack.get(L.track_id); return D===L.D_coeff ? L : {...L, D_coeff:D}; });
+
 // Ensemble MSD vs lag: per qualifying track, the time-averaged MSD at each lag
 // 1..maxLag, pairing locs whose frame numbers differ by exactly the lag (so
 // gap-bridged tracks need no correction). maxLag = min(MSD_MAX_LAG_FRAMES,
@@ -23633,7 +23636,7 @@ async function sptCore(locs, px, config, hooks={}, segCtx=null){
     tracked=await linkTracks(locs, px, config, onProgress);
   }
   const {trackIds, diffCoeffs, trackLengths, dOfTrack, trackMSD}=await trackDiffusionCoeffs(tracked, px, config, onProgress);
-  const withD=tracked.map(L=>{ const D=dOfTrack.get(L.track_id); return D===undefined ? L : {...L, D_coeff:D}; });
+  const withD=withTrackD(tracked, dOfTrack);
   const nTracks=new Set(tracked.filter(L=>L.track_id>=0).map(L=>L.track_id)).size, n=diffCoeffs.length;
   let meanD=NaN, medianD=NaN;
   if(n){ meanD=diffCoeffs.reduce((a,b)=>a+b,0)/n; const sorted=[...diffCoeffs].sort((a,b)=>a-b); medianD=sorted[Math.floor(n/2)]; }
@@ -23819,7 +23822,7 @@ function recomputeSptD(){
     const D=msd/(4*frametime)-errTerm/frametime;
     trackIds.push(tid); diffCoeffs.push(D); dOfTrack.set(tid,D);
   }
-  lastResult.locs=lastResult.locs.map(L=>{ const D=dOfTrack.get(L.track_id); return D===undefined ? L : {...L, D_coeff:D}; });
+  lastResult.locs=withTrackD(lastResult.locs, dOfTrack);
   lastSpt.trackIds=trackIds; lastSpt.diffCoeffs=diffCoeffs;
   const n=diffCoeffs.length;
   lastSpt.meanD=n?diffCoeffs.reduce((a,b)=>a+b,0)/n:NaN;
@@ -30319,7 +30322,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.4-dev · build 2026-12-30e — Save localisations is now called Save data, and its Picasso .hdf5 file also contains the track and cell numbers. Save data (CSV) keeps every column: a value that is missing for some localisations, such as D_coeff of short tracks, is written as NaN; the Save track data button is hidden, since that file has the same information (exportSptSummary() in the terminal still saves one row per track); a camera row or column that does not belong to the image is left blank in the segmentation source and no longer makes a false cell; cells cut by the image border are left out of tracking; new option Noise estimate = Median for the detection threshold, which finds more dim spots in crowded frames; histograms of whole numbers (track length, frame, cell area) no longer show gaps.`);
+log(`webSMLM v0.14.4-dev · build 2026-12-30f — Track again with other settings no longer keeps D_coeff values of the previous tracking (tracks shorter than Min track length and localisations in no track have none); Save localisations is now called Save data, and its Picasso .hdf5 file also contains the track and cell numbers. Save data (CSV) keeps every column: a value that is missing for some localisations, such as D_coeff of short tracks, is written as NaN; the Save track data button is hidden, since that file has the same information (exportSptSummary() in the terminal still saves one row per track); a camera row or column that does not belong to the image is left blank in the segmentation source and no longer makes a false cell; cells cut by the image border are left out of tracking; new option Noise estimate = Median for the detection threshold, which finds more dim spots in crowded frames; histograms of whole numbers (track length, frame, cell area) no longer show gaps.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));

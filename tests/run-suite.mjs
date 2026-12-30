@@ -66,6 +66,7 @@ const ROSTER = [
   T('cpu', 'button-states', 'test-button-states.mjs'),
   T('cpu', 'cell-column', 'test-cell-column.mjs'),
   T('cpu', 'channel-column', 'test-channel-column.mjs'),
+  T('cpu', 'track-again', 'test-track-again.mjs'),
   T('cpu', 'track-colors', 'test-track-colors.mjs'),
   T('cpu', 'segmodel-cpu', 'test-segmodel-cpu.mjs'),
   T('cpu', 'segmodel-conv-exact', 'test-segmodel-conv-exact.mjs'),
