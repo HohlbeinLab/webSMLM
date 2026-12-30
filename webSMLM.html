@@ -95,17 +95,17 @@
     workers         11859  frame-parallel detect/fit worker pool
     gpu             12634  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
     export          15271  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15788  astigmatic width-vs-z bead calibration
-    drift           16215  AIM and cross-correlation drift correction
-    locprecision    18164  NeNA and FRC
-    sSMLM           19345  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19992  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22078  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23274  single-particle tracking and diffusion coefficients
-    pipeline        25931  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26892  Micro-Manager/pycromanager bridge (experimental)
-    table           30445  localizations table, filters, histograms, clustering
-    headless API    31092  window.webSMLM.analyze()/analyzeBatch()
+    3D calibration  15784  astigmatic width-vs-z bead calibration
+    drift           16211  AIM and cross-correlation drift correction
+    locprecision    18160  NeNA and FRC
+    sSMLM           19341  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          19988  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22074  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23270  single-particle tracking and diffusion coefficients
+    pipeline        25927  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26888  Micro-Manager/pycromanager bridge (experimental)
+    table           30426  localizations table, filters, histograms, clustering
+    headless API    31073  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1769,7 +1769,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.4-dev · build 2026-12-30b</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.4-dev · build 2026-12-30c</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -15314,28 +15314,26 @@ function precisionNm(sNm,aNm,N,bPh){
 // once. Beyond it analyze() returns csvText null; csvParts always works.
 const CSV_TEXT_MAX_CHARS=500_000_000;
 // ThunderSTORM-compatible CSV from locs, returned as ~5000-row chunk strings
-// (`parts`, for new Blob(parts)), never one huge string. Pure. ThunderSTORM
-// skips every row with an empty cell, so an optional column that is empty for
-// only some locs is left out whole (named in `omitted`); uncertainty stays, nNoUnc counts its empty cells.
+// (`parts`, for new Blob(parts)), never one huge string. Pure. A missing value
+// is written as NaN, never as an empty cell: ThunderSTORM reads NaN but skips
+// every row with an empty cell.
 function buildCsvText(locs, px, sigPSF){
-  const {cols, omitted}=locOutColumns(locs, px, sigPSF, true), nc=cols.length;
+  const cols=locOutColumns(locs, px, sigPSF), nc=cols.length;
   // "id [webSMLM]" marks a webSMLM export (positions in ThunderSTORM's
   // pixel-edge frame, LOC_PX_EDGE); ThunderSTORM reads it as its "id" column
   // (an unknown [unit] is dropped) and regenerates ids anyway. ASCII only.
   const parts=['"id [webSMLM]",'+cols.map(c=>`"${c.name}${c.unit?` [${c.unit}]`:''}"`).join(',')+'\n'];
   const get=cols.map(c=>c.get), dec=cols.map(c=>c.dec);
-  const unc=cols.findIndex(c=>c.name==='uncertainty');
-  let buf=[], nNoSigma=0, nNoUnc=0;
+  let buf=[], nNoSigma=0;
   for(let i=0;i<locs.length;i++){
     const L=locs[i]; if(!(L.sigma>0)) nNoSigma++;
     const row=new Array(nc+1); row[0]=i+1;
-    for(let j=0;j<nc;j++){ const v=get[j](L,px,sigPSF), d=dec[j]; row[j+1]=!isFinite(v)?'':d===null?v:v.toFixed(d); }
-    if(row[unc+1]==='') nNoUnc++;
+    for(let j=0;j<nc;j++){ const v=get[j](L,px,sigPSF), d=dec[j]; row[j+1]=!isFinite(v)?'NaN':d===null?v:v.toFixed(d); }
     buf.push(row.join());
     if(buf.length>=5000){ parts.push(buf.join('\n')+'\n'); buf=[]; }
   }
   if(buf.length) parts.push(buf.join('\n')+'\n');
-  return { parts, nNoSigma, nNoUnc, omitted };
+  return { parts, nNoSigma };
 }
 // Uncompressed 16-bit greyscale multi-page TIFF, one strip per page, returned as Blob parts so
 // no single buffer holds the whole movie. ImageJ-style description (images/frames, unit=micron,
@@ -15432,8 +15430,6 @@ async function exportLocs(format){
       const r=buildCsvText(locs, px, sigPSF);
       blob=new Blob(r.parts,{type:T.mime+';charset=utf-8'});
       if(r.nNoSigma) notes.push(`${r.nNoSigma.toLocaleString()} rows use the assumed σ_PSF (phasor does not fit a width).`);
-      if(r.nNoUnc) notes.push(`!!! CSV: ${r.nNoUnc.toLocaleString()} row(s) have no uncertainty (no photons above background) — ThunderSTORM skips them.`);
-      if(r.omitted.length) notes.push(`!!! CSV: column(s) ${r.omitted.join(', ')} left out — empty for some localizations, and ThunderSTORM skips every row with an empty cell. Save a .smlm to keep them.`);
     }else if(format==='smlm'){
       blob=await buildSmlmBlob(locs, px, sigPSF, target.name);
     }else{
@@ -15491,7 +15487,7 @@ function locUncertaintyNm(L, px, sigPSF){
 const SMLM_COLUMN_ORDER=['frame','x','y','z','intensity','offset','bkgstd','sigma','uncertainty','sigma_z'];
 function smlmTableColumns(locs, px, sigPSF){
   const rank=c=>{ const i=SMLM_COLUMN_ORDER.indexOf(c.name); return i<0 ? SMLM_COLUMN_ORDER.length : i; };
-  return locOutColumns(locs, px, sigPSF).cols.sort((a,b)=>rank(a)-rank(b))
+  return locOutColumns(locs, px, sigPSF).sort((a,b)=>rank(a)-rank(b))
     .map(c=>({name:c.name, unit:c.name==='frame'?'frame':c.unit, dtype:c.name==='frame'?'uint32':'float32', get:L=>c.get(L,px,sigPSF)}));
 }
 // Columns Picasso's own localization tables have (camera px, frames from 0,
@@ -15514,7 +15510,7 @@ function picassoTableColumns(locs, px, sigPSF){
     if(whole(c.get)) cols.push(c); else dropped.push(c.name);
   }
   const known=['z','sigma_z','sigma_x','channel_id'];
-  const unused=LOC_OUT_GROUPS.filter(g=>!g.always && !known.includes(g.cols[0].name) && countLocsWith(g,locs,px,sigPSF,true))
+  const inFile=new Set(locOutColumns(locs,px,sigPSF)), unused=LOC_OUT_GROUPS.filter(g=>!g.always && !known.includes(g.cols[0].name) && inFile.has(g.cols[0]))
     .map(g=>g.cols.map(c=>c.name).join('/'));
   return {cols, dropped, unused};
 }
@@ -28556,7 +28552,7 @@ function locValue(c){
   if(c.kind==='frame') return L=>(L.frame|0)+1;
   return L=>num(f(L));
 }
-// The exported columns in groups (a column of its own is a group of one): {cols:[{name, unit, dec, get, table}], label,
+// The exported columns in groups (a column of its own is a group of one): {cols:[{name, unit, dec, get, table}],
 // always, first(A,i): the index of the first loc from i on that has the first column's field, A.length if none}.
 const LOC_OUT_GROUPS=(()=>{
   const groups=[];
@@ -28566,27 +28562,12 @@ const LOC_OUT_GROUPS=(()=>{
     const col={name, unit, dec, get:c.get||locValue(c), table:{name, unit:unit||undefined, dec:dec??0, ...c.table}}, last=groups.at(-1);
     if(c.group && last.group===c.group) last.cols.push(col); else groups.push({group:c.group, first:new Function('A','i','for(;i<A.length;i++) if(A[i].'+c.key+'!==undefined) return i; return i;'), cols:[col], always:!!c.always});
   }
-  for(const g of groups){ const u=g.cols.at(-1).unit; g.label=g.cols.map(c=>c.name).join('/')+(u?` [${u}]`:''); }
   return groups;
 })();
-// How many locs have every column of a group; with any, stops at the first.
-function countLocsWith(g, locs, px, sigPSF, any){
-  let n=0;
-  for(let i=g.first(locs,0);i<locs.length;i=g.first(locs,i+1)){ const L=locs[i]; if(g.cols.every(c=>isFinite(c.get(L,px,sigPSF)))){ n++; if(any) break; } }
-  return n;
-}
-// The columns a set of locs has: the groups complete for at least one loc. With full, a group missing for some locs is
-// left out and its label returned in omitted.
-function locOutColumns(locs, px, sigPSF, full=false){
-  const cols=[], omitted=[];
-  for(const g of LOC_OUT_GROUPS){
-    if(!g.always){
-      const n=countLocsWith(g, locs, px, sigPSF, !full); if(!n) continue;
-      if(full && n<locs.length){ omitted.push(g.label); continue; }
-    }
-    cols.push(...g.cols);
-  }
-  return {cols, omitted};
+// The columns a set of locs has: the groups complete for at least one loc (a loc without the value gives NaN).
+function locOutColumns(locs, px, sigPSF){
+  const inUse=g=>{ for(let i=g.first(locs,0);i<locs.length;i=g.first(locs,i+1)) if(g.cols.every(c=>isFinite(c.get(locs[i],px,sigPSF)))) return true; return false; };
+  return LOC_OUT_GROUPS.filter(g=>g.always||inUse(g)).flatMap(g=>g.cols);
 }
 // Length units a table may declare, in nm.
 const LOC_LEN_UNITS={nm:1, nanometer:1, nanometers:1, um:1000, micrometer:1000, micron:1000, angstrom:0.1, a:0.1, m:1e9};
@@ -30333,7 +30314,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.4-dev · build 2026-12-30b — a camera row or column that does not belong to the image is left blank in the segmentation source and no longer makes a false cell; cells cut by the image border are left out of tracking; new option Noise estimate = Median for the detection threshold, which finds more dim spots in crowded frames; histograms of whole numbers (track length, frame, cell area) no longer show gaps.`);
+log(`webSMLM v0.14.4-dev · build 2026-12-30c — Save localisations (CSV) keeps every column: a value that is missing for some localisations, such as D_coeff of short tracks, is written as NaN; a camera row or column that does not belong to the image is left blank in the segmentation source and no longer makes a false cell; cells cut by the image border are left out of tracking; new option Noise estimate = Median for the detection threshold, which finds more dim spots in crowded frames; histograms of whole numbers (track length, frame, cell area) no longer show gaps.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -30594,7 +30575,7 @@ function tableColumnInfo(baseLocs, isClustered, px){
   const locs=baseLocs||lastResult.locs, sigPSF=paramValue('psf'); px=px??lastResult.px;
   checkTableSize(locs.length);
   const cols=['id'], dec={id:0}, unit={}, get={}, rank=c=>TABLE_COLUMN_ORDER.indexOf(c.table.name);
-  for(const c of locOutColumns(locs, px, sigPSF).cols.sort((a,b)=>rank(a)-rank(b))){
+  for(const c of locOutColumns(locs, px, sigPSF).sort((a,b)=>rank(a)-rank(b))){
     const t=c.table; cols.push(t.name); dec[t.name]=t.dec; unit[t.name]=t.unit; get[t.name]=c.get;
   }
   return {cols,dec,unit,get,px,sigPSF,isClustered};
@@ -31451,9 +31432,8 @@ async function analyze(config){
   // so the table accounts for the whole wall clock (see STAGE_META's comment).
   phases.postprocessMs=performance.now()-postprocessT0;
   const csvT0=performance.now();
-  const {parts, omitted} = await runStage('exportCsv', stageCtx,
+  const {parts} = await runStage('exportCsv', stageCtx,
     () => buildCsvText(locs, cfg.pxnm, cfg.psf), null);
-  if(omitted.length) onLog(`!!! CSV: column(s) ${omitted.join(', ')} left out — empty for some localizations, and ThunderSTORM skips every row with an empty cell.`);
   phases.csvMs=performance.now()-csvT0;
   // exportCsvRows: stream buildCsvText()'s ~5000-row chunks through onRecord
   // instead of returning them (the return value crosses CDP as one blob).

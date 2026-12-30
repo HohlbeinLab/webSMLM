@@ -4621,18 +4621,12 @@ Written by **Save localisations** (`exportCSV()`), ThunderSTORM-compatible:
   renumbers ids anyway); other programs see an ordinary column name. A comment
   line would not do: ThunderSTORM takes the first line as the header and imports
   nothing.
-- ThunderSTORM's importer skips any row with an empty cell. webSMLM writes an
-  empty cell where an optional value is missing (e.g. `z` for a failed z fit),
-  so such rows don't reach ThunderSTORM.
-- **Columns that are empty for some localizations are left out whole.**
-  ThunderSTORM skips every row that has an empty cell, so a CSV with blanks
-  would lose those localizations on import. An optional column (`z`, `sigma_z`,
-  `dist`, `x2`/`y2`, `D_coeff`, …) that has a value for only some localizations
-  is therefore not written, and the log names it (Save localisations, and the
-  CLI / `analyze()` log). Typical cases: `z` when some 3D fits failed;
-  `D_coeff`, which only tracks that pass the length filter have. A `.smlm` keeps
-  such columns (a missing value is NaN). `uncertainty` stays a core column and
-  is empty for a localization with no photons.
+- **Every column and every row is written.** Where a localization has no value,
+  the cell says `NaN`: `D_coeff` of a track below the length filter, `z` of a
+  failed 3D fit, `uncertainty` without photons above the background.
+  ThunderSTORM, Python, R and MATLAB read `NaN` as a missing number; ThunderSTORM
+  would skip a row with an empty cell. An optional column is left out only when
+  no localization has a value for it.
 - `z [nm]` only present for a real 3D result (a 3D fit method).
 - `sigma [nm]` is kept under that literal name (not `sigma_xy`, which the
   in-app table uses) specifically for ThunderSTORM compatibility.

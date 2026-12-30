@@ -118,23 +118,24 @@ print(json.dumps({'n': int(len(locs)), 'nm': hasattr(io, 'FORMAT_VERSION'), 'col
       console.log(`  ${k}: .hdf5 — h5py, Load data and Picasso io.load_locs() agree (${pc.n} rows kept${nNeg ? `, ${nNeg} negative dropped by Picasso` : ''}); columns ${pc.cols.join(', ')}`);
     } else console.log(`  ${k}: .hdf5 — h5py and Load data agree (Picasso not installed: set PICASSO_PYTHON to check with io.load_locs())`);
   }
-  // CSV: ThunderSTORM skips any row with an empty cell, so a column that is empty for some locs is left out whole.
+  // CSV: every column and row is kept; a missing value is NaN, because ThunderSTORM skips any row with an empty cell.
   const csv = await page.evaluate(() => {
     const base = i => ({ frame: i, x: 1 + i, y: 2 + i, photons: 1000, bg: 2, bgstd: 1, sigma: 1.2, lpx: 0.1, lpy: 0.1 });
     const part = Array.from({ length: 6 }, (_, i) => ({ ...base(i), z: i % 3 ? i * 10 : NaN, lpz: 12, D_coeff: i < 2 ? 0.5 : undefined, track_id: i }));
     const full = Array.from({ length: 6 }, (_, i) => ({ ...base(i), z: i * 10, lpz: 12 }));
-    const f = locs => { const r = buildCsvText(locs, 100, 1.3), lines = r.parts.join('').trim().split('\n'); return { head: lines[0], omitted: r.omitted, empty: lines.slice(1).filter(l => l.split(',').some(c => c === '')).length }; };
+    const f = locs => { const r = buildCsvText(locs, 100, 1.3), lines = r.parts.join('').trim().split('\n'); return { head: lines[0], rows: lines.length - 1, line2: lines[3], back: (() => { const q = parseCsvLocs(r.parts.join(''), () => {}, 100); return q.locs.map(L => [L.track_id, L.D_coeff]); })(), empty: lines.slice(1).filter(l => l.split(',').some(c => c === '')).length }; };
     return { part: f(part), full: f(full) };
   });
-  assert.deepEqual(csv.part.omitted, ['z [nm]', 'sigma_z [nm]', 'D_coeff [um^2/s]']);
-  assert.ok(!csv.part.head.includes('z [nm]') && !csv.part.head.includes('D_coeff') && csv.part.head.includes('track_id') && !csv.part.head.includes('sigma_z'), csv.part.head);   // sigma_z goes with z
+  for (const c of ['"z [nm]"', 'sigma_z [nm]', 'D_coeff [um^2/s]', 'track_id']) assert.ok(csv.part.head.includes(c), csv.part.head);
+  assert.equal(csv.part.rows, 6); assert.ok(csv.part.line2.split(',').includes('NaN'), csv.part.line2);
+  assert.deepEqual(csv.part.back.map(b => [b[0], Number.isFinite(b[1]) ? b[1] : null]), [[0, 0.5], [1, 0.5], [2, null], [3, null], [4, null], [5, null]], 'Load data reads NaN as missing');
   // Filters: every table column can be used, in any case and with digits in its name.
   const filt = await page.evaluate(() => TABLE_COLUMN_ORDER.concat('d_COEFF').filter(c => { const r = parseFilter(`${c} > 1`, TABLE_COLUMN_ORDER, () => 5); return !r.ok || !r.fn({}, 0); }));
   assert.deepEqual(filt, [], 'every column of the data table can be filtered');
   assert.equal(await page.evaluate(() => LOC_OUT_GROUPS.flatMap(g => g.cols).filter(c => !TABLE_COLUMN_ORDER.includes(c.table.name)).length), 0, 'every exported column has a place in the data table');
   assert.equal(csv.part.empty, 0, 'no row of the CSV has an empty cell');
-  assert.deepEqual(csv.full.omitted, []); assert.ok(csv.full.head.includes('z [nm]')); assert.equal(csv.full.empty, 0);
-  console.log('  CSV: a column empty for some localizations (z, D_coeff) is left out and named; complete columns stay');
+  assert.ok(csv.full.head.includes('z [nm]')); assert.equal(csv.full.empty, 0);
+  console.log('  CSV: a column missing for some localizations (z, D_coeff) is kept, with NaN and no empty cell');
   // Headless: analyze({exportLocFormats}) returns Blobs; the CLI streams the same files (--exportSmlm --exportPicasso).
   const csvIn = ['"id [webSMLM]","frame","x [nm]","y [nm]","sigma [nm]","intensity [photon]","offset [photon]","bkgstd [photon]","uncertainty [nm]"',
     ...Array.from({ length: 400 }, (_, i) => `${i + 1},${1 + (i % 20)},${1000 + 13 * i},${800 + 7 * i},130,${900 + i},5,2,15`)].join('\n') + '\n';

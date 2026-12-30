@@ -424,7 +424,7 @@ what makes GUI and command-line use interchangeable.
   come from `LOC_COLUMNS` (MODULE: pipeline) through `locOutColumns()`, with compiled per-column accessors (a generic
   `L[key]` lookup is several times slower). Test:
   `tests/io/test-save-loc-formats.mjs` (h5py, and Picasso when `PICASSO_PYTHON`/python3 has it).
-  ThunderSTORM-compatible CSV (`buildCsvText()`, whose `uncertainty` stays even if some cells are empty, with a warning; returns ~5000-row `parts`, never one
+  ThunderSTORM-compatible CSV (`buildCsvText()`, every column and row, a missing value is `NaN`: ThunderSTORM reads that but skips rows with an empty cell; returns ~5000-row `parts`, never one
   string). Every save (`saveBlob()`, `pickLocSaveTarget()`/`writeLocSave()`) uses the File System Access
   picker where it exists, else `downloadBlob()` (Firefox/Safari); a file type is
   therefore always asked in the page, one click = one file (**Save plot/image**: `saveImageClicked()`, `#saveImgModal`, a row per
