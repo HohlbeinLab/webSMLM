@@ -1769,7 +1769,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.4-dev · build 2026-12-30f</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.4 · proof-of-concept</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -30322,7 +30322,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.4-dev · build 2026-12-30f — Track again with other settings no longer keeps D_coeff values of the previous tracking (tracks shorter than Min track length and localisations in no track have none); Save localisations is now called Save data, and its Picasso .hdf5 file also contains the track and cell numbers. Save data (CSV) keeps every column: a value that is missing for some localisations, such as D_coeff of short tracks, is written as NaN; the Save track data button is hidden, since that file has the same information (exportSptSummary() in the terminal still saves one row per track); a camera row or column that does not belong to the image is left blank in the segmentation source and no longer makes a false cell; cells cut by the image border are left out of tracking; new option Noise estimate = Median for the detection threshold, which finds more dim spots in crowded frames; histograms of whole numbers (track length, frame, cell area) no longer show gaps.`);
+log(`webSMLM v0.14.4 · proof-of-concept — tracking again no longer keeps old D_coeff values, cells cut by the image border are left out of tracking (switch: Exclude cells at the border), Save data writes track and cell numbers to every file type, and Noise estimate = Median finds more dim spots in crowded frames.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
