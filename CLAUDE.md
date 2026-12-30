@@ -210,9 +210,14 @@ what makes GUI and command-line use interchangeable.
     drops the truth whenever the stack it describes is replaced, cropped or rotated.
 
 - **detect** — `detectSpots()` dispatches one of three band-pass filters (`#detFilter`): à trous
-  wavelet (default), DoG (both threshold `mean + k·σ`), or uniform box filter (plain intensity
+  wavelet (default), DoG (both threshold `background + k·σ_noise`), or uniform box filter (plain intensity
   threshold, maxima over a σ_PSF-sized window, Huang et al. 2011). Each filter has its own threshold field
   (`detection_<method>_thr`); they mean different things, don't unify them.
+  - **Noise estimate** (`detection_noise`, wavelet/DoG): `mean` (default, `noiseThreshold()`: mean + k·SD) or `median`
+    (`medianThreshold()`: median + k·(median − 15.87 % quantile) from one histogram, JavaScript only; the kernel then searches
+    above that plain value). The threshold travels as one value `thr`/`k`: a number or `{median:k}`. Take it from
+    `detThr(config)`, the live settings from `detParams()`, logged fields from `detCmdFields()`; never read the threshold
+    fields by hand.
   - It runs in WebAssembly with SIMD (`wasmDetect()`, one instance per page/worker, `detectKernels()`), else the
     JavaScript functions (`waveletBP()`/`bandpass()`/`uniformBP()` + `localMaxima()`): no SIMD, no memory, or a frame
     smaller than the filter. **Both give the same bits** (f32 samples, f64 arithmetic in the same order; no relaxed

@@ -85,27 +85,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2836  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3892  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4123  synthetic stack generator ("Simulate movie")
-    validation       7007  ground-truth scoring for simulated data ("Compare to GT")
-    detect           7945  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8182  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           8871  super-resolution accumulation, view, colour maps, plots
-    workers         11830  frame-parallel detect/fit worker pool
-    gpu             12604  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
-    export          15241  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15758  astigmatic width-vs-z bead calibration
-    drift           16187  AIM and cross-correlation drift correction
-    locprecision    18136  NeNA and FRC
-    sSMLM           19317  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19964  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22059  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23255  single-particle tracking and diffusion coefficients
-    pipeline        25912  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26881  Micro-Manager/pycromanager bridge (experimental)
-    table           30434  localizations table, filters, histograms, clustering
-    headless API    31078  window.webSMLM.analyze()/analyzeBatch()
+    params           2842  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3901  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4132  synthetic stack generator ("Simulate movie")
+    validation       7016  ground-truth scoring for simulated data ("Compare to GT")
+    detect           7954  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8211  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           8900  super-resolution accumulation, view, colour maps, plots
+    workers         11859  frame-parallel detect/fit worker pool
+    gpu             12634  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
+    export          15271  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15788  astigmatic width-vs-z bead calibration
+    drift           16215  AIM and cross-correlation drift correction
+    locprecision    18164  NeNA and FRC
+    sSMLM           19345  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          19992  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22078  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23274  single-particle tracking and diffusion coefficients
+    pipeline        25931  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26892  Micro-Manager/pycromanager bridge (experimental)
+    table           30445  localizations table, filters, histograms, clustering
+    headless API    31089  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1769,7 +1769,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.4-dev · build 2026-12-29b</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.4-dev · build 2026-12-30a</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -1879,8 +1879,13 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
             <option value="box">Uniform box filter</option>
           </select></label>
         <label class="row" id="detection_DoG_exactbpRow" title="Use a true Gaussian background estimate instead of the faster box approximation">Exact band-pass (slower, DoG only) <input type="checkbox" id="detection_DoG_exactbp"></label>
-        <label class="row" id="detection_wavelet_thrRow" style="margin-top:8px" title="Peaks must exceed mean + k·σ_noise of the filtered frame; lower finds dimmer spots and more noise">Threshold (k·σ_noise) <input type="number" id="detection_wavelet_thr" min="1" max="8" step="0.5" value="4" class="num"></label>
-        <label class="row" id="detection_DoG_thrRow" style="margin-top:8px" title="Peaks must exceed mean + k·σ_noise of the filtered frame; lower finds dimmer spots and more noise">Threshold (k·σ_noise) <input type="number" id="detection_DoG_thr" min="1" max="8" step="0.5" value="4" class="num"></label>
+        <label class="row" id="detection_wavelet_thrRow" style="margin-top:8px" title="Peaks must exceed the background by k·σ_noise in the filtered frame; lower finds dimmer spots and more noise">Threshold (k·σ_noise) <input type="number" id="detection_wavelet_thr" min="1" max="8" step="0.5" value="4" class="num"></label>
+        <label class="row" id="detection_DoG_thrRow" style="margin-top:8px" title="Peaks must exceed the background by k·σ_noise in the filtered frame; lower finds dimmer spots and more noise">Threshold (k·σ_noise) <input type="number" id="detection_DoG_thr" min="1" max="8" step="0.5" value="4" class="num"></label>
+        <label class="row" id="detection_noiseRow" title="Where the threshold takes background and σ_noise from. Median is hardly raised by many or bright spots, so it finds more dim ones, but also the edges of unevenly lit areas; start at k = 5, with temporal median filtering at 7">Noise estimate
+          <select id="detection_noise" class="sel">
+            <option value="mean" selected>Mean and SD</option>
+            <option value="median">Median</option>
+          </select></label>
         <label class="row" id="detection_box_thrRow" style="margin-top:8px" title="Peaks must exceed this filtered intensity (a plain value, not k·σ)">Threshold (intensity) <input type="number" id="detection_box_thr" min="0" max="65535" step="1" value="25" class="num"></label>
         <label class="row" title="PSF width σ in camera pixels: sets the filter scale and the fit&#x27;s starting width">σ_PSF (px) <input type="number" id="psf" min="0.8" max="5" step="0.1" value="1.3" class="num"></label>
         <label class="row" style="display:none" title="The active fit window half-width, internally auto-set from Fit radius 2D/3D below — no longer a separate control; see winr2d/winr3d.">Fit radius (px) <input type="number" id="winr" min="2" max="10" step="1" value="3" class="num"></label>
@@ -1905,6 +1910,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <p><b>Fit radius 2D</b>/<b>Fit radius 3D</b> set the fit window half-width used for a 2D vs. a genuinely 3D fit respectively — whichever one is relevant switches in automatically as you change method/<b>3D localisation</b>, so there's no separate "current Fit radius" field to keep in sync by hand.</p>
           <p><b>Shape test</b> (MLE methods only, on by default) drops a fit whose shape does not match the Gaussian model: the mean log-likelihood ratio per pixel over the fit window (Smith et al. 2010, Stirling form) must be at least <b>Min. log-lik. ratio</b>. A correct single-emitter fit scores about −0.5 whatever its photons or background, so the default −1 leaves a wide margin; a second emitter reaching into the window, or a PSF the model does not describe, scores far lower. Mostly it removes windows with a neighbour in reach, not pairs closer than a fixed distance. sCMOS read noise (<b>Readout noise σ</b> under Gain, offset &amp; 3D calibration) is allowed for; for an aberrated PSF fitted with a Gaussian (astigmatism, double helix) switch it off. The score is kept as <code>llr</code> in the table and CSV. It assumes photon units: it is greyed out and not applied while Gain is 1 and Camera offset 0, and a camera that is set but wrong makes it skip itself and untick the box (the log says so) rather than dropping every fit.</p>
           <p><b>Detection filter</b> — Wavelet and DoG both band-pass the frame (suppress smooth background, enhance PSF-sized spots); candidates are local maxima above <b>k·σ_noise</b> (of equal neighbouring pixels, as in a saturated spot, only one counts). The three filters respond very differently, so <b>re-tune the threshold</b> when switching between them.</p>
+          <p><b>Noise estimate</b> (Wavelet and DoG) — <b>Mean and SD</b> (default) takes background and σ_noise from all filtered pixels, spots included, so many or bright spots raise the threshold and dim ones are missed. <b>Median</b> uses the median and the lower half of the distribution, which spots hardly change: more dim spots in crowded frames. Start at k = 5 (with <b>Temporal median filtering</b> at 7) and compare. In a frame with a small bright area it also finds the outline of that area.</p>
           <ul>
           <li><b>Wavelet (B-spline)</b> (default) — the à trous cubic-B-spline wavelet used by ThunderSTORM: no σ (scale is fixed by the wavelet levels), roughly 2× faster to filter, and the recommended choice.</li>
           <li><b>DoG band-pass</b> — a difference of Gaussians whose scale is tuned by σ_PSF; its <b>Exact band-pass</b> option replaces the fast box approximation of the background with a true Gaussian (~2× slower, but exactly reproducible — on the GATTA-PAINT test stack it changes 0.38% of detections).</li>
@@ -2846,10 +2852,13 @@ const PARAMS = {
   // ---- detect: band-pass filter + threshold ----
   // detFilter = which band-pass runs before thresholding: wavelet, DoG, or uniform box
   detFilter: { type:'enum', id:'detFilter', label:'Detection filter', options:['wave','dog','box'], default:'wave' },
-  // detection_wavelet_thr = k in "mean + k·σ_noise", the wavelet filter's local-maxima threshold
+  // detection_wavelet_thr = k in "background + k·σ_noise" (see detection_noise), the wavelet filter's local-maxima threshold
   detection_wavelet_thr: { type:'number', id:'detection_wavelet_thr', label:'Wavelet threshold (k·σ_noise)', min:1, max:8, step:0.5, default:4, int:false },
   // detection_DoG_thr = the same k·σ_noise threshold, for the DoG (Difference-of-Gaussians) filter
   detection_DoG_thr: { type:'number', id:'detection_DoG_thr', label:'DoG threshold (k·σ_noise)', min:1, max:8, step:0.5, default:4, int:false },
+  // detection_noise = where those two thresholds take the background and σ_noise from: mean and SD of the filtered frame, or
+  // its median and lower quantile (medianThreshold()), which many or bright spots hardly raise
+  detection_noise: { type:'enum', id:'detection_noise', label:'Noise estimate', options:['mean','median'], default:'mean' },
   // detection_box_thr = plain intensity cutoff for the uniform box filter (not k·σ_noise, unlike the other two)
   detection_box_thr: { type:'number', id:'detection_box_thr', label:'Uniform box filter threshold (intensity)', min:0, max:65535, step:1, default:25, int:false },
   // detection_DoG_exactbp = true Gaussian background estimate instead of the faster box approximation (DoG only)
@@ -8083,18 +8092,31 @@ function isLocalMax(filt,w,h,x,y,r){
     for(let i=v*w+x0,e=v*w+x1;i<=e;i++) if(filt[i]>c || (filt[i]===c && i<p)) return false; }
   return true;
 }
-// mean + k·σ of a band-passed frame, Infinity for a flat one. The sums run in four lanes, as in the WebAssembly kernel, so
-// both give the same threshold to the last bit.
-function noiseThreshold(filt,k){
+// Mean and SD of a band-passed frame. The sums run in four lanes, as in the WebAssembly kernel, so both give the same
+// threshold to the last bit.
+function frameSpread(filt){
   const n=filt.length, m=n&~3; let s0=0,s1=0,s2=0,s3=0,q0=0,q1=0,q2=0,q3=0;
   for(let i=0;i<m;i+=4){ const a=filt[i],b=filt[i+1],c=filt[i+2],d=filt[i+3]; s0+=a;s1+=b;s2+=c;s3+=d; q0+=a*a;q1+=b*b;q2+=c*c;q3+=d*d; }
   let sum=(s0+s2)+(s1+s3), sumSq=(q0+q2)+(q1+q3);
   for(let i=m;i<n;i++){ const v=filt[i]; sum+=v; sumSq+=v*v; }
   const mean=sum/n, varr=Math.max(0, sumSq/n-mean*mean);
-  return varr===0 ? Infinity : mean+k*Math.sqrt(varr);
+  return {mean, sd:Math.sqrt(varr)};
 }
-// Local maxima [x,y] of a band-passed frame, at least `border` from the edge: isLocalMax() within r px (a square window). noise=true (wavelet, DoG): those at or above noiseThreshold(); false (box filter): those above the plain
-// intensity k.
+// mean + k·σ, Infinity for a flat frame.
+function noiseThreshold(filt,k){ const {mean,sd}=frameSpread(filt); return sd===0 ? Infinity : mean+k*sd; }
+// median + k·(median − 15.87 % quantile): the same as noiseThreshold() for Gaussian noise, but hardly raised by the spots,
+// which are in the upper tail. Both quantiles come from one histogram; its range always holds them (the median is within
+// 1 SD of the mean, that quantile at most 2.31 SD below it). A frame whose bulk is one value has no such spread: mean + k·σ.
+function medianThreshold(filt,k){
+  const {mean,sd}=frameSpread(filt), n=filt.length, B=4096, lo=mean-2.4*sd, g=B/(3.5*sd); if(!(sd>0)) return Infinity;
+  const H=new Int32Array(B+1);
+  for(let i=0;i<n;i++){ const b=(filt[i]-lo)*g|0; H[b<0?0:b<B?b:B]++; }
+  let c=0,b=0; const at=q=>{ while(c<n*q) c+=H[b++]; return lo+(b-(c-n*q)/H[b-1])/g; };   // linear inside the bin
+  const q=at(0.1587), bq=b, m=at(0.5);
+  return b>bq ? m+k*(m-q) : mean+k*sd;
+}
+// Local maxima [x,y] of a band-passed frame, at least `border` from the edge: isLocalMax() within r px (a square window). noise=true (wavelet, DoG): those at or above noiseThreshold(); false (box filter, medianThreshold()): those
+// above the plain intensity k.
 function localMaxima(filt,w,h,k,noise,border,r){
   const thr=noise ? noiseThreshold(filt,k) : k;
   const max=[];
@@ -8164,19 +8186,26 @@ function wasmDetect(img,w,h,sigma,exactBP,mode,thr,border){
     else{ conv(OUT,kern[0]); if(exactBP) conv(IN,kern[1]); else for(const r of radii) X.box(IN,IN,w,h,r,SCR); }
     X.sub(OUT,IN,n);
   }
-  const c=X.maxima(OUT,w,h,thr,box?0:1,border,box?maximaRadius(sigma):1,IN), at=new Int32Array(buf,IN,c), out=new Array(c);
+  const med=thr.median!=null, c=X.maxima(OUT,w,h,med?medianThreshold(new Float32Array(buf,OUT,n),thr.median):thr,box||med?0:1,border,box?maximaRadius(sigma):1,IN), at=new Int32Array(buf,IN,c), out=new Array(c);
   for(let i=0;i<c;i++) out[i]=[at[i]%w, at[i]/w|0];
   return out;
 }
 // Half-width of the box filter's maximum window (see uniformBP()'s block comment).
 function maximaRadius(sigma){ return Math.floor(Math.max(1,Math.round(5*sigma))/2); }
 // Single dispatch point used by both the main thread and the worker: the maxima [x,y] of the selected detection method.
-// `thr` means k·σ_noise for wave/dog, and a plain intensity cutoff for box.
+// `thr` comes from detThr(): k of mean + k·σ_noise or {median:k} for wave/dog, a plain intensity cutoff for box.
 function detectSpots(img,w,h,sigma,exactBP,mode,thr,border){
-  const box=mode==='box';
-  return { maxima: wasmDetect(img,w,h,sigma,exactBP,mode,thr,border) ||
-    localMaxima(box ? uniformBP(img,w,h,sigma) : mode==='wave' ? waveletBP(img,w,h) : bandpass(img,w,h,sigma,exactBP), w,h,thr,!box,border,box?maximaRadius(sigma):1) };
+  const found=wasmDetect(img,w,h,sigma,exactBP,mode,thr,border); if(found) return {maxima:found};
+  const box=mode==='box', med=thr.median!=null, filt=box ? uniformBP(img,w,h,sigma) : mode==='wave' ? waveletBP(img,w,h) : bandpass(img,w,h,sigma,exactBP);
+  return { maxima: localMaxima(filt,w,h,med?medianThreshold(filt,thr.median):thr,!box&&!med,border,box?maximaRadius(sigma):1) };
 }
+// Each filter has its own threshold field. detThr(): detectSpots()'s `thr` from a config; detParams(): the detection settings
+// as they are in the sidebar; detCmdFields(): those of the active filter, for a logged command.
+const DET_THR={ wave:'detection_wavelet_thr', dog:'detection_DoG_thr', box:'detection_box_thr' };
+function detThr(cfg){ const k=cfg[DET_THR[cfg.detFilter]]; return cfg.detection_noise==='median' && cfg.detFilter!=='box' ? {median:k} : k; }
+function detParams(){ return Object.fromEntries(['detFilter','detection_noise','detection_DoG_exactbp',...Object.values(DET_THR)].map(id=>[id,paramValue(id)])); }
+function detCmdFields(cfg){ const id=DET_THR[cfg.detFilter];
+  return { detFilter:cfg.detFilter, [id]:cfg[id], ...(cfg.detection_noise==='median' && cfg.detFilter!=='box' ? {detection_noise:'median'} : {}) }; }
 
 /* ===========================================================================
    MODULE: fit
@@ -11855,7 +11884,7 @@ function workerSource(){
     "const _clMirror="+_clMirror.toString()+";",
     gaussKernel.toString(), blurInto.toString(), boxSizes.toString(), boxMap.toString(),
     boxH.toString(), boxV.toString(), boxInto.toString(),
-    bandpass.toString(), atrous.toString(), waveletBP.toString(), isLocalMax.toString(), noiseThreshold.toString(), localMaxima.toString(),
+    bandpass.toString(), atrous.toString(), waveletBP.toString(), isLocalMax.toString(), frameSpread.toString(), noiseThreshold.toString(), medianThreshold.toString(), localMaxima.toString(),
     roundOdd.toString(), uniformFilterInto.toString(), uniformBP.toString(), maximaRadius.toString(), detectKernels.toString(), wasmDetect.toString(), detectSpots.toString(),
     solveInPlace.toString(), fitWindow.toString(), lsqSse.toString(), gaussianFit.toString(), mleFitAccepted.toString(),
     mleAxis.toString(), mleFisherSeparable.toString(), mleFisherRotated.toString(), mleFit.toString(), mleSeed.toString(),
@@ -11877,6 +11906,7 @@ function workerSource(){
           const w=16,h=16,img=new Float32Array(w*h); img[8*w+8]=100;
           detectSpots(img,w,h,1.3,false,'dog',4,4);
           detectSpots(img,w,h,1.3,false,'wave',4,4);
+          detectSpots(img,w,h,1.3,false,'wave',{median:4},4);
           detectSpots(img,w,h,1.3,false,'box',25,4);
           phasorFit(img,w,h,8,8,7);
           gaussianFit(img,w,h,8,8,7,1.3);
@@ -15838,7 +15868,7 @@ async function locateBeadsForCalib(){
   const st=$('calLocateStatus');
   if(last<=first){ calFixedPts=null; if(st){ st.style.display='block'; st.style.color='var(--danger)';
     st.textContent='Last frame must exceed first.'; } return; }
-  const {w,h}=stack, sigma=paramValue('psf'), k=currentThr(), win=2*paramValue('winr')+1,
+  const {w,h}=stack, sigma=paramValue('psf'), k=detThr(detParams()), win=2*paramValue('winr')+1,
         exactBP=paramValue('detection_DoG_exactbp'), mode=paramValue('detFilter'), border=(win-1)/2+1;
   try{
     let proj,used;
@@ -15854,8 +15884,7 @@ async function locateBeadsForCalib(){
     for(const [cx,cy] of maxima){ const L=gaussianFitElliptical(proj,w,h,cx,cy,win,sigma); if(L) fitted.push({x:L.x,y:L.y}); }
     calFixedPts=fitted;
     // Logged (also on auto-reruns), like Localize SOI.
-    const cmdCfg={calFirst:first, calLast:last, psf:sigma, winr:paramValue('winr'), detFilter:mode,
-      [`detection_${{wave:'wavelet',dog:'DoG',box:'box'}[mode]}_thr`]:k};
+    const cmdCfg={calFirst:first, calLast:last, psf:sigma, winr:paramValue('winr'), ...detCmdFields(detParams())};
     logCmd(cmdCfg, overrideWithFields(cmdCfg, 'locateBeadsForCalib()'));
     // Shown in the SR panel; the raw panel overlays these fixed positions on
     // every frame (showFrame()).
@@ -15889,7 +15918,7 @@ async function calibrationCore(config, stack, hooks={}){
   if(last<=first) throw new Error('last frame must exceed first');
   const {w,h}=stack, px=config.pxnm, sigma=config.psf, win=2*config.winr+1,
         exactBP=config.detection_DoG_exactbp, mode=config.detFilter, border=(win-1)/2+1;
-  const k={ wave:config.detection_wavelet_thr, dog:config.detection_DoG_thr, box:config.detection_box_thr }[mode];
+  const k=detThr(config);
   const gain=config.gain/Math.max(1,config.cameraExcessNoise||1);
   // A bead's record: the least-squares fit L (quality filter, focus), the phasor magnitudes, and the widths from the MLE fit
   // the 3D methods use on the data. A real PSF is no Gaussian, so the two fits give different widths, which would become an
@@ -15900,7 +15929,7 @@ async function calibrationCore(config, stack, hooks={}){
   };
   const fixedXY=config.calFixedXY, calFixedPts=config.calFixedPts||null;
   if(fixedXY && !(calFixedPts&&calFixedPts.length)) throw new Error('Fix bead x,y is on but no beads are located yet — check the range/threshold');
-  onLog(`\nCalibration: frames ${first}–${last} · z-step ${step} nm · win ${win} · k ${k}`+
+  onLog(`\nCalibration: frames ${first}–${last} · z-step ${step} nm · win ${win} · k ${k.median??k}${k.median?' (median)':''}`+
       (fixedXY?` · ${calFixedPts.length} fixed bead(s)`:''));
   const pts=[]; let lastYield=performance.now();               // beadPoint()s
   for(let fi=first-1; fi<last; fi++){
@@ -16013,10 +16042,9 @@ async function runCalibration(){
       { calFirst:first, calLast:last, calFixedPts:fixedXY?calFixedPts:null, sourceFile:stackName });
     // Logged before the run; bead coordinates aren't in the command
     // (calFixedXY flags their use).
-    const threshKey=`detection_${{wave:'wavelet',dog:'DoG',box:'box'}[config.detFilter]}_thr`;
     logCmd({ calibrationOnly:true, calFirst:first, calLast:last, calStep:config.calStep,
       calRef:config.calRef, calFixedXY:fixedXY, psf:config.psf, winr:config.winr,
-      detFilter:config.detFilter, [threshKey]:config[threshKey],
+      ...detCmdFields(config),
       ...cropCmdFields() });
     const r = await calibrationCore(config, stack, {
       onLog: log, onProgress: setProg, shouldStop: () => stopRequested,
@@ -19997,7 +20025,7 @@ async function smfretSOICore(config, stack, checkStack=true){
   const n=Math.min(stack.n, Math.max(1, config.smfretAvgFrames|0));
   const {w,h}=stack, sigma=config.psf, win=2*config.winr+1,
         exactBP=config.detection_DoG_exactbp, mode=config.detFilter, border=(win-1)/2+1;
-  const k={ wave:config.detection_wavelet_thr, dog:config.detection_DoG_thr, box:config.detection_box_thr }[mode];
+  const k=detThr(config);
   let r;
   if(config.alexEnabled && config.smfretSoiChannel){
     const donorParity = config.alexFirstFrame==='dirDonorExc' ? 0 : 1;
@@ -20034,9 +20062,7 @@ async function locateSmfretSOI(preservePairing=false){
     if(stack.n>1){ $('scrubRow').style.display='flex'; } showFrame(+$('scrub').value); }
   const alex=paramValue('alexEnabled');
   const cfg={ smfretAvgFrames:paramValue('smfretAvgFrames'), psf:paramValue('psf'), winr:paramValue('winr'),
-    detFilter:paramValue('detFilter'), detection_wavelet_thr:paramValue('detection_wavelet_thr'),
-    detection_DoG_thr:paramValue('detection_DoG_thr'), detection_box_thr:paramValue('detection_box_thr'),
-    detection_DoG_exactbp:paramValue('detection_DoG_exactbp'), stackProjCap:paramValue('stackProjCap'),
+    ...detParams(), stackProjCap:paramValue('stackProjCap'),
     // alexProjChannel is shared with the Data projection view.
     alexEnabled:alex, alexFirstFrame:paramValue('alexFirstFrame'),
     smfretSoiChannel: alex ? (alexProjChannel==='dirDonorExc'?'donor':'acceptor') : undefined };
@@ -20048,9 +20074,8 @@ async function locateSmfretSOI(preservePairing=false){
     if(staleEpoch(myEpoch)) return;
     const {fitted, used, maxima, proj, w, h}=core;
     // Only the active detection filter's threshold is logged.
-    const thrKey={wave:'detection_wavelet_thr',dog:'detection_DoG_thr',box:'detection_box_thr'}[cfg.detFilter];
     logCmd({smfretLocateSOI:true, smfretAvgFrames:cfg.smfretAvgFrames, psf:cfg.psf, winr:cfg.winr,
-      detFilter:cfg.detFilter, [thrKey]:cfg[thrKey]});
+      ...detCmdFields(cfg)});
     smfretSOI=fitted;
     // Cache this pass's composite in its channel slot; the other channel's
     // slot is filled by the ALEX breakdown pass below.
@@ -20240,9 +20265,7 @@ async function smfretEnrichPairedWithAA(pairedLocs, myEpoch, acceptorFitted){
   let fitted=acceptorFitted;
   if(!fitted){
     const cfg={ smfretAvgFrames:paramValue('smfretAvgFrames'), psf:paramValue('psf'), winr:paramValue('winr'),
-      detFilter:paramValue('detFilter'), detection_wavelet_thr:paramValue('detection_wavelet_thr'),
-      detection_DoG_thr:paramValue('detection_DoG_thr'), detection_box_thr:paramValue('detection_box_thr'),
-      detection_DoG_exactbp:paramValue('detection_DoG_exactbp'), stackProjCap:paramValue('stackProjCap'),
+      ...detParams(), stackProjCap:paramValue('stackProjCap'),
       alexEnabled:true, alexFirstFrame:paramValue('alexFirstFrame'), smfretSoiChannel:'acceptor' };
     const core=await smfretSOICore(cfg, stack);
     if(!core || staleEpoch(myEpoch)) return;   // stack changed underneath us, or a newer action superseded this one
@@ -20501,9 +20524,7 @@ async function alignSmfretChannels(){
     let acceptorProj=null, acceptorW=0, acceptorH=0, acceptorFitted=null;
     if(alex){
       const cfg={ smfretAvgFrames:paramValue('smfretAvgFrames'), psf:paramValue('psf'), winr:paramValue('winr'),
-        detFilter:paramValue('detFilter'), detection_wavelet_thr:paramValue('detection_wavelet_thr'),
-        detection_DoG_thr:paramValue('detection_DoG_thr'), detection_box_thr:paramValue('detection_box_thr'),
-        detection_DoG_exactbp:paramValue('detection_DoG_exactbp'), stackProjCap:paramValue('stackProjCap'),
+        ...detParams(), stackProjCap:paramValue('stackProjCap'),
         alexEnabled:true, alexFirstFrame:paramValue('alexFirstFrame'), smfretSoiChannel:'acceptor' };
       const core=await smfretSOICore(cfg, stack);
       if(!core) return;   // stack changed underneath us (interactive only)
@@ -20518,10 +20539,8 @@ async function alignSmfretChannels(){
     if(!ddPoints.length || !truthPoints.length){ log('!!! Align channels — not enough sites on one side to register; check detection settings.'); return; }
     // Log the actual settings (active detection threshold only) so the
     // command is recallable.
-    const detFilter=paramValue('detFilter');
-    const thrKey={wave:'detection_wavelet_thr',dog:'detection_DoG_thr',box:'detection_box_thr'}[detFilter];
     const cmdCfg={ smfretAlignChannels:true, smfretAvgFrames:paramValue('smfretAvgFrames'), psf:paramValue('psf'),
-      winr:paramValue('winr'), detFilter, [thrKey]:paramValue(thrKey), smfretAlignTolPx:paramValue('smfretAlignTolPx') };
+      winr:paramValue('winr'), ...detCmdFields(detParams()), smfretAlignTolPx:paramValue('smfretAlignTolPx') };
     if(alex) cmdCfg.alexEnabled=true, cmdCfg.alexFirstFrame=paramValue('alexFirstFrame');
     logCmd(cmdCfg, overrideWithFields(cmdCfg, 'alignSmfretChannels()'));
     // Initial guess: DD shifted right by half the frame width lands in DA.
@@ -20621,7 +20640,7 @@ $('smfretAlignTolPx').addEventListener('change', ()=>{ if(smfretHasDDDAPairing()
 // Re-run Localize SOI on detection-setting changes once a composite exists
 // (faint sites usually need tuning). Gated on smfretSOI, not the Fix SOI
 // checkbox, which is only a status readout.
-['smfretAvgFrames','detection_wavelet_thr','detection_DoG_thr','detection_box_thr','psf','winr','detection_DoG_exactbp','detFilter'].forEach(id=>{
+['smfretAvgFrames','detection_wavelet_thr','detection_DoG_thr','detection_box_thr','detection_noise','psf','winr','detection_DoG_exactbp','detFilter'].forEach(id=>{
   $(id).addEventListener('change',()=>{ if(stack && smfretSOI!==null) locateSmfretSOI(); });
 });
 // Drops the sites of interest, their composites and time traces, with the controls that show them: called by whatever
@@ -25913,13 +25932,6 @@ syncSegRows();   // after syncParamControls(): rows and the model placeholders a
    =========================================================================== */
 let stopRequested=false;
 
-// The k·σ threshold field is per detection method (each has its own tuning) —
-// this resolves which one is currently active.
-function currentThr(){
-  const id={ wave:'detection_wavelet_thr', dog:'detection_DoG_thr', box:'detection_box_thr' }[paramValue('detFilter')];
-  return paramValue(id);
-}
-
 // runCore() (below) is the DOM-free detect+fit loop, run()'s *Core() half, so
 // it also runs headlessly. zcal/wcal come in resolved, never read from the
 // cal3d/cal3dW globals.
@@ -25950,7 +25962,7 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
   const {firstIdx,lastIdx}=fitFrameRange(config.fitFirstFrame, config.fitLastFrame, nStack);
   const n=lastIdx-firstIdx;
   const sigma=config.psf, win=2*config.winr+1, method=config.method;
-  const k={ wave:config.detection_wavelet_thr, dog:config.detection_DoG_thr, box:config.detection_box_thr }[config.detFilter];
+  const k=detThr(config);
   const exactBP=config.detection_DoG_exactbp, mode=config.detFilter;
   const camoffset=config.camoffset, eps=config.mleEps;
   // EMCCD excess noise (PARAMS.cameraExcessNoise): fit in F^2-photon units, report photons — see
@@ -26017,7 +26029,7 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
   };
   const filterLabel=mode==='wave'?'wavelet (B-spline)':mode==='box'?'uniform box filter':(exactBP?'DoG exact':'DoG fast (box approx.)');
   const rangeNote=(firstIdx>0||lastIdx<nStack)?` (frames ${firstIdx+1}–${lastIdx} of ${nStack})`:'';
-  onLog(`\nRun: ${n} frames${rangeNote} · ${label} fit · σ=${sigma} · k=${k} · win=${win} · filter ${filterLabel}`);
+  onLog(`\nRun: ${n} frames${rangeNote} · ${label} fit · σ=${sigma} · k=${k.median??k}${k.median?' (median)':''} · win=${win} · filter ${filterLabel}`);
   // Fixed-angle gaussmleEll needs sSmlmAngleCenter fitted for this dataset;
   // warn (don't block) when it is still at its 0° default.
   if(method==='gaussmleEll' && !config.localize3D && !config.sSmlmAngleCenter){
@@ -26822,9 +26834,8 @@ async function run(){
     const config=buildConfigFromParams();
     // Logged before the run (announce, then narrate). Only fields that
     // describe this run; only the active detection filter's threshold.
-    const threshKey=`detection_${{wave:'wavelet',dog:'DoG',box:'box'}[config.detFilter]}_thr`;
-    logCmd({ method, psf:config.psf, winr:config.winr, detFilter:config.detFilter,
-      [threshKey]: config[threshKey], gain:config.gain, camoffset:config.camoffset,
+    logCmd({ method, psf:config.psf, winr:config.winr, ...detCmdFields(config),
+      gain:config.gain, camoffset:config.camoffset,
       fitFirstFrame:config.fitFirstFrame, fitLastFrame:config.fitLastFrame,
       localize3D:config.localize3D,
       // only when set away from their defaults, so an ordinary run's line stays short but a
@@ -26904,7 +26915,7 @@ function liveStreamOwnsRawPanel(){
 function liveStreamDetectParamsFromCfg(cfg){
   const win=2*cfg.winr+1;
   return { sigma:cfg.psf, win, border:(win-1)/2+1,
-           k:{wave:cfg.detection_wavelet_thr, dog:cfg.detection_DoG_thr, box:cfg.detection_box_thr}[cfg.detFilter],
+           k:detThr(cfg),
            exactBP:cfg.detection_DoG_exactbp, mode:cfg.detFilter };
 }
 
@@ -27251,8 +27262,8 @@ $('liveStreamScrubNum').addEventListener('change', e=>{ if(!liveStreamState) ret
 // Detection-method-specific rows: show only the ones that apply to the selected filter.
 (function(){
   const f=$('detFilter');
-  const rowsByMethod={ wave:['detection_wavelet_thrRow'], dog:['detection_DoG_thrRow','detection_DoG_exactbpRow'], box:['detection_box_thrRow'] };
-  const allRows=['detection_wavelet_thrRow','detection_DoG_thrRow','detection_DoG_exactbpRow','detection_box_thrRow'];
+  const rowsByMethod={ wave:['detection_wavelet_thrRow','detection_noiseRow'], dog:['detection_DoG_thrRow','detection_noiseRow','detection_DoG_exactbpRow'], box:['detection_box_thrRow'] };
+  const allRows=['detection_noiseRow','detection_wavelet_thrRow','detection_DoG_thrRow','detection_DoG_exactbpRow','detection_box_thrRow'];
   const sync=()=>{ const active=rowsByMethod[f.value]||[];
     for(const id of allRows) $(id).style.display = active.includes(id) ? '' : 'none'; };
   f.addEventListener('change', sync); sync();
@@ -27982,7 +27993,7 @@ async function showFrame(i){
     }else if(paramValue('liveUpdate')){
       // Live preview: re-detect + re-fit THIS frame with the current UI settings —
       // a throwaway visualization, never written to lastResult/locs/srFull.
-      const sigma=paramValue('psf'), k=currentThr(), win=2*paramValue('winr')+1;
+      const sigma=paramValue('psf'), k=detThr(detParams()), win=2*paramValue('winr')+1;
       const border=(win-1)/2+1, method=paramValue('method');
       const exactBP=paramValue('detection_DoG_exactbp'), mode=paramValue('detFilter');
       const camoffset=paramValue('camoffset'), eps=paramValue('mleEps');
@@ -28130,7 +28141,7 @@ $('calFixedXY').addEventListener('change',()=>{
   else clearCalFixedXY();
 });
 // re-locate the fixed bead positions whenever a setting that changes detection/fit would affect them
-['calFirst','calLast','detection_wavelet_thr','detection_DoG_thr','detection_box_thr','psf','winr','detection_DoG_exactbp','detFilter'].forEach(id=>{
+['calFirst','calLast','detection_wavelet_thr','detection_DoG_thr','detection_box_thr','detection_noise','psf','winr','detection_DoG_exactbp','detFilter'].forEach(id=>{
   $(id).addEventListener('change',()=>{ if(stack && paramValue('calFixedXY')) locateBeadsForCalib(); });
 });
 $('calSaveBtn').addEventListener('click',exportCalibration);
@@ -29660,7 +29671,7 @@ $('pxnm').addEventListener('change',()=>{
 });
 // live preview: re-detect/re-fit the current raw frame (not the whole stack) when
 // detection/fit settings change, if "Real-time update" is checked.
-['method','localize3D','detection_wavelet_thr','detection_DoG_thr','detection_box_thr','psf','winr','detection_DoG_exactbp','detFilter','shapeTest','shapeTestThr','pcfoRnstd'].forEach(id=>{
+['method','localize3D','detection_wavelet_thr','detection_DoG_thr','detection_box_thr','detection_noise','psf','winr','detection_DoG_exactbp','detFilter','shapeTest','shapeTestThr','pcfoRnstd'].forEach(id=>{
   $(id).addEventListener('change',()=>{ if(stack && paramValue('liveUpdate')) showFrame(+$('scrub').value); });
 });
 // toggling "Real-time update" itself must refresh the overlay right away, not
@@ -30322,7 +30333,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.4-dev · build 2026-12-29b — a camera row or column that does not belong to the image is left blank in the segmentation source and no longer makes a false cell; cells cut by the image border are left out of tracking.`);
+log(`webSMLM v0.14.4-dev · build 2026-12-30a — a camera row or column that does not belong to the image is left blank in the segmentation source and no longer makes a false cell; cells cut by the image border are left out of tracking; new option Noise estimate = Median for the detection threshold, which finds more dim spots in crowded frames.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));

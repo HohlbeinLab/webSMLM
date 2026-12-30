@@ -1027,9 +1027,38 @@ fallback; both give identical results. DoG blurs each frame at a small scale (0.
 (3×σ_PSF), subtracting the large-scale blur from the small-scale one —
 `DoG = G(0.8σ) − G(3σ)` — removing flat background/slow gradients while
 keeping PSF-sized spots; candidates are then strict 8-neighbour local
-maxima above `mean + k·σ_noise` of the filtered image (σ_noise is the
+maxima above `background + k·σ_noise` of the filtered image (σ_noise is the
 filtered image's own spread, not σ_PSF). A completely flat frame has no
 candidates.
+
+**Noise estimate** (`detection_noise`, wavelet and DoG) sets where that
+background and σ_noise come from:
+
+- **Mean and SD** (default): the mean and standard deviation of all filtered
+  pixels. The spots are part of them, so the threshold rises with the density
+  and brightness of the spots.
+- **Median**: the median, and the distance from it down to the 15.87 %
+  quantile, which is one standard deviation for Gaussian noise. Spots are in
+  the upper tail and hardly change either. On a frame without spots both
+  settings give the same threshold.
+
+In simulated movies (spherical MLE fit, wavelet and DoG), **Median** at k = 5
+gave about as many false localizations as **Mean and SD** at k = 4 and found
+more of the true ones: slightly more at 0.03 spots per µm² and frame, 1.6–2.3
+times as many at 0.3. On the two astigmatic test movies of the 2016 SMLM
+challenge (elliptical fit, wavelet) recall went from 36 to 46 % (high density)
+and from 77 to 80 % (low density) at a similar precision (98 to 97 % and
+96 to 98 %). The extra
+localizations are dimmer or closer to a neighbour, so their precision is
+lower on average. Two things to know:
+
+- *Unevenly lit frames.* One threshold holds for the whole frame. If a bright
+  area covers a small part of it, **Median** follows the dark surroundings and
+  is too low inside the bright area and on its outline. Crop to the area, or
+  stay with **Mean and SD**.
+- *Temporal median filtering* cuts the corrected frames off at the camera
+  offset, which makes the lower tail narrower than the noise. Start at k = 7
+  instead of 5.
 
 ### Localisation (`fit`) {#fit}
 
@@ -3485,6 +3514,7 @@ each bin too sparse to mean anything.
 | `detFilter` | Detection filter | enum | — | — | — | `wave` (options: `wave`, `dog`, `box`) |
 | `detection_wavelet_thr` | Wavelet threshold (k·σ_noise) | number | 1 | 8 | 0.5 | 4 |
 | `detection_DoG_thr` | DoG threshold (k·σ_noise) | number | 1 | 8 | 0.5 | 4 |
+| `detection_noise` | Noise estimate (wavelet and DoG): where background and σ_noise come from | enum | — | — | — | `mean` (options: `mean`, `median`) |
 | `detection_box_thr` | Uniform box filter threshold (intensity) | number | 0 | 65535 | 1 | 25 |
 | `detection_DoG_exactbp` | Exact band-pass (DoG only) | bool | — | — | — | false |
 | `psf` | σ_PSF — PSF width (px) | number | 0.8 | 5 | 0.1 | 1.3 |
@@ -3534,6 +3564,7 @@ here, then run the script, never edit the `.hint` div directly):
 <p><b>Fit radius 2D</b>/<b>Fit radius 3D</b> set the fit window half-width used for a 2D vs. a genuinely 3D fit respectively — whichever one is relevant switches in automatically as you change method/<b>3D localisation</b>, so there's no separate "current Fit radius" field to keep in sync by hand.</p>
 <p><b>Shape test</b> (MLE methods only, on by default) drops a fit whose shape does not match the Gaussian model: the mean log-likelihood ratio per pixel over the fit window (Smith et al. 2010, Stirling form) must be at least <b>Min. log-lik. ratio</b>. A correct single-emitter fit scores about −0.5 whatever its photons or background, so the default −1 leaves a wide margin; a second emitter reaching into the window, or a PSF the model does not describe, scores far lower. Mostly it removes windows with a neighbour in reach, not pairs closer than a fixed distance. sCMOS read noise (<b>Readout noise σ</b> under Gain, offset &amp; 3D calibration) is allowed for; for an aberrated PSF fitted with a Gaussian (astigmatism, double helix) switch it off. The score is kept as <code>llr</code> in the table and CSV. It assumes photon units: it is greyed out and not applied while Gain is 1 and Camera offset 0, and a camera that is set but wrong makes it skip itself and untick the box (the log says so) rather than dropping every fit.</p>
 <p><b>Detection filter</b> — Wavelet and DoG both band-pass the frame (suppress smooth background, enhance PSF-sized spots); candidates are local maxima above <b>k·σ_noise</b> (of equal neighbouring pixels, as in a saturated spot, only one counts). The three filters respond very differently, so <b>re-tune the threshold</b> when switching between them.</p>
+<p><b>Noise estimate</b> (Wavelet and DoG) — <b>Mean and SD</b> (default) takes background and σ_noise from all filtered pixels, spots included, so many or bright spots raise the threshold and dim ones are missed. <b>Median</b> uses the median and the lower half of the distribution, which spots hardly change: more dim spots in crowded frames. Start at k = 5 (with <b>Temporal median filtering</b> at 7) and compare. In a frame with a small bright area it also finds the outline of that area.</p>
 <ul>
   <li><b>Wavelet (B-spline)</b> (default) — the à trous cubic-B-spline wavelet used by ThunderSTORM: no σ (scale is fixed by the wavelet levels), roughly 2× faster to filter, and the recommended choice.</li>
   <li><b>DoG band-pass</b> — a difference of Gaussians whose scale is tuned by σ_PSF; its <b>Exact band-pass</b> option replaces the fast box approximation of the background with a true Gaussian (~2× slower, but exactly reproducible — on the GATTA-PAINT test stack it changes 0.38% of detections).</li>

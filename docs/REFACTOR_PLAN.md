@@ -330,9 +330,28 @@ the dyes, a bead movie seen in all channels, one sample per dye alone (it gives 
   | | (b) | 100 | 100 | 99 | 92 | 85 |
   | | (c) | 100 | 100 | 99 | 92 | 22 |
 
-  False candidates stayed below 1 per frame in every case. (b) keeps the meaning of k. A median + MAD found by
-  selection took about twice the time of the present threshold at 1024×1024; (b) should be similar. **Not settled**: real movies, the DoG filter, and precision after the fit, since the extra
-  candidates include overlapping spots. The present rule stays the default until those are measured.
+  False candidates stayed below 1 per frame in every case.
+
+  **After the fit** (2026-12-30): (b) is available as **Noise estimate** = Median. At k = 5 it gives about the false rate of (a) at
+  k = 4. Recall and precision in %, wavelet filter:
+
+  | movie | (a), k = 4 | (b), k = 5 |
+  |---|---|---|
+  | simulated, 0.03 per µm², CV 0.4 | 60 / 98 | 62 / 98 |
+  | simulated, 0.3 per µm², CV 0.4 | 27 / 99 | 45 / 99 |
+  | simulated, 0.3 per µm², CV 1.2 | 17 / 99 | 36 / 99 |
+  | SMLM challenge 2016, astigmatic, high density | 36 / 98 | 46 / 97 |
+  | SMLM challenge 2016, astigmatic, low density (1500 frames) | 77 / 96 | 80 / 98 |
+
+  Real recordings have no known answer; there, the share of extra localizations that lie within 0.4 px of one the present rule
+  finds in another frame was used: 80 % on DNA-PAINT nanorulers (chance 11 %), 83 % in *L. lactis* (chance 8 %). A sparse
+  smFRET movie gave fewer localizations at k = 5 than (a) at k = 4. **Where it does worse**: a recording with one bright area in
+  dark surroundings, where many of the extra spots trace the outline of that area. A noise estimate per 64-px region halved
+  their number and changed little elsewhere. With temporal median filtering it needs a higher k (about 7), as the corrected
+  frames are cut off at the camera offset.
+
+  **Not settled**: a noise estimate that also holds for unevenly lit frames; whether the default should change, and with which
+  k; the effect on resolution (FRC) and on tracking. The present rule stays the default until then.
 - **σ_PSF estimation from the data**, instead of a fixed, user-supplied value.
 - **Photon calibration beyond a single scalar gain/offset.** Single-image gain/offset estimation
   from the data itself (PCFO, a photon-transfer-curve variant) shipped in 0.10.2. A scalar still

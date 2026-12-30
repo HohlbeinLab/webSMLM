@@ -41,6 +41,9 @@ const BOX = [6, 10, 16, 25, 40, 60];
 const CELLS = [
   ...K.map(k => ({ filter: 'wave', key: 'detection_wavelet_thr', thr: k })),
   ...K.map(k => ({ filter: 'dog', key: 'detection_DoG_thr', thr: k })),
+  // Noise estimate = Median, for the two filters whose threshold is k·σ_noise
+  ...[4, 5, 6].map(k => ({ filter: 'wave med', key: 'detection_wavelet_thr', thr: k })),
+  ...[4, 5, 6].map(k => ({ filter: 'dog med', key: 'detection_DoG_thr', thr: k })),
   ...BOX.map(t => ({ filter: 'box', key: 'detection_box_thr', thr: t })),
 ];
 
@@ -50,7 +53,7 @@ async function localize(page, cell) {
     const { parts } = encodeTiff16(frames, st.w, st.h, { pxNm: st.px, frameTimeS: sv.frameTimeS });
     const cam = { gain: paramValue('gain'), camoffset: paramValue('camoffset'), cameraExcessNoise: paramValue('cameraExcessNoise'), pcfoRnstd: paramValue('pcfoRnstd') };
     const cfg = { ...fit, ...cam, pxnm: st.px, file: new File(parts, 'sweep.tif', { type: 'image/tiff' }),
-                  detFilter: { wave: 'wave', dog: 'dog', box: 'box' }[cell.filter], [cell.key]: cell.thr, mag: 1, useGpu: false };
+                  detFilter: cell.filter.split(' ')[0], detection_noise: cell.filter.endsWith('med') ? 'median' : 'mean', [cell.key]: cell.thr, mag: 1, useGpu: false };
     let res; try { res = await window.webSMLM.analyze(cfg); } catch (e) { return { err: `${e.name}: ${e.message}` }; }
     return { locs: res.locs.map(l => ({ frame: l.frame, x: l.x, y: l.y, photons: l.photons, lpx: l.lpx, lpy: l.lpy })), nCand: res.timings ? res.timings.nCand : null };
   }, { fit: FIT, cell });
@@ -79,7 +82,7 @@ try {
                   recall_lt300: recallIn(sc.photonBins, 0, 300), recall_300_1000: recallIn(sc.photonBins, 300, 1000), recall_gt1000: recallIn(sc.photonBins, 1000, Infinity),
                   phot50: isFinite(sc.phot50) ? Math.round(sc.phot50) : null, med_lat_nm: +sc.medLat.toFixed(1) });
       const r = rows[rows.length - 1];
-      console.log(`  ${cell.filter.padEnd(4)} ${String(cell.thr).padStart(4)}  recall ${r.recall}  fp/1000fr ${r.fp_per_1000_frames}  phot50 ${r.phot50}  jaccard ${r.jaccard}`);
+      console.log(`  ${cell.filter.padEnd(8)} ${String(cell.thr).padStart(4)}  recall ${r.recall}  fp/1000fr ${r.fp_per_1000_frames}  phot50 ${r.phot50}  jaccard ${r.jaccard}`);
     }
   }
 } finally { await browser.close(); }
@@ -91,7 +94,7 @@ for (const r of rows) { const k = `${r.bg}|${r.filter}|${r.thr}`; if (!groups.ha
 const table = [...groups.values()].map(g => ({ bg: g[0].bg, filter: g[0].filter, thr: g[0].thr, ...Object.fromEntries(['recall_lt300', 'recall_300_1000', 'recall_gt1000', 'phot50', 'fp_per_1000_frames', 'jaccard', 'med_lat_nm'].map(k => [k, mean(g.map(r => r[k]))])) }));
 const num = (d, w = 7) => ({ width: w, fmt: v => v == null ? '—' : v.toFixed(d) });
 console.log(`\nDetection sweep, mean of ${SEEDS.length} seed(s) (spherical MLE, shape test off; recall by true photons/frame)`);
-printTable(table, [{ key: 'bg', label: 'bg', width: 4 }, { key: 'filter', label: 'filter', width: 6 }, { key: 'thr', label: 'thr', width: 5 },
+printTable(table, [{ key: 'bg', label: 'bg', width: 4 }, { key: 'filter', label: 'filter', width: 8 }, { key: 'thr', label: 'thr', width: 5 },
   { key: 'recall_lt300', label: 'rec<300', ...num(2) }, { key: 'recall_300_1000', label: '300-1000', ...num(2, 8) }, { key: 'recall_gt1000', label: '>1000', ...num(2) },
   { key: 'phot50', label: 'phot50', ...num(0) }, { key: 'fp_per_1000_frames', label: 'FP/1000fr', ...num(1, 9) }, { key: 'jaccard', label: 'jaccard', ...num(3) }, { key: 'med_lat_nm', label: 'lat nm', ...num(1) }]);
 writeResults('detection-sweep', { benchmark_kind: 'detection-threshold-sweep', sim: SIM, backgrounds: BACKGROUNDS, fit: FIT, seeds: SEEDS, frames: FRAMES, rows, table }, { durationMs: Date.now() - t0 });
