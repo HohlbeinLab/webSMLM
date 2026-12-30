@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Segmentation model UI (webSMLM.html, MODULE: spt and pipeline; spec §8): Load model and Load data add a model
+// Segmentation model UI (webSMLM.html, MODULE: spt and pipeline; spec §8): Load model… (the Segmentation method menu's
+// last entry) and Load data add a model
 // to Segmentation method, the option list / rows / status line follow the registry, a model run replaces the
 // watershed run, and the refusals of loadSegModel() / segmentWithModel() are the logged texts. Part 2: the model
 // thresholds, the map cache, the logged commands, the segMethod guard and the re-run triggers. The page is served
@@ -36,14 +37,14 @@ const waitModelRun = () => page.waitForFunction(() => segmentedImageLabels?.sour
 const tickApply = on => page.evaluate(on => { $('applySegmentation').checked = on; $('applySegmentation').dispatchEvent(new Event('change')); }, on);
 const options = () => page.evaluate(() => [...$('segMethod').options].map(o => [o.value, o.textContent, o.disabled]));
 const visible = ids => page.evaluate(ids => Object.fromEntries(ids.map(id => [id, $(id).style.display !== 'none'])), ids);
-const COMMON = ['segLoadRow', 'segAreaMinRow', 'segAreaMaxRow'];
+const COMMON = ['segAreaMinRow', 'segAreaMaxRow'];
 const WATERSHED = ['segHMinRow', 'segThresholdRow', 'segPeakFloodingRow', 'segInvertRow'];
-const MODEL = ['segModelFgRow', 'segModelHMinRow'];
+const MODEL = ['segModelFgRow', 'segModelHMinRow', 'segLiveRow'];
 const allRows = [...COMMON, ...WATERSHED, ...MODEL];
 const shown = (v, ids) => ids.every(id => v[id]), hidden = (v, ids) => ids.every(id => !v[id]);
-const REFUSE_NONE = '!!! Segmentation model: no model selected — click Load model and choose a .safetensors file (the bundled model: https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation).';
+const REFUSE_NONE = '!!! Segmentation model: no model selected — choose Load model… in Segmentation method and pick a .safetensors file (the bundled model: https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation).';
 const REFUSE_NOIMG = '!!! Segmentation model: no image to segment — load a movie or image, or click Load source image.';
-const REFUSE_METHOD = (v, cur) => `!!! Segmentation method: "${v}" is not available here — kept "${cur}". For a segmentation model, click Load model first.`;
+const REFUSE_METHOD = (v, cur) => `!!! Segmentation method: "${v}" is not available here — kept "${cur}". For a segmentation model, choose Load model… in Segmentation method first.`;
 const PROJ_NOTE = "(segmentation source: the movie's Data projection — headless runs need segmentationSource, an image file)";
 const OOD_PREFIX = "!!! Segmentation model: this image looks unlike Tiny A's training images (feature distance ";
 const fxA = readSegModel(readFileSync(FIXTURES.A.model)).model.postprocess.params;
@@ -55,18 +56,19 @@ try {
     window.__unhandled = [];
     addEventListener('unhandledrejection', e => window.__unhandled.push(String(e.reason && e.reason.message || e.reason)));
     $('useGpu').checked = false; $('useGpu').dispatchEvent(new Event('change'));   // the path regexes below name the CPU paths
+    $('segBox').open = true;
   });
 
-  // 1-2. The list before any model, and the button follows Apply segmentation.
+  // 1-2. The list before any model: Watershed and the Load model… entry, which opens the file picker and keeps the method.
   const o0 = await options();
-  record('initial list on an http page: Watershed and the bundled model to download; Load model disabled',
-    json(o0) === json([['watershed', 'Watershed', false], ['bundled:rod-bf-unet16-2.0.0.safetensors', 'Rod bacteria BF 2.0.0 (download)', false]]) && await page.evaluate(() => $('segModelBtn').disabled), json(o0));
-  await tickApply(true);
-  const en = await page.evaluate(() => $('segModelBtn').disabled);
-  await tickApply(false);
-  const dis = await page.evaluate(() => $('segModelBtn').disabled);
-  record('Load model is enabled with Apply segmentation and disabled without', en === false && dis === true, json({ en, dis }));
-  record('all ten rows hidden while Apply segmentation is unticked', hidden(await visible(allRows), allRows), json(await visible(allRows)));
+  record('initial list on an http page: Watershed and Load model… (the bundled model is a button, not an entry)',
+    json(o0) === json([['watershed', 'Watershed', false], ['load-model', 'Load model…', false]]), json(o0));
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.selectOption('#segMethod', 'load-model')]);
+  const kept = await page.evaluate(() => $('segMethod').value);
+  record('choosing Load model… opens the model file picker and keeps Watershed selected', chooser.element && kept === 'watershed'
+    && await chooser.element().evaluate(e => e.id) === 'segModelFile', json({ kept }));
+  record('Load model… is never an available method (a settings file cannot select it)', await page.evaluate(() => !segMethodAvailable('load-model') && segMethodAvailable('watershed')));
+  record('before any Apply: the Watershed rows and the area rows show, the model rows do not', (v => shown(v, [...COMMON, ...WATERSHED]) && hidden(v, MODEL))(await visible(allRows)), json(await visible(allRows)));
   record('PARAMS.segMethod.default stays watershed (anti-goal 8)', await page.evaluate(() => PARAMS.segMethod.default === 'watershed'));
 
   // The movie: one frame of fixture A's native input.
@@ -88,7 +90,8 @@ try {
   record('Load data with a model file: stack and lastResult untouched, Apply unticked, A selected',
     l3.sameStack && l3.sameResult && !l3.applied && l3.keys.length === 1 && l3.value === 'model:' + keyA, json(l3));
   const o3 = await options();
-  record('option list after loading A (the bundled model stays offered after it)', json(o3) === json([['watershed', 'Watershed', false], ['model:' + keyA, 'Tiny A 1.0.0', false], ['bundled:rod-bf-unet16-2.0.0.safetensors', 'Rod bacteria BF 2.0.0 (download)', false]]), json(o3));
+  record('option list after loading A (the bundled model stays offered as a button, never as an entry)', json(o3) === json([['watershed', 'Watershed', false], ['model:' + keyA, 'Tiny A 1.0.0', false], ['load-model', 'Load model…', false]])
+    && await page.evaluate(() => $('segBundledRow').style.display !== 'none' && $('segBundledRow').children.length === 1), json(o3));
   record('option title carries modality, range and key', l3.title === `Tiny A 1.0.0 — brightfield, 65–160 nm/px (${keyA})`, l3.title);
   const L3 = await lines();
   record('log: the loadSegModel command', (await cmds()).includes(`loadSegModel("${FILE_A}")`), json(await cmds()));
@@ -310,7 +313,7 @@ try {
   const l15 = await after(() => page.evaluate(async b => { await loadSegModel(__mk('m4.safetensors', b)); return { size: segModels.size, keys: [...segModels.keys()] }; }, variant(FIXTURES.A, 'M4')));
   record('a fifth model evicts the least recently selected one (B), logs it, and A stays selectable',
     m3 === 4 && l15.r.size === 4 && !l15.r.keys.includes(keyB) && l15.r.keys.includes(keyA)
-    && l15.added.includes(`Segmentation model Tiny B with a long display name 1.0.0 (${keyB}) unloaded — at most 4 models stay loaded; Load model adds it again.`), json({ m3, l15 }));
+    && l15.added.includes(`Segmentation model Tiny B with a long display name 1.0.0 (${keyB}) unloaded — at most 4 models stay loaded; Load model… adds it again.`), json({ m3, l15 }));
   await page.evaluate(k => selectSegMethod('model:' + k), keyA);
   const lru = await page.evaluate(k => ({ value: $('segMethod').value, loaded: [...$('segMethod').options].filter(o => o.value.startsWith('model:')).length,
     saved: [...$('segMethod').options].filter(o => o.value.startsWith('saved:')).map(o => o.value.slice(6)) }), keyA);
@@ -321,14 +324,15 @@ try {
   const n12 = await page.evaluate(() => segModels.size), o12 = await options();
   const g11 = await after(() => page.evaluate(async () => {
     clearSegmentationForNewData(); stack = null;
-    const afterClear = { btn: $('segModelBtn').disabled, size: segModels.size, n: $('segMethod').options.length };
+    syncSegApplyBtn();
+    const afterClear = { apply: $('segApplyBtn').disabled, size: segModels.size, n: $('segMethod').options.length };
     $('applySegmentation').checked = true; $('applySegmentation').dispatchEvent(new Event('change'));
     await new Promise(r => setTimeout(r, 100));
-    return { afterClear, btn: $('segModelBtn').disabled, mask: segmentedImageLabels };
+    return { afterClear, mask: segmentedImageLabels };
   }));
-  record('clearSegmentationForNewData keeps the models and their options, and disables Load model',
-    g11.r.afterClear.btn && g11.r.afterClear.size === n12 && g11.r.afterClear.n === o12.length, json(g11.r.afterClear));
-  record('with no image the model run is refused and Load model is enabled again', g11.added.includes(REFUSE_NOIMG) && g11.r.btn === false && g11.r.mask === null, json(g11));
+  record('clearSegmentationForNewData keeps the models and their options; with no data Apply segmentation is greyed out',
+    g11.r.afterClear.apply && g11.r.afterClear.size === n12 && g11.r.afterClear.n === o12.length, json(g11.r.afterClear));
+  record('with no image a forced model run is refused', g11.added.includes(REFUSE_NOIMG) && g11.r.mask === null, json(g11));
 
   record('no unhandled promise rejection during the whole run', json(await page.evaluate(() => window.__unhandled)) === '[]', json(await page.evaluate(() => window.__unhandled)));
 
@@ -545,6 +549,7 @@ try {
   await toggleAlex(); await settle();
 
   // 3 (cont.) and F-9: the movie's Data projection as source; file: is the movie, not the last-registered settings file.
+  await page.evaluate(() => { const m = $('segMethod').value; clearSegmentationForNewData(); selectSegMethod(m); });   // a loaded source image or mask would be kept by the load
   await page.setInputFiles('#file', { name: 'movie.tif', mimeType: 'image/tiff', buffer: movieBytes });
   await page.waitForFunction(() => stack?.w === 33 && !$('runBtn').disabled);
   await page.evaluate(() => loadSettingsJson(new File([JSON.stringify({ format: 'webSMLM-settings', values: { segOpacity: 50 } })], 'later.json')));
@@ -570,34 +575,62 @@ try {
     record('autorun: an unavailable segMethod is refused and the method stays', L2.includes(REFUSE_METHOD('model:ffffffffffff', 'watershed')) && v2 === 'watershed', json({ v2, L2: L2.slice(-4) }));
   } finally { await page2.close(); }
 
-  // 5. Bundled models (models/segmentation): withheld where the page cannot fetch them; a failed download is logged with the
-  // way to get the file by hand and the method returns to Watershed; the real file, served at that path, is downloaded and
-  // loaded like Load model (selected, its file name kept, its entry gone from the list).
-  const BUNDLED = 'rod-bf-unet16-2.0.0.safetensors', bundledOpt = 'bundled:' + BUNDLED;
+  // 5. Bundled models (models/segmentation): a Download button under Load model, never a menu entry; withheld where the page cannot
+  // fetch them. The click warns first (a network request to the site, named in the dialog) and requests nothing when the dialog is
+  // declined; accepted, a failed download is logged with the way to get the file by hand, and the real file, served at that path,
+  // is downloaded and loaded like Load model (selected, its file name kept, its button gone).
+  const BUNDLED = 'rod-bf-unet16-2.0.0.safetensors';
   const page3 = await browser.newPage();
   try {
     await page3.goto(url);
     await page3.waitForFunction(() => window.webSMLM?.analyze);
-    await page3.evaluate(() => { $('useGpu').checked = false; $('useGpu').dispatchEvent(new Event('change')); });
+    await page3.evaluate(() => { $('useGpu').checked = false; $('useGpu').dispatchEvent(new Event('change')); $('segBox').open = true; });   // the button sits in the (closed by default) Segmentation section
+    const row = () => page3.evaluate(() => ({ shown: $('segBundledRow').style.display !== 'none', labels: [...$('segBundledRow').children].map(b => b.textContent),
+      options: [...$('segMethod').options].map(o => [o.value, o.disabled]) }));
+    const r0 = await row();
+    record('http page: one Download button under Load model, and no bundled entry in the Segmentation method menu',
+      r0.shown && json(r0.labels) === json(['Download Rod bacteria BF 2.0.0']) && json(r0.options) === json([['watershed', false], ['load-model', false]]), json(r0));
     const noHttp = await page3.evaluate(() => {
       const keep = segBundledAvailable; segBundledAvailable = () => false;
-      try { syncSegMethodOptions(); return [...$('segMethod').options].map(o => [o.value, o.disabled]); }
+      try { syncSegMethodOptions(); return { shown: $('segBundledRow').style.display !== 'none', options: [...$('segMethod').options].map(o => [o.value, o.disabled]) }; }
       finally { segBundledAvailable = keep; syncSegMethodOptions(); }
     });
-    record('page not served over http(s): no bundled entry, the disabled placeholder stays', json(noHttp) === json([['watershed', false], ['model', true]]), json(noHttp));
-    const choose = () => page3.evaluate(v => { $('segMethod').value = v; $('segMethod').dispatchEvent(new Event('change')); }, bundledOpt);
+    record('page not served over http(s): no Download button, Load model… stays', !noHttp.shown && json(noHttp.options) === json([['watershed', false], ['load-model', false]]), json(noHttp));
+
+    let hits = 0, serve = false;
+    await page3.route('**/models/segmentation/' + BUNDLED, route => { hits++; return serve ? route.fulfill({ status: 200, contentType: 'application/octet-stream', body: readFileSync(join(repoRoot, 'models', 'segmentation', BUNDLED)) }) : route.fulfill({ status: 404, body: '' }); });
+    const logged = prefix => page3.waitForFunction(p => logHistory.some(e => e.type === 'log' && String(e.text).startsWith(p)), prefix);
+    // Clicks the button and answers the warning dialog; → the dialog's text.
+    const click = async accept => {
+      const dlg = new Promise(res => page3.once('dialog', d => { res(d.message()); return accept ? d.accept() : d.dismiss(); }));
+      await page3.click('#segBundledRow button');
+      return dlg;
+    };
+
+    // No path other than the button makes a request: the menu cannot name the model, and selectSegMethod() refuses it.
     const L0 = (await readLogLines(page3)).length;
-    await choose();
-    await page3.waitForFunction(() => $('segMethod').value === 'watershed');
-    const failLines = (await readLogLines(page3)).slice(L0);
-    record('a failed download is logged with the way to get the file, and the method returns to Watershed',
-      failLines.some(s => s.startsWith(`!!! Segmentation model: could not download ${BUNDLED} (the site answered 404) — download it from https://github.com/`)), json(failLines));
-    await page3.route('**/models/segmentation/' + BUNDLED, route => route.fulfill({ status: 200, contentType: 'application/octet-stream', body: readFileSync(join(repoRoot, 'models', 'segmentation', BUNDLED)) }));
-    await choose();
+    await page3.evaluate(v => selectSegMethod(v), 'bundled:' + BUNDLED);
+    record('a bundled: method value is refused and requests nothing', (await readLogLines(page3)).slice(L0).includes(REFUSE_NONE) && hits === 0, json({ hits }));
+
+    // Dismissed: the warning names the request, the file and the site; nothing is fetched.
+    const warn = await click(false);
+    await logged(`Download of ${BUNDLED} cancelled`);
+    record('the warning names the network request, the file and the site', /network request/.test(warn) && warn.includes('/models/segmentation/' + BUNDLED) && warn.includes(new URL(url).host) && /nothing you loaded is uploaded/i.test(warn), warn);
+    record('declining the warning requests nothing and loads nothing', hits === 0 && await page3.evaluate(() => segModels.size === 0 && $('segMethod').value === 'watershed'), json({ hits }));
+
+    // Accepted, but the site answers 404: logged with the way to get the file, the method stays Watershed.
+    await click(true);
+    await logged(`!!! Segmentation model: could not download ${BUNDLED} (the site answered 404) — download it from https://github.com/`);
+    record('accepted but failed: logged with the way to get the file, the method stays Watershed, the button stays',
+      hits === 1 && (await row()).shown && await page3.evaluate(() => $('segMethod').value === 'watershed'), json({ hits }));
+
+    // Accepted, the real file: downloaded and loaded like Load model.
+    serve = true;
+    await click(true);
     await page3.waitForFunction(() => segModels.size === 1 && $('segMethod').value.startsWith('model:'), null, { timeout: 120000 });
     const got = await page3.evaluate(() => ({ key: [...segModels.keys()][0], file: [...segModels.values()][0].fileName, value: $('segMethod').value, options: [...$('segMethod').options].map(o => o.value) }));
-    record('choosing the bundled model downloads and loads it: selected, file name kept, entry gone from the list',
-      got.file === BUNDLED && got.value === 'model:' + got.key && !got.options.some(v => v.startsWith('bundled:')), json(got));
+    record('accepting downloads and loads the model: selected, file name kept, its button gone',
+      hits === 2 && got.file === BUNDLED && got.value === 'model:' + got.key && !got.options.some(v => v.startsWith('bundled:')) && !(await row()).shown, json({ hits, got }));
   } finally { await page3.close(); }
 
   record('no unhandled promise rejection in part 2', json(await page.evaluate(() => window.__unhandled)) === '[]', json(await page.evaluate(() => window.__unhandled)));

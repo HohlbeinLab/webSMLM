@@ -4,17 +4,20 @@
 // meanwhile (_pcFramesDrawn) and whether srFull was the live point cloud (_pcOnly); after the point-cloud Run,
 // whether its final image equals a point cloud built afresh from the final locs, and the live display maximum
 // (pcLiveNorm() over all the locs) against the final bitmap's.
-// method: a fit method for the Run ('gaussls' fits on the CPU, so a GPU-session Run lasts long enough to have
-// several previews while the point cloud stays on the GPU).
-export async function pointCloudRunCheck(page, { useGpu, frames = 2000, fov = 64, method = null }) {
+// frames and method: a Run of about a second, so that several previews fall inside it. 'gaussls' fits on the CPU
+// while the point cloud stays on the GPU; the CPU test takes the slowest fitter, since a CPU point cloud is drawn
+// only SR_PATCH_DELAY_MS after a preview.
+export async function pointCloudRunCheck(page, { useGpu, frames = 40000, fov = 64, method = null }) {
   return page.evaluate(async ({ useGpu, frames, fov, method }) => {
     const sleep = ms => new Promise(r => setTimeout(r, ms));
     $('useGpu').checked = useGpu; $('useGpu').dispatchEvent(new Event('change'));
     for (const [k, v] of Object.entries({ frames, simulation_fov: fov, simulation_seed: 5, simulation_psfModel: 'gaussian', simulation_structureType: 'uniform3D', dens: 1 })) {
       const el = $(k); el.value = v; el.dispatchEvent(new Event('change')); }
+    $('localize3D').checked = false; $('localize3D').dispatchEvent(new Event('change'));   // the elliptical fitters would need a calibration
     await runSimulation();
     const method0 = $('method').value; if (method) { $('method').value = method; $('method').dispatchEvent(new Event('change')); }
-    paramOverrides.srPreviewMs = 50; paramOverrides.srPreviewMaxMs = 400;   // frequent previews, so a short Run has several
+    // Frequent previews, so a short Run has several; on the CPU further apart than SR_PATCH_DELAY_MS, or none would be drawn.
+    paramOverrides.srPreviewMs = useGpu ? 50 : 250; paramOverrides.srPreviewMaxMs = 400;
     const oRS = renderSuperRes, oRG = renderSuperResGpu, oB = pcBuildIndex, oRC = runCore;
     let c = null;
     renderSuperRes = function (...a) { if (c && c.inRun) c.bitmap++; return oRS.apply(this, a); };

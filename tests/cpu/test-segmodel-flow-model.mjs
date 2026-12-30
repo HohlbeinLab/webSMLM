@@ -205,6 +205,8 @@ try {
   // no prefetch run (its four-map entry could not be stored); with room for four it runs and stores. A
   // distance-watershed model (fixture A) still prefetches into room for its two maps.
   const frames = Array.from({ length: 3 }, () => Uint16Array.from(CS.t('native.input')));
+  // A load keeps a loaded source image (segLoadCarry()), and live mode needs none: clear the segmentation first, keeping the method.
+  await page.evaluate(() => { const m = $('segMethod').value; clearSegmentationForNewData(); selectSegMethod(m); });
   await page.setInputFiles('#file', { name: 'movie.tif', mimeType: 'image/tiff', buffer: Buffer.from(encodeMultiFrameTiff16(frames, nat.w, nat.h)) });
   await page.waitForFunction(() => stack?.n === 3 && stack.w === 33 && !$('runBtn').disabled);
   await page.evaluate(() => { $('applySegmentation').checked = true; $('applySegmentation').dispatchEvent(new Event('change')); });

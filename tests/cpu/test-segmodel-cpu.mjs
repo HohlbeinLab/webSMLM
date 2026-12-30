@@ -522,15 +522,15 @@ try {
   // core falls back to the main thread (a broken upsample is built into the worker source, then restored).
   const broken = await wp.evaluate(async ({ bA, input, c }) => {
     const m = await parseSegModel(Uint8Array.from(atob(bA), ch => ch.charCodeAt(0)).buffer, 'm.safetensors'), lines = [];
-    const good = segUpsample2, was = { pool: _segPool, probe: _segPoolProbe };
+    const good = segUpsample2, was = { pool: _segPool };
     (0, eval)('segUpsample2 = function segUpsample2(src, so, C, w, h, bilinear, dst, dOff) { dst.fill(0); }');
-    _segPool = undefined; _segPoolProbe = null;
+    _segPool = undefined;
     try {
       const p = await getSegWorkerPool();
       const r = await segmentWithModelCore(m, Float32Array.from(input), c.w, c.h, { pxnm: c.pxnm, onLog: s => lines.push(s) });
       return { pool: p, path: r.info.path, warn: lines.some(s => s.includes('running on the main thread (no workers)')),
         log: document.getElementById('logText').textContent.replace(/\s*\n\/\/\s*/g, ' ') };
-    } finally { (0, eval)('segUpsample2 = ' + good.toString()); _segPool = was.pool; _segPoolProbe = was.probe; }
+    } finally { (0, eval)('segUpsample2 = ' + good.toString()); _segPool = was.pool; }
   }, { bA, input: Array.from(CA.t('native.input')), c: natA });
   record('a pool whose self-test fails: null with the logged reason; the core runs on the main thread with the warning',
     broken.pool === null && broken.path === 'cpu-main' && broken.warn

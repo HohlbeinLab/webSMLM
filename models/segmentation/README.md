@@ -1,9 +1,10 @@
 # Segmentation models
 
 Learned cell-segmentation models for webSMLM, one `.safetensors` file each, kept in this folder. On the web page
-(GitHub Pages) pick one under **Segmentation method**: it is downloaded from the same site when you choose it. From a
-copy of webSMLM opened as a file on your disk, download the file here instead, load it with **Load model** (or drop it on
-**Load data**) in the single-particle-tracking section and pick it under **Segmentation method**. The app runs a
+(GitHub Pages) click the **Download** button under **Load model** in the single-particle-tracking section: after a
+warning that this is a network request to the site, and only if you accept, the file is downloaded from the same site and
+loaded, then pick it under **Segmentation method**. From a copy of webSMLM opened as a file on your disk, download the
+file here instead, load it with **Load model** (or drop it on **Load data**) and pick it under **Segmentation method**. The app runs a
 model with its own code and never executes anything from the file. The file format is described in
 [`docs/DOCUMENTATION.md`](../../docs/DOCUMENTATION.md) ("Segmentation model file (contract 1)").
 
@@ -71,10 +72,11 @@ were passed.
 1. Get the file from this folder (download it, or use your clone). Optionally check it (see "Check your download").
 2. Open webSMLM, set **Pixel size (nm)** at the top of the sidebar to your image's pixel size, and load your
    brightfield image with **Load data**.
-3. Open the section **(Advanced) Single-particle tracking**, tick **Apply segmentation**, and press **Load model**.
-   Choose the `.safetensors` file. (Choosing it with **Load data** does the same.) The model is added to
-   **Segmentation method** and selected. What is segmented is automatic: a loaded source image once; otherwise a
-   one-frame image once; otherwise, for a movie, the frame you are looking at, live.
+3. Open the section **(Advanced) Segmentation**, choose **Load model…** in **Segmentation method** and pick the
+   `.safetensors` file. (Choosing it with **Load data** does the same.) The model is added to **Segmentation
+   method** and selected. Click **Apply segmentation**. What is segmented follows one rule: a loaded source image
+   once; otherwise a one-frame image once; otherwise, for a movie, the frame you are looking at, live (untick
+   **Live segmentation (movies)** to segment the movie's Data projection once instead).
 4. Optional: **Foreground threshold** and **Seed dynamics (distance)** (blank or 0 = the model's own 0.5 and
    0.5; a change re-runs only the cell splitting), **Invert intensity** (flips the image the network sees; only
    for images whose contrast is the opposite of the training images), and **Min./Max. cell area (px)** (only the

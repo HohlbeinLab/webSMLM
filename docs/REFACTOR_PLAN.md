@@ -96,15 +96,6 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
     only revisit with a different algorithm, not a straight port.
   - GPU batch sizing (`gpuBatchMb`/`gpuInflight`/`gpuFlushMs`) is settings-JSON/headless tunable for
     benchmarking, but intentionally has no sidebar UI until real users need it.
-  - **Profile CPU-side detection to find a real overall-Run speedup** — asked directly why GPU phasor
-    is only ~10% faster overall than GPU MLE despite a large (1.5x-35x) isolated fit-stage speedup:
-    per **fit**'s own paragraph in CLAUDE.md, CPU-side detection (8 worker threads, identical cost
-    regardless of fit method) already dominates a Run's wall time, so fitting was never the bottleneck
-    for either method — no amount of smarter GPU auto-tuning/dispatch for phasor's own fit stage can
-    move the *overall* number much further (Amdahl's law: the piece being sped up is already small).
-    Detection itself was already tried on GPU and found slower (see the bullet above), so the
-    remaining lever is profiling/optimizing the CPU band-pass + local-maxima detection path itself
-    (`detectSpots()`, MODULE: detect) to find where its own real cost actually goes — not yet started.
 
 - **Cubic-spline PSF fitting** (`picasso/fitting/splinefit.py`) for PSFs that deviate from
   Gaussian — meaningfully bigger scope than the rotated-elliptical MLE fitter (shipped): its own
@@ -218,7 +209,7 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
     `gaussianMLEspheric()`'s own reported photon count has real-world scatter matching its own
     Cramér-Rao bound, which is genuinely, unavoidably worse than naive photon-counting statistics
     because it jointly estimates 5 correlated parameters (x, y, N, bg, sigma) — confirmed directly via
-    `tests/gpu/test-mle-vs-aperture-variance.mjs` (CRLB ≈2x the naive floor, matching MLE's own
+    `tests/cpu/test-mle-vs-aperture-variance.mjs` (CRLB ≈2x the naive floor, matching MLE's own
     empirical std within a few percent). `apertureIntensity()` pays a much smaller version of the same
     tax (no joint position/width fit, only a background percentile), so its own variance is closer to
     the naive floor, at the cost of a real, known systematic undercount bias. Idea (not scoped, "think
@@ -348,7 +339,7 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
   there's no good single-emitter optimum to find in the first place (see the rejected phasor-seeding
   idea in the v0.3.0 changelog entry). The shape test only *drops* those fits; this would recover
   them. Investigated 2026-10-01 with a throwaway prototype of a joint two-emitter Poisson MLE
-  (shared σ and background, 8 parameters) on the existing `mleNewtonFit()` generic path; not built.
+  (shared σ and background, 8 parameters) on the Newton driver of that time; not built.
   - **Design.** The shape test is the trigger (a window whose `llr` is below the threshold), a
     sequential likelihood-ratio test the selector, the shape test on the pair model the validator.
     Seed the second emitter at the residual peak of the single fit, or split the window along its
@@ -482,7 +473,7 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
   **A cheaper first step than implementing any of the above: just LOAD maps computed elsewhere.**
   ImageJ/Fiji (via ACCéNT's own plugin) or Picasso itself can already produce offset/gain/variance
   maps — webSMLM doesn't have to own the acquisition-and-regression pipeline to benefit from
-  per-pixel calibration, only the "load a map, feed it into `mleNewtonFit()`'s existing `var` hook"
+  per-pixel calibration, only the "load a map, feed it into `mleFit()`'s existing `rnVar` hook"
   half. This is a MUCH smaller, self-contained v1 (a file loader + the small MLE accumulator change
   from Huang's note above, no new acquisition UI, no multi-condition file plumbing at all) —
   probably worth doing before, or instead of, building any in-app calibration workflow. Likely a
@@ -521,9 +512,9 @@ in [`../CHANGELOG.md`](../CHANGELOG.md); this file doesn't duplicate it.
     original model, and the reason applying a map is a smaller lift than it looks regardless of how
     it's obtained: read-noise variance enters the Poisson likelihood as an ADDITIVE
     equivalent-photon term on both data and model (`data+var/gain²` vs `model+var/gain²`), not a
-    separate noise term. The MLE fitters' shared `mleNewtonFit()` accumulator is already
-    per-pixel-`var`-aware (Picasso's own `_estimator_terms(mle, value, data, var)`, see **fit** in
-    `CLAUDE.md`) — swapping today's scalar `var` for a per-pixel lookup needs no new solver.
+    separate noise term. The MLE fitters' shared `mleFit()` already adds a read-noise variance
+    to data and model (Picasso's own `_estimator_terms(mle, value, data, var)`, see **fit** in
+    `CLAUDE.md`) — swapping today's scalar `rnVar` for a per-pixel lookup needs no new solver.
     Phasor/LS have no equivalent hook, so a first pass should scope this to MLE methods only.
 
   Genuinely unscoped beyond the above: storage format for a computed/loaded map (a JSON sidecar of

@@ -51,7 +51,7 @@ import assert from 'node:assert/strict';
 const { browser, page } = await launchPage({ headless: true });
 try {
   await page.goto(htmlUrl);
-  await page.waitForFunction(() => typeof gaussianMLEspheric === 'function' && typeof mleNewtonFit === 'function' && typeof apertureIntensity === 'function', null, { timeout: 30000 });
+  await page.waitForFunction(() => typeof gaussianMLEspheric === 'function' && typeof mleFit === 'function' && typeof apertureIntensity === 'function', null, { timeout: 30000 });
 
   const result = await page.evaluate(async () => {
     const W = 260, H = 100;
@@ -79,20 +79,10 @@ try {
         const adu = camoffset + (poisson(photonImg[i]) + READ_NOISE_E * gauss()) / gain;
         buf[i] = Math.max(0, adu);
       }
-      // Mirrors gaussianMLEspheric()'s own internals directly (not calling it
-      // as a black box) specifically to reach its own Fisher matrix for N's
-      // own CRLB, which the function's own public return doesn't expose
-      // (only lpx/lpy, the x/y CRLBs).
-      const r = (win - 1) / 2, n = 5;
-      let sum = 0, mx = 0, my = 0, mn = Infinity;
-      for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) { const v = (buf[(site.y + dy) * W + (site.x + dx)] - camoffset) * gain; sum += v; mx += (site.x + dx) * v; my += (site.y + dy) * v; if (v < mn) mn = v; }
-      const npix = win * win, th = [sum > 0 ? mx / sum : site.x, sum > 0 ? my / sum : site.y, Math.max(1, sum - mn * npix), Math.max(1e-3, mn), sigmaSeed];
-      const mstep = [1, 1, Math.max(100, 0.3 * th[2]), Math.max(2, th[3]), 0.4];
-      const { converged, fisher } = mleNewtonFit(n, th, mstep, mleClampSpherical, r, site.x, site.y, buf, W, gain, camoffset, 0.001, 20, mleModelSpherical);
-      if (!converged) continue;
-      photonVals.push(th[2]);
-      const eN = solveLin(fisher, [0, 0, 1, 0, 0]);
-      if (eN) crlbVals.push(Math.sqrt(Math.max(0, eN[2])));
+      const L = gaussianMLEspheric(buf, W, H, site.x, site.y, win, sigmaSeed, gain, camoffset);
+      if (!L) continue;
+      photonVals.push(L.photons);
+      crlbVals.push(_fit.sd[2]);          // CRLB of the photon count, left by the fit
       apVals.push(apertureIntensity(buf, W, H, site.x, site.y, win, gain, true));
     }
     const mean = a => a.reduce((x, y) => x + y, 0) / a.length;

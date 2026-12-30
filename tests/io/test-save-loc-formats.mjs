@@ -126,8 +126,12 @@ print(json.dumps({'n': int(len(locs)), 'cols': list(locs.columns), 'x0': float(l
     const f = locs => { const r = buildCsvText(locs, 100, 1.3), lines = r.parts.join('').trim().split('\n'); return { head: lines[0], omitted: r.omitted, empty: lines.slice(1).filter(l => l.split(',').some(c => c === '')).length }; };
     return { part: f(part), full: f(full) };
   });
-  assert.deepEqual(csv.part.omitted, ['z [nm]', 'D_coeff [um^2/s]']);
+  assert.deepEqual(csv.part.omitted, ['z [nm]', 'sigma_z [nm]', 'D_coeff [um^2/s]']);
   assert.ok(!csv.part.head.includes('z [nm]') && !csv.part.head.includes('D_coeff') && csv.part.head.includes('track_id') && !csv.part.head.includes('sigma_z'), csv.part.head);   // sigma_z goes with z
+  // Filters: every table column can be used, in any case and with digits in its name.
+  const filt = await page.evaluate(() => TABLE_COLUMN_ORDER.concat('d_COEFF').filter(c => { const r = parseFilter(`${c} > 1`, TABLE_COLUMN_ORDER, () => 5); return !r.ok || !r.fn({}, 0); }));
+  assert.deepEqual(filt, [], 'every column of the data table can be filtered');
+  assert.equal(await page.evaluate(() => LOC_OUT_GROUPS.flatMap(g => g.cols).filter(c => !TABLE_COLUMN_ORDER.includes(c.table.name)).length), 0, 'every exported column has a place in the data table');
   assert.equal(csv.part.empty, 0, 'no row of the CSV has an empty cell');
   assert.deepEqual(csv.full.omitted, []); assert.ok(csv.full.head.includes('z [nm]')); assert.equal(csv.full.empty, 0);
   console.log('  CSV: a column empty for some localizations (z, D_coeff) is left out and named; complete columns stay');

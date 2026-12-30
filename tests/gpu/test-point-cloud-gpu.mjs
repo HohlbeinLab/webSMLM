@@ -133,6 +133,6 @@ try {
   assert.ok(ui.gpu && ui.frame && ui.frame.w === ui.panel.w, `GPU panel frame: ${JSON.stringify(ui)}`);
   assert.ok(ui.zoomed.matches, `zoomed GPU frame: ${JSON.stringify(ui.zoomed)}`);
   console.log(`  panel: ${ui.frame.w}×${ui.frame.h} px point-cloud frame from the GPU index, redrawn on zoom (s = ${ui.zoomed.s.toFixed(3)})`);
-  console.log(assertPointCloudRun(assert, await pointCloudRunCheck(page, { useGpu: true, method: 'gaussls', frames: 3000 }), 'GPU'));
+  console.log(assertPointCloudRun(assert, await pointCloudRunCheck(page, { useGpu: true, method: 'gaussls' }), 'GPU'));
   console.log('Point cloud GPU: PASS');
 } finally { await browser.close(); }

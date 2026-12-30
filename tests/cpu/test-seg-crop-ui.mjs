@@ -77,10 +77,16 @@ try {
   record('accepting uncrops through the button: the whole image, the results discarded, the tool off', dialogs.length === 2 && !d2.cropped && !d2.on && await page.evaluate(() => lastResult === null), json({ dialogs, d2 }));
 
   // ---- 3. A plot or the histogram owns the panel: disabled (and enabled again once a frame or the mask is back). ----
+  const lbl = () => page.evaluate(() => $('segShowModeBtn').textContent);
+  const cyc0 = await lbl();
+  await page.click('#segShowModeBtn');                         // Show projection (the segmentation's source)
+  await page.waitForFunction(() => segShowMode === 'source' && $('rawTitle').textContent === 'Data projection');
+  const hs = await btn(), cyc1 = await lbl();
   await page.click('#segShowModeBtn');                         // Show area histogram
-  const h1 = await btn();
+  const h1 = await btn(), cyc2 = await lbl();
   await page.click('#segShowModeBtn');                         // back to the segmentation image
   const h2 = await btn();
+  record('the raw-panel toggle cycles segmented image → projection → area histogram, naming the next step', cyc0 === 'Show projection' && cyc1 === 'Show area histogram' && cyc2 === 'Show segmentation image' && !hs.disabled && await page.evaluate(() => segShowMode === 'image'), json({ cyc0, cyc1, cyc2, hs }));
   await page.evaluate(() => { computeHist('test', [1, 2, 3, 4], 'px'); drawHistogram(); });
   const h3 = await btn();
   await page.evaluate(() => showFrame(0));
@@ -102,6 +108,7 @@ try {
   record('with a source image: the mouse crop cuts it (kept, named), a click on the button restores it whole', s1.w === cw && s1.full && s2.w === W && !s2.full, json({ s1, s2 }));
 
   // ---- 5. Live mode (three frames): the frame is on the panel; crop and uncrop with the mouse. ----
+  await page.evaluate(() => { const m = $('segMethod').value; clearSegmentationForNewData(); selectSegMethod(m); });   // the source image above would be kept by the load
   await load(three, 3); await tick(true);
   await page.waitForFunction(() => segLiveInfo().live && segLive.shown && !segLiveInfo().pending, null, { timeout: 60000 });
   await realCrop();

@@ -45,7 +45,7 @@ try {
   let s = await state();
   assert.ok(s.on && r.prevented);
   assert.ok(s.lit.includes('loadBtn') && s.lit.includes('loadSetBtn'), JSON.stringify(s.lit));
-  for (const id of ['gtLoadBtn', 'segSourceBtn', 'segModelBtn', 'segLoadBtn', 'loadCalBtn'])
+  for (const id of ['gtLoadBtn', 'segSourceBtn', 'segLoadBtn', 'loadCalBtn'])
     assert.ok(!s.lit.includes(id), `${id} must not light up: ${JSON.stringify(s.lit)}`);
   console.log(`  lit: ${s.lit.join(', ')}`);
 
@@ -87,23 +87,23 @@ try {
   console.log('  highlight, expand, follow, hold in the gap, collapse, leave: ok');
 
   // 8. A closed section's button is not a target; opening it makes it one.
-  await page.evaluate(() => { $('segModelBtn').disabled = false; $('segModelBtn').closest('details').open = false; });
-  assert.ok(!(await live()).includes('segModelBtn'), 'closed section');
-  await page.evaluate(() => { $('segModelBtn').closest('details').open = true; $('segModelBtn').scrollIntoView({ block: 'center' }); });
-  assert.ok((await live()).includes('segModelBtn'), 'open section');
+  await page.evaluate(() => { $('segLoadBtn').closest('details').open = false; });
+  assert.ok(!(await live()).includes('segLoadBtn'), 'closed section');
+  await page.evaluate(() => { $('segLoadBtn').closest('details').open = true; $('segLoadBtn').scrollIntoView({ block: 'center' }); });
+  assert.ok((await live()).includes('segLoadBtn'), 'open section');
 
   // 9. Delivery: one file on a single-file target reaches the picker's own handler.
-  const seg = await centre('segModelBtn');
-  await page.evaluate(() => { window.__got = []; window.loadSegModel = async f => { window.__got.push(f.name); }; });
-  await fire('dragenter', seg.x, seg.y, [{ name: 'm.safetensors' }]);
-  await fire('dragover', seg.x, seg.y, [{ name: 'm.safetensors' }]);
-  assert.equal((await state()).title, 'Drop to Load model');
-  r = await fire('drop', seg.x, seg.y, [{ name: 'm.safetensors' }]);
+  const seg = await centre('segLoadBtn');
+  await page.evaluate(() => { window.__got = []; window.loadSegmentedImage = async f => { window.__got.push(f.name); }; });
+  await fire('dragenter', seg.x, seg.y, [{ name: 'mask.tif' }]);
+  await fire('dragover', seg.x, seg.y, [{ name: 'mask.tif' }]);
+  assert.equal((await state()).title, 'Drop to Load segm. image');
+  r = await fire('drop', seg.x, seg.y, [{ name: 'mask.tif' }]);
   assert.ok(r.prevented);
   await page.waitForFunction(() => window.__got.length === 1);
-  assert.deepEqual(await page.evaluate(() => window.__got), ['m.safetensors']);
+  assert.deepEqual(await page.evaluate(() => window.__got), ['mask.tif']);
   assert.ok(!(await state()).on, 'drop ends the drag state');
-  await page.evaluate(() => { $('segModelBtn').disabled = true; $('segModelBtn').closest('details').open = false; window.scrollTo(0, 0); });
+  await page.evaluate(() => { $('segLoadBtn').closest('details').open = false; window.scrollTo(0, 0); });
   assert.ok((await live()).includes('loadBtn'), 'scrolled back: Load data is a target again');
 
   // 10. Several files on a single-file target: the first loads, the rest are refused with a line in the Log.

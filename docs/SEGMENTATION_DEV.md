@@ -153,7 +153,7 @@ the code changes.
      no limit) is one rule, `segAreaPasses()`, behind two things: the per-cell tracking gate in
      `linkTracksPerCell()` (headless `analyze()` too) and every cell overlay (committed Segmented image, SR
      overlay, live raw-panel mask), so what is shown is what Track tracks. The area histogram keeps all cells
-     (the limits are chosen on it); Track rejects Min. > Max. The counts read "N cells tracked of M found"
+     (the limits are chosen on it) and dims those outside them (`segAreaHistGate()`, redrawn by `changeSegArea()`); Track rejects Min. > Max. The counts read "N cells tracked of M found"
      (`segCountText()`). A limits change (`changeSegArea()`) repaints and recounts from the label areas held
      (`segmentedImageData`; the live mask's `areas`, which `segmentWithModelCore()` returns), never re-segments;
      the cached cell sets and the SR overlay canvas are keyed on the limits (`segAreaGate()`), the cells' hues on
@@ -161,7 +161,7 @@ the code changes.
   - Interactive watershed is a 2D port of Fiji Interactive-H-Watershed (`hWatershedLabels()`;
     BSD-3-Clause notice in the HTML head banner). `Load source image` accepts one separate
      2D image for segmentation while localization keeps its movie or CSV; the button is
-     enabled only while Apply segmentation is checked. That image takes priority over
+     enabled at any time; the Apply segmentation button segments it. That image takes priority over
      the cached Data projection until the dataset changes. The segmentation view blends
       cell colours over the source at `segOpacity`; the same slider sets mask
        opacity in the SMLM reconstruction. Holding `Show image` temporarily shows
@@ -208,8 +208,8 @@ the code changes.
     `keepView`: a threshold, Invert, Watershed or method change; the reconstruction panel's view was never touched); the
     view is fitted only for a new size (new data, crop, uncrop) or when nothing was shown. **Texts**: there is no status text in the
     panel; the status lines are LOG lines. `segSourceText()` says what is segmented right now by the rule (the loaded image, the
-    Data projection with its frame count, the frame shown live, a named source image; "Apply segmentation is off — it would
-    segment …" while unticked; the crop's region appended), with no static text (`_segInfoReady` keeps the startup call, which runs
+    Data projection with its frame count, the frame shown live, a named source image; "Not segmented yet — Apply segmentation
+    would segment …" before Apply; the crop's region appended), with no static text (`_segInfoReady` keeps the startup call, which runs
     above the liveStreaming module, from reading `liveStreamState` early). `syncSegSourceInfo()` (from `syncSegRows()`,
     `syncSegModelInfo()` and `presentStack()`) and `syncSegModelInfo()` log them through `segLogStatus()`, once per change of
     text: `Segmenting: …` (not "nothing loaded yet", not the Apply-off wording, not the live wording, which live mode's own start

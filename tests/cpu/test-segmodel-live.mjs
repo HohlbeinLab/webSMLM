@@ -202,8 +202,10 @@ try {
   const cmds = () => page.evaluate(() => logHistory.filter(e => e.type === 'cmd').map(e => e.jsOverride || jsCommandFor(e.config)));
   const after = async action => { const before = (await lines()).length; const r = await action(); return { r, added: (await lines()).slice(before) }; };
   const tickApply = on => page.evaluate(on => { $('applySegmentation').checked = on; $('applySegmentation').dispatchEvent(new Event('change')); }, on);
-  // New data resets the segmentation (Apply unticked, no source image, empty cache); Apply then starts live mode again.
+  // New data resets the segmentation (Apply unticked, no source image, empty cache); Apply then starts live mode again. A load keeps a
+  // loaded source image (segLoadCarry()), so the helper clears the segmentation first, keeping the method.
   const reloadMovie = async () => {
+    await page.evaluate(() => { const m = $('segMethod').value; clearSegmentationForNewData(); selectSegMethod(m); });
     await page.setInputFiles('#file', { name: 'movie.tif', mimeType: 'image/tiff', buffer: movieBytes });
     await page.waitForFunction(() => stack?.n === 24 && stack.w === 33 && !$('runBtn').disabled);
   };
@@ -242,8 +244,8 @@ try {
   });
 
   // ---- 2a. The Segmentation source control is gone (the source is automatic). ----
-  const gone = await page.evaluate(() => ({ param: PARAMS.segSourceMode, el: $('segSource'), row: $('segSourceRow'), inCommon: SEG_ROWS_COMMON.includes('segSourceRow'), css: /segSourceRow/.test([...document.styleSheets].map(ss => [...ss.cssRules].map(r => r.cssText).join()).join()) }));
-  record('the Segmentation source control is gone: no PARAMS entry, no select, no row, nothing in SEG_ROWS_COMMON or the CSS',
+  const gone = await page.evaluate(() => ({ param: PARAMS.segSourceMode, el: $('segSource'), row: $('segSourceRow'), inCommon: [...SEG_ROWS_WATERSHED, ...SEG_ROWS_MODEL].includes('segSourceRow'), css: /segSourceRow/.test([...document.styleSheets].map(ss => [...ss.cssRules].map(r => r.cssText).join()).join()) }));
+  record('the Segmentation source control is gone: no PARAMS entry, no select, no row, nothing in the row lists or the CSS',
     gone.param === undefined && gone.el === null && gone.row === null && !gone.inCommon && !gone.css, json(gone));
 
   // ---- 2b. No movie and no source image: the model run's refusal, no live mode, no network. ----

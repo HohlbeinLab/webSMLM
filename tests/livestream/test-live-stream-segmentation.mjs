@@ -154,7 +154,7 @@ try {
   const off = await page.evaluate(() => ({ live: segLiveInfo().live, shown: segLiveInfo().shown, src: segSourceText() }));
   await push(page, [10]);
   record('Apply unticked: live mode off, the mask gone, the info line says what it would segment, a chunk runs nothing',
-    off.live === false && off.shown === null && off.src === 'Apply segmentation is off — it would segment the newest streamed frame, live (stream of 10 frames so far)' && (await runs(page)) === n7, json({ off, runs: await runs(page) }));
+    off.live === false && off.shown === null && off.src === 'Not segmented yet — Apply segmentation would segment the newest streamed frame, live (stream of 10 frames so far)' && (await runs(page)) === n7, json({ off, runs: await runs(page) }));
   await page.evaluate(() => { $('applySegmentation').checked = true; $('applySegmentation').dispatchEvent(new Event('change')); });
   await shown(page, 10);
   record('Apply ticked again: the newest frame (frame 11) is segmented', (await runs(page)) === n7 + 1, json({ n7, now: await runs(page) }));

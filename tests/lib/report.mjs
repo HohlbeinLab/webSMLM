@@ -26,7 +26,7 @@ export const TOLERANCE = {
   // right for a localization result to be trustworthy.
   posPx: 0.1,
   // photons/sigma: reported for visibility but deliberately NOT part of
-  // withinTolerance below — NOT a GPU-specific concession, mleNewtonFit()'s
+  // withinTolerance below — NOT a GPU-specific concession, mleFit()'s
   // own stopping criterion only checks x/y convergence (webSMLM.html,
   // MODULE: fit), so amplitude/background/sigma can still be mid-Newton-step
   // on the very iteration x/y happens to settle, identically on CPU and GPU.

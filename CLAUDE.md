@@ -12,9 +12,11 @@ paragraph here to the new current behaviour; don't append a "reported… fixed�
 
 webSMLM is a **single-file** browser tool for single-molecule localization microscopy (SMLM): the
 whole application — HTML, CSS, JavaScript and the two bundled decoders (pako, UTIF) — lives in
-`webSMLM.html` (about 29,000 lines). It loads a raw movie, detects/localizes emitters and renders a
-super-resolution image, **entirely client-side** (no upload, no server; the one request the app makes itself is a
-bundled segmentation model downloaded from the site it came from, on the user's click, see **segmodel**).
+`webSMLM.html` (about 31,000 lines). It loads a raw movie, detects/localizes emitters and renders a
+super-resolution image, **entirely client-side** (no upload, no server, no network calls at runtime; the one exception is
+the bundled segmentation model, downloaded from the site the page came from only after the user clicks its Download
+button and accepts a warning that this is a network request, see **segmodel**). Any new request the app would make
+by itself needs the same click and warning.
 `index.html` only redirects to `webSMLM.html` for the bare Pages URL.
 
 `webSMLM.html` has **no build system, no package.json, no dependency install**. Running the app =
@@ -84,6 +86,7 @@ what makes GUI and command-line use interchangeable.
   `0x0ABECEDA`) → TIFF (require `t256`/`t257`: UTIF returns one empty IFD for non-TIFF bytes) →
   whole-file (`file.arrayBuffer()`) or streamed (`loadMultiIfdStreaming()`), split at
   `effSliceMin = min(~1.5 GB, readBudget())` (so `memgb=0` streams everything).
+  - Uncompressed frames are decoded by one function on every path, `makeFrameDecoder()`.
   - **BigTIFF** (magic 43, UTIF can't read it) always takes `loadMultiIfdStreaming()`, which reads
     both formats (8-byte offsets/counts, 20-byte entries); frame strips must be contiguous (checked
     on the first and last frame). Test: `tests/io/test-bigtiff.mjs`.
@@ -119,18 +122,19 @@ what makes GUI and command-line use interchangeable.
     (`parseCsvLocs()`), `.hdf5`/`.h5` (Picasso) and `.smlm` (`parseSmlmLocs()`: ZIP + `manifest.json` + binary tables, rows stored
     one after another, little-endian; streamed through `DecompressionStream`, pako fallback; frames
     1-based). Both go through `makeLocColumnMapper()` (`LOC_COLUMNS`: header aliases incl. ShareLoc's
-    `sigma_nm_` renaming, unit conversion as `v*mul/div` so a CSV value gives exactly `v/px`). A new loc
-    field or format alias is one `LOC_COLUMNS` entry. Picasso `.hdf5` (`parsePicassoLocs()`): `readHdf5Table()`
+    `sigma_nm_` renaming, unit conversion as `v*mul/div` so a CSV value gives exactly `v/px`). `LOC_COLUMNS` is the one
+    list of localization columns, for reading, the CSV, the `.smlm`, the Picasso names and the table: a new loc field
+    or format alias is one entry there (plus its place in `TABLE_COLUMN_ORDER`/`SMLM_COLUMN_ORDER`). Picasso `.hdf5` (`parsePicassoLocs()`): `readHdf5Table()`
     is a minimal HDF5 reader (superblock v0/v1, symbol-table groups, v1 object headers, contiguous
     compound table, `/metadata` JSON string); structure is read through 64 KiB pages fetched on demand
     (the parse throws `{hdf5Page}`, the page is read and the parse retried), the table in 32 MB slices.
     Positions stay in camera px (`lastResult.coordsInPx`: `rescaleLoadedCsv()` only records the new
     Pixel size); `Pixelsize` from `/metadata` or a `.yaml` picked with the file (`parsePicassoYaml()`)
-    sets Pixel size. Test: `tests/io/test-picasso-hdf5.mjs` (h5py fixtures, Picasso's sample files). Test: `tests/io/test-loc-formats.mjs` (CSV parity
-    with the previous parser, synthetic `.smlm`, the real ShareLoc file when present).
+    sets Pixel size. Tests: `tests/io/test-picasso-hdf5.mjs`,
+    `tests/io/test-loc-formats.mjs`.
   - `makeCroppedStack()` (raw-panel crop) replaces `stack` with a sliced wrapper (original kept in
     `originalStack`), so nothing downstream needs offsets; crop bounds ride on the stack for logged
-    commands (`cropCmdFields()`). A crop or uncrop does not start the segmentation over: Apply segmentation stays ticked and
+    commands (`cropCmdFields()`). A crop or uncrop does not start the segmentation over: the segmentation stays on and
     the segmentation runs again on the new stack (**spt**: `segCropCarry()`, `segRestoreAfterCrop()`, `segAfterCrop()`);
     headless, `analyze({crop*})` cuts a `segmentationSource`/`segmentationFile` of the uncropped size with the crop.
   - **Play** (`rawPlayBtn`, left of the raw crop tool; `toggleMoviePlayback()`/`playMovie()`/`stopMovie()`):
@@ -142,7 +146,8 @@ what makes GUI and command-line use interchangeable.
     (`ftmFrame()`/`ftmFrameParallel()`); Localize via `makeFtmStack()` (serial) or `runCore()`'s
     barrier-phased worker loop (FTM phase over the whole pool, then detect/fit, never both on the pool
     at once). Context windows clamp against the whole stack's ends. Output is floored at `camoffset`
-    and stays in raw ADU space.
+    and stays in raw ADU space (`ftmValue()`); a NaN pixel sorts as +Infinity and gives `camoffset`. `ftmSeriesGlobal()`
+    updates one sorted window in place per step. Test: `tests/cpu/test-ftm-median.mjs` (= brute force, workers = main thread).
 
 - **simulation** ("(Advanced) Simulation") — "Simulate movie" and "Calib. 3D stack": synthetic movies with a known answer.
   Big enough for its own section: see **Simulation** below.
@@ -189,44 +194,50 @@ what makes GUI and command-line use interchangeable.
 
 - **detect** — `detectSpots()` dispatches one of three band-pass filters (`#detFilter`): à trous
   wavelet (default), DoG (both threshold `mean + k·σ`), or uniform box filter (plain intensity
-  threshold + σ_PSF-sized dilation, Huang et al. 2011). Each filter has its own threshold field
+  threshold, maxima over a σ_PSF-sized window, Huang et al. 2011). Each filter has its own threshold field
   (`detection_<method>_thr`); they mean different things, don't unify them.
+  - It runs in WebAssembly with SIMD (`wasmDetect()`, one instance per page/worker, `detectKernels()`), else the
+    JavaScript functions (`waveletBP()`/`bandpass()`/`uniformBP()` + `localMaxima()`): no SIMD, no memory, or a frame
+    smaller than the filter. **Both give the same bits** (f32 samples, f64 arithmetic in the same order; no relaxed
+    SIMD, no f32 sums), so a change to a filter goes into both. Source `tools/detect-wasm/detect.ts` (AssemblyScript);
+    `node tools/detect-wasm/build.mjs` compiles it (compiler through `npx`, pinned) and writes the generated
+    `detection WebAssembly block`: **never hand-edit the block**, `--check` verifies it. Keep the module under 4 KB
+    (older Chrome refuses to compile more synchronously on the main thread). A flat frame has no spots. Test:
+    `tests/cpu/test-detect-wasm.mjs`.
 
 - **fit** — phasor (closed form), least-squares Gaussian, and Poisson-MLE spherical (default)/
   elliptical/rotated elliptical. All convert pixels to photons first (`(raw − camoffset)·gain`).
-  - The three MLE fitters share `mleNewtonFit(n, th, mstep, clampFn, …, modelFn, fixed)` (as Picasso
-    0.11's `_estimator_terms`); LSQ `gaussianFit()` is separate. Separable fast path for the
-    spherical/axis-aligned models; the rotated model is point-sampled (as Picasso).
+  - All CPU fitters read the window once through `fitWindow()` into `_fit` (one scratch object, no allocation per
+    fit; re-declared in `WORKER_PRELUDE`, its contents valid until the next fit). The four MLE fitters share the
+    Newton loop `mleFit(n, th, cx, cy, sigma0, eps, rnVar, fisher, fixed)` and differ in `fisher`:
+    `mleFisherSeparable()` (pixel-integrated; the Fisher matrix from products of 1D sums, n = 5 spherical is folded
+    from n = 6 elliptical) or `mleFisherRotated()` (point-sampled, as Picasso; moment sums, n = 6 fixed angle, 7
+    free). LSQ `gaussianFit()` is separate, with a separable normal matrix. Test: `tests/cpu/test-fitters.mjs`
+    (optimum of the own model, CRLB = numerical Fisher, phasor = direct sums).
   - Convergence: x,y within `eps` (`PARAMS.mleEps`) **and** Newton decrement `λ² = g·d <
-    MLE_CONV_DECREMENT_TOL` (0.05), from the raw pre-clamp step. The constant is duplicated as a
-    literal in the four GPU fit kernels and `WORKER_PRELUDE`.
+    MLE_CONV_DECREMENT_TOL` (0.05), from the raw pre-clamp step. The fit constants are defined once
+    and interpolated into the GPU kernels and `WORKER_PRELUDE`.
   - `fixed`: indices pinned by zeroing their Fisher row/column and gradient (reduced-system CRLB);
     used for the anchored background and the pinned angle, identically on the GPU.
   - Rejection: not converged; amplitude at its floor; σ pinned at `MLE_MIN_SIGMA`/`MLE_MAX_SIGMA`
     (0.5/6 px); position beyond `FIT_MAX_DRIFT_SIGMA_MULT` (2) × the *seed* σ_PSF (not the window
-    radius). These constants are also in `WORKER_PRELUDE`.
+    radius). `mleFitAccepted()` is the one rule for the four CPU MLE fitters and the four GPU wrappers (smFRET's
+    fixed-background and pinned-angle kernels included); the kernels clamp σ to the same bounds. Test: `tests/gpu/test-run-guards.mjs`.
   - **Shape test** (`shapeTest`/`shapeTestThr`, on at −1, MLE methods only; Smith et al. 2010): the
-    fitters return `llr`, the mean per-pixel log-likelihood ratio over the window, in the *Stirling form*
-    `x·ln(μ/x) − μ + x` (x = 0 → −μ) — the exact Poisson likelihood of SI eq. 7 is never above −1, so
-    it cannot carry a fixed threshold. A correct model scores ≈ −0.5 independent of photons, background
-    and window. sCMOS read noise is allowed for by adding `rnVar` (= `pcfoRnstd`², none when F² > 1) to
-    data and model. `mleLlrTerm()` is the reference formula; the CPU fitters inline it (stringified into
-    workers), the four GPU kernels repeat it (uniform `rn`, an extra result buffer: spherical's
-    `resultsC` is a vec2f, the elliptical kernels have a 4th/`resultsD` output, so they need ≥ 7
-    storage buffers, `gpuStorage7`), **change all together**. `runCore()`'s `acceptShape()` drops fits at
-    every site a loc is made (worker unpack ×2, serial loop, GPU result loop) and `showFrame()`'s live
-    preview does the same; the worker message carries `llr` as its 16th float (stride 16/17).
-    `result.shapeTest` and a log line count the dropped fits. The statistic needs photon units: a probe of
-    ~8 frames before the Run (`probeShapeCalibration()`/`shapeMiscalibrated()`) skips the test with a
-    warning when the median `llr` is below −3 (`SHAPE_MISCAL_MEDIAN`; Gain/Camera offset at their defaults
-    on raw counts gives tens below), and `showFrame()` decides per frame, reusing the Run's decision
-    (`_shapeCalCache`) on sparse frames; the **Shape test checkbox is then unticked**
-    (`untickShapeTestUncalibrated()`, from the `run()` wrapper and the preview; `runCore()` stays DOM-free
-    and only reports `shapeTest.skipped = {reason:'probe', median, n}`). Before that, `shapeCameraSet()`:
-    while Gain is 1 and Camera offset 0 (the defaults) the rows are greyed out (`syncShapeTestRows()`,
-    `.row.dimmed`) and `runCore()`/`showFrame()` do not apply the test (`skipped = {reason:'defaults'}`). Not applied to phasor/LS or smFRET
-    extraction. Test: `tests/gpu/test-shape-test.mjs`. The `psf_fitting` branch's `psfmle` fitter would
-    need the same `llr`/`rnVar` and an `acceptShape()` call when it comes back.
+    fitters return `llr`, the mean per-pixel log-likelihood ratio over the window in the *Stirling form*
+    `x·ln(μ/x) − μ + x` (x = 0 → −μ); the exact Poisson likelihood is never above −1, so it cannot carry
+    a fixed threshold. A correct model scores ≈ −0.5 whatever the photons, background and window. Read
+    noise: `rnVar` (= `pcfoRnstd`², none when F² > 1) is added to data and model. `mleLlrTerm()` is the
+    reference formula; the CPU fitters inline it and the four GPU kernels repeat it (an extra result
+    output; the elliptical kernels need ≥ 7 storage buffers, `gpuStorage7`): **change all together**.
+    `runCore()`'s `acceptShape()` drops fits wherever a loc is made, `showFrame()`'s preview does the same.
+    It needs photon units: with Gain 1 and Camera offset 0 it is not applied (`shapeCameraSet()`, rows
+    greyed out by `syncShapeTestRows()`), and a probe of ~8 frames before the Run
+    (`probeShapeCalibration()`; with FTM each frame is corrected alone by `ftmFrame()`, never through the
+    chunked FTM stack) skips it when the median `llr` is below `SHAPE_MISCAL_MEDIAN` (−3) and unticks the
+    checkbox (`untickShapeTestUncalibrated()`; `runCore()` only reports `shapeTest.skipped`). Not applied
+    to phasor/LS or smFRET. Test: `tests/gpu/test-shape-test.mjs`. The `psf_fitting` branch's `psfmle`
+    fitter needs `llr`/`rnVar` and an `acceptShape()` call when it comes back.
   - `gaussianMLEellipticangled()`: fixed angle (from `sSmlmAngleCenter` when **3D localisation** is
     unticked) or free (7 params; seed split 1.05/0.95·σ0); optional `fixedBg` (seeded from second
     moments, `momentEllipseSeed()`) and `pinnedAngle`.
@@ -242,10 +253,10 @@ what makes GUI and command-line use interchangeable.
 
   - **Excess noise F²** (`cameraExcessNoise`): `runCore()` hands every fitter `gain/F²` (fitting in
     F²-photon units, where EMCCD data is Poisson again) and `applyExcessNoise()` scales
-    photons/bg/bgstd back by F²; positions are untouched, the CRLB widens by exactly F. Applied at
-    every dispatch site that fits real data — worker, serial loop, live preview, GPU result loop
-    (`makeGpuFitAccumulator()`; its seeds are packed with the already-divided gain). **A new fit
-    dispatch path must do the same.** PCFO measures gain·F² on EMCCD data and warns instead of
+    photons/bg/bgstd back by F²; positions are untouched, the CRLB widens by exactly F. `fitCandidate()`
+    applies it, the one "which fitter" function of every CPU path (worker, serial loop, live preview, shape-test probe, GPU
+    fallback; `addFitZ()` is the one z step), and the GPU result loop does (`makeGpuFitAccumulator()`; its seeds are packed
+    with the already-divided gain). **A new fit dispatch path uses these two functions.** PCFO measures gain·F² on EMCCD data and warns instead of
     dividing.
   - PSF-model fitting (`psfmle`) and `detection_mergeRadius` live on the `psf_fitting` branch.
 
@@ -265,79 +276,42 @@ what makes GUI and command-line use interchangeable.
   - `renderMode`: `'fixed'` (default: bin + one blur `rblur`), `'precision'` (each loc splats its
     CRLB-sized Gaussian, integrated per pixel via `mleGInt()`, separable, σ capped at
     `MAX_SPLAT_SIGMA_PX`; live streaming starts in this mode), `'dither'` (stochastic, CPU only).
-    The GPU kernels (`WGSL_RENDER_*`) must produce the same image as the CPU path; precision mode's
-    float atomics use a CAS loop on purpose (fixed point biased pixels).
+    The GPU kernels (`WGSL_RENDER_*`) must produce the same image as the CPU path.
   - Memory: `estimateRenderBytes()` (whole image), `estimateReconBytes()` (the smaller of that and
     the viewport's, used by `runCore()`'s reserve and the Mem readout), `checkRenderSize()` throws
     before allocating (per-side `CANVAS_MAX_DIM` 16384; budget from `effectiveMemBudgetBytes()` —
     `memBudgetGB`, else 0.8 × the browser's reported heap limit, else Infinity). `renderSuperRes()`
     passes locs + `stackResidentBytes` as `reserveBytes` (a parameter, never the `stack` global,
     which `analyze()` shadows). `LOC_ROW_BYTES` (200) is the shared per-loc estimate.
-  - **Viewport reconstruction** (interactive panel only, `allowViewport`): when `srRenderPlan()`
-    says the image exceeds `CANVAS_MAX_DIM` or the budget, `srFull` becomes a plain object
-    `{width, height, _viewport, overview, ovK, patch, norm, …}` — every srFull-px coordinate, the
-    view, crop and measure tools work unchanged. `srRenderRegion()` evaluates the full render only
-    at every k-th pixel of a rectangle, straight from the locs (bins, the `blurInto()` kernel with
-    its mirrored edges via `srMirrorWeight()`, or splats): equal to the dense render's pixels up to
-    float rounding, cost O(locs + samples) at any magnification. `overview` = whole image at stride
-    `ovK` (≤ `SR_OVERVIEW_MAX` 4096/side); the display max comes from its samples. `patch` = the
-    view ± ¼ at ≥ 1 sample per device px, requested `SR_PATCH_DELAY_MS` (150) after the last
-    `drawView()` (`scheduleSrPatch()`/`requestSrPatch()`, one at a time), so pan/zoom only ever
-    redraw bitmaps. With **Use GPU acceleration** (and no `normLocs`, 'fixed'/'precision' mode)
-    `renderSuperResViewport()` keeps the locs resident on the GPU in chunks of ≤ `maxStorageBufferBindingSize/16`
-    (`gpuViewportInit()`, `vp.gpu`) and `gpuViewportRegion()` runs `WGSL_RENDER_SAMPLE` (one thread per loc,
-    64-bit fixed-point integer atomic adds, no compare-and-swap: that does not compile in Safari 27's Metal back end) into a
-    sample-grid accumulator (≤ ~16.7M samples), a combine pass to f32, then the whole-image colour map,
-    max-reduction and histogram kernels (the whole-image 'precision' kernel, `WGSL_RENDER_PRECISION`, likewise accumulates
-    64-bit fixed point in four buffers, `GPU_PREC_SC`/`GPU_PREC_SCZ`, then the same combine pass; **never use `atomicCompareExchangeWeak`**, Safari 27 cannot compile it): the buffers are independent of the image size, so they fit the default
-    128 MiB buffer limit. `srRenderPlan()` also picks the viewport for an image whose accumulator exceeds one storage
-    buffer (`W·H·4 > maxStorageBufferBindingSize`), where the whole-image GPU path would fall back to the CPU. A GPU
-    failure (or an empty overview) drops to the CPU sampler on `vp.local` (main thread). Otherwise the render worker keeps the packed locs
-    (`vpInit`/`vpRegion` messages, `_rwVp`); no worker → main thread. Draw through `srDrawImage()`;
-    export and line profile render their own region (`srViewportRegion()`). Tests:
-    `tests/cpu/test-viewport-render.mjs` (sampler vs dense render in every mode, display max, a
-    30000-px-wide panel with its zoomed patch) and `tests/gpu/test-viewport-gpu.mjs` (GPU sampler vs CPU sampler,
-    resident chunks, the GPU-served panel).
-  - **Point cloud display** (`renderAs` `'pointCloud'`; default `'bitmap'` = the bitmap alone): a display
-    layer over the bitmap, which is still rendered and stays `srFull` (Save image, line profile, crop,
-    tilt/rotate view, GT view, `analyze()` use it untouched); `srFull._pc` holds the state, attached by
-    `rerenderNow()` via `pcAttach()`. Index (`_pcIndex`, one
-    at a time, `pcBuildIndex()`): `pcPackLocs()` (in-domain locs, edge-frame camera px, rank =
-    `pcRank()` hash of x/y/frame) then a counting sort by cell, cell = `pcCellSize()` (power of two ≥ 1
-    camera px, ≤ `PC_GRID_MAX_CELLS`), on the GPU (`pcGpuBuild()`: `WGSL_PC_GRID_COUNT` → `WGSL_PC_SCAN`/
-    `_ADD` → `WGSL_PC_GRID_SCATTER`, chunks of ≤ `maxStorageBufferBindingSize/16`, cellStart read back) or
-    the CPU (`pcSortCpu()`, transferred to the render worker: `pcInit`/`pcRegion`/`pcFree`, `_rwPc`). It is
-    reused while the locs array, w/h and colour field are the same and extended when the array grew
-    (`pcExtendIndex()`: only the new locs are packed and sent; see the live paragraph below); anything that moves
-    or reorders positions in place calls `pcForgetIndex()` (`driftCore()`, `rescaleLoadedCsv()`,
-    `clearAnalysisOutputs()`, `run()` after `runCore()`'s in-place sort by frame).
-    A frame (`pcFramePlan()` → `pcRenderRegion()` CPU / `pcGpuFrame()`: `WGSL_PC_SPLAT` + `WGSL_PC_COMBINE`
-    + the colour-map kernel) is the panel's backing store in device px, origin/pitch in srFull px, values =
-    density per srFull px; at pitch 1 on whole pixels it equals the bitmap ('fixed' without blurInto()'s
-    mirrored edges; 'dither' draws the 'precision' splat). Colours use the bitmap's whole-image norm
-    (`srImageNorm()`: `_srNorm` from every whole-image path, else `vp.norm`). Cap `pcMaxPoints` (millions): rank <
-    cap/V·2³² drawn, weighted V/drawn (the GPU counts drawn in `acc[2N]`). With a GPU index
-    `pcRequestFrame()` draws on every `drawView()` (one frame in flight); a CPU index draws
-    `SR_PATCH_DELAY_MS` after the view settles; `srDrawImage()` shows the last frame scaled meanwhile,
-    and viewport patches are skipped while a point cloud is attached. A failed GPU frame moves the index
-    to the main-thread CPU; a failed CPU frame drops `_pc`. Memory: `estimatePointCloudBytes()` (36 B/loc)
-    inside `estimateReconBytes()`.
-  - **Live point cloud** (a Run's previews and live streaming's cadence, `rerender(…, pcLive)`, with Render as =
-    Point cloud): `rerenderPcLive()` renders **no bitmap**; `srFull` is a placeholder `{width, height,
-    _viewport, _pcOnly, norm}` (`srDrawImage()` draws only the frame; `srViewportRegion()` serves Save image and
-    the line profile from the point cloud), so pan/zoom work as after the Run. The index grows: new locs go to
-    an unsorted tail (`G.tail`/`g.tail` with each loc's cell; the GPU writes only the new locs after the tail,
-    `pcGpuExtend()`; the render worker gets `pcAppend`), drawn by brute force with a cell-rect test
-    (`pcTailCount()`, the splat kernel's `rect`), so V, the cap subset and the frame equal a single index's;
-    folded (`pcFoldCpu()`: grid run, then tail, per cell = `pcSortCpu()` order; GPU: `pcGpuSort()` over the
-    chunks + tail + new) when the tail would pass `pcTailCap()` (max(65536, ½ grid)), and by every non-live
-    render. Display max: `pcLiveNorm()`, the bitmap's percentile over every k-th px (≤ `PC_NORM_SAMPLES`,
-    exact up to ~1 Mpx) accumulated from the new locs only (`srSampleAccumulate()`); the final render
-    replaces it with the bitmap's. Refused (memory) or a failed live CPU frame → `_pcLiveOff`, bitmap previews
-    for that loc set. Bitmap mode is unchanged. Tests: `tests/cpu/test-point-cloud.mjs` (= bitmap at pitch 1,
-    zoomed block sums, cap, grid query vs brute force, grown index = single index, panel, a live Run),
-    `tests/gpu/test-point-cloud-gpu.mjs` (GPU = CPU, chunks, grown GPU index, GPU panel, a live Run); both use
-    `tests/lib/point-cloud-run.mjs`.
+  - **Viewport reconstruction** (interactive panel only, `allowViewport`): when `srRenderPlan()` says the
+    image exceeds `CANVAS_MAX_DIM`, the budget or one GPU storage buffer, `srFull` becomes a plain object
+    `{width, height, _viewport, overview, ovK, patch, norm, …}`; every srFull-px coordinate, the view, crop
+    and measure tools work unchanged. `srRenderRegion()` evaluates the full render at every k-th pixel of a
+    rectangle straight from the locs (equal to the dense render up to float rounding, cost O(locs +
+    samples)). `overview` = whole image at stride `ovK` (≤ `SR_OVERVIEW_MAX` 4096/side), which also gives the
+    display max; `patch` = the view ± ¼ at screen resolution, `SR_PATCH_DELAY_MS` (150) after the last
+    `drawView()`, so pan/zoom only redraw bitmaps. On the GPU (`gpuViewportInit()`/`gpuViewportRegion()`,
+    `WGSL_RENDER_SAMPLE`) the locs stay resident in chunks and buffers don't depend on the image size; a GPU
+    failure or empty overview drops to the CPU sampler. Otherwise the render worker keeps the packed locs
+    (`_rwVp`), else the main thread. GPU accumulation is 64-bit fixed point with integer atomics; **never use
+    `atomicCompareExchangeWeak`**, Safari 27 cannot compile it. Draw through `srDrawImage()`; export and line
+    profile render their own region (`srViewportRegion()`). Tests: `tests/cpu/test-viewport-render.mjs`,
+    `tests/gpu/test-viewport-gpu.mjs`.
+  - **Point cloud display** (`renderAs` `'pointCloud'`; default `'bitmap'`): a display layer over the bitmap,
+    which is still rendered and stays `srFull` for everything else (Save image, crop, `analyze()`, …);
+    `srFull._pc` holds the state. Design, frame values and the cap: the comment at the head of the section
+    in the code. The spatial index (`_pcIndex`, `pcBuildIndex()`: GPU, render worker or main thread) is
+    reused while the locs array, w/h and colour field are the same and extended when the array grew;
+    **anything that moves or reorders positions in place calls `pcForgetIndex()`**. At pitch 1 a frame
+    equals the bitmap; colours use the bitmap's norm (`srImageNorm()`). A GPU index redraws on every
+    `drawView()`, a CPU one `SR_PATCH_DELAY_MS` after the view settles. Memory: `estimatePointCloudBytes()`
+    (36 B/loc).
+  - **Live point cloud** (Run previews and live streaming with Render as = Point cloud,
+    `rerenderPcLive()`): renders **no bitmap**; `srFull` is a placeholder (`_viewport`, `_pcOnly`). New locs
+    go to an unsorted tail, folded into the grid when it passes `pcTailCap()` and by every non-live render;
+    V, the cap subset and the frame equal a single index's. Display max: `pcLiveNorm()` until the final
+    render replaces it. Refused memory or a failed CPU frame → `_pcLiveOff`, bitmap previews. Tests:
+    `tests/cpu/test-point-cloud.mjs`, `tests/gpu/test-point-cloud-gpu.mjs`.
   - Magnification has no size cap in the panel; `analyze()` still lowers `cfg.mag` to
     `maxMagForFrame()` since `reconstruction.png` is one canvas. `mag` min is 1.
   - **Tilt/rotate view** (`view3d`, `enterView3D()`/`setView3D()`/`exitView3D()`; results with z): a
@@ -379,7 +353,8 @@ what makes GUI and command-line use interchangeable.
 - **workers** — frame-parallel detect/fit; see the Web Worker gotcha below. `getPool()`: up to
   `min(12, hardwareConcurrency)` workers, 2 on a memory-constrained device (each holds a cloned batch).
   A separate single render worker (`getRenderWorker()`, OffscreenCanvas) runs `renderSuperResPixels()`
-  with its own `RENDER_WORKER_PRELUDE`. Both self-test on startup and fall back to single-threaded.
+  with its own `RENDER_WORKER_PRELUDE`. Every worker family starts through `startWorkers()`
+  (startup self-test, worker count, log line and banner; concurrent calls share one start) and falls back to the main thread.
   Two more pools serve the simulator (both capped at 2 on a memory-constrained device: each worker holds kernel planes): the PSF pool (`psfWorkerSource()`/`getPsfWorkerPool()`: kernel
   planes, and `widthFit` for `psfUsableZRange()`) and the simulation pool (`simWorkerSource()`/
   `SIM_WORKER_PRELUDE`/`getSimWorkerPool()`: `simInit`/`simBatch` for movies, `calibInit`/`calibBatch`
@@ -390,21 +365,17 @@ what makes GUI and command-line use interchangeable.
 - **gpu** — WebGPU engine (experimental; probed once, disabled for the session on failure or device
   loss). `runStage()` picks CPU/GPU per stage and times both for the A/B table (`logStageTable()`).
   Fit batching: `makeGpuFitAccumulator()` (in `runCore()`) and `makeGpuFitSlotPool()` (lazy
-  persistent slots); pipelines are cached as promises with explicit layouts. `initGpuEngine()` requests the device with
-  **no `requiredLimits`**, so `engine.limits` are WebGPU's spec defaults (128 MiB per storage binding,
-  256 MiB per buffer, 256 invocations/workgroup, 8 storage buffers/stage), not the adapter's maxima:
-  every stage is sized against those and against the app's own smaller caps (`gpuBatchMb`, the `1<<22`
-  viewport chunk, PCFO's 128 MiB), so asking for more would only enlarge the render chunk and the
-  whole-image render cap — allocations the viewport path exists to avoid — while making behaviour and
-  the benchmarks device-dependent. Kernel sizes come from those granted limits;
-  `tuneGpuWorkgroup()` measures the best workgroup size once per session.
-  The free-angle rotated kernel needs `maxStorageBuffersPerShaderStage ≥ 7`. `WGSL_FRC_BIN`
-  dispatches 2D (loc count can exceed 65,535 workgroups in one dimension). PCFO's tile FFTs
-  (`pcfoTilePointsGpu()`, stage `pcfo`: mirror fill with the tile mean removed, batched row FFTs,
-  per-tile transpose, masked power sum; up to eight frames per submission (bounded by the frame buffer's storage limit too), twiddles from a CPU table) match the CPU to ~1e-7; its jackknife is the exact
-  O(n log n) `pcfoJackknife()`. `initGpuEngine()` measures the browser's readback round trip once (`engine.readbackMs`: ~5 ms Chrome, ~100 ms Firefox) and `pcfoGpuEligible()` takes the GPU only when its readbacks (one per 8 frames) cost less than the CPU's ~25 ns per FFT sample; unmeasured keeps the GPU. Test: `tests/gpu/test-pcfo.mjs`. The simulator's two GPU stages
-  (frames, PSF planes) are described under **Simulation**. WGSL strings can't share
-  functions (e.g. `erfApprox()` is duplicated); no backticks or `${` in comments inside them.
+  persistent slots); pipelines are cached as promises with explicit layouts. The device is requested with
+  **no `requiredLimits`** on purpose (reason at `initGpuEngine()`): every stage is sized against WebGPU's
+  defaults (128 MiB per storage binding, 256 MiB per buffer, 256 invocations/workgroup, 8 storage
+  buffers/stage). `tuneGpuWorkgroup()` measures the best workgroup size once per session, except where a
+  readback takes longer than `GPU_TUNE_MAX_READBACK_MS` (Firefox, ~100 ms; `engine.readbackMs` is measured
+  at start-up). `WGSL_FRC_BIN` dispatches 2D (more than 65,535 workgroups). PCFO's tile FFTs
+  (`pcfoTilePointsGpu()`) match the CPU to ~1e-7; `pcfoGpuEligible()` takes the GPU only when its readbacks
+  cost less than the CPU's FFTs. Test: `tests/gpu/test-pcfo.mjs`. The simulator's two GPU stages (frames,
+  PSF planes) are described under **Simulation**. Functions several kernels need are interpolated into the
+  WGSL strings (`WGSL_GINT`, `WGSL_IS_FIN`, `wgslGaussJordan(n)`), as are the fit constants; no backticks
+  or `${` in comments inside them.
   The segmentation network has its own kernels (`wgslSegConv()`, `WGSL_SEG_POOL`, `WGSL_SEG_UP`, stage
   `segModel`), sized to the default limits too; see **segmodel**.
 
@@ -415,8 +386,9 @@ what makes GUI and command-line use interchangeable.
   back) and Picasso `.hdf5` (`buildPicassoBlob()`: `hdf5LocsHead()` writes a minimal h5py-style file,
   superblock v0 + v1 object headers + symbol-table group, `/locs` compound of 4-byte columns, `/metadata`
   a fixed-length JSON string; `picassoTableColumns()`: Picasso's names, px, frames from 0, no pixel-edge
-  shift, a column missing for some locs is left out because Picasso drops rows with NaN). A new loc field
-  goes in `buildCsvText()` and `smlmTableColumns()` (and `LOC_COLUMNS` to read it back). Test:
+  shift, a column missing for some locs is left out because Picasso drops rows with NaN). The columns of all three
+  come from `LOC_COLUMNS` (MODULE: pipeline) through `locOutColumns()`, with compiled per-column accessors (a generic
+  `L[key]` lookup is several times slower). Test:
   `tests/io/test-save-loc-formats.mjs` (h5py, and Picasso when `PICASSO_PYTHON`/python3 has it).
   ThunderSTORM-compatible CSV (`buildCsvText()` returns ~5000-row `parts`, never one
   string). Every save (`saveBlob()`, `savePlotEither()`, `pickLocSaveTarget()`/`writeLocSave()`) uses the File System Access
@@ -424,10 +396,9 @@ what makes GUI and command-line use interchangeable.
   PNG and SVG); one hint, `logNoPickerHint()`. Test: `tests/io/test-browser-fallbacks.mjs`. Optional columns appear only when a loc carries the field (`sigma_x/y`, `angle`, `x2/y2/
   pairAngle`, `sx0th…`, `sx_AA/sy_AA`, `cell_id/cell_area`, `track_id/D_coeff`, `llr`). `analyze()` returns
   `csvParts` always and `csvText` only below `CSV_TEXT_MAX_CHARS`; `config.exportCsvRows` streams
-  chunks via `onRecord('csv', …)` (the CLI always sets it). **The worker message protocol (16
-  floats/loc, 17 with the candidate audit) must be widened at all 3 sites together** — the worker's `out.push(...)` and both
-  `wk.onmessage` unpack loops (plain pool and FTM barrier) — or a new per-loc field is silently lost
-  on the worker path only.
+  chunks via `onRecord('csv', …)` (the CLI always sets it). **A new per-loc field from the
+  workers goes into `packFit()`, `unpackFit()` and `FIT_RECORD`** (MODULE: fit; the candidate audit appends one more
+  number), or it is silently lost on the worker path only.
 
 - **3D calibration** — astigmatic σx/σy-vs-z bead curves plus the phasor magnitude-ratio model, JSON
   save/load; `calibrationCore()`/`runCalibration()` split, Stop discards everything (a partial
@@ -446,42 +417,26 @@ what makes GUI and command-line use interchangeable.
   - `correlationDrift2D()`: segment 0 is the fixed reference (no zero-mean re-referencing — smFRET
     relies on frame-0 anchoring); odd segment lengths are rounded up to even (`segFramesUsed`) because
     a period-2 ALEX alternation otherwise biases the correlation.
-  - **COMET** (`driftMethod 'comet'`, `cometDrift()`; Reinkensmeier et al., bioRxiv 2026, written from the paper, not
-    ported from gpufit/comet): windows of `driftCometSeg` frames merged until `driftCometMinLocs` locs, one x/y(/z when every loc has z) vector per
-    window from minimising `−Σ exp(−d²/(4σ²))/σ` over all cross-window pairs within `driftCometRadius` (the TOTAL drift,
-    not AIM's per-segment `driftRoi`: below the real range the result is poor; a `!!!` log fires above 60 % of it) (`cometGrid()` spatial hash,
-    `cometPairs()` counted then filled; above `driftCometMaxPairs` a deterministic share of the locs is kept), by
-    `cometLbfgs()` with σ stepped /1.5 from radius/3 to `driftCometSigma`, the pair radius shrinking with σ (`COMET_RADIUS_PER_SIGMA`, pairs rebuilt on the shifted coordinates when it drops ≥ 15 %, thinning keeps `COMET_MIN_KEEP` locs per window) and a moving average over `driftCometSmooth` windows after each stage (empty/0 = `modeUncertaintyNm()`; `blankAtDefault` PARAMS flag shows the field blank with an "auto" placeholder; a σ far below the
-    localization precision fits noise), `cometSplineToFrames()` interpolation, zero-mean referenced, same return shape as
-    `aimDrift2D()` plus `fdz`. Main thread with `tick()` yields; Stop discards (`cometStopped`). With **Use GPU
-    acceleration** and ≥ `COMET_GPU_MIN_PAIRS` pairs the cost and gradient run on the GPU (`cometGpuSetup()`, `WGSL_COMET_COST`:
-    one thread per loc in cell order over a static cell grid, no pair list, no atomics; `WGSL_COMET_WINDOWS` sums each window's run of
-    threads), 6–17× the CPU at 3–290 M pairs and equal to it to the sub-nm; the pair cap is ×2 there (default `driftCometMaxPairs` 20 M); the pair count is estimated from a budget of candidate checks (`cometEstimatePairs()`, `COMET_ESTIMATE_BUDGET`; a full count of millions of dense locs took minutes) and counted exactly only for the CPU's pair list; any GPU error continues
-    on the CPU. Progress: grid/pair search 0–12 %, then per length scale. Test: `tests/gpu/test-comet-drift.mjs`.
+  - **COMET** (`driftMethod 'comet'`, `cometDrift()`; Reinkensmeier et al., bioRxiv 2026, written from the
+    paper, not ported from gpufit/comet): one x/y(/z when every loc has z) vector per window of
+    `driftCometSeg` frames (merged until `driftCometMinLocs` locs), minimising `−Σ exp(−d²/(4σ²))/σ` over all
+    cross-window pairs within `driftCometRadius` with L-BFGS, σ stepped from radius/3 down to
+    `driftCometSigma`. The radius is the TOTAL drift, not AIM's per-segment `driftRoi`: below the real range
+    the result is poor (a `!!!` log fires above 60 % of it), and a σ far below the localization precision
+    fits noise. An empty/0 `driftCometSigma` = `modeUncertaintyNm()`
+    (`blankAtDefault` fields show "auto"). Above `driftCometMaxPairs` a deterministic share of the locs is kept. The GPU path (`WGSL_COMET_COST`, no pair list, from
+    `COMET_GPU_MIN_PAIRS`) equals the CPU to the sub-nm. Stop discards. Test:
+    `tests/gpu/test-comet-drift.mjs`.
   - **DME** (`driftMethod 'dme'`, `dmeDrift()`; Cnossen et al. 2021 plus a learned temporal prior, ported from
-    github.com/qnano/drift-estimation, `dme/dme_prior.py`): 2D, kernel width = `modeUncertaintyNm()`. `driftDmeMode 'bins'` (default):
-    spline knots every `driftDmeFpb` frames (0 = `dmeRuleFpb()`, ~20 k locs/bin), AIM and zero starts through the coarsest kernel
-    (`aimDrift2D()` on the localizations; the higher score wins), kernel 4→2→1×, `cometLbfgs()` per level. `'learned'`:
-    `dmeSegmentMeasurements()` (Newton step + 2×2 curvature per segment, trust region 1.5 kernel widths, non-negative-definite
-    curvature = no measurement) → `dmeSmootherForwardGpu2()`/`dmeSmootherForwardCpu()` (Conv1d network, 32 channels, 20 blocks in
-    two dilation cycles sharing weights (`manifest.blockMap`), int8 weights in the generated `DME smoother weights` block:
-    regenerate with `tools/dme/export_smoother_weights.py`, never edit) in 5 passes. `dmeLearned()`
-    mirrors the release's `dme_prior_estimate()` (github.com/qnano/drift-estimation, `dme/dme_prior.py`; 2D only, no RCC start): a spatial
-    cross-fit on `dmeCheckerboard()` halves (balanced: a split aligned with an outer split of the same grid would empty a half)
-    picks among a drift value per frame without prior (`dmeBins()` at fpb 1, only with ≥ `DME_MIN_LOCS_PER_SEG` locs/frame), bins
-    at the rule fpb and a tenth of it, and the learned prior from those bins on each `DME_LEARNED_LFRAMES` length (1–192 frames)
-    with ≥ 30 locs/segment and ≥ 24 segments. The AIM + zero multi-start runs once per half (its first fit); each later fit on a
-    half starts from the previous one (`dmeBins()`'s `d0`), and the all-data fit from the mean of the halves' fits at the chosen
-    fpb. Score kernels `WGSL_DME_PASS1/PASS2/FRAMES` (static grid, cell 4σ, rebuilt when a
-    frame moved > σ/2, so exact; 16 B/loc per buffer). GPU grid build `WGSL_DME_GRID_COUNT/SCATTER/SORT` + `WGSL_DME_SCAN(_ADD)`
-    (atomic count, multi-level exclusive scan, scatter, per-cell insertion sort by frame-order position = deterministic), bounds
-    from per-frame min/max in O(F); localization sets live on the GPU once per run (`dmeGpuData()`, `ctx.gpuData` keyed by
-    the X array, destroyed at the end of `dmeDrift()`); `dmeBuildGrid()` is only the CPU path; `dmeEvaluator()` falls back to its CPU loop on any GPU error. CPU-only runs
-    keep at most `DME_CPU_MAX_LOCS` localizations (deterministic `mix32` share). Stop → `DmeStopped`, `d.dmeStopped`, nothing applied.
-    Learned mode returns its cross-fit table as `d.dmeChoice` ({best, candidates}).
-    Test: `tests/gpu/test-dme-drift.mjs` (GPU half skipped without an adapter; ~9 min on a laptop CPU). Bench:
-    `tests/gpu/bench-dme-drift.mjs` (1 M locs: ~6 s bins, ~21–23 s learned; one score evaluation 16 ms on an RTX 4060; the CPU
-    AIM start is ~half of a bins run — see docs/DOCUMENTATION.md, DME).
+    github.com/qnano/drift-estimation, `dme/dme_prior.py`): 2D only, kernel width = `modeUncertaintyNm()`; the
+    algorithm is described at its MODULE comment. `driftDmeMode` `'bins'` (default): spline knots every
+    `driftDmeFpb` frames, AIM and zero starts, coarse-to-fine kernel. `'learned'` (`dmeLearned()`, mirrors
+    `dme_prior_estimate()`): a spatial cross-fit on `dmeCheckerboard()` halves picks among per-frame drift,
+    bins and the learned prior (table returned as `d.dmeChoice`). The network's int8 weights are the
+    generated `DME smoother weights` block: regenerate with `tools/dme/export_smoother_weights.py`, never
+    edit. `dmeEvaluator()` falls back to its CPU loop on any GPU error; CPU-only runs keep at most
+    `DME_CPU_MAX_LOCS` locs. Stop → `DmeStopped`, nothing applied. Test: `tests/gpu/test-dme-drift.mjs` (~9 min
+    on a laptop CPU); bench: `tests/gpu/bench-dme-drift.mjs`.
   - `drawDriftCurve()`'s green/magenta/blue palette is the app's reference pairing for two-curve plots.
 
 - **locprecision** — NeNA (Endesfelder fit, `nenaPrecision()`) and FRC (`prepareFrc()`,
@@ -556,11 +511,14 @@ what makes GUI and command-line use interchangeable.
   interpreter and never executes code from the file. DOM-free; `segmentWithModelCore()` is the one
   entry point. `segModels` (≤ 4) is the registry; **Remember loaded models** keeps the files in
   IndexedDB `webSMLM-segmodels`; `SEG_MODELS_URL` points to the bundled model. `SEG_BUNDLED_MODELS` (a new bundled model is one more
-  entry) lists the files of `models/segmentation/` as `bundled:<file>` options in Segmentation method while the page comes from
-  http(s) (`segBundledAvailable()`; a `file://` page cannot fetch, and keeps the link and the disabled placeholder) and no loaded
-  or remembered model has that `fileName`; choosing one (`selectSegMethod()`/`changeSegMethod()` → `loadBundledSegModel()`)
-  fetches `models/segmentation/<file>` relative to the page, then `loadSegModel()` as for Load model (all checks, self-test,
-  remembered). That click is the app's only own request. Test: `tests/cpu/test-segmodel-ui.mjs` §5.
+  entry) lists the files of `models/segmentation/`; `syncSegMethodOptions()` draws one small Download button per file in
+  `#segBundledRow` (under Load model) while the page comes from http(s) (`segBundledAvailable()`; a `file://` page cannot
+  fetch, shows no button and keeps the link and the disabled placeholder) and no loaded or remembered model has that
+  `fileName`. **Never a Segmentation method entry**: picking a method, a settings file or `selectSegMethod()` must not make a
+  request. The click runs `loadBundledSegModel()`, the one function that fetches: it shows a `confirm()` naming the network
+  request, the URL and its host and returns null with nothing requested when declined; accepted, it fetches
+  `models/segmentation/<file>` relative to the page, then `loadSegModel()` as for Load model (all checks, self-test,
+  remembered). That accepted request is the app's only own. Test: `tests/cpu/test-segmodel-ui.mjs` §5.
   - Tiled = untiled bit for bit (`segTileHalo()`), and `segConv2dCHW()` = `segConv2dCHWNaive()` bit for
     bit: never reorder bias → ci → ky → kx or sum in f32 (`tests/cpu/test-segmodel-conv-exact.mjs`).
   - The training kit slices pure functions out of `webSMLM.html` by name (`APP_FUNCTIONS` in
@@ -620,14 +578,30 @@ what makes GUI and command-line use interchangeable.
     averaged into its projection, `segSourceProjection()`, shown on the left with a `!!! Caution` log
     line, and that average is the source from then on; `analyze()` does the same); an imported
     mask overrides the watershed until a watershed control changes; `clearSegmentationForNewData()`
-    drops source and mask on new data.
+    drops source and mask on new data, except that a movie or localization-file load first carries a loaded source image, the
+    mask made from it or an imported mask (same pixel size) over to the new data (`segLoadCarry()`/`segLoadRestore()`).
+  - **Sidebar**: its own section, **(Advanced) Segmentation** (`segBox`, above `sptBox`; the code stays in MODULE: spt):
+    the load buttons first, the method menu, then the method's own rows indented (padding-left:40px).
+    The **Apply segmentation** button (`applySegmentationNow()`, greyed out by `syncSegApplyBtn()` with nothing to segment)
+    switches the segmentation on; that state is the hidden checkbox `applySegmentation` (every reader and the tests use it;
+    new data clears it, a loaded mask sets it without a run). Once on, a changed setting segments again. **Apply
+    segmentation to filter tracks** (`segFilterTracks`, default off, first row of `sptBox`; `segFiltersTracks()`) is what
+    Track reads to track per cell: ticking it opens `segBox`, and `syncSptTrackBtn()` keeps Track greyed out until a mask
+    exists (Track's enabled state goes only through `setSptTrackHasLocs()`/`syncSptTrackBtn()`). Headless, giving a
+    segmentation file or model is what makes `analyze()` track per cell. **Load model…** is the method menu's last entry (`SEG_LOAD_MODEL_OPTION`,
+    `pickSegModelFile()`: the menu keeps the previous method; never a `segMethod` value, `segMethodAvailable()` refuses it).
   - **Segmentation method** (`segMethod`: `watershed`, `model:<key>`, or `saved:<key>` for a remembered
     model): anything not `'watershed'` goes to `segmentWithModel()`, never to a silent watershed run.
-    What is segmented is automatic (`runAutoSegmentation()`, `segLiveWanted()`): a source image, else
+    What is segmented is one rule (`runAutoSegmentation()`, `segLiveWanted()`): a source image, else
     the Data projection (Watershed) or, for a model, the one frame of one-frame data or, for a movie,
-    the frame shown, live. The live mask is a raw-panel display layer, never committed through
+    the frame shown, live while **Live segmentation (movies)** (`segLiveEnabled`, default on) is ticked, else the Data
+    projection once. The live mask is a raw-panel display layer, never committed through
     `acceptSegmentation()`. Status goes to the log once per change (`segLogStatus()`); a model's
     post-processing is "cell splitting", never "watershed". `analyze()` has no live mode.
+  - **SR panel button** (`srSegOverlayBtn`, `cycleSrSegOverlay()`): reconstruction → segmentation (`srSegOverlayOn`) →
+    overlay (`srSourceOverlayOn`: the source image, a loaded one else the Data projection, under the localizations — Show
+    image's hold view kept on) → reconstruction; the overlay step only when `srSourceOverlayPossible()`, and wherever it can't
+    draw it draws as the segmentation step (`srSegLayerOn()`). Test: `tests/cpu/test-seg-source-rule.mjs`.
   - Details (crop, caches, texts, live scheduling): `docs/SEGMENTATION_DEV.md`.
 
 - **pipeline** — Localize, drift and calibration are each a DOM-free `*Core(config, stack, hooks)`
@@ -636,11 +610,13 @@ what makes GUI and command-line use interchangeable.
   - `runCore()`'s `checkLocsMemory()` warns, then **stops** the Run (keeping partial locs) at a
     calculated reserve: budget − the following render − in-flight worker frame batches − the stack
     cache. It works through a shadowed `shouldStop`, so every existing stop check applies (also
-    headlessly).
+    headlessly). Called wherever a Run reports progress and after each GPU fit batch.
+  - A worker that fails during a Run counts as finished (`inflight--` in its `onerror`), so the Run ends with the error
+    instead of waiting for it, and `resetPool()` drops the pool; the next Run starts a fresh one.
   - Never `delete` a property from hot, large loc arrays (V8 dictionary mode ~doubles memory); set
     `undefined`.
-  - Raw preview during GPU-fit runs keeps a small ring of recent frames and shows the newest one
-    whose fits are back.
+  - Raw preview during GPU-fit runs keeps a small ring of recent frames, each collecting its fits as they arrive,
+    and shows the newest one whose fits are back.
   - `_sessionEpoch`: every long action captures `myEpoch = newEpoch()` and checks
     `staleEpoch(myEpoch)` before later writes (especially after an await); button re-enabling is not
     epoch-guarded.
@@ -680,9 +656,9 @@ what makes GUI and command-line use interchangeable.
     `result.segmentation` and feeds per-cell tracking; the CLI's `--segmentationModel`/`--segmentationSource`
     upload through two hidden inputs, and `segmentation.tif` (uint16, ≤ 65,535 cells) streams through
     `onRecord` as the binary record kind `segtif` (`onRecordBlob()`).
-  - Hotkeys (`wireHotkeys()`, matched by `e.code`): Alt+1..0 action buttons, Alt+Shift+1..0 module
-    sections in sidebar order (`HOTKEY_SECTIONS`: Localisation, Rendering, Drift, Memory, PCFO, 3D
-    calibration, Simulation, sSMLM, smFRET, SPT — reorder it with any section move), Alt+T terminal,
+  - Hotkeys (`wireHotkeys()`, matched by `e.code`): Alt+1..0 action buttons, Alt+Shift+1..0 and Alt+Shift+-
+    module sections in sidebar order (`HOTKEY_SECTIONS`: Localisation, Rendering, Drift, Memory, PCFO, 3D
+    calibration, Simulation, sSMLM, smFRET, Segmentation, SPT — reorder it with any section move), Alt+T terminal,
     Alt+P/F/S pixel size, frame time, panel layout (any Shift state).
   - `makeNavigator()` handles pan/zoom; click tools check `wasDrag()` so a pan doesn't plant points.
   - Mem readout (`updateMemReadout()`, polled): webSMLM's estimate (movie cache, locs, render, PSF kernel,
@@ -699,7 +675,7 @@ what makes GUI and command-line use interchangeable.
   Point cloud the render cadence updates only the point cloud (`rerender(true,false,true)`, see render); the
   idle and the final render make the bitmap.
   `liveStream.pushSourceImage(file?)` hands a source image to `loadSegmentationSource()` (segmented
-  once per source, never per chunk). With Apply segmentation ticked, a model and no source image, the
+  once per source, never per chunk). With the segmentation on, Live segmentation ticked, a model and no source image, the
   newest streamed frame is segmented live (`segLiveSrc()`: the session's ring of frames; newest wins).
   Details: `docs/SEGMENTATION_DEV.md`.
 
@@ -709,7 +685,6 @@ what makes GUI and command-line use interchangeable.
   every frame against the ground truth. The bands in `sim-experiment-bands.json` are never tuned.
   Details: `docs/SEGMENTATION_DEV.md`.
 
-^
 - **Set up** (`tests/lib/mm-setup.mjs`, Diagnostics button, `npm --prefix tools run setup:mm`; installs on
   Windows only) installs the simulated microscope's prerequisites after the user accepts a plan. Rules:
   nothing is written before the answer and the plan is checked again after it; who may serve a download
@@ -720,7 +695,7 @@ what makes GUI and command-line use interchangeable.
 - **table** — "View data/filtering": column-oriented (`tableColumnInfo()`, `tableColumnValue()`,
   `tableRowFromLoc()` only for the ≤ `TABLE_CAP` shown rows; `topKSorted()` instead of full sorts), so
   10M+ locs stay workable. Filters are `(L, i) => bool`; `parseFilter(str, cols, valueOf)` is shared
-  with the track table. The SR crop tool pushes an x/y clause into the same `_tableFilters`.
+  with the track table and takes column names in any case. The SR crop tool pushes an x/y clause into the same `_tableFilters`.
   `tempClustering(XY|Z|Memory)` clauses change the base row set (`clusterEvents()`,
   `getBaseLocs()`). Filters are logged as the full cumulative list; `tableFiltersCore()` replays them
   headlessly. `checkTableSize()` uses `TABLE_FILTER_ROW_BYTES` (32). `clearTableState()` empties
@@ -734,7 +709,7 @@ what makes GUI and command-line use interchangeable.
 Demo/validation/teaching data, not a core analysis path, but everything **Compare to GT** relies
 on. User walk-through: `docs/DOCUMENTATION.md` §2, "Simulation guide".
 
-**Sidebar**: top level = Structure type, Frames to simulate (no maximum; `checkSimMovieSize()` refuses over the
+**Sidebar**: top level = Structure type, Frames to simulate (no maximum; `checkSimMovieSize()` counts frames and blinks and refuses over the
 memory budget — half of it on a memory-constrained device, `SIM_MOVIE_CONSTRAINED_SHARE` — and warns from 1 GB, naming the TIFF size), Emitter density preset, Physics detail preset,
 then a 2×3 `.btnrow` (`simToolsRow`: Preview PSF, Calib. 3D stack, Load/Save ground truth, View ground truth,
 Compare to GT — disabled, never hidden, when unavailable: `updatePsfModelUI()`, `setViewGtBtn()` →
@@ -959,16 +934,12 @@ settings-JSON code).
   its `ResizeObserver` watches the two canvases, not their container, and re-fits only the canvas
   that changed (the taller time-trace panel keeps the reconstruction's zoom); window resize and the
   layout toggle re-fit both.
-- **The two image panels are capped to the visible viewer** (`canvas#raw,#sr` `max-height:var(--panel-max-h)`, set by
-  `updatePanelMaxHeight()` = `innerHeight` − the canvas's top in the document − the title row below it, at least 320 px;
-  called at startup, on window resize, from `applyLayout()` and after the fonts load). The canvases keep `width:100%` and
-  `aspect-ratio:var(--frame-ar)`, so a frame that fits keeps its natural panel and a tall or cropped one gets a panel-wide,
-  capped box in which the existing fit (`fitRawZoom()`/`fitZoom()`, centred, black bars) places the whole image; the backing
-  store is `clientWidth/Height × dpr` (`setupPlot()`), so there is no multi-megapixel strip. Both canvases get the same cap, so
-  the panels stay equal; `min-height` (plots 320, the smFRET trace 480) still wins, the stacked layout for very wide frames and
-  the ≤ 860 px rules are unchanged. The cap depends on what sits above and below the canvas, never on its own height, so the
-  ResizeObserver refit it triggers cannot loop. Zoom, pan, crop corners and the overlays use the client size already, so they
-  map correctly with bars; test: `tests/cpu/test-seg-panel-fit.mjs`.
+- **The two image panels are capped to the visible viewer** (`max-height:var(--panel-max-h)`, set by
+  `updatePanelMaxHeight()` at startup, on window resize, from `applyLayout()` and after the fonts load; at least
+  320 px). A tall frame gets a panel-wide, capped box in which the fit centres the whole image with black bars;
+  `min-height` (plots 320, the smFRET trace 480) still wins. The cap depends only on what sits above and below
+  the canvas, never on its own height, so the refit it triggers cannot loop. Test:
+  `tests/cpu/test-seg-panel-fit.mjs`.
 - With the sidebar hidden on desktop, `.main` gets a matching left padding
   (`@media (min-width:861px){ body.side-hidden .main{padding-left:12px} }`).
 - Never put a `<noscript>` inside an element whose `.textContent` is written.
@@ -1067,7 +1038,7 @@ gitignored; distribute jars via a GitHub Release asset (`npm --prefix tools run 
   "why did we build/change X".
 - `experimental_data/` — sample stacks (large files gitignored) with sources and camera parameters.
 - `tools/` — `webSMLM-cli.mjs` (headless, recommended), `browser_sweep.py`/`browser-sweep.sh`
-  (parameter sweeps in a visible browser), `sync_hints.mjs`, `sync_cellfield.mjs`, the livestream
+  (parameter sweeps in a visible browser), `sync_hints.mjs`, `sync_cellfield.mjs`, `detect-wasm/`, the livestream
   bridge, and `segmodel/` (the learned-segmentation training kit: every spec §13.1 command, from `setup` to
   `report`, and `all` for the whole chain; its `README.md` is the guide; `timelapse` makes the growing-cell movie of the
   simulated live experiment and is not a pipeline step).

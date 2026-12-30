@@ -28,21 +28,24 @@ try {
     invert: $('segInvert')?.checked,
     applied: $('applySegmentation').checked,
     sourceDisabled: $('segSourceBtn').disabled,
+    applyDisabled: $('segApplyBtn').disabled,
+    filterTracks: $('segFilterTracks').checked,
   }));
+  // Segmentation section: the load buttons work before any segmentation; Apply segmentation is enabled with data loaded.
   assert.deepEqual(initial, { method: 'watershed', hMin: 4.5, threshold: 10,
-    peak: 100, invert: false, applied: false, sourceDisabled:true });
+    peak: 100, invert: false, applied: false, sourceDisabled:false, applyDisabled:false, filterTracks:false });
   assert.equal(await page.locator('#segMethod').getAttribute('class'), 'sel');
   assert.deepEqual(await page.evaluate(() => ({
     loadsTogether: $('segSourceBtn').parentElement === $('segLoadBtn').parentElement,
     showSeparate: $('segShowBtn').parentElement !== $('segLoadBtn').parentElement,
+    showBesideApply: $('segShowBtn').parentElement === $('segApplyBtn').parentElement,
+    inSegBox: $('segMethod').closest('details').id === 'segBox' && $('segSourceBtn').parentElement === $('segBox').children[1],
+    filterInSpt: $('segFilterTracks').closest('label') === $('sptBox').children[1],
     noSourceSwitch: !$('segSourceClearBtn'),
-  })), { loadsTogether:true, showSeparate:true, noSourceSwitch:true });
-  await page.evaluate(() => { $('sptBox').open=true; });
+  })), { loadsTogether:true, showSeparate:true, showBesideApply:true, inSegBox:true, filterInSpt:true, noSourceSwitch:true });
+  await page.evaluate(() => { $('segBox').open=true; });
 
-  await page.evaluate(() => {
-    $('applySegmentation').checked = true;
-    $('applySegmentation').dispatchEvent(new Event('change'));
-  });
+  await page.evaluate(() => $('segApplyBtn').click());
   await page.waitForFunction(() => segmentedImageLabels?.w === 32);
   assert.equal(await page.evaluate(() => $('segSourceBtn').disabled), false);
   const generated = await page.evaluate(() => {
@@ -56,10 +59,15 @@ try {
     const overlayWidth=buildSegOverlayCanvas().width;
     segShowMode='hist'; drawSegShow();
     const histogram=rawIsPlot;
+    // the histogram follows Min. cell area: every cell kept, those below the limit no longer counted as within it
+    const min0=$('segAreaMin').value, all=histData.n, kept0=histData.nKept;
+    $('segAreaMin').value=String(Math.max(...segmentedImageData.map(c=>c.areaPx))+1); $('segAreaMin').dispatchEvent(new Event('change'));
+    const follows={all:histData.n, kept:histData.nKept, stillHist:rawIsPlot && segShowMode==='hist', marker:histData.markers.some(m=>m.label==='Min.')};
+    $('segAreaMin').value=min0; $('segAreaMin').dispatchEvent(new Event('change'));
     segShowMode='image'; drawSegShow();
-    return {overlayWidth,histogram,restored:rawSegView};
+    return {overlayWidth,histogram,restored:rawSegView, follows:follows.all===all && follows.kept===0 && kept0>0 && follows.stillHist && follows.marker};
   });
-  assert.deepEqual(views, {overlayWidth:32,histogram:true,restored:true});
+  assert.deepEqual(views, {overlayWidth:32,histogram:true,restored:true,follows:true});
 
   await page.setInputFiles('#segFile', {name:'mask.tif',mimeType:'image/tiff',buffer:mask});
   await page.waitForFunction(() => segmentedImageLabels?.source === 'imported' && segmentedImageData?.length === 1);
@@ -79,7 +87,7 @@ try {
   const reset = await page.evaluate(() => ({ applied: $('applySegmentation').checked,
     mask: segmentedImageLabels, w: stack.w, hMin: +$('segHMin').value,
     sourceDisabled:$('segSourceBtn').disabled }));
-  assert.deepEqual(reset, { applied: false, mask: null, w: W, hMin: 2.25, sourceDisabled:true });
+  assert.deepEqual(reset, { applied: false, mask: null, w: W, hMin: 2.25, sourceDisabled:false });
   await page.evaluate(() => { $('applySegmentation').checked = true; $('applySegmentation').dispatchEvent(new Event('change')); });
   await page.waitForFunction(() => segmentedImageLabels?.w === 32);
   const projection = await page.evaluate(() => {
@@ -202,9 +210,29 @@ try {
   await page.setInputFiles('#segSourceFile', {name:'two-frame-source.tif',mimeType:'image/tiff',buffer:Buffer.from(movie,'base64')});
   await page.waitForFunction(() => !segPending && $('rawTitle').textContent==='Source image projection');
   assert.match(await page.evaluate(() => $('rawInfo').textContent), /average of 2 frames of two-frame-source\.tif/);
+  await page.setInputFiles('#segSourceFile', {name:'separate-brightfield.tif',mimeType:'image/tiff',buffer:sourceImage});
+  await page.waitForFunction(() => !segPending && segSourceImage?.name==='separate-brightfield.tif' && $('rawTitle').textContent==='Source image');
+  assert.equal(await page.evaluate(() => $('rawInfo').textContent), '— separate-brightfield.tif', 'a one-frame source image is shown on load');
+  // Invert intensity (Watershed) flips the shown image too: the bright pixel at (16,15) turns black and back
+  const shownInvert = await page.evaluate(() => {
+    const at=()=>rawFull.getContext('2d').getImageData(16,15,1,1).data[0];
+    const plain=at(); $('segInvert').checked=true; $('segInvert').dispatchEvent(new Event('change'));
+    const inverted=at(); $('segInvert').checked=false; $('segInvert').dispatchEvent(new Event('change'));
+    return [plain, inverted, at()];
+  });
+  assert.deepEqual(shownInvert, [255, 0, 255], 'the shown source image follows Invert intensity');
   await page.evaluate(() => { $('applySegmentation').checked=true; });
   await page.setInputFiles('#segSourceFile', {name:'separate-brightfield.tif',mimeType:'image/tiff',buffer:sourceImage});
   await page.waitForFunction(() => segSourceImage?.name==='separate-brightfield.tif' && segmentedImageLabels?.source==='watershed' && !segPending);
+
+  // Segment first, then load the movie: a source image and its mask belong to no dataset, so a load of the same size keeps them
+  // (and Track, with Apply segmentation to filter tracks ticked, is not held back); a load of another size drops them, saying why.
+  const cellsBefore = await page.evaluate(() => segmentedImageData.length);
+  await page.setInputFiles('#file', {name:'again.tif',mimeType:'image/tiff',buffer:single});
+  await page.waitForFunction(() => stack?.w===32 && !$('runBtn').disabled && logHistory.some(e=>e.type==='log' && /^Segmentation kept for the movie: source image separate-brightfield\.tif, its mask/.test(e.text)));
+  assert.deepEqual(await page.evaluate(() => ({ source:segSourceImage?.name, kind:segmentedImageLabels?.source, cells:segmentedImageData.length, applied:$('applySegmentation').checked })),
+    { source:'separate-brightfield.tif', kind:'watershed', cells:cellsBefore, applied:true });
+  await page.waitForFunction(() => !segPending);
 
   await page.evaluate(() => applyCropToRaw(0,0,24,24));
   // A crop keeps Apply segmentation and segments the region, cutting the source image with it (tests/cpu/test-seg-crop.mjs covers it in full).
@@ -220,12 +248,19 @@ try {
   assert.deepEqual(await page.evaluate(() => ({ applied:$('applySegmentation').checked,
     mask:segmentedImageLabels, width:stack.w })), { applied:false, mask:null, width:32 });
 
+  // Apply segmentation to filter tracks: ticking it opens Segmentation and greys Track out until a mask is there.
+  const gate = await page.evaluate(() => {
+    $('segBox').open=false; setSptTrackHasLocs(true);
+    $('segFilterTracks').checked=true; $('segFilterTracks').dispatchEvent(new Event('change'));
+    return { opened:$('segBox').open, trackDisabled:$('sptTrackBtn').disabled, waits:/Waiting for a segmentation/.test($('sptTrackBtn').title) };
+  });
+  assert.deepEqual(gate, { opened:true, trackDisabled:true, waits:true });
   await page.evaluate(async () => {
     $('applySegmentation').checked=true;
     lastResult={locs:[{x:5,y:5,frame:0}],px:100};
     await runSptTrack();
   });
-  const error = await page.evaluate(() => $('logText').textContent);
+  const error = await page.evaluate(() => logHistory.map(e => e.text).join('\n'));   // unwrapped (the #logText box wraps at 80 columns)
   assert.match(error, /no segmentation mask is ready/);
 
   await page.evaluate(() => { clearSegmentationForNewData(); stack=null; lastResult={locs:[{x:16,y:15,frame:0}],px:100}; });

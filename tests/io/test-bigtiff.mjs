@@ -51,5 +51,21 @@ try {
   }, { data: b64(encodeMultiFrameTiff16(frames, W, H)) });
   assert.ok(classic.sliced); assert.deepEqual(classic.frames, expect, 'classic streamed pixels');
   console.log('  classic TIFF via the streamed reader: match');
+  // The one uncompressed-frame decoder: every bit depth, byte order, sample count and alignment.
+  const dec = await page.evaluate(() => {
+    const w = 7, h = 5, n = w * h; let checked = 0;
+    for (const [bps, fmt, get, set, size] of [[8, 1, 'getUint8', 'setUint8', 255], [16, 1, 'getUint16', 'setUint16', 65535],
+                                              [32, 1, 'getUint32', 'setUint32', 4294967295], [32, 3, 'getFloat32', 'setFloat32', 1000]])
+      for (const isLE of [true, false]) for (const spp of [1, 3]) for (const off of [0, 5, 8]) {
+        const step = (bps >> 3) * spp, buf = new ArrayBuffer(off + n * step + 3), d = new DataView(buf), rnd = mulberry32(3);
+        for (let i = 0; i < n * spp; i++) d[set](off + i * (bps >> 3), fmt === 3 ? rnd() * size : Math.floor(rnd() * size), isLE);
+        const g = makeFrameDecoder({ w, h, bps, spp, fmt, isLE })(buf, off, new Float32Array(n));
+        for (let i = 0; i < n; i++) if (g[i] !== Math.fround(d[get](off + i * step, isLE))) return `${bps}-bit fmt ${fmt} LE ${isLE} spp ${spp} offset ${off}: pixel ${i}`;
+        checked++;
+      }
+    try { makeFrameDecoder({ w, h, bps: 12, spp: 1, fmt: 1, isLE: true })(new ArrayBuffer(99), 0, new Float32Array(n)); return '12-bit accepted'; } catch (e) { if (!/unsupported bit depth 12/.test(e.message)) return e.message; }
+    return checked;
+  });
+  assert.equal(dec, 48, `frame decoder: ${dec}`); console.log(`  frame decoder: ${dec} layouts match`);
   console.log('BigTIFF loading: PASS');
 } finally { await browser.close(); }

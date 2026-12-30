@@ -96,7 +96,19 @@ try {
   await page.waitForFunction(() => srIsRecon && lastResult && !$('runBtn').disabled && $('runBtn').textContent !== 'Stop', null, { timeout: 120000 });
   const recon = await page.evaluate(() => ({ recon: srIsRecon, proj: !!(srFull && srFull._projection), on: srSegOverlayOn, text: $('srSegOverlayBtn').textContent, btn: $('srSegOverlayBtn').style.display }));
   const reconPx = await colourPx('sr');
-  record('after Localize the overlay is on the reconstruction (the cells blend over it; the button stays)', recon.recon && !recon.proj && recon.on && recon.text === 'Show recon.' && recon.btn === '' && reconPx > 50, json({ recon, reconPx }));
+  record('after Localize the overlay is on the reconstruction (the cells blend over it; the button stays and now offers Show overlay)', recon.recon && !recon.proj && recon.on && recon.text === 'Show overlay' && recon.btn === '' && reconPx > 50, json({ recon, reconPx }));
+  // Show overlay: the source image (here the Data projection) under the localizations, no cells; a third click is the reconstruction.
+  const nonBlack = () => page.evaluate(() => { const cv = $('sr'), d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data; let n = 0;
+    for (let i = 0; i < d.length; i += 4) if (Math.max(d[i], d[i + 1], d[i + 2]) > 8) n++; return n; });
+  const btnState = () => page.evaluate(() => ({ seg: srSegOverlayOn, src: srSourceOverlayOn, text: $('srSegOverlayBtn').textContent }));
+  await page.evaluate(() => cycleSrSegOverlay());
+  const ov = await btnState(), ovPx = await nonBlack(), ovCells = await colourPx('sr');
+  await page.evaluate(() => cycleSrSegOverlay());
+  const back = await btnState(), plainPx = await nonBlack();
+  record('Show overlay: the source image fills the panel under the localizations (no cells); the button then says Show recon.',
+    !ov.seg && ov.src && ov.text === 'Show recon.' && ovPx > 2 * plainPx && ovCells < reconPx, json({ ov, ovPx, ovCells, reconPx, plainPx }));
+  record('a third click is the plain reconstruction again (Show segm.)', !back.seg && !back.src && back.text === 'Show segm.', json(back));
+  await page.evaluate(() => cycleSrSegOverlay());     // the segmentation step again, for the projection checks below
   await page.evaluate(() => toggleDataProjection());
   await page.waitForFunction(() => srFull && srFull._projection, null, { timeout: 30000 });
   const projAgain = await colourPx('sr');
@@ -111,9 +123,9 @@ try {
   record('model + 3-frame movie, no source image: live mode on, no committed mask, the right panel keeps the Data projection without overlay controls (untouched)',
     json(await state()) === json({ live: true, mask: null, shown: true, wanted: true }) && live.btn === 'none' && live.mask === null && live.srTitle === 'Data projection' && live.over === false, json({ s: await state(), live }));
   // Track with only a live mask: a hint, not the generic text.
-  const trk = await after(async () => { await page.evaluate(() => { window.__lr = lastResult; lastResult = { locs: [{ x: 5, y: 5, frame: 0 }], px: 100, w: 33, h: 29 }; return runSptTrack(); }); await page.evaluate(() => { lastResult = window.__lr; }); });
+  const trk = await after(async () => { await page.evaluate(() => { window.__lr = lastResult; lastResult = { locs: [{ x: 5, y: 5, frame: 0 }], px: 100, w: 33, h: 29 }; $('segFilterTracks').checked = true; return runSptTrack(); }); await page.evaluate(() => { lastResult = window.__lr; $('segFilterTracks').checked = false; }); });
   record('Track while only a live mask exists says it is a display only and points to Load source image / Load segm. image',
-    trk.added.some(s => s.startsWith('!!! Track: Apply segmentation is checked, but the live per-frame mask is a display only') && s.includes('Load source image') && s.includes('Load segm. image')), json(trk.added));
+    trk.added.some(s => s.startsWith('!!! Track: Apply segmentation to filter tracks is ticked, but the live per-frame mask is a display only') && s.includes('Load source image') && s.includes('Load segm. image')), json(trk.added));
   // A source image (rule 2): live ends with one line, the model segments that image once, committed.
   const src = await after(async () => { await page.setInputFiles('#segSourceFile', { name: 'src.tif', mimeType: 'image/tiff', buffer: sourceImage }); await committed('model'); return state(); });
   const srcLabels = await page.evaluate(() => Array.from(segmentedImageLabels.arr)), srcCore = await coreLabels('src');

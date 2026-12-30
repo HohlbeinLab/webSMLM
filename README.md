@@ -38,8 +38,8 @@ in-app, plus acknowledgements and licence.
    choose the structure, density and physics; **Compare to GT** then grades
    your analysis against it).
 2. **Set detection & fit.** Pick a **Fit method** first — the relevant
-   parameters follow it. **Phasor** is the speed option (no iteration);
-   **Gaussian (LS)** and **Gaussian (MLE)** trade speed for precision, with
+   parameters follow it. **Phasor** is the simplest and fastest fit (no iteration);
+   **Gaussian (LS)** and **Gaussian (MLE)** are more precise, with
    MLE reporting a proper per-localization CRLB uncertainty and covering
    spherical, elliptical, 3D-astigmatic and rotated-elliptical (sSMLM)
    variants — see the **Fit method** popup and the full docs for when to use
@@ -119,7 +119,9 @@ details.
 ## Data & privacy
 
 The application is a single static HTML file. Your image data is read locally by
-the browser and never leaves your machine — there is no server and no upload.
+the browser and never leaves your machine — there is no server and no upload. The only network request
+webSMLM can make is the optional download of the bundled segmentation model from the site the page came from,
+and only after you click its Download button and accept a warning.
 
 ## Advanced: scripting & headless analysis
 
