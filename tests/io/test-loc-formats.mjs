@@ -5,7 +5,7 @@
 //      git, commit 194ade8) exactly, on a CSV with every optional column and
 //      empty cells — except positions (x, y, x2, y2), which are now read in
 //      ThunderSTORM's pixel-edge frame: the old value minus LOC_PX_EDGE.
-//      Save localisations -> Load data round-trips positions.
+//      Save data -> Load data round-trips positions.
 //   2. .smlm: a synthetic archive (deflate and stored entries, uint32/float64/
 //      float32 columns, a shaped column to skip, a per-column offset, µm units)
 //      loads to the expected values.
@@ -102,7 +102,7 @@ try {
   });
   assert.ok(rt.head.startsWith('"id [webSMLM]",'), rt.head);
   rt.back.flat().forEach((v, i) => assert.ok(Math.abs(v - rt.want.flat()[i]) < 0.0005, `round trip ${i}: ${v} vs ${rt.want.flat()[i]}`));
-  console.log('  Save localisations -> Load data: positions round-trip, header marked "id [webSMLM]"');
+  console.log('  Save data -> Load data: positions round-trip, header marked "id [webSMLM]"');
   // Picasso's ThunderSTORM export (pandas: unquoted header, ids/frames from 0,
   // pixel centres at i·px) vs the same rows from ThunderSTORM (quoted, from 1, i+0.5).
   const conv = await page.evaluate(() => {

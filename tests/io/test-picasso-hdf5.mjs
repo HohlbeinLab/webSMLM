@@ -127,7 +127,7 @@ try {
     assert.ok(nopx.r && !nopx.r.coordsInPx && /no Pixelsize/.test(nopx.log), JSON.stringify(nopx));
     await compare(join(dir, 'v1nopx.hdf5'), 'v1nopx', 117);
     // Without a Pixelsize the positions follow Pixel size, like a CSV's: the file's nm (from the first pixel's centre)
-    // stay, and Save localisations adds half a pixel (LOC_PX_EDGE).
+    // stay, and Save data adds half a pixel (LOC_PX_EDGE).
     const nm = await page.evaluate(() => { const nm = () => [lastResult.locs[0].x * lastResult.px, +buildCsvText(lastResult.locs, lastResult.px, true).parts.join('').split('\n')[1].split(',')[2] - LOC_PX_EDGE * lastResult.px];
       const a = [lastResult.px, ...nm()]; $('pxnm').value = 200; $('pxnm').dispatchEvent(new Event('change')); return [a, [lastResult.px, ...nm()]]; });
     assert.ok(nm[0][0] === 117 && nm[1][0] === 200 && nm[0][1] > 0 && [nm[0][2], nm[1][1], nm[1][2]].every(v => Math.abs(v - nm[0][1]) < 0.1), JSON.stringify(nm));

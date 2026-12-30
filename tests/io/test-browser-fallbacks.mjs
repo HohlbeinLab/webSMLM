@@ -15,7 +15,7 @@ try {
   assert.equal(await noticeShown(), false, 'a missing save picker is normal: no banner');
   assert.doesNotMatch(await page.locator('#logText').textContent(), /need http\(s\)/i);
 
-  // Save localisations (CSV/.smlm/.hdf5) shares the same no-picker path: a download target, no handle
+  // Save data (CSV/.smlm/.hdf5) shares the same no-picker path: a download target, no handle
   const locTarget = await page.evaluate(async () => { const t = await pickLocSaveTarget('csv', 'x_locs'); return { name: t.name, handle: t.handle }; });
   assert.deepEqual(locTarget, { name: 'x_locs.csv', handle: null });
   const locDownload = page.waitForEvent('download');

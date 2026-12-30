@@ -411,16 +411,17 @@ what makes GUI and command-line use interchangeable.
   The segmentation network has its own kernels (`wgslSegConv()`, `WGSL_SEG_POOL`, `WGSL_SEG_UP`, stage
   `segModel`), sized to the default limits too; see **segmodel**.
 
-- **export** — **Save localisations** (`saveLocalisations()` asks for the format in the page, `#saveLocsModal`:
+- **export** — **Save data** (`saveLocalisations()` asks for the format in the page, `#saveLocsModal`:
   a browser's save dialog has no type choice everywhere; its buttons call `exportCSV()`/`exportSmlm()`/`exportPicasso()`,
   all through `exportLocs(format)`, which locks the buttons and saves nothing when `_posMoves`, counted by `pcForgetIndex()`, shows
   that positions changed while the table was written).
   `.smlm` (`buildSmlmBlob()`: ZIP via `zipEntryWriter()`/`zipBlob()`, pako raw deflate, CRC-32, no ZIP64;
   columns from `smlmTableColumns()`, the CSV's set in nm with `LOC_PX_EDGE`, names `LOC_COLUMNS` reads
   back) and Picasso `.hdf5` (`buildPicassoBlob()`: `hdf5LocsHead()` writes a minimal h5py-style file,
-  superblock v0 + v1 object headers + symbol-table group, `/locs` compound of 4-byte columns (`channel` int32), `/metadata`
+  superblock v0 + v1 object headers + symbol-table group, `/locs` compound of 4-byte columns (`channel`, `track_id`, `cell_id` int32, −1 = none), `/metadata`
   a fixed-length JSON string; `picassoTableColumns()`: Picasso's names, px, frames from 0, no pixel-edge
-  shift, a column missing for some locs is left out because Picasso drops rows with NaN). The columns of all three
+  shift, a column missing for some locs is left out because Picasso drops rows with NaN; other programs read tracks from this file, so keep `track_id`,
+  `cell_id` and the metadata keys `Pixelsize` and `Frame time (s)`). The columns of all three
   come from `LOC_COLUMNS` (MODULE: pipeline) through `locOutColumns()`, with compiled per-column accessors (a generic
   `L[key]` lookup is several times slower). Test:
   `tests/io/test-save-loc-formats.mjs` (h5py, and Picasso when `PICASSO_PYTHON`/python3 has it).
