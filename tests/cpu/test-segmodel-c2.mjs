@@ -19,13 +19,16 @@
 //   9. the workers = this thread bit for bit on every c2 fixture; the ping names a helper missing from the worker source;
 //      the GPU runs models with instance_norm, add, mul and attn, and leaves an attn whose head dimension is above 128 to the
 //      CPU (tests/gpu/test-segmodel-c2-gpu.mjs)
-//  10. the compile rules of the four ops: each refusal by id, naming the op, next to a control that loads
+//  10. the compile rules of the five ops: each refusal by id, naming the op, next to a control that loads
+//  11. several frames (design v3 §4.4, §4.5; RP3, RP7, RP8): c2-tattn against PyTorch for three availability cases, which frames
+//      its output depends on, unavailable frames and slots never read, one frame = the T = 1 model bit for bit, the slots in
+//      the buffer plan, clips in the workers, one image through segmentWithModelCore, the CPU fall-back from the GPU
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { launchPage } from '../lib/launch.mjs';
 import { writeResults } from '../lib/report.mjs';
 import { encodeMultiFrameTiff16 } from '../lib/mini-tiff.mjs';
-import { FIXTURES, C2_FIXTURES, b64, gate2a, readSegModel, writeSegModel, cloneSegModel, asContract2, readLogLines } from '../lib/segmodel-fixture.mjs';
+import { FIXTURES, C2_FIXTURES, C2_TEMPORAL, b64, gate2a, readSegModel, writeSegModel, cloneSegModel, asContract2, readLogLines } from '../lib/segmodel-fixture.mjs';
 
 const fileA = readFileSync(FIXTURES.A.model), fileB = readFileSync(FIXTURES.B.model);
 const A = readSegModel(fileA), B = readSegModel(fileB);
@@ -34,20 +37,21 @@ const json = v => JSON.stringify(v);
 
 // A model with fixture A's header and the given graph (every tensor F32; head = the output conv and the OOD feature).
 // weight(op, i): the i-th weight of a conv (biases 0). Self-test output defaults to sigmoid(0) = 0.5 (zero head weights).
-// extra(t): more tensors, t(name, shape, values) making an F32 one.
-function synth(contract, { ops, weight = () => 0, D = 0, halo = 2 ** D, tile, W = 32, H = 32, input, output, windowPx, extra = () => [] }) {
+// extra(t): more tensors, t(name, shape, values) making an F32 one. frames: input.frames.count (input: every frame, oldest first).
+function synth(contract, { ops, weight = () => 0, D = 0, halo = 2 ** D, tile, W = 32, H = 32, input, output, windowPx, extra = () => [], frames = 1, feature = 'head' }) {
   const P = 2 ** D, m = contract === '2' ? asContract2(A, { canonicalTile: tile ?? Math.max(W, H, 2 * halo + P), halo }) : cloneSegModel(A), md = m.model;
   md.id = 'synth'; md.name = 'Synthetic';
   md.input.pad.multiple = P;
+  if (frames > 1) md.input.frames = { count: frames, interval_s: { min: 1, max: 2 } };
   md.graph = { ops, outputs: HEADS };
-  md.ood = { ...md.ood, feature: 'head', window_px: windowPx ?? Math.max(64, P), n_reference: 8 };
+  md.ood = { ...md.ood, feature, window_px: windowPx ?? Math.max(64, P), n_reference: 8 };
   const n = W * H, t = (name, shape, a) => ({ name, dtype: 'F32', shape, bytes: Buffer.from(Float32Array.from(a).buffer) });
   m.tensors = [
     ...ops.filter(o => o.op === 'conv2d').flatMap(o => [
       t(o.id + '.weight', [o.cout, o.cin, o.k, o.k], Array.from({ length: o.cout * o.cin * o.k * o.k }, (_, i) => weight(o, i))),
       t(o.id + '.bias', [o.cout], new Array(o.cout).fill(0))]),
     t('ood.mean', [2], [0, 0]), t('ood.std', [2], [1, 1]), t('ood.reference', [8, 2], new Array(16).fill(0)),
-    t('selftest.input', [1, 1, H, W], input ?? new Array(n).fill(0)), t('selftest.output', [1, 2, H, W], output ?? new Array(2 * n).fill(0.5)),
+    t('selftest.input', [frames, 1, H, W], input ?? new Array(frames * n).fill(0)), t('selftest.output', [1, 2, H, W], output ?? new Array(2 * n).fill(0.5)),
     ...extra(t),
   ];
   return writeSegModel(m);
@@ -143,7 +147,21 @@ try {
     record(`a self-test that fits the canonical tile loads: ${label}`, r.ok, json(r));
   refused('unknown key in input.frames', await parse(edit2(m => { m.model.input.frames.fps = 10; })), 'R6', ['input.frames.fps', 'is not a contract-2 key']);
   refused('input.frames.interval_s with one frame', await parse(edit2(m => { m.model.input.frames.interval_s = { min: 1, max: 2 }; })), 'R6', ['input.frames.interval_s']);
-  refused('input.frames.count 2', await parse(edit2(m => { m.model.input.frames.count = 2; })), 'R7f', ['this build runs one frame per model, not 2']);
+  // two frames: the older one is a constant 9, so the self-test passes only when the last one is the current frame (RP3)
+  const clip2 = (interval_s, fn = () => {}) => edit2(m => { const s = m.tensors.find(t => t.name === 'selftest.input'); m.model.input.frames = { count: 2, interval_s };
+    s.shape = [2, 1, 32, 32]; s.bytes = Buffer.concat([Buffer.from(new Float32Array(1024).fill(9).buffer), s.bytes]); fn(m, s); });
+  const iv = { min: 0.5, max: 60 }, two2 = await parse(clip2(iv));
+  record('input.frames.count 2 with interval_s {min, max}: loads, model.frames = the file\'s', two2.ok && json(two2.frames) === json({ count: 2, interval: iv }), json(two2));
+  refused('the same frames newest first', await parse(clip2(iv, (m, s) => { s.bytes = Buffer.concat([s.bytes.subarray(4096), s.bytes.subarray(0, 4096)]); })), 'R14', []);
+  refused('input.frames.count 2 without interval_s', await parse(clip2(undefined)), 'R6', ['input.frames.interval_s', 'is missing']);
+  refused('input.frames.count 2 with interval_s null', await parse(clip2(null)), 'R6', ['input.frames.interval_s']);
+  refused('input.frames.count 0', await parse(edit2(m => { m.model.input.frames.count = 0; })), 'R6', ['input.frames.count']);
+  refused('interval_s with min > max', await parse(clip2({ min: 3, max: 2 })), 'R6', ['input.frames.interval_s', 'min']);
+  refused('interval_s with min 0', await parse(clip2({ min: 0, max: 2 })), 'R6', ['input.frames.interval_s.min']);
+  refused('interval_s without max', await parse(clip2({ min: 1 })), 'R6', ['input.frames.interval_s.max', 'is missing']);
+  refused('interval_s with an unknown key', await parse(clip2({ ...iv, fps: 1 })), 'R6', ['input.frames.interval_s.fps', 'is not a contract-2 key']);
+  const one1 = m => { const s = m.tensors.find(t => t.name === 'selftest.input'); s.shape = [1, 1, 32, 32]; s.bytes = s.bytes.subarray(4096); };
+  refused('two frames with a self-test of one', await parse(clip2(iv, one1)), 'R11', ['selftest.input', '[1,1,32,32]', '[2, 1, h, w]']);
   refused('contract 1 with input.frames', await parse(edit1(m => { m.model.input.frames = { count: 1, interval_s: null }; })), 'R6', ['input.frames', 'is not a contract-1 key']);
   refused('contract 1 with an op scope', await parse(edit1(m => { m.model.graph.ops[0].scope = 'frame'; })), 'R8', ['enc0.conv0', 'scope']);
   refused('contract-2 op "bogus"', await parse(edit2(m => { m.model.graph.ops[3].op = 'bogus'; })), 'R7', ['"bogus"', 'enc1.conv0']);
@@ -237,6 +255,7 @@ try {
     window.__err = p => p.then(() => null, e => e.message);
   }, cc);
   const plan = await page.evaluate(async () => {
+    for (const loaded of segModels.values()) await loaded.gpuSelfTest;      // Load model starts it in the background, and it plans tiles too
     const m = await __ld(__cc), c = m.compiled, { canonicalTile: E, halo: h } = m.tiling, P = 1 << c.D, MiB = 1048576, js = JSON.stringify;
     const origPlan = segTilePlan, engine = await getGpuEngine(), gpu = !!(engine && engine.available);
     const limits = { maxStorageBufferBindingSize: 128 * MiB, maxBufferSize: 256 * MiB }, out = { gpu, why: engine && engine.reason, E, h, rows: [] };
@@ -487,15 +506,50 @@ try {
     out.len = [[8, 2, 4, 16, 12], [8, 1, 0, 32, 20], [8, 2, 8, 6, 9], [8, 2, 2 ** 40, 6, 9]].map(a => segAttnScratchLen(...a));
     return out;
   }).catch(e => ({ err: e.message, norm: [], attn: [], large: [], elem: [], len: [] }));
+  // segTAttn, called with offsets into guarded buffers: gaps of 777 between the T slots, NaN in the slots of unavailable frames
+  const mt = await page.evaluate(() => {
+    const logsig = g => (g >= 0 ? -Math.log1p(Math.exp(-g)) : g - Math.log1p(Math.exp(g)));
+    const naive = (q, kvg, avail, bias, C, heads, radius, W, H) => {
+      const T = kvg.length, d = C / heads, y = new Array(C * W * H).fill(0), at = (a, ch, yy, xx) => a[(ch * H + yy) * W + xx], toks = [];
+      for (let t = 0; t < T; t++) for (let ky = 0; ky < H; ky++) for (let kx = 0; kx < W; kx++) if (avail[t]) toks.push([t, ky, kx]);
+      for (let h = 0; h < heads; h++) for (let qy = 0; qy < H; qy++) for (let qx = 0; qx < W; qx++) {
+        const near = toks.filter(([, ky, kx]) => Math.abs(ky - qy) <= radius && Math.abs(kx - qx) <= radius), ch = Array.from({ length: d }, (_, e) => h * d + e);
+        const logit = near.map(([t, ky, kx]) => ch.reduce((s, c) => s + at(q, c, qy, qx) * at(kvg[t], c, ky, kx), 0) / Math.sqrt(d) + logsig(at(kvg[t], 2 * C, ky, kx)) + bias[h * T + (T - 1 - t)]);
+        const m = Math.max(...logit), e = logit.map(l => Math.exp(l - m)), s = e.reduce((p, v) => p + v, 0);
+        near.forEach(([t, ky, kx], j) => { for (const c of ch) y[(c * H + qy) * W + qx] += e[j] / s * at(kvg[t], C + c, ky, kx); });
+      }
+      return y; };
+    const rnd = mulberry32(77), uni = (n, a) => Float32Array.from({ length: n }, () => a * (2 * rnd() - 1)), rows = [];
+    const go = (W, H, radius, heads, avail, amp = 2) => {
+      const n = W * H, C = 4, T = avail.length, len = (2 * C + 1) * n, stride = len + 5, q = uni(C * n, amp), bias = uni(heads * T, 2);
+      const kvg = avail.map(() => { const a = uni(len, amp); for (let i = 2 * C * n; i < len; i++) a[i] = 10 * (2 * rnd() - 1); return a; });
+      const qb = new Float32Array(C * n + 6).fill(777); qb.set(q, 3);
+      const kb = new Float32Array(4 + T * stride).fill(777); kvg.forEach((a, t) => kb.set(avail[t] ? a : new Float32Array(len).fill(NaN), 4 + t * stride));
+      const wts = new Float32Array(heads * T + 4).fill(777); wts.set(bias, 2);
+      const dst = new Float32Array(C * n + 9).fill(777), want = naive(q, kvg, avail, bias, C, heads, radius, W, H);
+      segTAttn(qb, 3, kb, stride, 4, avail, C, heads, radius, W, H, T, wts, 2, dst, 5, new Float64Array(T * segAttnScratchLen(C, heads, 2 * radius + 1, W, H)));
+      const d = want.reduce((m, v, i) => { const e = Math.abs(dst[5 + i] - v); return e <= m || Number.isNaN(m) ? m : e; }, 0);
+      rows.push({ W, H, radius, heads, avail: avail.join(''), amp, d, guard: [...dst.slice(0, 5), ...dst.slice(5 + C * n)].every(v => v === 777) });
+    };
+    for (const [W, H] of [[5, 7], [1, 1], [6, 9], [9, 2]]) for (const radius of [0, 1, 3]) for (const heads of [1, 2, 4]) for (const a of [[1, 1, 1], [0, 1, 1], [1, 0, 1], [0, 0, 1], [1]]) go(W, H, radius, heads, a);
+    go(5, 3, 2 ** 40, 2, [1, 1]);                                                   // a radius past the tile = the whole tile
+    const plain = rows.length; for (const radius of [0, 1]) go(6, 5, radius, 2, [1, 1, 1], 40);   // logits in the thousands
+    return { rows, plain };
+  }).catch(e => ({ err: e.message, rows: [] }));
   const worst = l => Math.max(...l.map(r => (r.d === null ? NaN : r.d))).toExponential(2), near = r => r.d !== null && r.d <= 1e-6 && r.guard;
   record(`segInstanceNorm = the naive loops within 1e-6 at 5x7, 1x1, 6x9, 33x17 with act none, relu, sigmoid (max |Δ| ${worst(mic.norm)})`, mic.norm.length === 12 && mic.norm.every(near), json(mic));
   record('segInstanceNorm: a constant channel, and every channel of a 1x1 tile, gives exactly act(β)', mic.norm.length === 12 && mic.norm.every(r => r.beta), json(mic));
   record(`segAttn = the naive loops within 1e-6 at the same sizes, windows 0, 2, 4, 8 (partial ones included), heads 1, 2, 4 (max |Δ| ${worst(mic.attn)})`, mic.attn.length === 48 && mic.attn.every(near), json(mic));
   record(`segAttn with |q·k| = 80 and with logits of ±1000 stays finite and = the naive loops (max |Δ| ${worst(mic.large)})`, mic.large.length === 6 && mic.large.every(r => near(r) && r.finite), json(mic));
+  record(`segTAttn = naive loops within 1e-6 at 5x7, 1x1, 6x9, 9x2, radius 0, 1, 3 and past the tile, heads 1, 2, 4, one and three frames with four availabilities (max |Δ| ${worst(mt.rows.slice(0, mt.plain))})`,
+    mt.plain === 181 && mt.rows.slice(0, mt.plain).every(near), json(mt.err || mt.rows.filter(r => !near(r))));
+  record(`segTAttn with logits in the thousands stays finite and = naive loops within 1e-5 (max |Δ| ${worst(mt.rows.slice(mt.plain))})`,
+    mt.rows.length === 183 && mt.rows.slice(181).every(r => r.d !== null && r.d <= 1e-5 && r.guard), json(mt.err || mt.rows.slice(181)));
   record('segAdd (none, relu) and segMul (equal channels, one broadcast channel) = the f32 of the f64 sum or product', mic.elem.length === 16 && mic.elem.every(r => r.exact && r.guard), json(mic));
   record('segAttnScratchLen: window² or W·H, never more than the tokens of the tile', json(mic.len) === json([16, 640, 48, 54]), json(mic.len));
 
   const FILES = Object.entries(C2_FIXTURES).map(([name, f]) => [name, b64(readFileSync(f.model))]);
+  const TATTN = b64(readFileSync(C2_TEMPORAL['c2-tattn'].model)), ALL = [...FILES, ['c2-tattn', TATTN]];   // c2-tattn on one image: only the current frame available
   const ar = await page.evaluate(async files => {
     const out = {};
     for (const [name, b] of files) { const { compiled: c } = await __ld(b), without = { ...c, ops: c.ops.filter(o => o.op !== 'attn') };
@@ -534,14 +588,14 @@ try {
       }
     }
     return out;
-  }, FILES).catch(e => ({ err: e.message }));
-  for (const [name] of FILES) {
+  }, ALL).catch(e => ({ err: e.message }));
+  for (const [name] of ALL) {
     const r = wt[name] || [];
     record(`${name}: the workers = this thread bit for bit at ${r.map(q => `${q.W}x${q.H}`).join(', ')} (halo ${r[0]?.halo}); tilesRun +${r.map(q => q.used).join(', +')}`,
       r.length === 3 && r.every(q => q.maps && q.feat && q.finite && q.paths === 'cpu-workers,cpu-main' && q.used === q.tiles && q.same) && r[0].W < r[0].halo && r[0].H <= r[0].halo && r[2].tiles > 1, json(wt.err || r));
   }
 
-  const HELPERS = ['segAct', 'segInstanceNorm', 'segAdd', 'segMul', 'segAttn', 'segAttnScratchLen', 'segAttnScratchMax', 'segAllocArena', 'segForwardTile'];
+  const HELPERS = ['segAct', 'segInstanceNorm', 'segAdd', 'segMul', 'segAttn', 'segTAttn', 'segAttnScratchLen', 'segAttnScratchMax', 'segBufLen', 'segAllocArena', 'segForwardTile'];
   const pg = await page.evaluate(async names => {
     const src = segWorkerSource(), out = { missing: {} };
     const ping = async s => { const u = URL.createObjectURL(new Blob([s], { type: 'text/javascript' })), w = new Worker(u); try { return await pingWorker(w); } finally { w.terminate(); URL.revokeObjectURL(u); } };
@@ -562,9 +616,9 @@ try {
     for (const [name, b] of files) { let n = 0; const m = await __spy('segForwardTile', f => (...a) => { n++; return f(...a); }, () => loadSegModel(__file(b, name + '.safetensors')));
       out[name] = { loaded: !!m && segModels.has(m.key), pending: m && m.selfTest.pending, maxDiff: m && m.selftest.maxDiff, here: n }; segModels.clear(); syncSegMethodOptions(); }
     return out;
-  }, FILES).catch(e => ({ err: e.message }));
-  record('Load model: every c2 fixture passes its self-test in the worker (no forward pass on this thread)',
-    !ld.err && FILES.every(([k]) => ld[k].loaded && ld[k].pending === false && ld[k].maxDiff <= 1e-4 && ld[k].here === 0), json(ld));
+  }, ALL).catch(e => ({ err: e.message }));
+  record('Load model: every c2 fixture, c2-tattn with its three frames included, passes its self-test in the worker (no forward pass on this thread)',
+    !ld.err && ALL.every(([k]) => ld[k].loaded && ld[k].pending === false && ld[k].maxDiff <= 1e-4 && ld[k].here === 0), json(ld));
 
   // C = 130 in one head; its OOD feature is a conv of its own, since the GPU leaves a graph that taps the sigmoid head to the CPU anyway
   const wideHead = readSegModel(synth('2', { ops: [conv('f', 'input', 1, 2), conv('a', 'input', 1, 391), { id: 'x', op: 'attn', in: ['a'], heads: 1, window: 4 }, conv('head', 'x', 130, 2)] }));
@@ -626,14 +680,141 @@ try {
     ['a weight tensor on an add', { ops: two(3, add), extra: t => [t('x.weight', [3], [1, 1, 1])] }, 'R11', ['x.weight', 'an add op']],
     ['a bias tensor on a mul', { ops: two(3, mul), extra: t => [t('x.bias', [3], [1, 1, 1])] }, 'R11', ['x.bias', 'a mul op']],
     ['a weight tensor on an attn', { ops: one(13, 4, attn), extra: t => [t('x.weight', [3], [1, 1, 1])] }, 'R11', ['x.weight', 'an attn op']],
-    ['tattn', { ops: two(3, { op: 'tattn', heads: 1, radius: 0 }) }, 'R7', ['"tattn"', 'node x', 'conv2d, maxpool2d, upsample2d, concat, instance_norm, add, mul, attn']],
+    ['an op this build does not run', { ops: two(3, { op: 'gelu' }) }, 'R7', ['"gelu"', 'node x', 'conv2d, maxpool2d, upsample2d, concat, instance_norm, add, mul, attn, tattn)']],
     ['a concat of the input', { ops: [conv('a', 'input', 1, 3), { id: 'x', op: 'concat', in: ['a', 'input'] }, conv('head', 'x', 4, 2)] }, 'R9', ['node x', 'concat']],
   ]) refused(label, await parse(synth('2', spec)), code, parts);
-  for (const [name, spec] of [['instance_norm', { ops: one(3, 3, norm), extra: gb() }], ['add', { ops: two(3, add) }], ['mul', { ops: two(3, mul) }], ['attn', { ops: one(13, 4, attn) }]])
+  for (const [name, spec] of [['instance_norm', { ops: one(3, 3, norm), extra: gb() }], ['add', { ops: two(3, add) }], ['mul', { ops: two(3, mul) }], ['attn', { ops: one(13, 4, attn) }], ['tattn', { ops: two(7, { op: 'tattn', heads: 1, radius: 0 }) }]])
     refused(`contract 1 with ${name}`, await parse(synth('1', spec)), 'R7', [`"${name}"`, 'node x', 'which contract 1 does not have']);
   const edited = (name, fn) => { const m = readSegModel(readFileSync(C2_FIXTURES[name].model)); fn(m); return writeSegModel(m); };
   refused('ood.feature on an instance_norm', await parse(edited('c2-norm', m => { m.model.ood.feature = 'enc0.norm'; })), 'R9', ['enc0.norm', 'ood.feature', 'conv2d']);
   refused('an output from an add', await parse(edited('c2-addmul', m => { m.model.graph.outputs[0].from = 'dec0.add'; })), 'R9', ['dec0.add', 'conv2d']);
+  // tattn and scope, two frames: q (4 channels) and kv (2·4+1), both frame-scope, then x = tattn and the head once
+  const fr = o => ({ ...o, scope: 'frame' }), headX = conv('head', 'x', 4, 2), bt = (shape = [2, 2]) => t => [t('x.bias_t', shape, new Array(shape[0] * shape[1]).fill(0))];
+  const tops = ({ q = fr(conv('q', 'input', 1, 4)), kv = fr(conv('kv', 'input', 1, 9)), x = {}, rest = [headX] } = {}) =>
+    [q, kv, { id: 'x', op: 'tattn', in: ['q', 'kv'], heads: 2, radius: 1, ...x }, ...rest].filter(Boolean);
+  const temporal = (g, more = {}) => synth('2', { frames: 2, extra: bt(), ops: tops(g), ...more });
+  const kvCat = [fr(conv('k', 'input', 1, 8)), fr(conv('g', 'input', 1, 1)), fr({ id: 'kv', op: 'concat', in: ['k', 'g'] })];
+  // clip-scope y and frame-scope r read kv, the tensor tattn reads: both must get the current frame's instance of it
+  const readers = [fr(conv('q', 'input', 1, 1)), fr(conv('kv', 'input', 1, 3)), { id: 'x', op: 'tattn', in: ['q', 'kv'], heads: 1, radius: 0 }, conv('y', 'kv', 3, 1), fr(conv('r', 'kv', 3, 1)),
+    { id: 's', op: 'add', in: ['x', 'y'], act: 'none' }, { id: 'u', op: 'add', in: ['s', 'r'], act: 'none' }, conv('head', 'u', 1, 2)];
+  const f0 = xx, f1 = xx.map((v, i) => Math.fround(Math.cos(3 * i))), mixed = f0.map((v, i) => 1 / (1 + Math.exp(-((v + f1[i]) / 2 + 2 * f1[i]))));
+  for (const [label, buf] of [
+    ['tattn of a 4-channel and a 9-channel frame-scope conv, heads 2, radius 1', temporal()], ['tattn, heads 4, radius 0', temporal({ x: { heads: 4, radius: 0 } }, { extra: bt([4, 2]) })],
+    ['tattn with scope "clip" written out', temporal({ x: { scope: 'clip' } })], ['tattn whose key/value source is a concat', synth('2', { frames: 2, extra: bt(), ops: [...kvCat, ...tops({ kv: null })] })],
+    ['a clip-scope and a frame-scope op reading tattn\'s key/value source (the self-test expects mean(f0, f1) + 2·f1)', synth('2', { frames: 2, ops: readers, extra: t => [t('x.bias_t', [1, 2], [0, 0])],
+      weight: (o, i) => (o.id === 'q' ? 0 : o.id === 'head' ? 1 : +(i === 1)), input: [...f0, ...f1], output: [...mixed, ...mixed] })],
+  ]) { const r = await parse(buf); record(`control, ${label}: loads`, r.ok, json(r)); }
+  const setOut = buf => { const m = readSegModel(buf); m.model.graph.outputs[0] = { ...m.model.graph.outputs[0], from: 'kv' }; return writeSegModel(m); };
+  const raw = (name, dtype, shape, bytes) => () => [{ name, dtype, shape, bytes: Buffer.alloc(bytes) }];
+  for (const [label, buf, code, parts] of [
+    ['a frame-scope op reading a clip-scope one', synth('2', { frames: 2, ops: [conv('a', 'input', 1, 3), fr(conv('b', 'a', 3, 3)), conv('head', 'b', 3, 2)] }), 'R9', ['node b', '"a"', 'frame-scope']],
+    ['tattn with scope "frame"', temporal({ x: { scope: 'frame' } }), 'R9', ['node x', 'tattn', 'clip']],
+    ['tattn with a clip-scope query source', temporal({ q: conv('q', 'input', 1, 4) }), 'R9', ['node x', 'tattn', '"q"', 'frame-scope']],
+    ['tattn with a clip-scope key/value source', temporal({ kv: conv('kv', 'input', 1, 9) }), 'R9', ['node x', 'tattn', '"kv"', 'frame-scope']],
+    ['tattn reading the input', temporal({ q: null, kv: fr(conv('kv', 'input', 1, 3)), x: { in: ['input', 'kv'], heads: 1 }, rest: [conv('head', 'x', 1, 2)] }), 'R9', ['node x', 'tattn', '"input"', 'frame-scope']],
+    ['tattn with one input', temporal({ q: null, x: { in: ['kv'] } }), 'R8', ['node x', 'tattn takes two inputs']],
+    ['tattn of 4 and 8 channels', temporal({ kv: fr(conv('kv', 'input', 1, 8)) }), 'R9', ['node x', 'tattn', '2C+1 = 9', '8']],
+    ['tattn at two levels', synth('2', { frames: 2, D: 1, extra: bt(), ops: [fr({ id: 'p', op: 'maxpool2d', in: ['input'] }), ...tops({ kv: fr(conv('kv', 'p', 1, 9)) })] }), 'R9', ['node x', 'tattn', 'levels 0 and 1']],
+    ['tattn, C 4 with heads 3', temporal({ x: { heads: 3 } }), 'R9', ['node x', 'tattn', 'heads 3', '4']],
+    ['tattn, heads 0', temporal({ x: { heads: 0 } }), 'R8', ['node x', 'heads=0', 'tattn']],
+    ['tattn, radius -1', temporal({ x: { radius: -1 } }), 'R8', ['node x', 'radius=-1', 'tattn']],
+    ['tattn, radius 1.5', temporal({ x: { radius: 1.5 } }), 'R8', ['node x', 'radius=1.5', 'tattn']],
+    ['tattn without radius', temporal({ x: { radius: undefined } }), 'R8', ['node x', 'radius', 'tattn']],
+    ['tattn with a window key', temporal({ x: { window: 4 } }), 'R8', ['node x', 'window=4']],
+    ['tattn without bias_t', temporal({}, { extra: () => [] }), 'R11', ['x.bias_t', 'missing', 'tattn']],
+    ['bias_t [2,3] for heads 2 and 2 frames', temporal({}, { extra: bt([2, 3]) }), 'R11', ['x.bias_t', '[2,3]', '[2,2]']],
+    ['bias_t in F16', temporal({}, { extra: raw('x.bias_t', 'F16', [2, 2], 8) }), 'R11', ['x.bias_t', 'tattn', 'F32']],
+    ['bias_t in I8', temporal({}, { extra: raw('x.bias_t', 'I8', [2, 2], 4) }), 'R11', ['x.bias_t', 'tattn', 'F32']],
+    ['a bias_t on a conv2d', temporal({}, { extra: t => [...bt()(t), t('q.bias_t', [2, 2], [0, 0, 0, 0])] }), 'R11', ['q.bias_t']],
+    ['a weight tensor on a tattn', temporal({}, { extra: t => [...bt()(t), t('x.weight', [2, 2], [0, 0, 0, 0])] }), 'R11', ['x.weight', 'a tattn op']],
+    ['the key/value source of a tattn in a concat', temporal({ rest: [{ id: 'cat', op: 'concat', in: ['x', 'kv'] }, conv('head', 'cat', 13, 2)] }), 'R9', ['node kv', 'tattn x', 'concat']],
+    ['the query source of a tattn in a concat', temporal({ rest: [{ id: 'cat', op: 'concat', in: ['x', 'q'] }, conv('head', 'cat', 8, 2)] }), 'R9', ['node q', 'tattn x', 'concat']],
+    ['the key/value source of a tattn as ood.feature', temporal({}, { feature: 'kv' }), 'R9', ['node kv', 'tattn x', 'ood.feature']],
+    ['the query source of a tattn as ood.feature', temporal({}, { feature: 'q' }), 'R9', ['node q', 'tattn x', 'ood.feature']],
+    ['the key/value source of a tattn as an output', setOut(temporal()), 'R9', ['node kv', 'output "foreground"']],
+    ['a frame-scope output', synth('2', { frames: 2, ops: [fr(conv('a', 'input', 1, 3)), fr(conv('head', 'a', 3, 2))] }), 'R9', ['node head', 'output "foreground"', 'clip-scope']],
+  ]) refused(label, await parse(buf), code, parts);
+
+  // 11. Several frames. m1: the same model for one frame (bias_t's column 0, the current frame, the [0,0,1] case as its self-test).
+  // cat: its key/value conv split into two convs and a concat. tif: a 48x40 image for analyze().
+  const TC = JSON.parse(readFileSync(C2_TEMPORAL['c2-tattn'].cases, 'utf8')), TM = readSegModel(Buffer.from(TATTN, 'base64')), TW = 40, TH = 32, frameBytes = 4 * TW * TH;
+  const tensorOf = (m, name) => m.tensors.find(t => t.name === name);
+  const M1 = cloneSegModel(TM), bias3 = tensorOf(M1, 'bott.tattn.bias_t'), in3 = tensorOf(M1, 'selftest.input');
+  M1.model.input.frames = { count: 1, interval_s: null };
+  bias3.shape = [2, 1]; bias3.bytes = Buffer.concat([bias3.bytes.subarray(0, 4), bias3.bytes.subarray(12, 16)]);
+  in3.shape = [1, 1, TH, TW]; in3.bytes = in3.bytes.subarray(2 * frameBytes);
+  tensorOf(M1, 'selftest.output').bytes = Buffer.from(TC.cases[2].output, 'base64');
+  const MC = cloneSegModel(TM), kvi = MC.model.graph.ops.findIndex(o => o.id === 'bott.kvg'), kvw = tensorOf(MC, 'bott.kvg.weight'), kvb = tensorOf(MC, 'bott.kvg.bias');
+  MC.model.graph.ops.splice(kvi, 1, fr({ ...conv('bott.kv', 'bott', 8, 16) }), fr({ ...conv('bott.g', 'bott', 8, 1) }), fr({ id: 'bott.kvg', op: 'concat', in: ['bott.kv', 'bott.g'] }));
+  MC.tensors = MC.tensors.filter(t => t !== kvw && t !== kvb).concat([['bott.kv', 0, 16], ['bott.g', 16, 17]].flatMap(([id, a, z]) => [
+    { name: id + '.weight', dtype: 'F16', shape: [z - a, 8, 1, 1], bytes: kvw.bytes.subarray(16 * a, 16 * z) }, { name: id + '.bias', dtype: 'F32', shape: [z - a], bytes: kvb.bytes.subarray(4 * a, 4 * z) }]));
+  const tp = await page.evaluate(async ({ b, b1, bc, avails, tif }) => {
+    const m = await __ld(b), c = m.compiled, { input, W, H } = m.selftest, n = W * H, frames = [0, 1, 2].map(t => input.slice(t * n, (t + 1) * n)), nan = new Float32Array(n).fill(NaN);
+    const at = (mm, fr, avail, arena) => segRunSync(segForwardTile(mm.compiled, mm.wts, null, W, H, arena, { frames: fr, avail })), run = (...a) => at(m, ...a);
+    const same = (p, q) => __eq(p.out, q.out) && __eq(p.feat, q.feat), thrown = f => { try { f(); return null; } catch (e) { return e.message; } }, id = i => c.ops[i].id, nameOf = b0 => c.ops.map(o => o.id).filter((_, i) => c.loc[i].buf === b0);
+    const out = { r14: m.selftest.maxDiff, W, H, sigmoid: c.outputs.every(q => q.act === 'sigmoid') };
+    const cur = avails.map(a => run(frames, a)); out.cases = cur.map(r => Array.from(r.out));
+    // the unavailable frames NaN, and an arena whose slots are NaN before the run
+    const arena = segAllocArena(c, W, H); for (const s of c.tSlotted) arena.bufs[s].fill(NaN);
+    out.nan = same(run([nan, nan, frames[2]], [false, false, true], arena), cur[2]);
+    out.nanOld = same(run([nan, frames[1], frames[2]], [false, true, true]), cur[1]) && same(run([null, null, frames[2]], [0, 0, 1]), cur[2]);
+    out.nanShows = !__eq(run([nan, frames[1], frames[2]], [1, 1, 1]).out, cur[0].out);   // the control: read, it changes the result
+    out.single = same(segRunSync(segForwardTile(c, m.wts, frames[2], W, H)), cur[2]);
+    out.dep = [[1, 1, 1], [0, 1, 1], [1, 0, 1], [0, 0, 1]].flatMap(a => { const r = run(frames, a);
+      return [0, 1, 2].map(t => ({ a: a.join(''), t, avail: !!a[t], changed: !__eq(r.out, run(frames.map((x, i) => (i === t ? x.map((v, k) => v + 0.3 * Math.sin(k)) : x)), a).out) })); });
+    out.throws = { avail: thrown(() => run(frames, [1, 1, 0])), short: thrown(() => run(frames.slice(1), [1, 1])), flags: thrown(() => run(frames, [1, 1])) };
+    // the feature tap is the frame-scope bott: its map is the current frame's
+    out.featCur = __eq(cur[0].feat, cur[2].feat) && !__eq(cur[0].feat, run([frames[2], frames[1], frames[0]], [1, 1, 1]).feat);
+    const pool = await getSegWorkerPool(), work = segWorkerRunners([pool[0]], m)[0]; out.workers = [];
+    for (let i = 0; i < 3; i++) out.workers.push(same(await work(null, W, H, { frames, avail: avails[i] }), cur[i]));
+    out.workersKeep = frames.every(f => f.length === n);                             // the caller's frames are copied, not transferred
+    out.workerThrows = await __err(work(null, W, H, { frames, avail: [1, 1, 0] }));
+    // one frame: the T = 1 file; the split key/value source
+    const m1 = await __ld(b1), mc = await __ld(bc);
+    out.one = { r14: m1.selftest.maxDiff, frames: m1.frames, same: same(segRunSync(segForwardTile(m1.compiled, m1.wts, frames[2], W, H)), cur[2]) };
+    out.split = avails.every((a, i) => same(at(mc, frames, a), cur[i])) && mc.compiled.tSlotted.length === 1;
+    // the plan: kvg alone holds T slots; the same graph for one frame is the measure of the growth
+    const c1 = m1.compiled, grow = cpu => segArenaBytes(c, 64, 64, cpu) - segArenaBytes(c1, 64, 64, cpu), made = segAllocArena(c, 64, 64);
+    out.plan = { T: c.frames.count, frameOps: c.frameOps.map(id), slotted: c.tSlotted.map(nameOf), qOwn: nameOf(c.loc[c.ops.findIndex(o => o.id === 'bott.q')].buf), gpu: grow(false), cpu: grow(true),
+      made: made.bufs.reduce((s, x) => s + x.byteLength, 0) + made.scr.pad.byteLength + made.scr.attn.byteLength === segArenaBytes(c, 64, 64, true) };
+    const kvBytes = 3 * 4 * 17 * 32 * 32, kvOnly = { ...c, bufs: [c.bufs[c.tSlotted[0]]] }; out.maxBuf = [segPickTile(kvOnly, 64, 64, Infinity, false, kvBytes), segPickTile(kvOnly, 64, 64, Infinity, false, kvBytes - 4)];
+    const st = (await __ld(__cc)).compiled; out.static = [st.frames.count, st.tSlotted.length, st.frameOps.length];
+    // one image through the core: the network input is the current self-test frame (segNormalise() replaced)
+    const core = opts => { const lines = []; return __spy('segNormalise', () => () => frames[2].slice(), () => segmentWithModelCore(m, frames[2], W, H, { pxnm: 100, onLog: s => lines.push(s), ...opts }))
+      .then(r => ({ out: Float32Array.from([...r.maps.fg, ...r.maps.dist]), path: r.info.path, lines })); };
+    const cpu = await core({}); out.core = Array.from(cpu.out); out.corePath = cpu.path;
+    const engine = await getGpuEngine();
+    if (engine && engine.available) { const r1 = await core({ useGpu: true }), r2 = await core({ useGpu: true });
+      out.gpu = { gpuOk: m.gpuOk, paths: [r1.path, r2.path], same: __eq(r1.out, cpu.out) && __eq(r2.out, cpu.out), lines: [...r1.lines, ...r2.lines].filter(l => l.startsWith('!!!') && l.includes('GPU')), alive: engine.available };
+    } else out.gpuSkip = (engine && engine.reason) || 'no WebGPU adapter or device';
+    const an = await window.webSMLM.analyze({ file: __file(tif, 'movie.tif'), segmentationModel: __file(b, 'c2-tattn.safetensors'), segmentationSource: __file(tif, 'source.tif'), pxnm: 100, useGpu: false, onLog: () => {} });
+    out.analyze = [an.segmentation.path, an.segmentation.w];
+    return out;
+  }, { b: TATTN, b1: b64(writeSegModel(M1)), bc: b64(writeSegModel(MC)), avails: TC.cases.map(k => k.avail), tif }).catch(e => ({ err: e.message }));
+  const kit = TC.cases.map(k => { const u = Uint8Array.from(Buffer.from(k.output, 'base64')); return new Float32Array(u.buffer); });
+  const row = (id, fn) => { let ok = false; try { ok = !tp.err && !!fn(); } catch { /* a missing part fails the row */ } record(id, ok, json({ ...tp, cases: undefined, core: undefined })); };
+  const gates = tp.err ? [] : tp.cases.map((o, i) => gate2a(o, kit[i], { sigmoid: true })), coreGate = tp.err ? {} : gate2a(tp.core, kit[2], { sigmoid: true });
+  row(`c2-tattn loads: R14 runs its three frames against selftest.output (max |Δ| ${tp.r14?.toExponential(2)} ≤ 1e-4)`, () => tp.r14 > 0 && tp.r14 <= 1e-4 && tp.sigmoid && tp.W === TW && tp.H === TH);
+  row('the cases file covers all frames, two frames and the current frame alone', () => json(TC.cases.map(k => k.avail)) === '[[1,1,1],[0,1,1],[0,0,1]]' && kit.every(k => k.length === 2 * TW * TH));
+  TC.cases.forEach((k, i) => row(`c2-tattn, frames available ${json(k.avail)}: the clip forward = the kit's PyTorch (max |Δ| ${gates[i]?.max.toExponential(2)} ≤ 1e-4, p99 ${gates[i]?.p99.toExponential(2)} ≤ 2e-5)`, () => gates[i].pass));
+  row('an unavailable frame and its slot are never read: NaN or no image there, NaN in the arena\'s slots, the same bits', () => tp.nan && tp.nanOld && tp.nanShows);
+  row('dependence set: changing a frame changes the output exactly when that frame is available', () => tp.dep.length === 12 && tp.dep.every(d => d.changed === d.avail));
+  row('one image without a clip = the clip with only the current frame available, bit for bit', () => tp.single);
+  row('a clip without its current frame, or with the wrong number of frames or flags, throws', () => /current/.test(tp.throws.avail) && /3 frames/.test(tp.throws.short) && /3 frames/.test(tp.throws.flags));
+  row('the feature map of a frame-scope tap is the current frame\'s', () => tp.featCur);
+  row('clips in a worker = this thread bit for bit in the three cases; the frames are copied, a clip without its current frame is an error there too', () => tp.workers.length === 3 && tp.workers.every(Boolean) && tp.workersKeep && /current/.test(tp.workerThrows));
+  row('all past frames unavailable = the same model for one frame (count 1, bias_t [heads, 1]), bit for bit', () => tp.one.same && tp.one.r14 <= 1e-4 && tp.one.frames.count === 1);
+  row('a key/value source that is a concat of two convs: the same bits in the three cases', () => tp.split);
+  row('T slots for the key/value source only: c.tSlotted is bott.kvg\'s buffer, bott.q has one of its own, c.frameOps = the frame-scope ops in graph order',
+    () => tp.plan.T === 3 && json(tp.plan.slotted) === '[["bott.kvg"]]' && json(tp.plan.qOwn) === '["bott.q"]' && json(tp.plan.frameOps) === json(TM.model.graph.ops.filter(o => o.scope === 'frame').map(o => o.id)));
+  row('segArenaBytes grows by two slots of 17x32x32 floats (CPU: and 18 token logits) over the one-frame model, and is what segAllocArena allocates', () => tp.plan.gpu === 2 * 4 * 17 * 32 * 32 && tp.plan.cpu === tp.plan.gpu + 8 * 18 && tp.plan.made);
+  row('segPickTile holds a buffer with its T slots against the single-buffer limit', () => json(tp.maxBuf) === '[64,null]');
+  row('a one-frame model has no slots and no frame-scope ops', () => json(tp.static) === '[1,0,0]');
+  row(`segmentWithModelCore on one image = the [0,0,1] case (max |Δ| ${coreGate.max?.toExponential(2)} ≤ 1e-4), in the workers`, () => coreGate.max <= 1e-4 && tp.corePath === 'cpu-workers');
+  row('analyze() with c2-tattn segments one image', () => json(tp.analyze) === '["cpu-workers",48]');
+  if (tp.gpuSkip) { gpuSkip = gpuSkip || tp.gpuSkip; results.push({ id: 'a tattn model falls back from the GPU to the CPU', skipped: true, detail: tp.gpuSkip }); console.log(`  SKIP the tattn GPU fall-back NOT checked: ${tp.gpuSkip}`); }
+  else row('until the GPU has a tattn kernel: two runs with Use GPU acceleration on give the CPU result, one !!! line names the op', () => tp.gpu.gpuOk === false && json(tp.gpu.paths) === '["cpu-workers","cpu-workers"]'
+    && tp.gpu.same && tp.gpu.alive && tp.gpu.lines.length === 1 && tp.gpu.lines[0].includes('tattn') && tp.gpu.lines[0].includes('using the CPU for this model'));
 } finally { await browser.close(); }
 
 writeResults('test-segmodel-c2', { results });

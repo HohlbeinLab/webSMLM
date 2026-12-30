@@ -12010,7 +12010,8 @@ function fftWorkerSource(){
 
 // Segmentation-model workers (MODULE: segmodel): their own family, never the detect/fit pool. Each holds
 // only the selected model. Messages: {ping} -> {pong}; {segInit, key, compiled, wts} replaces the held model;
-// {segTile, seq, key, tile, EW, EH} -> {seq, out, feat} (both transferred) or {seq, err}; another key than
+// {segTile, seq, key, tile, EW, EH, clip} -> {seq, out, feat} (both transferred) or {seq, err}, clip (segForwardTile()'s, the
+// tile's frames) only for a model of several frames, tile then null; another key than
 // the held one -> {seq, err:'model not loaded'}. The tile arena is reused for any tile no larger than it;
 // {segFree} drops it (the weights stay), {segStat, seq} -> {seq, key, arena:[EW, EH] or null}. Post-processing
 // (segPostRun()): {segPost, seq, fg, dist, w, h, fgThreshold, hMin, minAreaPx} -> {seq, labels, areas, ms}, the same
@@ -12020,8 +12021,8 @@ const SEG_WORKER_PRELUDE="let _segNet=null;";
 function segWorkerSource(){
   const body=[segAct.toString(), segConvScratchNeed.toString(), segConvScratchLen.toString(), segConv2dCHW.toString(),
     segConvRow3.toString(), segConvRow1.toString(), segMaxPool2.toString(), segUpsample2.toString(),
-    segInstanceNorm.toString(), segAdd.toString(), segMul.toString(), segAttn.toString(), segAttnScratchLen.toString(), segAttnScratchMax.toString(),
-    segAllocArena.toString(), segForwardTile.toString(), segRunSync.toString(),
+    segInstanceNorm.toString(), segAdd.toString(), segMul.toString(), segAttn.toString(), segTAttn.toString(), segAttnScratchLen.toString(), segAttnScratchMax.toString(),
+    segBufLen.toString(), segAllocArena.toString(), segForwardTile.toString(), segRunSync.toString(),
     segPostDistanceWatershed.toString(), hWatershedLabels.toString(), segLabelAreas.toString(), `const SEG_DW_SCALE=${SEG_DW_SCALE};`,
     segPostFlowTracking.toString(), `const SEG_FLOW_SCALE=${SEG_FLOW_SCALE};`,
     `onmessage=function(e){
@@ -12036,14 +12037,17 @@ function segWorkerSource(){
           const up=function(a,w,h){ const o=new Float32Array(4*w*h); segUpsample2(Float32Array.from(a),0,1,w,h,true,o,0); return Array.from(o).join(); };
           if(up([1,2,3,4],2,2)!=='1,1.25,1.75,2,1.5,1.75,2.25,2.5,2.5,2.75,3.25,3.5,3,3.25,3.75,4') throw new Error('bilinear 2x2 self-test failed');
           if(up([1,2,0,3,4,0,0,0,0],3,3)!=='1,1.25,1.75,1.5,0.5,0,1.5,1.75,2.25,1.875,0.625,0,2.5,2.75,3.25,2.625,0.875,0,2.25,2.4375,2.8125,2.25,0.75,0,0.75,0.8125,0.9375,0.75,0.25,0,0,0,0,0,0,0') throw new Error('bilinear 3x3 self-test failed');
-          // Contract 2's ops as a graph through segForwardTile, so a helper missing here fails by name: four constant channels
-          // -> instance_norm (gives its betas 1, 2, 3, 0) -> attn (its v, 3) -> add with itself (6) -> mul of the norm by it.
+          // Contract 2's ops as a two-frame graph through segForwardTile, so a helper missing here fails by name. Per frame, four
+          // constant channels (1 in the first frame, 7 in the second) -> instance_norm (gives its betas 1, 2, 3, 0) -> attn (its v, 3)
+          // = q, and a conv = k 0, v (the frame's 1 or 7), gate 0. Then tattn (4, the frames' mean) -> add with itself (8) -> mul of the norm by it.
           const op2=function(id,op,ins,ch,cin,more){ return Object.assign({id, op, ins, k:0, act:'none', bilinear:false, level:0, ch, cin}, more); };
-          const g2={ops:[op2('n','instance_norm',[-1],4,4,{gOff:0, bOff:4}), op2('t','attn',[0],1,4,{heads:1, window:2}), op2('s','add',[1,1],1,0), op2('m','mul',[0,2],4,0)],
-            bufs:[4,4,1,1,4].map(function(ch){ return {uses:[[ch,0]]}; }), loc:[1,2,3,4].map(function(buf){ return {buf, ch:0}; }),
-            outputs:[0,1,2,3].map(function(channel){ return {op:3, channel, act:'none'}; }), featOp:3, featCh:4, featLevel:0, cin:4};
-          const r2=segRunSync(segForwardTile(g2, Float32Array.of(1,1,1,1,1,2,3,0), new Float32Array(24).fill(7), 3, 2, null));
-          if(r2.out.join()!=='6,6,6,6,6,6,12,12,12,12,12,12,18,18,18,18,18,18,0,0,0,0,0,0') throw new Error('contract-2 ops self-test failed');
+          const g2={ops:[op2('n','instance_norm',[-1],4,4,{gOff:0, bOff:4}), op2('q','attn',[0],1,4,{heads:1, window:2}), op2('kv','conv2d',[-1],3,4,{k:1, wOff:8, bOff:20}),
+              op2('t','tattn',[1,2],1,0,{heads:1, radius:1, btOff:23}), op2('s','add',[3,3],1,0), op2('m','mul',[0,4],4,0)],
+            bufs:[4,4,1,3,1,1,4].map(function(ch,i){ return i===3 ? {uses:[[ch,0]], slots:2} : {uses:[[ch,0]]}; }), loc:[1,2,3,4,5,6].map(function(buf){ return {buf, ch:0}; }),
+            outputs:[0,1,2,3].map(function(channel){ return {op:5, channel, act:'none'}; }), featOp:5, featCh:4, featLevel:0, cin:4, frames:{count:2}, frameOps:[0,1,2], tSlotted:[3]};
+          const w2=new Float32Array(25); w2.set([1,1,1,1,1,2,3,0]); w2[12]=1;
+          const r2=segRunSync(segForwardTile(g2, w2, null, 3, 2, null, {frames:[new Float32Array(24).fill(1), new Float32Array(24).fill(7)], avail:[true,true]}));
+          if(r2.out.join()!=='8,8,8,8,8,8,16,16,16,16,16,16,24,24,24,24,24,24,0,0,0,0,0,0') throw new Error('contract-2 ops self-test failed');
           // The post-processing chain (a missing helper only shows when it runs): two bumps in one foreground row, split by a gap.
           const pl=segPostDistanceWatershed(Float32Array.of(1,1,1,0,1,1,1), Float32Array.of(0.5,0.9,0.5,0,0.5,0.9,0.5), 7, 1, {fgThreshold:0.5, hMin:0.05, minAreaPx:1});
           if(segLabelAreas(pl).length!==3 || pl[1]!==1 || pl[5]!==2) throw new Error('watershed self-test failed');
@@ -12083,7 +12087,7 @@ function segWorkerSource(){
         if(!_segNet || _segNet.key!==d.key){ postMessage({seq:d.seq, err:'model not loaded'}); return; }
         try{
           if(!_segNet.arena || _segNet.arena.EW<d.EW || _segNet.arena.EH<d.EH) _segNet.arena=segAllocArena(_segNet.c,d.EW,d.EH);
-          const r=segRunSync(segForwardTile(_segNet.c,_segNet.wts,d.tile,d.EW,d.EH,_segNet.arena));
+          const r=segRunSync(segForwardTile(_segNet.c,_segNet.wts,d.tile,d.EW,d.EH,_segNet.arena,d.clip));
           postMessage({seq:d.seq, out:r.out, feat:r.feat},[r.out.buffer, r.feat.buffer]);
         }catch(err){ postMessage({seq:d.seq, err:String(err&&err.message||err)}); }
       }
@@ -12107,14 +12111,15 @@ async function getSegWorkerPool(){
   return _segPool;
 }
 // One tile runner per worker: (re)initialises the worker with this model when it holds another one;
-// a 'model not loaded' reply (the worker lost it) re-initialises once. The tile is copied before transfer
-// so a retry still has it.
+// a 'model not loaded' reply (the worker lost it) re-initialises once. The tile (or with a clip, segForwardTile()'s, its
+// available frames) is copied before transfer so a retry still has it.
 function segWorkerRunners(workers, model){
-  return workers.map(wk=>async (tile, EW, EH)=>{
+  return workers.map(wk=>async (tile, EW, EH, clip)=>{
     for(let attempt=0;;attempt++){
       if(wk._segKey!==model.key){ wk.postMessage({segInit:1, key:model.key, compiled:model.compiled, wts:model.wts}); wk._segKey=model.key; }
-      const t=tile.slice();
-      try{ const r=await dispatchSegWorker(wk, {segTile:1, key:model.key, tile:t, EW, EH}, [t.buffer]); return {out:r.out, feat:r.feat}; }
+      const t=clip ? null : tile.slice(), cl=clip && {frames:clip.frames.map((f,i)=>clip.avail[i] ? f.slice() : null), avail:clip.avail};
+      const given=cl ? cl.frames.filter(Boolean) : [t];
+      try{ const r=await dispatchSegWorker(wk, {segTile:1, key:model.key, tile:t, EW, EH, clip:cl}, given.map(f=>f.buffer)); return {out:r.out, feat:r.feat}; }
       catch(err){ if(attempt===0 && err.message==='model not loaded'){ wk._segKey=null; continue; } throw err; }
     }
   });
@@ -15021,8 +15026,7 @@ function segGpuCacheFor(engine, model, E, limits=engine.limits){
     ops.push(i); });
   const plan=segGpuWeightPlan(model, limits);
   if(!plan) throw new Error(segGpuWeightProblem(model, limits));
-  const bufs=c.bufs.map((b,i)=>{ let m=0; for(const [ch,lv] of b.uses) m=Math.max(m, ch*(E>>lv)*(E>>lv));
-    return engine.mkBuf(4*m, U.STORAGE|U.COPY_SRC|U.COPY_DST, `seg:${b.kind}${i}`); });
+  const bufs=c.bufs.map((b,i)=>engine.mkBuf(4*segBufLen(b,E,E), U.STORAGE|U.COPY_SRC|U.COPY_DST, `seg:${b.kind}${i}`));
   const weightBufs=plan.chunks.map(({byteOffset, byteLength}, k)=>{
     const b=engine.mkBuf(byteLength, U.STORAGE|U.COPY_DST, 'seg:weights'+k);
     engine.write(b, 0, model.wts.subarray(byteOffset/4, (byteOffset+byteLength)/4));
@@ -15165,13 +15169,14 @@ function segGpuAttnProblem(c){
 // GPU self-test (§7.6), started at load (warm-up: pipelines, weights) or by the first GPU-eligible run: the file's
 // selftest.input on the GPU, every output against selftest.output (segSelfTestDiff) and the feature map against
 // R14's (selftest.feat), so a difference in either keeps the model on the CPU. A model without selftest.feat
-// (not built by parseSegModel's R14) gets it from one CPU forward on this thread. Sets model.gpuOk; never throws.
+// (not built by parseSegModel's R14) gets it from one CPU forward on this thread. Of a clip the GPU gets the current frame,
+// all it can use: it has no tattn kernel, so a graph with that op fails here. Sets model.gpuOk; never throws.
 async function segGpuSelfTest(model, engine, onLog=log){
-  const s=model.selftest, c=model.compiled, fail=why=>{ model.gpuOk=false;
+  const s=model.selftest, c=model.compiled, clip=segSelfTestClip(c, s.input, s.W, s.H), image=clip ? clip.frames[clip.frames.length-1] : s.input, fail=why=>{ model.gpuOk=false;
     onLog(`!!! Segmentation model: the GPU path failed ${model.name}'s self-test (${why}) — using the CPU for this model.`); };
   try{
-    const r=await segForwardGpu(engine, model, s.input, s.W, s.H);           // maps: n_out×H×W, as selftest.output
-    const ref=s.feat || (await segRunAsync(segForwardTile(c, model.wts, s.input, s.W, s.H))).feat;
+    const r=await segForwardGpu(engine, model, image, s.W, s.H);             // maps: n_out×H×W, as selftest.output
+    const ref=s.feat || (await segRunAsync(segForwardTile(c, model.wts, s.input, s.W, s.H, null, clip))).feat;
     const o=segSelfTestDiff(c, r.maps, s.output, model.desc.parity);
     // the feature map at §4.6's own GPU tolerance, whatever parity the file declares
     const f=segSelfTestDiff({outputs:[{act:'none'}]}, r.feat, ref, {atol:1e-4, rtol:1e-3});
@@ -22203,7 +22208,7 @@ function segOodScore(windows, mean, std, ref, nRef, k){
 
 function segFail(code, ...args){ const e=new Error(code+': '+args.join(' | ')); e.segCode=code; e.segArgs=args; throw e; }
 // The refusal texts of §3.9 in one place (R7 with a third value: a contract-2 op this build does not run, the value listing
-// those it runs; R7f: a contract-2 model of several frames; R10p: unknown post-processing parameter; R10o: an output flow-tracking
+// those it runs; R10p: unknown post-processing parameter; R10o: an output flow-tracking
 // reads is missing; R13c/R13m/R13w: the operations, working-memory and weights checks of R13). Substituted values
 // are header text, so each is cut at 120 characters, has its control characters blanked (a model file cannot start
 // a line of its own in the log) and any run of three or more "!" spread out (the log marks every "!!!" as a warning).
@@ -22226,7 +22231,6 @@ function segRefusal(code, file, ...a){
     case 'R6':  return `${m} has an invalid model description (${a[0]}: ${a[1]}) — re-export it with tools/segmodel.`;
     case 'R7':  return a[2]===undefined ? `${m} uses op "${a[0]}" (node ${a[1]}), which contract 1 does not have — export with conv2d, maxpool2d, upsample2d and concat only.`
       : `${m} uses op "${a[0]}" (node ${a[1]}), which this build does not run (it runs ${a[2]}) — update webSMLM.`;
-    case 'R7f': return `${m} reads several frames at a time: this build runs one frame per model, not ${a[0]} — update webSMLM.`;
     case 'R8':  return `${m} node ${a[0]}: ${a[1]}=${a[2]} is not supported — ${a[3]}`;
     case 'R9':  return `${m} has an invalid graph (node ${a[0]}: ${a[1]}) — re-export it with tools/segmodel.`;
     case 'R10': return `${m} asks for post-processing "${a[0]}", which this build does not have (known: distance-watershed, flow-tracking) — update webSMLM.`;
@@ -22310,12 +22314,16 @@ function segValidateModel(desc, contract='1'){
   const inp=obj(desc,'input','');
   only(inp,c1 ? ['channels','modality','pixel_size_nm','normalisation','pad'] : ['channels','modality','pixel_size_nm','normalisation','pad','frames'],'input');
   check(inp,'channels','input',v=>v===1,'must be 1');
-  if(!c1){                                    // the current frame and count−1 earlier ones; this build runs one (R7f)
-    const fr=obj(inp,'frames','input'), FR='input.frames';
+  if(!c1){                                    // the current frame and count−1 earlier ones, interval_s seconds apart
+    const fr=obj(inp,'frames','input'), FR='input.frames', IV=FR+'.interval_s';
     only(fr,['count','interval_s'],FR);
     const n=check(fr,'count',FR,v=>isInt(v,1),'must be an integer ≥ 1');
-    if(n!==1) segFail('R7f',n);
-    check(fr,'interval_s',FR,v=>v===null,'must be null for one frame');
+    if(n===1) check(fr,'interval_s',FR,v=>v===null,'must be null for one frame');
+    else {
+      const iv=check(fr,'interval_s',FR,segIsObj,'must be {min, max} for more than one frame'), sec=k=>check(iv,k,IV,v=>isNum(v) && v>0,'must be a number > 0');
+      only(iv,['min','max'],IV);
+      if(sec('min')>sec('max')) bad(IV,'min must not be above max');
+    }
     const t=obj(desc,'tiling','');
     only(t,['canonical_tile','halo'],'tiling');
     for(const k of ['canonical_tile','halo']) check(t,k,'tiling',v=>isInt(v,1),'must be an integer ≥ 1');
@@ -22407,10 +22415,12 @@ function segCheckTensorTable(desc, T, names, contract='1'){
   const norms=new Set(contract==='1' ? [] : desc.graph.ops.filter(o=>o.op==='instance_norm').map(o=>o.id+'.weight'));
   const fixed=['selftest.input','selftest.output','ood.mean','ood.std','ood.reference'], allowed=new Set(fixed);
   for(const o of desc.graph.ops) for(const s of ['weight','bias','weight_scale']) allowed.add(o.id+'.'+s);
-  for(const n of names) if(!allowed.has(n)) bad(n,'is not a contract-1 tensor name');
+  const biasT=new Set(contract==='1' ? [] : desc.graph.ops.filter(o=>o.op==='tattn').map(o=>o.id+'.bias_t'));
+  for(const n of names) if(!allowed.has(n) && !biasT.has(n)) bad(n,'is not a contract-1 tensor name');
   for(const n of names){
     const t=T[n];
     if(t.dtype!=='F32' && t.dtype!=='F16' && t.dtype!=='I8') bad(n,`dtype ${t.dtype} is not allowed`);
+    if(biasT.has(n) && t.dtype!=='F32') bad(n,'belongs to a tattn op, so it must be F32');
     if(n.endsWith('.bias') && t.dtype==='I8') bad(n,'must be F32 or F16');
     if(norms.has(n) && t.dtype==='I8') bad(n,'belongs to an instance_norm op, so it must be F32 or F16');
     if(n.endsWith('.weight') && t.dtype==='I8' && !T[n+'_scale']) bad(n,`I8 needs ${n}_scale`);
@@ -22434,13 +22444,13 @@ function segCheckTensorTable(desc, T, names, contract='1'){
 function segCheckTensorShapes(desc, c, dec, names){
   const bad=(n,why)=>segFail('R11',n,why), kind=new Map(c.ops.map(o=>[o.id,o.op]));
   for(const n of names){ const k=kind.get(n.replace(/\.(weight_scale|weight|bias)$/,''));
-    if(k && k!=='conv2d' && k!=='instance_norm') bad(n,`belongs to ${k==='add' || k==='attn' ? 'an' : 'a'} ${k} op, which has no weights`); }
+    if(k && k!=='conv2d' && k!=='instance_norm') bad(n,`belongs to ${k==='add' || k==='attn' ? 'an' : 'a'} ${k} op, which has ${k==='tattn' ? 'only a bias_t' : 'no weights'}`); }
   const shape=(n,want)=>{ if(dec[n].shape.join()!==want.join()) bad(n,`shape [${dec[n].shape}] should be [${want}]`); };
   shape('ood.mean',[c.featCh]); shape('ood.std',[c.featCh]); shape('ood.reference',[desc.ood.n_reference,c.featCh]);
   if(dec['ood.std'].data.some(v=>!(v>0))) bad('ood.std','values must be > 0');
-  const P=1<<c.D, si=dec['selftest.input'].shape;
-  if(si.length!==4 || si[0]!==1 || si[1]!==c.cin || [si[2],si[3]].some(v=>v%P || v<32 || v>256))
-    bad('selftest.input',`shape [${si}] should be [1, ${c.cin}, h, w] with h and w multiples of ${P} from 32 to 256`);
+  const P=1<<c.D, T=c.frames.count, si=dec['selftest.input'].shape;       // T frames, oldest first, the last the current one
+  if(si.length!==4 || si[0]!==T || si[1]!==c.cin || [si[2],si[3]].some(v=>v%P || v<32 || v>256))
+    bad('selftest.input',`shape [${si}] should be [${T}, ${c.cin}, h, w] with h and w multiples of ${P} from 32 to 256`);
   // contract 2: one tile on every device, or statistics over a tile (instance_norm, attn) would differ between them
   if(c.tiling && Math.max(si[2],si[3])>c.tiling.canonicalTile)
     bad('selftest.input',`shape [${si}] is larger than the canonical tile of ${c.tiling.canonicalTile} px, which the self-test must fit`);
@@ -22465,7 +22475,7 @@ function segSelfTestDiff(c, out, ref, parity){
 // Validates and loads one model file (§3.9): every failing step throws Error(<R message>) with .refusal = its code, in
 // the order R1–R3, then R0 (a contract-1 file's size cap: the contract is read first), R4–R14. Touches no DOM and no module state.
 // runSelfTest(model, input, W, H) → Promise<Float32Array> runs R14's forward pass elsewhere (a worker; it may set
-// model.selftest.feat); null = this thread. A contract-2 file's R14 has no operations bound (R13c), so it can be long:
+// model.selftest.feat) on selftest.input, all its frames; null = this thread. A contract-2 file's R14 has no operations bound (R13c), so it can be long:
 // deferSelfTest leaves that one to the caller (model.selfTest = {pending:true}; loadSegModel()).
 // availBytes/copies: R13's weights check. R13m's budget is cpuArenaBudget for contract 1, cpuHardBudget for contract 2.
 // R13 and R13c bound contract 1 only.
@@ -22534,9 +22544,14 @@ async function parseSegModel(buf, name, {onLog=()=>{}, maxFileBytes=SEG_MAX_FILE
   segJudgeSelfTest(model, runSelfTest ? await runSelfTest(model,model.selftest.input,model.selftest.W,model.selftest.H) : await segLocalSelfTest(model));
   return model;
 }
+// selftest.input ([T, cin, H, W], oldest frame first) as segForwardTile()'s clip, every frame available; undefined for a one-frame model.
+function segSelfTestClip(c, input, W, H){
+  const T=c.frames.count, n=c.cin*W*H;
+  return T>1 ? {frames:Array.from({length:T},(_,t)=>input.subarray(t*n,(t+1)*n)), avail:new Array(T).fill(true)} : undefined;
+}
 // R14's forward pass on this thread → its output, or null when stopped; keeps the feature map (selftest.feat).
 async function segLocalSelfTest(model, shouldStop){
-  const s=model.selftest, t=await segRunAsync(segForwardTile(model.compiled,model.wts,s.input,s.W,s.H),shouldStop);
+  const s=model.selftest, c=model.compiled, t=await segRunAsync(segForwardTile(c,model.wts,s.input,s.W,s.H,null,segSelfTestClip(c,s.input,s.W,s.H)),shouldStop);
   if(!t) return null;
   s.feat=t.feat; return t.out;
 }
@@ -22551,20 +22566,24 @@ function segJudgeSelfTest(model, out){
 // packed weights; the buffer plan; tiling (contract 2's {canonicalTile, halo}, else null). tensors: name ->
 // {data: Float32Array, shape}. Contract 2 (design v3 §4.5, §4.7) has no op-count, channel (4096) or level-6 cap,
 // levels up to 16, and everything here linear in the op count (log for the scratch slots).
+// Several frames (input.frames.count = T): frames.count; frameOps, the frame-scope ops in graph order, which run once per
+// available frame; tSlotted, the buffers with one slot per frame (bufs[b].slots = T, slot τ at τ times the size of its one
+// use, oldest first): the key/value sources of the tattn ops, the only tensors read from earlier frames. Every other reader
+// (a clip-scope op, an output, the feature tap) gets the current frame's instance.
 function segCompileGraph(desc, tensors, contract='1'){
-  const g=desc.graph, cinIn=desc.input.channels, idx=new Map(), ops=[], c1=contract==='1';
+  const g=desc.graph, cinIn=desc.input.channels, idx=new Map(), ops=[], c1=contract==='1', T=c1 || !desc.input.frames ? 1 : desc.input.frames.count, frameOps=[], isFrame=[];
   const consumers=[];                                   // per op: indices of ops reading it
   const OPS={conv2d:['id','op','in','cin','cout','k','act'], maxpool2d:['id','op','in'],
              upsample2d:['id','op','in','mode','align_corners'], concat:['id','op','in'],
-             ...(c1 ? {} : {instance_norm:['id','op','in','act'], add:['id','op','in','act'], mul:['id','op','in'], attn:['id','op','in','heads','window']})};
+             ...(c1 ? {} : {instance_norm:['id','op','in','act'], add:['id','op','in','act'], mul:['id','op','in'], attn:['id','op','in','heads','window'], tattn:['id','op','in','heads','radius']})};
   g.ops.forEach((o,i)=>{
     const known=Object.prototype.hasOwnProperty.call(OPS,o.op) ? OPS[o.op] : null;   // own keys only: an op "constructor" is unknown
     if(!known) segFail('R7', o.op, o.id, ...(c1 ? [] : [Object.keys(OPS).join(', ')]));
     for(const k of Object.keys(o)) if(!known.includes(k) && (c1 || k!=='scope')) segFail('R8', o.id, k, JSON.stringify(o[k]), `remove it (contract ${contract} has no such parameter)`);
     if(!Array.isArray(o.in) || !o.in.length || !o.in.every(s=>typeof s==='string')) segFail('R8', o.id, 'in', JSON.stringify(o.in), 'list the input op ids');
-    const pair=o.op==='add' || o.op==='mul';
-    if(pair && o.in.length!==2) segFail('R8', o.id, 'in', JSON.stringify(o.in), `${o.op} takes two inputs`);
-    if(o.op!=='concat' && !pair && o.in.length!==1) segFail('R8', o.id, 'in', JSON.stringify(o.in), 'this op takes one input');
+    const pair=o.op==='add' || o.op==='mul', two=pair || o.op==='tattn';
+    if(two && o.in.length!==2) segFail('R8', o.id, 'in', JSON.stringify(o.in), `${o.op} takes two inputs`);
+    if(o.op!=='concat' && !two && o.in.length!==1) segFail('R8', o.id, 'in', JSON.stringify(o.in), 'this op takes one input');
     if(o.op==='concat' && o.in.length<2) segFail('R8', o.id, 'in', JSON.stringify(o.in), 'a concat takes two or more inputs');
     if(o.op==='conv2d'){
       if(o.k!==1 && o.k!==3) segFail('R8', o.id, 'k', JSON.stringify(o.k), 'export 1×1 or 3×3 convolutions');
@@ -22580,8 +22599,9 @@ function segCompileGraph(desc, tensors, contract='1'){
     }
     if(o.op==='instance_norm' && !['none','relu','sigmoid'].includes(o.act)) segFail('R8', o.id, 'act', JSON.stringify(o.act), 'instance_norm takes none, relu or sigmoid');
     if(o.op==='add' && o.act!=='none' && o.act!=='relu') segFail('R8', o.id, 'act', JSON.stringify(o.act), 'add takes none or relu');
+    if((o.op==='attn' || o.op==='tattn') && (!Number.isSafeInteger(o.heads) || o.heads<1)) segFail('R8', o.id, 'heads', JSON.stringify(o.heads), `${o.op} takes 1 or more heads`);
+    if(o.op==='tattn' && (!Number.isSafeInteger(o.radius) || o.radius<0)) segFail('R8', o.id, 'radius', JSON.stringify(o.radius), 'tattn takes an integer radius ≥ 0');
     if(o.op==='attn'){
-      if(!Number.isSafeInteger(o.heads) || o.heads<1) segFail('R8', o.id, 'heads', JSON.stringify(o.heads), 'attn takes 1 or more heads');
       const w=o.window;
       if(w!==0 && !(Number.isSafeInteger(w) && w>=1 && 2**Math.round(Math.log2(w))===w))
         segFail('R8', o.id, 'window', JSON.stringify(w), 'attn takes 0 (the whole tile) or a power of two');
@@ -22591,6 +22611,12 @@ function segCompileGraph(desc, tensors, contract='1'){
       if(!idx.has(s)) segFail('R9', o.id, `input "${s}" is not an earlier op`);
       return idx.get(s);
     });
+    isFrame[i]=!c1 && o.scope==='frame';
+    if(isFrame[i]) ins.forEach((j,k)=>{ if(j>=0 && !isFrame[j]) segFail('R9', o.id, `a frame-scope op reads "${o.in[k]}", which is not a frame-scope op`); });
+    if(o.op==='tattn'){
+      if(isFrame[i]) segFail('R9', o.id, 'tattn gives the current frame only, so its scope must be clip');
+      ins.forEach((j,k)=>{ if(j<0 || !isFrame[j]) segFail('R9', o.id, `tattn input "${o.in[k]}" is not a frame-scope op`); });
+    }
     const lv=ins.map(j=>j<0?0:ops[j].level), ch=ins.map(j=>j<0?cinIn:ops[j].ch);
     let level=lv[0], ch0=ch[0];
     if(o.op==='maxpool2d') level++;
@@ -22601,10 +22627,12 @@ function segCompileGraph(desc, tensors, contract='1'){
         : 'concat inputs must be outputs of ops other than concat');
       ch0=ch.reduce((a,b)=>a+b,0);
     }
-    if(pair){
-      if(lv[0]!==lv[1]) segFail('R9', o.id, `${o.op} inputs are at levels ${lv[0]} and ${lv[1]}, but must be at one level`);
-      if(ch[1]!==ch[0] && !(o.op==='mul' && ch[1]===1))
-        segFail('R9', o.id, `${o.op} inputs have ${ch[0]} and ${ch[1]} channels, but the second must have ${o.op==='mul' ? "the first's count or 1" : "the first's count"}`);
+    if(two && lv[0]!==lv[1]) segFail('R9', o.id, `${o.op} inputs are at levels ${lv[0]} and ${lv[1]}, but must be at one level`);
+    if(pair && ch[1]!==ch[0] && !(o.op==='mul' && ch[1]===1))
+      segFail('R9', o.id, `${o.op} inputs have ${ch[0]} and ${ch[1]} channels, but the second must have ${o.op==='mul' ? "the first's count or 1" : "the first's count"}`);
+    if(o.op==='tattn'){                         // in[0]: q (C channels); in[1]: k, v (C each) and one gate logit
+      if(ch[1]!==2*ch0+1) segFail('R9', o.id, `tattn inputs have ${ch0} and ${ch[1]} channels, but the second (k, v and a gate) must have 2C+1 = ${2*ch0+1}`);
+      if(ch0%o.heads) segFail('R9', o.id, `tattn has heads ${o.heads}, which does not divide its ${ch0} channels`);
     }
     if(o.op==='attn'){                          // q, k, v (C channels each) and one gate logit
       const C=(ch0-1)/3;
@@ -22620,7 +22648,8 @@ function segCompileGraph(desc, tensors, contract='1'){
     if(level>16) segFail('R9', o.id, `level ${level}, but levels are at most 16`);        // 1<<D stays exact
     idx.set(o.id, i);
     ops.push({id:o.id, op:o.op, ins, k:o.k||0, act:o.act||'none', bilinear:o.mode==='bilinear', level, ch:ch0, cin:ins.length===1?ch[0]:0,
-      ...(o.op==='attn' ? {heads:o.heads, window:o.window} : {})});
+      ...(o.op==='attn' ? {heads:o.heads, window:o.window} : o.op==='tattn' ? {heads:o.heads, radius:o.radius} : {})});
+    if(isFrame[i]) frameOps.push(i);
     consumers.push([]);
     ins.forEach(j=>{ if(j>=0) consumers[j].push(i); });
   });
@@ -22632,6 +22661,7 @@ function segCompileGraph(desc, tensors, contract='1'){
     const o=ops[j];
     if(o.op!=='conv2d' || consumers[j].length) segFail('R9', o.id, `output "${q.name}" must come from a conv2d that no other op reads`);
     if(o.level!==0) segFail('R9', o.id, `output "${q.name}" is not at level 0`);
+    if(isFrame[j]) segFail('R9', o.id, `output "${q.name}" comes from a frame-scope op, but outputs are clip-scope`);
     if(q.act==='sigmoid' && o.act!=='none') segFail('R9', o.id, `output "${q.name}" has act sigmoid, so its conv must have act none`);
     if(q.channel>=Math.min(o.ch,32)) segFail('R9', o.id, `output "${q.name}" channel ${q.channel} is not below min(cout, 32)`);
     return {name:q.name, op:j, channel:q.channel, act:q.act};
@@ -22644,6 +22674,11 @@ function segCompileGraph(desc, tensors, contract='1'){
   const memberOf=new Int32Array(ops.length).fill(-1);
   ops.forEach((o,i)=>{ if(o.op!=='concat') return;
     o.ins.forEach(j=>{ if(memberOf[j]>=0) segFail('R9', ops[j].id, 'is read by two concats'); memberOf[j]=i; }); });
+  // a tensor tattn reads has a buffer of its own: no concat member, not the feature tap (an output has no reader at all, above)
+  const tRead=new Set(), tSlotted=[];
+  ops.forEach(o=>{ if(o.op==='tattn') o.ins.forEach(j=>{ tRead.add(j);
+    if(memberOf[j]>=0) segFail('R9', ops[j].id, `is read by tattn ${o.id}, so it cannot also be a member of concat ${ops[memberOf[j]].id}`);
+    if(j===featOp) segFail('R9', ops[j].id, `is read by tattn ${o.id}, so it cannot also be the ood.feature`); }); });
   ops.forEach((o,i)=>{ if(memberOf[i]>=0 && o.ins.some(j=>j>=0 && memberOf[j]===memberOf[i]))
     segFail('R9', o.id, 'reads from and writes into the same concat'); });
   const reach=new Uint8Array(ops.length), stack=[...outputs.map(q=>q.op), featOp];
@@ -22659,7 +22694,8 @@ function segCompileGraph(desc, tensors, contract='1'){
     if(t.canonical_tile<2*t.halo+P) segFail('R6', 'tiling.canonical_tile', `${t.canonical_tile} is below 2·halo + 2^D = ${2*t.halo+P}`);
     tiling={canonicalTile:t.canonical_tile, halo:t.halo};
   }
-  // weights (R11 shapes), packed into one Float32Array: per conv its weight then its bias, per instance_norm its γ then its β
+  // weights (R11 shapes), packed into one Float32Array: per conv its weight then its bias, per instance_norm its γ then its β,
+  // per tattn its bias_t [heads, T] (column 0 = the current frame)
   let nW=0;
   ops.forEach(o=>{
     if(o.op==='instance_norm'){
@@ -22667,6 +22703,12 @@ function segCompileGraph(desc, tensors, contract='1'){
         if(!t) segFail('R11', n, 'missing (an instance_norm op needs its weight and bias)');
         if(t.shape.join()!==String(o.ch)) segFail('R11', n, `shape [${t.shape}] should be [${o.ch}] for this instance_norm op`); }
       o.gOff=nW; nW+=o.ch; o.bOff=nW; nW+=o.ch; return;
+    }
+    if(o.op==='tattn'){
+      const n=o.id+'.bias_t', t=tensors[n];
+      if(!t) segFail('R11', n, 'missing (a tattn op needs its bias_t)');
+      if(t.shape.join()!==[o.heads,T].join()) segFail('R11', n, `shape [${t.shape}] should be [${o.heads},${T}] (heads, frames) for this tattn op`);
+      o.btOff=nW; nW+=o.heads*T; return;
     }
     if(o.op!=='conv2d') return;
     const w=tensors[o.id+'.weight'], b=tensors[o.id+'.bias'], want=[o.ch,o.cin,o.k,o.k];
@@ -22677,9 +22719,10 @@ function segCompileGraph(desc, tensors, contract='1'){
     o.wOff=nW; nW+=w.data.length; o.bOff=nW; nW+=o.ch; });
   const wts=new Float32Array(nW);
   ops.forEach(o=>{ if(o.op==='conv2d'){ wts.set(tensors[o.id+'.weight'].data,o.wOff); wts.set(tensors[o.id+'.bias'].data,o.bOff); }
-    else if(o.op==='instance_norm'){ wts.set(tensors[o.id+'.weight'].data,o.gOff); wts.set(tensors[o.id+'.bias'].data,o.bOff); } });
-  // buffer plan: IN, a dedicated buffer per output op and for the feature op (unless it lives in a
-  // concat), one per concat, the rest in scratch slots by linear scan (output allocated before the
+    else if(o.op==='instance_norm'){ wts.set(tensors[o.id+'.weight'].data,o.gOff); wts.set(tensors[o.id+'.bias'].data,o.bOff); }
+    else if(o.op==='tattn') wts.set(tensors[o.id+'.bias_t'].data,o.btOff); });
+  // buffer plan: IN, a dedicated buffer per output op, for the feature op (unless it lives in a
+  // concat) and per tensor a tattn reads (T slots for its key/value source), one per concat, the rest in scratch slots by linear scan (output allocated before the
   // inputs are released, so src ≠ dst; lowest free slot first)
   const bufs=[{kind:'in', uses:[[cinIn,0]]}], loc=new Array(ops.length);
   const newBuf=(kind,ch,lv)=>{ bufs.push({kind, uses:[[ch,lv]]}); return bufs.length-1; };
@@ -22688,6 +22731,8 @@ function segCompileGraph(desc, tensors, contract='1'){
     o.ins.forEach(j=>{ loc[j]={buf:loc[i].buf, ch:off}; off+=ops[j].ch; }); });
   outputs.forEach(q=>{ if(!loc[q.op]) loc[q.op]={buf:newBuf('out',ops[q.op].ch,0), ch:0}; });
   if(!loc[featOp]) loc[featOp]={buf:newBuf('feat',ops[featOp].ch,ops[featOp].level), ch:0};
+  for(const j of tRead) if(!loc[j]) loc[j]={buf:newBuf('tattn',ops[j].ch,ops[j].level), ch:0};      // set already for a concat: its own buffer
+  ops.forEach(o=>{ if(o.op!=='tattn') return; const b=loc[o.ins[1]].buf; if(!bufs[b].slots){ bufs[b].slots=T; tSlotted.push(b); } });
   const lastUse=ops.map((o,i)=>{ let m=i; for(const j of consumers[i]) if(j>m) m=j; return m; });
   const slots=[], slotOf=new Int32Array(ops.length).fill(-1);
   const take=(i,s)=>{
@@ -22719,7 +22764,7 @@ function segCompileGraph(desc, tensors, contract='1'){
   // multiply-accumulates of the convs per input pixel: a conv at level l runs on 1/4^l of the pixels (parseSegModel() refuses a contract-1 file above SEG_MAX_MAC_PER_PX, R13c)
   let macPerPx=0; ops.forEach(o=>{ if(o.op==='conv2d') macPerPx+=o.cin*o.ch*o.k*o.k/4**o.level; });
   const c={D, ops, outputs, featOp, featCh:ops[featOp].ch, featLevel:ops[featOp].level, loc, bufs, wts, cin:cinIn,
-           paramCount:nW, scratchSlots:slots.length, macPerPx, tiling};
+           paramCount:nW, scratchSlots:slots.length, macPerPx, tiling, frames:{count:T}, frameOps, tSlotted};
   c.halo=segTileHalo(c);
   return c;
 }
@@ -22788,16 +22833,23 @@ function segConvScratchLen(c, EW, EH){
 // f64 values one segAttn() call takes: one logit per key of a query's window, so window², or W·H for window 0 (the whole
 // tile). A window wider than the W×H tile is cut to it, as in the kernel, so a file's window alone cannot size the scratch.
 function segAttnScratchLen(C, heads, window, W, H){ return window>0 ? Math.min(window,W)*Math.min(window,H) : W*H; }
-// The largest of these over the graph's attn ops, each at its own level of a tile EW×EH; 0 without attention.
+// The largest of these over the graph's attn ops, each at its own level of a tile EW×EH, and its tattn ops, whose query sees
+// that many tokens (a window 2·radius+1 wide) in each of the T frames; 0 without attention.
 function segAttnScratchMax(c, EW, EH){
   let n=0;
-  for(const o of c.ops) if(o.op==='attn') n=Math.max(n, segAttnScratchLen(o.ch, o.heads, o.window, EW>>o.level, EH>>o.level));
+  for(const o of c.ops) if(o.op==='attn' || o.op==='tattn'){
+    const t=o.op==='tattn'; n=Math.max(n, (t ? c.frames.count : 1)*segAttnScratchLen(o.ch, o.heads, t ? 2*o.radius+1 : o.window, EW>>o.level, EH>>o.level)); }
   return n;
+}
+// Floats of the plan's buffer b for a tile EW×EH: its largest use, times its slots (one per frame, a tattn's key/value source).
+function segBufLen(b, EW, EH){
+  let m=0; for(const [ch,lv] of b.uses) m=Math.max(m, ch*(EW>>lv)*(EH>>lv));
+  return m*(b.slots||1);
 }
 // Bytes of the buffer plan for a tile EW×EH; the CPU adds the conv scratch and the attention scratch.
 function segArenaBytes(c, EW, EH, cpu){
   let s=0;
-  for(const b of c.bufs){ let m=0; for(const [ch,lv] of b.uses) m=Math.max(m, ch*(EW>>lv)*(EH>>lv)); s+=4*m; }
+  for(const b of c.bufs) s+=4*segBufLen(b, EW, EH);
   return cpu ? s+8*segConvScratchLen(c, EW, EH)+8*segAttnScratchMax(c, EW, EH) : s;
 }
 // Largest tile E (multiple of 2^D) with arena(E) within budget and E ≤ max(Wp, Hp); null when even
@@ -22805,7 +22857,7 @@ function segArenaBytes(c, EW, EH, cpu){
 // image's size when that is smaller: one tile, the same plan) or null, never another size; its callers pass the hard budget.
 function segPickTile(c, Wp, Hp, budget, cpu, maxBuf=Infinity){
   const P=1<<c.D, cap=Math.max(Wp,Hp), minE=Math.min(cap, 2*c.halo+P);
-  const fits=E=>segArenaBytes(c,E,E,cpu)<=budget && c.bufs.every(b=>b.uses.every(([ch,lv])=>4*ch*(E>>lv)*(E>>lv)<=maxBuf));
+  const fits=E=>segArenaBytes(c,E,E,cpu)<=budget && c.bufs.every(b=>4*segBufLen(b,E,E)<=maxBuf);
   if(c.tiling){ const E=Math.min(cap, c.tiling.canonicalTile); return fits(E) ? E : null; }
   if(!fits(minE)) return null;
   let E=minE; while(E+P<=cap && fits(E+P)) E+=P;
@@ -22950,7 +23002,7 @@ function segUpsample2(src, so, C, w, h, bilinear, dst, dOff){
         dst[o+x]=(1-ly)*((1-lx)*src[r0+a]+lx*src[r0+b])+ly*((1-lx)*src[r1+a]+lx*src[r1+b]); }
     } }
 }
-// ---- contract 2's static ops (design v3 §4.2, §4.3): f64 accumulators in this fixed order, f32 stores. Their independent
+// ---- contract 2's ops (design v3 §4.2–§4.4): f64 accumulators in this fixed order, f32 stores. Their independent
 // references are the kit's export/ops.py and the naive loops of tests/cpu/test-segmodel-c2.mjs. ----
 
 // Per channel over the whole tile: γ·(x−μ)/√(σ²+1e-5)+β, σ² biased, then act. A constant channel or a 1×1 tile gives act(β).
@@ -22996,34 +23048,81 @@ function segAttn(src, so, C, heads, window, W, H, dst, dOff, scr){
     }
   }
 }
+// Temporal mask attention (design v3 §4.4): q = the current frame's queries (C channels); kvg = k, v (C each) and a gate logit
+// g per frame, slot τ (oldest first, T−1 the current frame) at kvo+τ·slotStride. The query at (y, x) sees the tokens (τ, ky, kx)
+// with |ky−y|, |kx−x| ≤ radius inside the tile, of the frames with avail[τ]; an unavailable frame's slot is never read. Per head
+// (d = C/heads channels): logit = q·k/√d + log σ(g) + bias_t[h, T−1−τ] (column 0 = the current frame), then segAttn()'s softmax
+// and weighted sum, tokens in the order τ, ky, kx. The caller makes sure that avail[T−1] holds, so there is always a token.
+// scr: Float64Array of T·segAttnScratchLen(C, heads, 2·radius+1, W, H) values, the logits of one query.
+function segTAttn(q, qo, kvg, slotStride, kvo, avail, C, heads, radius, W, H, T, wts, btOff, dst, dOff, scr){
+  const n=W*H, d=C/heads, inv=1/Math.sqrt(d);
+  for(let h=0;h<heads;h++) for(let y=0;y<H;y++) for(let x=0;x<W;x++){
+    const y0=Math.max(0,y-radius), y1=Math.min(H-1,y+radius), x0=Math.max(0,x-radius), x1=Math.min(W-1,x+radius), qi=qo+h*d*n+y*W+x;
+    let mx=-Infinity, L=0;
+    for(let t=0;t<T;t++){
+      if(!avail[t]) continue;
+      const so=kvo+t*slotStride, ko=so+h*d*n, go=so+2*C*n, bias=wts[btOff+h*T+T-1-t];
+      for(let ky=y0;ky<=y1;ky++) for(let kx=x0;kx<=x1;kx++){
+        const j=ky*W+kx; let dot=0; for(let e=0;e<d;e++) dot+=q[qi+e*n]*kvg[ko+e*n+j];
+        const g=kvg[go+j], lg=g>=0?-Math.log1p(Math.exp(-g)):g-Math.log1p(Math.exp(g));
+        const l=dot*inv+lg+bias; scr[L++]=l; if(l>mx) mx=l;
+      }
+    }
+    let s=0; for(let i=0;i<L;i++){ scr[i]=Math.exp(scr[i]-mx); s+=scr[i]; }
+    for(let e=0;e<d;e++){
+      let acc=0, i=0;
+      for(let t=0;t<T;t++){
+        if(!avail[t]) continue;
+        const vo=kvo+t*slotStride+(C+h*d+e)*n;
+        for(let ky=y0;ky<=y1;ky++) for(let kx=x0;kx<=x1;kx++) acc+=scr[i++]*kvg[vo+ky*W+kx];
+      }
+      dst[dOff+(h*d+e)*n+y*W+x]=acc/s;
+    }
+  }
+}
 // The buffers of the plan for one tile size, plus the scratch segArenaBytes() counts: one f64 buffer of segConvScratchLen()
 // values (every conv's packed weights and row band) and one of segAttnScratchMax() values. An arena serves any tile
 // no larger than its EW×EH: the element offsets come from the tile's own size, and a smaller tile's convs need no more
 // scratch.
 function segAllocArena(c, EW, EH){
-  const bufs=c.bufs.map(b=>{ let m=0; for(const [ch,lv] of b.uses) m=Math.max(m, ch*(EW>>lv)*(EH>>lv)); return new Float32Array(m); });
+  const bufs=c.bufs.map(b=>new Float32Array(segBufLen(b, EW, EH)));
   return {EW, EH, bufs, scr:{pad:new Float64Array(segConvScratchLen(c, EW, EH)), attn:new Float64Array(segAttnScratchMax(c, EW, EH))}};
 }
 // Runs the whole graph on one tile (tile: cin×EW×EH), yielding after every op so the main thread
 // can keep painting. Returns {out: the outputs after their activations, n_out×EW×EH; feat: the
-// feature op's map at its level}.
-function* segForwardTile(c, wts, tile, EW, EH, arena){
+// feature op's map at its level}, both of the current frame.
+// A model of T = c.frames.count > 1 frames takes the tile's T frames as clip = {frames: [cin×EW×EH × T], avail: [bool × T]},
+// oldest first, the last the current one (tile is then not read). For each earlier frame that is available the frame-scope ops
+// run on it, then every op on the current frame; tattn reads the slots those passes left. An unavailable frame is never
+// read (it may be null). Without a clip the tile is the current frame and the only one available.
+function* segForwardTile(c, wts, tile, EW, EH, arena, clip){
+  const T=c.frames.count, frames=clip ? clip.frames : [...new Array(T-1).fill(null), tile], avail=clip ? clip.avail : frames.map((_,t)=>t===T-1);
+  if(frames.length!==T || avail.length!==T) throw new Error(`segForwardTile: the model takes ${T} frames, but the clip has ${frames.length} frames and ${avail.length} availability flags`);
+  if(!avail[T-1]) throw new Error('segForwardTile: the current (last) frame of a clip must be available');
   if(!arena || arena.EW<EW || arena.EH<EH) arena=segAllocArena(c, EW, EH);
-  const B=arena.bufs; B[0].set(tile);
-  const at=j=>j<0 ? {buf:0, off:0} : {buf:c.loc[j].buf, off:c.loc[j].ch*(EW>>c.ops[j].level)*(EH>>c.ops[j].level)};
-  for(let i=0;i<c.ops.length;i++){
-    const o=c.ops[i]; if(o.op==='concat') continue;            // zero-copy: its members wrote in place
-    const s=at(o.ins[0]), d=at(i), il=o.ins[0]<0?0:c.ops[o.ins[0]].level, w=EW>>il, h=EH>>il;
+  const B=arena.bufs, stride=b=>c.bufs[b].slots ? segBufLen(c.bufs[b], EW, EH)/T : 0;     // floats from one frame's slot to the next, for this tile's size
+  const at=(j, t=T-1)=>j<0 ? {buf:0, off:0} : {buf:c.loc[j].buf, off:t*stride(c.loc[j].buf)+c.loc[j].ch*(EW>>c.ops[j].level)*(EH>>c.ops[j].level)};
+  const step=(i, t)=>{                                        // op i on frame t
+    const o=c.ops[i], s=at(o.ins[0],t), d=at(i,t), il=o.ins[0]<0?0:c.ops[o.ins[0]].level, w=EW>>il, h=EH>>il;
     if(o.op==='conv2d') segConv2dCHW(B[s.buf], s.off, o.cin, w, h, wts, o.wOff, o.bOff, o.ch, o.k, o.act, B[d.buf], d.off, arena.scr);
     else if(o.op==='maxpool2d') segMaxPool2(B[s.buf], s.off, o.ch, w, h, B[d.buf], d.off);
     else if(o.op==='upsample2d') segUpsample2(B[s.buf], s.off, o.ch, w, h, o.bilinear, B[d.buf], d.off);
     else if(o.op==='instance_norm') segInstanceNorm(B[s.buf], s.off, o.ch, w, h, wts, o.gOff, o.bOff, o.act, B[d.buf], d.off);
-    else if(o.op==='add'){ const r=at(o.ins[1]); segAdd(B[s.buf], s.off, B[r.buf], r.off, o.ch, w, h, o.act, B[d.buf], d.off); }
-    else if(o.op==='mul'){ const r=at(o.ins[1]), rC=o.ins[1]<0 ? c.cin : c.ops[o.ins[1]].ch;
+    else if(o.op==='add'){ const r=at(o.ins[1],t); segAdd(B[s.buf], s.off, B[r.buf], r.off, o.ch, w, h, o.act, B[d.buf], d.off); }
+    else if(o.op==='mul'){ const r=at(o.ins[1],t), rC=o.ins[1]<0 ? c.cin : c.ops[o.ins[1]].ch;
       segMul(B[s.buf], s.off, o.ch, B[r.buf], r.off, rC, w, h, B[d.buf], d.off); }
     else if(o.op==='attn') segAttn(B[s.buf], s.off, o.ch, o.heads, o.window, w, h, B[d.buf], d.off, arena.scr.attn);
+    else if(o.op==='tattn'){ const k=at(o.ins[1],0);
+      segTAttn(B[s.buf], s.off, B[k.buf], stride(k.buf), k.off, avail, o.ch, o.heads, o.radius, w, h, T, wts, o.btOff, B[d.buf], d.off, arena.scr.attn); }
     else throw new Error('segForwardTile: unknown op '+o.op);
-    yield i;
+  };
+  for(let t=0;t<T;t++){
+    if(!avail[t]) continue;
+    B[0].set(frames[t]);
+    for(const i of t<T-1 ? c.frameOps : c.ops.keys()){
+      if(c.ops[i].op==='concat') continue;                     // zero-copy: its members wrote in place
+      step(i, t); yield i;
+    }
   }
   const n=EW*EH, out=new Float32Array(c.outputs.length*n);
   c.outputs.forEach((q,k)=>{ const s=at(q.op), b=B[s.buf], o=s.off+q.channel*n;
@@ -24700,7 +24799,7 @@ function segEvictModels(){
 // (R14 off this thread, §3.9), which then frees its tile arena; null without a pool (R14 runs on this thread).
 function segWorkerSelfTest(pool){
   if(!pool) return null;
-  return (m,input,W,H)=>segWorkerRunners([pool[0]], m)[0](input, W, H)
+  return (m,input,W,H)=>segWorkerRunners([pool[0]], m)[0](input, W, H, segSelfTestClip(m.compiled, input, W, H))
     .then(r=>{ m.selftest.feat=r.feat; return r.out; }).finally(()=>pool[0].postMessage({segFree:1}));
 }
 // Remembered models (Remember loaded models, a per-browser preference in localStorage, on by default): a model
