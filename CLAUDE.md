@@ -376,8 +376,9 @@ what makes GUI and command-line use interchangeable.
   PSF planes) are described under **Simulation**. Functions several kernels need are interpolated into the
   WGSL strings (`WGSL_GINT`, `WGSL_IS_FIN`, `wgslGaussJordan(n)`), as are the fit constants; no backticks
   or `${` in comments inside them.
-  The segmentation network has its own kernels (`wgslSegConv()`, `WGSL_SEG_POOL`, `WGSL_SEG_UP`, stage
-  `segModel`), sized to the default limits too; see **segmodel**.
+  The segmentation network has its own kernels (`wgslSegConv()`, `WGSL_SEG_POOL`, `WGSL_SEG_UP`; for contract 2
+  `WGSL_SEG_ADD`, `WGSL_SEG_MUL`, `WGSL_SEG_INORM`, `WGSL_SEG_ATTN`, `WGSL_SEG_TATTN`, compiled only for a graph that has the op;
+  stage `segModel`), sized to the default limits too, with the weights in buffers of at most one binding each; see **segmodel**.
 
 - **export** — **Save localisations** (`saveLocalisations()`: one dialog, the chosen extension picks the
   writer; `exportCSV()`/`exportSmlm()`/`exportPicasso()` skip the choice, all through `exportLocs(format)`).
@@ -506,8 +507,8 @@ what makes GUI and command-line use interchangeable.
 
 - **segmodel** (learned cell segmentation; design `docs/design/live-segmentation.md`, code map
   `docs/SEGMENTATION_DEV.md`, user view `docs/DOCUMENTATION.md` §2) — a model is one checksummed
-  safetensors file (`parseSegModel()`, refusals in `segRefusal()`) holding a conv/pool/upsample/concat
-  graph, its weights, a post-processing id (`distance-watershed` or `flow-tracking`) and an out-of-range reference; the app runs it with its own
+  safetensors file of contract 1 or 2 (`SEG_CONTRACTS`; `parseSegModel()`, refusals in `segRefusal()`) holding a
+  graph of operations, its weights, a post-processing id (`distance-watershed` or `flow-tracking`) and an out-of-range reference; the app runs it with its own
   interpreter and never executes code from the file. DOM-free; `segmentWithModelCore()` is the one
   entry point. `segModels` (≤ 4) is the registry; **Remember loaded models** keeps the files in
   IndexedDB `webSMLM-segmodels`; `SEG_MODELS_URL` points to the bundled model. `SEG_BUNDLED_MODELS` (a new bundled model is one more
@@ -519,12 +520,40 @@ what makes GUI and command-line use interchangeable.
   request, the URL and its host and returns null with nothing requested when declined; accepted, it fetches
   `models/segmentation/<file>` relative to the page, then `loadSegModel()` as for Load model (all checks, self-test,
   remembered). That accepted request is the app's only own. Test: `tests/cpu/test-segmodel-ui.mjs` §5.
-  - Tiled = untiled bit for bit (`segTileHalo()`), and `segConv2dCHW()` = `segConv2dCHWNaive()` bit for
+  - Contract 1: tiled = untiled bit for bit (`segTileHalo()`). Both contracts: `segConv2dCHW()` = `segConv2dCHWNaive()` bit for
     bit: never reorder bias → ci → ky → kx or sum in f32 (`tests/cpu/test-segmodel-conv-exact.mjs`).
+  - **Contract 2** (design `docs/superpowers/specs/2026-12-11-segmodel-v3-design.md` §4, file format in `docs/DOCUMENTATION.md` §2, code
+    map in `docs/SEGMENTATION_DEV.md`) adds the ops `instance_norm`, `add`, `mul`, `attn` (attention in a window) and `tattn`
+    (attention over the frames of a clip), `input.frames`, an op's `scope` and `tiling`. It has none of contract 1's size limits (R0, R13, R13c,
+    256 ops, 4096 channels, level 6); memory (R13m/R13w) and level 16 bound it. It is a branch beside contract 1, whose files must
+    keep their exact outputs, refusals and limits (the regression oracle below). Rules:
+    - **No silent fall-through where a graph is checked or run.** `segCompileGraph()`, `segForwardTile()`, `segGpuCacheFor()`,
+      `segGpuEncodeTile()`, `segTileHalo()` (contract-1 graphs only) and the kit's `run_graph`, `proxy32.forward`, `fold_bn`, `check_modules`,
+      `mac_per_px` and `receptive_halo` throw on an op they do not know. The helpers that size, pack or pick kernels skip it instead
+      (`segAttnScratchMax()`, `segConvScratchLen()`, `segWeightSpans()`, `segGpuPipelines()`), so a new op forgotten there raises no error of its own:
+      a scratch that is too small only gives NaN. Work through the whole checklist "Adding an op" in `docs/SEGMENTATION_DEV.md`.
+    - **The tile belongs to the model.** `instance_norm` and `attn` take statistics over a tile, so every device runs the file's
+      `canonical_tile` and `halo` (`segCanonicalPlan()`). Too little memory means fewer workers or a refusal, never a smaller tile.
+      The hard limit on the CPU is `segCpuHardBudget()`: budget − max(used heap, resident − worker copies) − worker copies, because Chrome's
+      heap figure includes the page's typed arrays but not the workers' memory; without a heap reading, budget − resident. On the GPU it is
+      `SEG_GPU_HARD_ARENA_BYTES` (1 GiB); over it the CPU runs the same tiles. `halo` is used as given, so the kit must count every spatial
+      stencil in it, the `radius` of a `tattn` included. The self-test must fit one canonical tile (R11).
+    - **Frames.** `segTileClip()` is the one rule for a model of T frames on the CPU and the GPU: without a clip the image is the
+      current frame and the only one available. `segmentWithModelCore()` takes one image, so Apply segmentation, live and `analyze()` run
+      it that way. An unavailable frame is never read.
+    - **Self-test.** It has no bound on its work, so `loadSegModel()` runs it after the other checks in a segmentation worker, with a log line. A
+      newer session epoch drops the result and the model; the worker finishes its job.
+    - **GPU limits**, each with its reason in the log and the CPU as fallback: one op's weights over one buffer (`segGpuWeightPlan()` spreads whole ops over
+      several), an attention head of more than `SEG_GPU_MAX_HEAD_DIM` (128) channels, a `tattn` over more than `SEG_GPU_MAX_FRAMES` (32, the
+      bits of its availability mask).
+    - The attention kernels sum with Kahan compensation, since a plain f32 sum over a large flat window misses the 1e-4 tolerance;
+      `WGSL_SEG_INORM` does too, and takes every value relative to the channel's first pixel, so that a constant channel gives
+      exactly act(β). Never simplify either away.
+    - Tests: `tests/cpu/test-segmodel-c2.mjs`, `tests/gpu/test-segmodel-c2-gpu.mjs`; gates in `docs/superpowers/notes/p2-gates.md`.
   - The training kit slices pure functions out of `webSMLM.html` by name (`APP_FUNCTIONS` in
     `tools/segmodel/node/websmlm-bridge.mjs`): keep them pure, never rename, split or port them.
   - **Post-processing ids** (`segCheckPostprocess()`; `segmentWithModelCore()` branches on `postprocess.id`).
-    `distance-watershed`: outputs `foreground`, `distance`. `flow-tracking`: a contract-1 file whose graph also has the outputs
+    `distance-watershed`: outputs `foreground`, `distance`. `flow-tracking`: a file (of either contract) whose graph also has the outputs
     `flow_y` and `flow_x` (the kit's `[model] heads = "fg-dist-flow"`, `OUTPUT_NAMES` in `train/model.py`), in network units =
     `SEG_FLOW_SCALE` (5) × the unit flow, y down, x right, pointing at the cell centre. `segPostFlowTracking(fg, dist, flowY, flowX, w, h,
     {fgThreshold, hMin, minAreaPx, iters, minSinkCount, sinkDistMin})` is pure, in `APP_FUNCTIONS` (with `SEG_FLOW_SCALE`) and
@@ -553,8 +582,8 @@ what makes GUI and command-line use interchangeable.
     header text is shown only via `textContent`.
   - **GPU or CPU is never silent**: `segNetwork()` (runStage's `segModel` stage) logs one `!!! … Use GPU acceleration is on,
     but <why> — segmenting on the CPU …` line *before* a CPU run starts. `why` comes from `segGpuEligibility()`
-    (`initGpuEngine().reason` for no WebGPU / no adapter / init failure / device loss; the buffer limits); a failed self-test and an
-    unsupported graph already log their own line and are not said twice. `onPath(text)` ("GPU (adapter)", "CPU — why") feeds the
+    (`initGpuEngine().reason` for no WebGPU / no adapter / init failure / device loss; the buffer limits; an attention op the kernels
+    cannot hold); a failed self-test and a graph shape the GPU cannot run already log their own line and are not said twice. `onPath(text)` ("GPU (adapter)", "CPU — why") feeds the
     busy panel: `segBusyStart()` shows `#segBusy` (fixed, bottom of the window) only for a run still going after
     `SEG_BUSY_DELAY_MS` (700), one-shot and live demand runs, never prefetch or headless. WebGPU offers one adapter, so
     "best GPU" is `powerPreference:'high-performance'` and nothing more. Test: `tests/cpu/test-segmodel-cpu.mjs` §19.

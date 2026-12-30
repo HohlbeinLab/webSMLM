@@ -468,7 +468,15 @@ asynchronously (§7.6).
 | New informational key (outside the refused-unknown sections) | Nothing. Old readers ignore it. |
 | Retraining, new weights, new defaults or new metrics | A model `version` bump (semver: major for a changed graph, minor for retraining, patch for header-only changes). No code change. |
 
-A build that knows contract 2 still loads contract-1 files.
+The contracts:
+
+| Contract | `schema` | Read by | What it is |
+|---|---|---|---|
+| `"1"` | `webSMLM-segmodel/1` | every build with learned segmentation | This document, §3–4: `conv2d`, `maxpool2d`, `upsample2d`, `concat`; one frame; the size limits R0, R13, R13c, 256 ops, 4096 channels, level 6; tiled = untiled bit for bit, with a halo the runtime computes and a tile that follows the memory. |
+| `"2"` | `webSMLM-segmodel/2` | builds from 2026-12-30a on | Contract 1 plus the ops `instance_norm`, `add`, `mul`, `attn`, `tattn`; the required fields `input.frames` and `tiling` and an op's optional `scope`; no size limits but memory and level 16; a canonical tile and halo from the file, the same on every device. Design: `docs/superpowers/specs/2026-12-11-segmodel-v3-design.md` §4; the file for users: `docs/DOCUMENTATION.md` §2, "Segmentation model file (contract 2)". |
+
+A build that knows contract 2 loads contract-1 files with contract 1's rules and limits, unchanged. A build that knows only
+contract 1 refuses a contract-2 file with R3.
 
 `flow-tracking` (§6.5) is the second post-processing id and uses exactly this rule: the file stays contract 1 (its graph is the same ops,
 with two more `none`-activation outputs), a reader that only knows `distance-watershed` refuses it with R10, this build loads it.

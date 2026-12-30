@@ -8,8 +8,9 @@ the code changes.
 
 ## Model files, interpreter, kernels (MODULE: segmodel)
 
-- **segmodel** (learned cell-segmentation models, contract 1; design `docs/design/live-segmentation.md`,
-  user view `docs/DOCUMENTATION.md` §2 "Segmentation model file (contract 1)") — a model is one
+- **segmodel** (learned cell-segmentation models; design `docs/design/live-segmentation.md`,
+  user view `docs/DOCUMENTATION.md` §2 "Segmentation model file (contract 1)" and "(contract 2)"). This entry describes contract 1 and what
+  both contracts share; what contract 2 adds or does differently is under "Contract 2" below. A model is one
   checksummed safetensors file (`parseSegModel()`: refusals R0–R14 and R13c with exact `!!! Load model: …` texts in
   `segRefusal()`; the parameter-count check R13 runs before the weights are decoded, R13c (the compiled
   `macPerPx` above `SEG_MAX_MAC_PER_PX`, 1 M multiply-accumulates per input pixel, which bounds the self-test's
@@ -95,6 +96,73 @@ the code changes.
     source is `registry.attribution()`. The licence record and citation of each source:
     `tools/segmodel/datasets.toml`. Test: `test_registry`, `test_deepbacs_split`.
 
+### Contract 2
+
+Design: `docs/superpowers/specs/2026-12-11-segmodel-v3-design.md` §4; the rulings RP1–RP11 with their reasons: the table "P2 rulings" in
+`docs/superpowers/plans/2026-12-18-segmodel-v3-p2-contract2.md`; gate evidence: `docs/superpowers/notes/p2-gates.md`. `model.contract`,
+`model.frames` (`{count, interval}`) and `model.tiling` (`{canonicalTile, halo}`, null for contract 1) come from the header; the compiled
+graph carries `tiling` and `frames` too, and code that differs between the contracts tests `c.tiling`.
+
+- **Load.** Of a file above contract 1's 256 MiB limit, `loadSegModel()` first reads the header alone (`segFileContract()`) and refuses the
+  file with R0 unless it is contract 2. `parseSegModel()` checks the contract before the file size; R13 (parameters) and R13c apply to contract 1 only. `segValidateModel()` checks
+  `input.frames`, `tiling` and `scope`; `segCompileGraph()` checks `tiling` against 2^D, the keys, channels, levels (≤ 16) and scopes of the ops,
+  and is linear in the number of ops apart from a heap for the scratch buffers, so a graph of tens of thousands of ops compiles. `segCheckTensorTable()` and
+  `segCheckTensorShapes()` hold the tensor rules (R11), among them the self-test that must fit one canonical tile. The texts of R3 and R7
+  name what this build reads and runs.
+- **Kernels (CPU, the oracles).** `segInstanceNorm()`, `segAdd()`, `segMul()`, `segAttn()`, `segTAttn()`: sums in f64, stores in f32, a fixed
+  raster order, a softmax with the largest logit subtracted. The attention ops keep one logit per token in `arena.scr.attn`, which
+  `segAttnScratchMax()` sizes (`segAttnScratchLen()` cuts a window to the tile, so a file's window alone cannot size it). They cannot pause inside an op:
+  without workers a large window blocks the page while it runs.
+- **Tiles and memory.** `segCanonicalPlan()` = `segTilePlan(N, canonicalTile, halo)`, on every path. `segPickTile()` returns the canonical tile (the
+  image's size when that is smaller: one tile, the same plan) or null. The target budgets (192 MiB per worker, 256 MiB on the GPU) do not
+  choose the tile; `segPickWorkers()` uses the CPU's to limit how many workers run at a time. `segCpuHardBudget()` is the hard limit; its callers
+  (Load model, the one-shot run, the live run, `analyze()`) pass the worker copies of the weights (`segWorkerCopyBytes()`) separately, and `analyze()`
+  counts its own model's, which is not in the registry. Over it `segForwardCpu()` and R13m refuse with the same text (`segTileMemoryText()`). On a page opened as `file://`
+  Chrome's heap figure can stay stale, and the limit then rests on webSMLM's own estimate of what it holds.
+- **Frames.** `segForwardTile(…, clip)` takes `{frames, avail}`, oldest first; `segTileClip()` checks it and gives the default (only the current
+  frame available). For each earlier available frame the frame-scope ops run (`c.frameOps`), then every op on the current frame. Only the key/value source
+  of a `tattn` has a slot per frame (`c.tSlotted`, `bufs[b].slots`, sized by `segBufLen()`); every other reader, the OOD feature included, gets the
+  current frame's instance. `segSelfTestClip()` cuts `selftest.input` into frames. A `bias_t` column is an age: 0 = the current frame.
+- **Self-test (R14).** `parseSegModel(…, {deferSelfTest:true})` returns `model.selfTest = {pending:true}` for contract 2; `loadSegModel()` then runs
+  `segWorkerSelfTest()` in the first worker (`segLocalSelfTest()` on this thread without a pool) and `segJudgeSelfTest()`. When the session epoch
+  has moved meanwhile, the result is dropped, the model is not added and a `!!!` line says so; a worker job is not interrupted.
+  `analyze()` runs a contract-2 self-test on the main thread.
+- **Kit** (`tools/segmodel/segmodel/export/`): `ops.py` holds the PyTorch reference of the ops, `run_graph` (`graph.py`) and the independent NumPy
+  `proxy32.forward` run a whole graph with clips, `receptive_halo()` (`cases.py`) is a conservative bound that also counts the `radius` of a `tattn`,
+  and `check_selftest_size()` (`selftest.py`) refuses a self-test over one tile. `python tools/segmodel/segmodel.py fixtures --contract2 --out DIR` writes the
+  random-weight fixtures `c2-*.safetensors`. Their `producer` string holds the torch version, so another torch build changes the files' bytes even when
+  every tensor is equal.
+
+**Adding an op.** Every place that branches on the kind of an op, in the app and in the kit. "Silent" means that nothing there reports a forgotten op.
+
+| App (`webSMLM.html`) | What it needs | When forgotten |
+|---|---|---|
+| `segCompileGraph()` | the op and its keys in the table `OPS`; the number of inputs; parameter checks (R8); its level and channel rules (R9); its parameters copied into the compiled op; for an op with tensors, both passes over the weights (offsets and shapes, then the copy into `wts`); for an op that reads earlier frames, the scope rules and the slots, as `tattn` | not in `OPS`: refused (R7); a second input without a rule: refused (R8). The rest is silent: the op keeps the level and channel count of its first input, its parameters are not checked or are missing in the kernel, and its tensors are not packed |
+| `segCheckTensorTable()` | tensor names other than `weight`, `bias` and `weight_scale`; dtype rules | another name is refused (R11); a wrong dtype is silent |
+| `segCheckTensorShapes()` | the op among the kinds that may have a `weight` or `bias` | a valid file is refused as "has no weights" (R11) |
+| `segForwardTile()` and a CPU kernel | a branch that calls the kernel | throws |
+| `segAttnScratchMax()`, `segConvScratchLen()` | the op's need, if its kernel uses `arena.scr.attn` or `arena.scr.pad`; a scratch of its own goes into `segAllocArena()` and `segArenaBytes()` | silent: a write past a `Float64Array` is dropped and a read there gives NaN |
+| `segWorkerSource()` | the kernel and every helper it calls; the op in the graph that the ping runs | the first tile in a worker fails; the ping names the helper only when its graph has the op |
+| `segGpuPipelines()` and a WGSL kernel | the pipeline, compiled only for a graph with the op; a new layout in `segGpuLayouts()` when none of the three fits its buffers | silent here; `segGpuEncodeTile()` then throws "no pipeline" |
+| `segGpuCacheFor()` | the op in the list of known ops, and its buffers in the bind group | not in the list: throws. The bind group is silent: it gets the input and the output only |
+| `segGpuEncodeTile()` | a branch with its uniforms and dispatch | throws |
+| `SEG_WEIGHT_OFFSETS` | the name of a new offset field (`segWeightSpans()` finds an op's weights by these names) | silent: the weights count as the previous op's, and the op gets no offset inside its chunk |
+| `segGpuAttnProblem()` | a size that the kernel cannot hold | silent: the GPU takes a model it cannot run |
+
+`segTileHalo()` walks contract-1 graphs only, and `macPerPx` counts convs for R13c, a contract-1 limit; an op of contract 2 needs neither.
+
+| Kit (`tools/segmodel/segmodel/`) | What it needs | When forgotten |
+|---|---|---|
+| `export/ops.py`, `run_graph` (`_apply()` in `export/graph.py`), `proxy32.forward` (`_op()`) | the PyTorch reference, and a branch in each executor; an op that reads earlier frames is handled in `run_graph` and `forward` themselves | both executors throw |
+| `export/cases.py`: `_OPS`, `_level_channels()` | the op in `_OPS`; its level and channel rule | not in `_OPS`: `receptive_halo()`, `mac_per_px()` and `graph_depth()` throw. A missing rule is silent: the first input's level and channels |
+| `receptive_halo()`, `mac_per_px()` | its reach, if it reads neighbouring pixels; its cost | silent once the op is in `_OPS`: both count it as 0, and a halo that is too small shows as tile seams |
+| `export/fold.py`: `check_modules()`, `OP_TENSORS` or `NO_TENSORS`, `quantise()` | the module it allows; the op's tensors, or that it has none | `check_modules()` and `fold_bn()` throw. `quantise()` is silent: the deployed weights it returns hold at most two tensors per op |
+| `export/c2fixtures.py` | a method of `Graph`, the tensors in `_weights()`, a fixture | no test covers the op |
+| `train/model.py` | the op in the list that the network writes, once a trained network uses it | the exported graph lacks it |
+
+Then the tests (the CPU against naive loops and PyTorch, the GPU against the CPU, the refusals), the table of operations in `docs/DOCUMENTATION.md`, and the
+contract: a new op needs a new contract number (`docs/design/live-segmentation.md` §3.10).
+
 ### Segmentation workers
 
   The segmentation-model workers are a family of their own (`segWorkerSource()`/
@@ -105,7 +173,10 @@ the code changes.
   errors). `segForwardTiled()` cuts at most `maxLive` (8) tiles ahead of the finished ones. A worker reuses its
   arena for any tile no larger than it and frees it after every run (`{segFree}` from `segForwardCpu()` and the
   load's worker self-test, `segWorkerSelfTest()`); it keeps only the weights of the model it last ran, counted
-  while that model is selected. One more worker of the family, outside the pool, runs the post-processing
+  while that model is selected. A `segTile` message carries a `clip` for a model of several frames, with copies of its available
+  frames. `pool.tilesRun` counts the tiles the pool finished in runs, so a test can tell that the workers were used. The `missing` check of
+  `segWorkerSource()` sees only module state (`_name`), not a missing function: the startup ping runs a small two-frame graph with every contract-2 op
+  through `segForwardTile()`, so a helper left out of the list fails there by name. One more worker of the family, outside the pool, runs the post-processing
   (`segPostRun(kind, p, tag)`, `getSegPostWorker()`): `segPost` = the model's distance-watershed (+ the label
   areas), `segFlow` = its flow-tracking (`segPostRun()` sends it for a job whose `p` carries `flowY`),
   `segWs` = the one-shot Watershed (`hWatershedLabels()`); all three stringified into `segWorkerSource()` with
@@ -123,6 +194,20 @@ the code changes.
   binding, 8 storage buffers, 16 KiB workgroup memory; the device is requested without `requiredLimits`), a
   persistent `_segGpuCache` (weights, arena, staging) per model, and `segGpuEligibility()` (load-time GPU
   self-test, reasons `self-test`/`limits`/`unsupported`). See **segmodel**.
+
+  - **Weights** go into as many buffers as needed: `segGpuWeightPlan()` packs whole ops into chunks of at most one binding and gives each op's
+    offsets inside its chunk. One op over the limit (`segGpuWeightProblem()` names it) is reason `limits`, checked before the self-test. Limits are read through
+    `segGpuLimits()`, so the tests can lower them (`limitsOverride`).
+  - **Contract-2 kernels**: `WGSL_SEG_ADD`, `WGSL_SEG_MUL`, `WGSL_SEG_INORM` (one workgroup per channel, values relative to the channel's first pixel),
+    `WGSL_SEG_ATTN` and `WGSL_SEG_TATTN` (one thread per query pixel and head, an online softmax; `WGSL_SEG_SOFTMAX` and `WGSL_SEG_TOKEN` are the text
+    both share). `segGpuPipelines()` compiles only what the graph has, an attention kernel once per head dimension. All their sums are Kahan-compensated, which
+    holds only while the driver's shader compiler does not reorder them. No work limit exists: a window over the whole tile costs tokens² in one dispatch.
+  - **Clips**: `cache.passes[t]` holds, per frame, its input buffer, its uniform slots, the ops it runs and their bind groups; all passes of a
+    tile go into one submit. An unavailable frame is neither uploaded nor dispatched.
+  - `segGpuAttnProblem()`: more than `SEG_GPU_MAX_HEAD_DIM` (128) channels per head, or a `tattn` over more than `SEG_GPU_MAX_FRAMES` (32) frames, is
+    reason `unsupported`, and no GPU self-test runs. The canonical tile must fit `SEG_GPU_HARD_ARENA_BYTES` and one binding per buffer (`segGpuPlan()`).
+  - A deep contract-2 network without residual adds can differ between GPU and CPU by more than the tests' 1e-4, because depth amplifies f32
+    rounding. When the difference is above the self-test's tolerance (the file's `parity`, at most 1e-3 on a sigmoid output), the model runs on the CPU.
 
 ## Segmentation in the SPT section
 
@@ -321,6 +406,13 @@ the code changes.
   on three generated images, SHA-256 of both maps and the labels pinned in `tests/fixtures/segmodel/regression-oracle.json`,
   CPU workers = main thread bit for bit, GPU within 1e-4 and gate 2c, SKIP without WebGPU; `--record` rewrites the oracle,
   only for a deliberate change of what such a model outputs),
+  `tests/cpu/test-segmodel-c2.mjs` (contract 2 on the CPU, gates G2a and G2c–G2e: header, op, scope and tensor refusals next to controls that load,
+  every `c2-*` fixture against PyTorch, the five ops against naive loops at odd sizes, unknown ops, the canonical tile in the CPU path, the workers
+  and the GPU plan, `tile_seam`, budgets and worker copies, the deferred self-test, clips and unavailable frames, workers = main thread bit for bit;
+  GPU rows SKIP without WebGPU; `WEBSMLM_C2_BIG=1` adds a model of 33.87 M parameters, which needs some GB of memory),
+  `tests/gpu/test-segmodel-c2-gpu.mjs` (contract 2 on the GPU, gate G2b: GPU = CPU within the tolerance for every op, fixture and clip, weights
+  in several buffers = in one bit for bit, large flat windows, what the GPU leaves to the CPU and the line it logs; SKIP without WebGPU,
+  `WEBSMLM_TEST_WEBGPU=swiftshader` runs it on the software adapter),
   `tests/cpu/test-segmodel-flow-tracking.mjs` (`segPostFlowTracking()`: analytic discs and hand-built walker scenes that pin each sink rule, the distance guard
   incl. the three-cell merge bookkeeping, the NaN guard, the edge rule, the area filter, determinism, the 2048² time, a real Worker),
   `tests/cpu/test-segmodel-flow-model.mjs` (the four-head fixture `tiny-flow-d2`: load, the R10/R10o/R10p and range refusals with their exact
@@ -356,19 +448,22 @@ the code changes.
   2048×2048 measured 32 s); `--only <mode>[,<mode>]` (or `--only=`) runs single rows of gpu, cpu-4, cpu-1, main,
   and without gpu opens no WebGPU device; any other argument exits 2) and the kit's own tests
   (`python tools/segmodel/segmodel.py test`, in the training venv, about five minutes: the files of
-  `tools/segmodel/tests/` are `test_baselines`, `test_bridge`, `test_check`, `test_cli`, `test_config`,
-  `test_deepbacs_split`, `test_dist_targets`, `test_download`, `test_downstream`, `test_env`, `test_eval`, `test_export`,
+  `tools/segmodel/tests/` are `test_baselines`, `test_bridge`, `test_c2fixtures` (the contract-2 fixtures: the same bytes twice,
+  within budget, equal to both executors), `test_candidate_guard`, `test_check`, `test_cli`, `test_config`,
+  `test_deepbacs_decision`, `test_deepbacs_prepare`, `test_deepbacs_split`, `test_dist_targets`, `test_download`, `test_downstream`, `test_env`, `test_eval`, `test_export`,
   `test_flow_roundtrip` (gate G1b: the oracle round trip on the dense stress set), `test_flows` (the flow targets: Cellpose parity away from
-  contacts, own-heat rule, batched = reference, CUDA), `test_gate4_export`, `test_gate4_protocol`, `test_gate4_score`, `test_metrics`, `test_model`, `test_norm`,
-  `test_overlays`, `test_paths`, `test_prepare`, `test_registry`, `test_report`, `test_results`, `test_seeds`,
-  `test_smoke`, `test_synth`, `test_targets`, `test_throughput`, `test_train`, `test_tune` and
+  contacts, own-heat rule, batched = reference, CUDA), `test_gate4_export`, `test_gate4_protocol`, `test_gate4_score`, `test_metrics`, `test_mixed_reference`, `test_model`, `test_norm`,
+  `test_ops` (the contract-2 reference ops and the clip executors against naive loops), `test_overlays`, `test_paths`, `test_prepare`,
+  `test_prepare_training`, `test_real_training`, `test_registry`, `test_report`, `test_results`, `test_seeds`,
+  `test_smoke`, `test_synth`, `test_targets`, `test_throughput`, `test_timelapse`, `test_train`, `test_training_selection`, `test_tune` and
   `test_tune_parallel`). That run includes `test_smoke`, the end-to-end `all --config config/smoke.toml --from
   download --offline --no-baseline`; `WEBSMLM_SEGMODEL_SKIP_SMOKE=1` skips it (set it for a review run). The kit's
   bridge also runs inSiliScope's viewer module (`node/isc-bridge.mjs`; `download` fetches the module into
   `temp/segmodel/vendor/`, it is never committed, and `bridge.contract_check` pins its ABI and one scene's hash).
   `tests/fixtures/segmodel/` holds trained fixtures, generated with
   `python tools/segmodel/segmodel.py fixtures --trained --out tests/fixtures/segmodel` (two runs give the same
-  bytes; it needs Node and that module; no browser test pins a file hash, the UI test pins the citation line).
+  bytes; it needs Node and that module; no browser test pins a file hash, the UI test pins the citation line), and the random-weight
+  contract-2 fixtures `c2-*` (see "Contract 2").
   Log texts in these tests are read unwrapped from `logHistory`, never from the
   80-column `#logText` (`readLogLines()` in `tests/lib/segmodel-fixture.mjs`); `launchPage({highPerfGpu:true})`
   or `WEBSMLM_HIGH_PERF_GPU=1` picks the discrete GPU on a machine with two.

@@ -111,19 +111,19 @@
     fit              7998  phasor, LSQ and Poisson-MLE fitters; aperture photometry
     render           8676  super-resolution accumulation, view, colour maps, plots
     workers         11630  frame-parallel detect/fit worker pool
-    gpu             12373  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
-    export          15007  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15519  astigmatic width-vs-z bead calibration
-    drift           15931  AIM and cross-correlation drift correction
-    locprecision    17824  NeNA and FRC
-    sSMLM           18998  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19603  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        21708  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23009  single-particle tracking and diffusion coefficients
-    pipeline        25558  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26570  Micro-Manager/pycromanager bridge (experimental)
-    table           30060  localizations table, filters, histograms, clustering
-    headless API    30683  window.webSMLM.analyze()/analyzeBatch()
+    gpu             12388  WebGPU engine: fit, render, FRC, simulation + PSF kernels (experimental)
+    export          15274  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15786  astigmatic width-vs-z bead calibration
+    drift           16198  AIM and cross-correlation drift correction
+    locprecision    18091  NeNA and FRC
+    sSMLM           19265  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          19870  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        21975  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23531  single-particle tracking and diffusion coefficients
+    pipeline        26092  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   27104  Micro-Manager/pycromanager bridge (experimental)
+    table           30594  localizations table, filters, histograms, clustering
+    headless API    31217  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1785,7 +1785,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-23h</span></h1>
+    <h1>webSMLM <span class="pill">v0.13.11-dev · build 2026-12-30a</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -30482,7 +30482,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.13.11-dev · build 2026-12-23h — release v0.13.10 merged in; a segmentation model file can ask for the post-processing flow-tracking (outputs foreground, distance, flow_y, flow_x).`);
+log(`webSMLM v0.13.11-dev · build 2026-12-30a — a segmentation model file can be contract 2: the ops instance_norm, add, mul, attn and tattn, no size caps, canonical tiles, GPU weights over several buffers.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));

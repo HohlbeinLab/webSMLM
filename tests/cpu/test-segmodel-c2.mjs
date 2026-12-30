@@ -10,7 +10,8 @@
 //      segGpuEncodeTile (without an adapter that row is SKIPPED with the remediation, never a plain pass)
 //   5. G2d (RP4): the CPU path, the workers and the GPU plan use segTilePlan(N, canonical tile, halo) whatever the target
 //      budget; one-tile images = the single-tile forward, a conv-only graph tiled = untiled, bit for bit; the worker count
-//      adapts, the tile never does; over the hard budget the run and the load are refused (R13m) before any tile runs
+//      adapts, the tile never does; over the hard budget the run and the load are refused (R13m) before any tile runs;
+//      tile_seam of c2-mix, canonical tiles against one large tile, is reported
 //   6. R14 (RP9): deferred by parseSegModel, run in a segmentation worker by Load model with a progress line, dropped when a
 //      newer action started; on this thread without workers and in analyze()
 //   7. what the callers of the hard budget pass as worker copies
@@ -24,7 +25,11 @@
 //      its output depends on, unavailable frames and slots never read, one frame = the T = 1 model bit for bit, the slots in
 //      the buffer plan, clips in the workers, one image through segmentWithModelCore, on the GPU as well; the GPU leaves a tattn
 //      whose head dimension is above 128, and a clip of more than 32 frames, to the CPU
-import { readFileSync } from 'node:fs';
+//  12. G2e: a model of 33.87 M parameters, above contract 1's cap, loads, self-tests and runs one tile; only with
+//      WEBSMLM_C2_BIG=1 (some GB of memory), otherwise its command is printed
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { launchPage } from '../lib/launch.mjs';
 import { writeResults } from '../lib/report.mjs';
@@ -309,6 +314,22 @@ try {
     !!exact.tiled && exact.tiled.tiles > 1 && exact.tiled.maps && exact.tiled.feat, json(exact));
   record(`a contract-2 run uses the worker pool: tilesRun ${exact.before} -> ${exact.after}`,
     Number.isInteger(exact.before) && exact.after > 0 && exact.after - exact.before === exact.full.tiles + exact.small.tiles + exact.tiled.tiles, json(exact));
+  // tile_seam (design v3 §4.1): the mean |Δ| of the maps, canonical tiles against one tile that holds the image. A number to
+  // report, not to judge: these weights are random. noise: every tile has the same statistics; halves: a dark and a bright half.
+  const seam = await page.evaluate(async b => {
+    const m = await __ld(b), c = m.compiled, W = 160, H = 128, n = W * H, E = c.tiling.canonicalTile, rnd = mulberry32(9), out = { E, halo: c.halo };
+    for (const [name, px] of [['noise', () => 4 * rnd() - 2], ['halves', i => (i % W < W / 2 ? -1 : 1.5) + 0.5 * rnd()]]) {
+      const x = Float32Array.from({ length: n }, (_, i) => px(i)), run = canonicalTile => segForwardTiled({ ...c, tiling: { canonicalTile, halo: c.halo } }, x, W, H, 0, (t, EW, EH) => segRunSync(segForwardTile(c, m.wts, t, EW, EH)));
+      const a = await run(E), one = await run(Math.max(W, H)), d = k => { let s = 0, max = 0; for (let i = k * n; i < (k + 1) * n; i++) { const v = Math.abs(a.maps[i] - one.maps[i]); s += v; max = Math.max(max, v); } return { mean: s / n, max }; };
+      out[name] = { tiles: [a.tiles, one.tiles], fg: d(0), dist: d(1) };
+    }
+    return out;
+  }, b64(readFileSync(C2_FIXTURES['c2-mix'].model))).catch(e => ({ err: e.message }));
+  for (const name of ['noise', 'halves']) {
+    const s = seam[name] || {}, f = v => (v ? `${v.mean.toExponential(2)} (max ${v.max.toExponential(2)})` : '?');
+    record(`G2d: tile_seam of c2-mix, 160x128 ${name}, ${s.tiles?.[0]} tiles of ${seam.E} px (halo ${seam.halo}) against one: mean |Δ| foreground ${f(s.fg)}, distance ${f(s.dist)}`,
+      !!s.tiles && s.tiles[0] > 1 && s.tiles[1] === 1 && [s.fg, s.dist].every(v => Number.isFinite(v.mean) && v.mean > 0 && v.max <= 1), json(seam));
+  }
 
   // Budgets. The heap is faked where a number matters: 1000 MiB limit, 300 MiB used (typed arrays included, so the resident
   // bytes are part of it and are not subtracted twice).
@@ -829,6 +850,42 @@ try {
     for (const [k, label, parts] of [['wide', 'a tattn of head dimension 130', ['op x ', '130', '128']], ['long', 'a tattn over 33 frames', ['33 frames', '32']]])
       row(`${label} still falls back from the GPU to the CPU: unsupported, the CPU's result, one !!! line with the reason, no GPU self-test`, () => { const q = tp.beyond[k], says = t => parts.every(s => t.includes(s));
         return q.el.eligible === false && q.el.reason === 'unsupported' && says(q.el.why) && q.path === 'cpu-workers' && q.same && q.lines.length === 1 && says(q.lines[0]) && !q.selfTest; });
+  }
+
+  // 12. G2e, the heavy run (WEBSMLM_C2_BIG=1: a 135 MB file and some GB of memory): a 3x3 conv of 1940 -> 1940 channels between two
+  // 1x1 convs, more parameters than contract 1's cap. Every weight is a product and none is 0, so the outputs have a closed form,
+  // sigmoid(±gain · (kernel * image)), which is wrong as soon as part of the weights is.
+  const bigId = 'G2e: a model of 33.87 M parameters loads, passes its self-test and runs one tile';
+  if (process.env.WEBSMLM_C2_BIG !== '1') {
+    // not "SKIP": run-suite.mjs would report the whole test as skipped
+    console.log('  --   G2e heavy run (33.87 M parameters) not done; to do it: WEBSMLM_C2_BIG=1 node tests/cpu/test-segmodel-c2.mjs');
+    results.push({ id: bigId, skipped: true, detail: 'set WEBSMLM_C2_BIG=1' });
+  } else {
+    const C = 1940, draw = (s => () => (s = (s * 1103515245 + 12345) >>> 0) / 4294967296)(23), K = [0.02, 0.1, 0.05, 0.12, 0.4, 0.08, 0.06, 0.1, 0.07];
+    const v = Array.from({ length: C }, () => (draw() < 0.5 ? -1 : 1) * (0.5 + draw())), u = Array.from({ length: C }, () => (draw() < 0.5 ? -1 : 1)), gain = v.reduce((s, a) => s + a * a, 0) / C;
+    const weight = (o, i) => (o.id === 'in' ? v[i] : o.id === 'mid' ? u[Math.floor(i / (9 * C))] * v[Math.floor(i / 9) % C] * K[i % 9] / C : (i < C ? 1 : -1) * u[i % C] / C);
+    const image = n => Array.from({ length: n * n }, () => Math.fround(4 * draw() - 2));
+    const expected = (x, n) => [1, -1].flatMap(sign => x.map((_, i) => {
+      let s = 0; for (let k = 0; k < 9; k++) { const yy = Math.floor(i / n) + Math.floor(k / 3) - 1, xx = i % n + k % 3 - 1; if (yy >= 0 && yy < n && xx >= 0 && xx < n) s += K[k] * x[yy * n + xx]; }
+      return 1 / (1 + Math.exp(-sign * gain * s));
+    }));
+    const dir = mkdtempSync(join(tmpdir(), 'webSMLM-c2-big-'));
+    try {
+      const path = join(dir, 'c2-big.safetensors'), self = image(32), x = image(32);
+      const file = synth('2', { ops: [conv('in', 'input', 1, C), { ...conv('mid', 'in', C, C), k: 3 }, conv('head', 'mid', C, 2)], weight, halo: 1, tile: 32, input: self, output: expected(self, 32) });
+      writeFileSync(path, file);
+      await page.evaluate(async () => { await setRememberSegModels(false); const i = document.createElement('input'); i.type = 'file'; i.id = '__big'; document.body.append(i); });
+      await page.locator('#__big').setInputFiles(path);
+      const r = await page.evaluate(async x => {
+        const n1 = logHistory.length, t0 = performance.now(), m = await loadSegModel(document.getElementById('__big').files[0]), t1 = performance.now();
+        if (!m) return { err: logHistory.slice(n1).map(e => e.text).filter(t => t.startsWith('!!!')).join(' | ') };
+        const f = await segForwardCpu(m, Float32Array.from(x), 32, 32);
+        return { params: m.paramCount, r14: m.selftest.maxDiff, loadS: (t1 - t0) / 1000, runS: (performance.now() - t1) / 1000, tiles: f.tiles, path: f.path, maps: Array.from(f.maps) };
+      }, x).catch(e => ({ err: e.message }));
+      const g = r.err ? {} : gate2a(r.maps, expected(x, 32), { sigmoid: true });
+      record(`${bigId}: ${(file.length / 1e6).toFixed(1)} MB, ${r.params} parameters; load with the self-test ${r.loadS?.toFixed(1)} s (max |Δ| ${r.r14?.toExponential(2)}), one 32 px tile ${r.runS?.toFixed(1)} s (max |Δ| ${g.max?.toExponential(2)} from the closed form)`,
+        r.params > 33554432 && r.r14 <= 1e-4 && r.tiles === 1 && g.pass === true, json({ ...r, maps: undefined, ...g }));
+    } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); }
   }
 } finally { await browser.close(); }
 

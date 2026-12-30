@@ -2333,7 +2333,7 @@ it says that mask is a display only and points to **Load source image** and
 the mask from the source image: **Watershed** (above) or a learned model.
 **Load model…** (the last entry of **Segmentation method**, `pickSegModelFile()` →
 `loadSegModel()`; the menu keeps the previous method) adds a segmentation model file, a `.safetensors` file
-written by `tools/segmodel` ([Segmentation model file (contract 1)](#segmodel)),
+written by `tools/segmodel` (Segmentation model file, [contract 1](#segmodel) or [contract 2](#segmodel-contract2)),
 to the list and selects it; **Load data** accepts such a file too. Loading a
 model never clears the movie, the localizations or any output, and never
 segments by itself. At most four models are loaded at once: loading a fifth unloads the least
@@ -2721,7 +2721,7 @@ the numbering suggests). Sizes in these lines are rounded to whole MB (GB above
 | R0 | the file is over 256 MiB (the size reads in whole MB) |
 | R1 | the bytes are not a valid safetensors file (the reason is in the line) |
 | R2 | it is safetensors but its `format` is not `webSMLM-segmodel` |
-| R3 | its `contract` is not 1 |
+| R3 | its `contract` is neither 1 nor 2 ([contract 2](#segmodel-contract2)) |
 | R4 | the `model` text is not valid JSON |
 | R5 | `model_sha256`, `data_sha256` or the tensor table does not match |
 | R6 | a field is missing, of the wrong type or out of range (the JSON path and the problem are in the line) |
@@ -2805,7 +2805,8 @@ difference is pinned by `tools/segmodel/tests/test_flows.py` and
 `docs/superpowers/notes/cellpose-flows-verification.md`.
 
 **Versioning.** A new op, op parameter, dtype or required field needs a new
-contract number (an older reader refuses the file with R3); a changed
+contract number (an older reader refuses the file with R3; [contract 2](#segmodel-contract2) is
+the second one); a changed
 post-processing algorithm needs a new post-processing id (R10); retraining,
 new weights, defaults or metrics change only the model `version`.
 
@@ -2815,6 +2816,117 @@ examples of the format (a depth-2 F16 file, a depth-3 I8 file with a third
 output, and a depth-2 file with four outputs and the post-processing
 `flow-tracking`); `tests/io/test-segmodel-format.mjs` and, for R10o (a missing flow output), `tests/cpu/test-segmodel-flow-model.mjs` trigger every refusal
 above.
+
+### Segmentation model file (contract 2) {#segmodel-contract2}
+
+*Module:* **segmodel** — the design is `docs/superpowers/specs/2026-12-11-segmodel-v3-design.md` §4.
+Contract 2 extends [contract 1](#segmodel) with five operations (normalisation, sums and products,
+attention in space and in time), models of any size, and models that read several frames. webSMLM
+reads both contracts and loads both with **Load model…**. Whatever this section does not mention is as in contract 1: the byte
+layout, the metadata keys, the post-processing, the out-of-range reference, the checksums and the
+form of a refusal. No contract-2 model is published yet.
+
+**Header.** `contract` is `2` and `schema` is `webSMLM-segmodel/2`. The description has three more
+fields:
+
+| Field | Content |
+|---|---|
+| `input.frames` (required) | `{count, interval_s}`. `count` ≥ 1 is the number of frames the model reads: the current one and the `count` − 1 frames before it. `interval_s` is `null` for one frame and `{min, max}` in seconds (0 < min ≤ max) for several: the frame intervals the model was made for. It is checked for form only, not compared with **Frame time (s)**. Every frame is normalised on its own |
+| `tiling` (required) | `{canonical_tile, halo}` in pixels, both multiples of 2^D, with `canonical_tile` ≥ 2·`halo` + 2^D. The size of the tiles the model runs in and their overlap (below). The training kit derives `halo` from the reach of the convolutions, the upsampling and the `radius` of `tattn`; webSMLM uses both numbers as given |
+| `scope` of an op (optional) | `frame` or `clip` (the default). A `frame` op runs once on every available frame, a `clip` op once, on the current frame |
+
+`metrics` may carry `tile_seam`, the mean absolute difference between the maps in canonical tiles and in
+one large tile. It is informational, like all of `metrics`.
+
+**Size.** The limits of contract 1 on file size, parameters, operations per pixel, number of ops,
+channels and depth do not apply. A contract-2 model is limited by memory (below) and by the format: at most
+16 levels, a header of at most 100 MB, at most 8 outputs, sigmoid and other output channels below
+min(`cout`, 32), at most 512 channels in the OOD feature, and contract 1's size limits on the `ood.*` and
+`selftest.*` tensors (for `selftest.input` 8 × 256² values over all frames).
+
+**Operations.** The four of contract 1, and:
+
+| Op | Inputs and keys | Result |
+|---|---|---|
+| `instance_norm` | one input; `act` `none`, `relu` or `sigmoid` | per channel, over the whole tile: γ·(x − μ)/√(σ² + 1e-5) + β, then `act`. σ² is the biased variance (divided by the number of pixels), so a constant channel gives `act`(β) |
+| `add` | two inputs with the same level and channel count; `act` `none` or `relu` | the sum, then `act` |
+| `mul` | two inputs at the same level; the second has the first's channel count, or one channel for all | the product |
+| `attn` | one input of 3C + 1 channels: q, k and v (C each) and a gate g; `heads`, a divisor of C; `window`, 0 or a power of two | C channels: for every pixel and head the average of v over the pixels j of its window, with the weights softmax(q·k_j/√(C/`heads`) + log σ(g_j)). `window` 0 is the whole tile; otherwise the tile is divided, from its top left corner, into windows of `window` × `window` pixels of the op's level, cut at the tile's edge |
+| `tattn` | two inputs at the same level: q (C channels), and k, v and a gate g (2C + 1 channels); `heads`, a divisor of C; `radius` ≥ 0 | C channels for the current frame: the same average over the pixels at most `radius` away in x and y, in every available frame, with a learned bias per head and frame age added to the logit |
+
+The gate is a soft mask: a very negative g takes a pixel out of the average. Pixels outside the tile
+are never part of it. Only the attention itself is an operation: its projections, residual sums and feed-forward layers
+are 1×1 `conv2d` and `add` ops of the graph.
+
+**Graph rules** that differ from contract 1:
+
+- The members of a `concat` may come from any op except `input` and another `concat`.
+- The OOD feature is a `conv2d`, at any level and of either scope; its map is the current frame's.
+- An output is still a `conv2d` at level 0 that no other op reads, and it has the scope `clip`.
+- A `frame` op reads only `input` and other `frame` ops. A `clip` op that reads a `frame` op gets the
+  current frame's result.
+- `tattn` has the scope `clip` and both its inputs are `frame` ops. An op that a `tattn` reads can be a `concat`,
+  but not a member of one, and it cannot be the OOD feature or an output.
+
+The scope rules also hold for a model of one frame.
+
+**Tensors.** `<instance_norm>.weight` (γ) and `<instance_norm>.bias` (β), each `[C]`, F32 or F16;
+`<tattn>.bias_t`, `[heads, count]`, F32, column 0 for the current frame and column a for the frame a
+steps earlier. `add`, `mul` and `attn` have none. `selftest.input` is `[count, 1, h, w]`, oldest frame first, the
+last one the current frame; `h` and `w` are multiples of 2^D from 32 to 256 and at most
+`canonical_tile`. `selftest.output` is the result with all frames available.
+
+**Tiles and memory.** The mean and variance of `instance_norm` and a window over the whole tile depend
+on the tile, so unlike in contract 1 the tiles are part of the result: every contract-2 model runs in tiles of
+`canonical_tile` with the overlap `halo` on every device, on the GPU, in the CPU workers and on the main
+thread alike. An image no larger than the tile is one tile. A tile is never made smaller to save memory. If its working
+memory is over the hard limit, the model is refused at load or the run before it starts, with a line that names both numbers.
+On the CPU the hard limit is the memory budget (**Total memory budget**, or 80 % of the browser's reported heap limit) less what is in
+use: the weights held by the workers, and the larger of the used JavaScript heap and the movie and models that webSMLM
+holds. A browser that does not report its heap (Firefox, Safari) has a limit only when **Total memory budget** is set, and
+only what webSMLM holds is subtracted from it. Below the hard limit, a large tile means fewer workers at a time, not another
+result. On the GPU the limit is 1 GiB for a tile, with every single buffer inside the
+device's limit; a model over it runs on the CPU, in the same tiles.
+
+**On the GPU.** The weights are spread over as many buffers as needed, so their total size does not
+matter. The CPU takes over, with one `!!!` line that gives the reason, when the weights of a single op exceed
+one buffer (128 MiB at WebGPU's default limits), when an attention head has more than 128 channels
+(C/`heads`), when a `tattn` reads more than 32 frames, or when the model fails its GPU self-test.
+
+**Several frames on one image.** Segmentation in webSMLM works on one image: **Apply segmentation**,
+the live mode and `analyze()` run a model of several frames with the current frame as the only
+available one. `tattn` then averages over that frame alone, which is the same as the model's
+one-frame version.
+
+**Self-test at load.** It runs all frames of `selftest.input` in a segmentation worker and has no limit
+on its duration; a line in the log says that it runs. If another action starts in the meantime (a movie load, **Localize**),
+the model is not added and a line asks to load it again. The worker still finishes the
+self-test it began. `analyze()` runs the self-test on the main thread.
+
+**Accuracy.** webSMLM's tests hold every operation and example file, on each path, to the reference (PyTorch)
+and to the other paths within 1e-4 on
+sigmoid maps (99 % of the pixels within 2e-5) and within 1e-4 + 1e-3·|value| on the others. Rounding grows with
+the depth of a network, so a very deep one without `add` operations can differ more on the GPU; above the file's `parity`
+tolerance it fails the GPU self-test and runs on the CPU. The CPU workers and
+the main thread give the same bits; GPU and CPU do not. With an `instance_norm` or an `attn` in the graph, a result in
+tiles differs from one in a single large tile, which is why the tile size is part of the file.
+
+**Refusals** that differ from contract 1:
+
+| # | Refused when |
+|---|---|
+| R0, R13 (parameters), R13c | never: these limits are contract 1's |
+| R3 | `contract` is neither 1 nor 2 |
+| R6 | also: `input.frames` or `tiling` is missing or invalid, or a `scope` is not `frame` or `clip` |
+| R7 | the op is unknown to this build (the line lists the ops it runs) |
+| R8 | also: `add`, `mul` or `tattn` without exactly two inputs; an unsupported `act`, `heads`, `window` or `radius` |
+| R9 | the graph breaks a rule above or a channel count does not fit, or a level is above 16 |
+| R11 | also: a tensor of `instance_norm` or `tattn` is missing or has the wrong shape or dtype (I8 is refused); an op without weights has one; the self-test image is larger than `canonical_tile` (the line names both) |
+| R13 (memory) | the canonical tile needs more working memory than the hard limit, or the weights do not fit the memory budget |
+
+`python tools/segmodel/segmodel.py fixtures --contract2 --out DIR` writes seven small example files with random
+weights, the ones in `tests/fixtures/segmodel/` (`c2-*.safetensors`); `tests/cpu/test-segmodel-c2.mjs` and
+`tests/gpu/test-segmodel-c2-gpu.mjs` check the rules and numbers of this section.
 
 ### Pipeline (`pipeline`) {#pipeline}
 

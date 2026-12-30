@@ -84,7 +84,7 @@ is byte-for-byte unchanged (regression oracle, §9 G0). Fields added or changed 
 |---|---|
 | `input.frames` R | `{count: int ≥ 1, interval_s: {min, max} \| null}`; `interval_s` required iff `count > 1`. `count` = current frame + `count−1` previous consecutive frames. `input.channels` stays 1 (per frame). Normalisation applies per frame (R10). |
 | `graph.ops[*].scope` O | `"frame"` or `"clip"` (default `"clip"`). Only meaningful when `count > 1`. |
-| `tiling` R | `{canonical_tile: int, halo: int}`, both multiples of 2^D, `canonical_tile ≥ 2·halo + 2^D`. The exporter computes `halo` from the convolutional receptive field. |
+| `tiling` R | `{canonical_tile: int, halo: int}`, both multiples of 2^D, `canonical_tile ≥ 2·halo + 2^D`. The exporter computes `halo` as a conservative receptive-field bound (`receptive_halo()`): the reach of the convolutions and upsamplings plus `radius·2^l` for a `tattn` at level l, whose radius is a spatial stencil too; the windows of `attn` and the statistics of `instance_norm` belong to the tile and do not count. The runtime uses `halo` as given (ruling RP10a). The self-test image fits one canonical tile, H and W ≤ `canonical_tile`: the runtime refuses a larger one (R11) and the exporter does not build one (`check_selftest_size()`), since tile-wide statistics would make a correct model fail (ruling RP11). |
 | `postprocess.id` | `distance-watershed` (unchanged) or `flow-tracking` (§5.3). |
 | `metrics.tile_seam` O | Informational: mean absolute map difference, tiled at the canonical tile against one large tile, on validation scenes. |
 
