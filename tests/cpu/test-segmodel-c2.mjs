@@ -2,8 +2,8 @@
 // Contract-2 segmentation model files (webSMLM.html, MODULE: segmodel; design v3 §4.1, §4.5, §4.7; rulings RP1, RP2):
 //   1. fixtures A and B relabelled as contract 2 load and run bit for bit as their contract-1 files (forward, feature map,
 //      buffer plan); G2a: every c2 fixture's forward matches the selftest.output PyTorch computed for it
-//   2. the contract-2 header refusals (R3, R6, R7, R7f) by id and offending value; contract 1 still refuses input.frames
-//      (R6) and an op's scope (R8)
+//   2. the contract-2 header refusals (R3, R6, R7, R7f) by id and offending value, and a self-test larger than the canonical
+//      tile (R11, ruling RP11); contract 1 still refuses input.frames (R6) and an op's scope (R8)
 //   3. the caps that are contract-1 only: op count, parameters, channels, level (contract 2: at most 16), file size
 //      (parseSegModel and Load model); a 20,000-op graph compiles in < 2 s
 //   4. G2c: an unknown op throws, naming it, in segTileHalo, segForwardTile and, with WebGPU, segGpuCacheFor and
@@ -17,7 +17,7 @@
 //   8. segInstanceNorm, segAdd, segMul, segAttn against naive loops written here (odd sizes, 1x1, a constant channel, partial
 //      windows, logits far beyond exp's range); the attention scratch; the destination offset of a concat member
 //   9. the workers = this thread bit for bit on every c2 fixture; the ping names a helper missing from the worker source;
-//      a model with these ops does not run on the GPU
+//      the GPU runs models with instance_norm, add and mul, and leaves one with attn to the CPU (tests/gpu/test-segmodel-c2-gpu.mjs)
 //  10. the compile rules of the four ops: each refusal by id, naming the op, next to a control that loads
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
@@ -35,7 +35,7 @@ const json = v => JSON.stringify(v);
 // weight(op, i): the i-th weight of a conv (biases 0). Self-test output defaults to sigmoid(0) = 0.5 (zero head weights).
 // extra(t): more tensors, t(name, shape, values) making an F32 one.
 function synth(contract, { ops, weight = () => 0, D = 0, halo = 2 ** D, tile, W = 32, H = 32, input, output, windowPx, extra = () => [] }) {
-  const P = 2 ** D, m = contract === '2' ? asContract2(A, { canonicalTile: tile ?? 2 * halo + P, halo }) : cloneSegModel(A), md = m.model;
+  const P = 2 ** D, m = contract === '2' ? asContract2(A, { canonicalTile: tile ?? Math.max(W, H, 2 * halo + P), halo }) : cloneSegModel(A), md = m.model;
   md.id = 'synth'; md.name = 'Synthetic';
   md.input.pad.multiple = P;
   md.graph = { ops, outputs: HEADS };
@@ -133,6 +133,13 @@ try {
   refused('canonical_tile 66, not a multiple of 2^D = 4', await parse(edit2(m => { m.model.tiling.canonical_tile = 66; })), 'R6', ['tiling.canonical_tile', '66']);
   refused(`canonical_tile ${2 * hA} < 2·halo + 2^D`, await parse(edit2(m => { m.model.tiling.canonical_tile = 2 * hA; })), 'R6', ['tiling.canonical_tile', String(2 * hA), String(2 * hA + 4)]);
   refused(`halo ${hA + 1}, not a multiple of 2^D = 4`, await parse(edit2(m => { m.model.tiling.halo = hA + 1; m.model.tiling.canonical_tile = 128; })), 'R6', ['tiling.halo', String(hA + 1)]);
+  // RP11: the self-test (A's: 32x32) runs as one tile on every device, so it must fit the canonical tile, in both directions
+  const st11 = (tile, W, H) => synth('2', { ops: [conv('head', 'input', 1, 2)], tile, halo: 1, W, H });
+  refused('a 32x32 self-test over a canonical tile of 24', await parse(edit2(m => { m.model.tiling = { canonical_tile: 24, halo: 8 }; })), 'R11', ['selftest.input', '[1,1,32,32]', 'canonical tile of 24 px']);
+  refused('a self-test 64 px wide over a canonical tile of 32', await parse(st11(32, 64, 32)), 'R11', ['selftest.input', '[1,1,32,64]', 'canonical tile of 32 px']);
+  refused('a self-test 64 px high over a canonical tile of 32', await parse(st11(32, 32, 64)), 'R11', ['selftest.input', '[1,1,64,32]', 'canonical tile of 32 px']);
+  for (const [label, r] of [['32x32 at a canonical tile of 32', await parse(edit2(m => { m.model.tiling = { canonical_tile: 32, halo: 8 }; }))], ['64x32 at 64', await parse(st11(64, 64, 32))]])
+    record(`a self-test that fits the canonical tile loads: ${label}`, r.ok, json(r));
   refused('unknown key in input.frames', await parse(edit2(m => { m.model.input.frames.fps = 10; })), 'R6', ['input.frames.fps', 'is not a contract-2 key']);
   refused('input.frames.interval_s with one frame', await parse(edit2(m => { m.model.input.frames.interval_s = { min: 1, max: 2 }; })), 'R6', ['input.frames.interval_s']);
   refused('input.frames.count 2', await parse(edit2(m => { m.model.input.frames.count = 2; })), 'R7f', ['this build runs one frame per model, not 2']);
@@ -565,10 +572,14 @@ try {
       out[name] = { el, gpuOk: m.gpuOk, lines, alive: engine.available }; }
     return out;
   }, FILES.filter(([k]) => k !== 'c2-conv')).catch(e => ({ err: e.message }));
-  const gpuId = 'the GPU does not run a model with these ops: its self-test fails naming the op, and the CPU is used';
-  if (gp.skip) { gpuSkip = gpuSkip || gp.skip; results.push({ id: gpuId, skipped: true, detail: gp.skip }); console.log(`  SKIP ${gpuId} NOT checked: ${gp.skip}`); }
-  else record(gpuId, !gp.err && Object.values(gp).length === 5 && Object.values(gp).every(r => r.el.eligible === false && r.el.reason === 'self-test' && r.gpuOk === false && r.alive
-    && r.lines.length === 1 && /unknown op (instance_norm|add|mul|attn)\b/.test(r.lines[0]) && r.lines[0].includes('using the CPU')), json(gp));
+  const gpuRow = (id, names, ok) => {
+    if (gp.skip) { gpuSkip = gpuSkip || gp.skip; results.push({ id, skipped: true, detail: gp.skip }); console.log(`  SKIP ${id} NOT checked: ${gp.skip}`); }
+    else record(id, !gp.err && Object.keys(gp).length === 5 && names.every(k => gp[k].alive && gp[k].lines.length === 1 && ok(gp[k])), json(gp));
+  };
+  gpuRow('the GPU runs models with instance_norm, add and mul (c2-norm, c2-addmul): eligible after a passing self-test', ['c2-norm', 'c2-addmul'],
+    r => r.el === true && r.gpuOk === true && r.lines[0].startsWith('Segmentation model: GPU self-test passed for '));
+  gpuRow('the GPU does not run a model with attn (c2-attn, c2-attn-global, c2-mix): its self-test fails naming the op, and the CPU is used', ['c2-attn', 'c2-attn-global', 'c2-mix'],
+    r => r.el.eligible === false && r.el.reason === 'self-test' && r.gpuOk === false && r.lines[0].startsWith('!!! ') && r.lines[0].includes('unknown op attn') && r.lines[0].includes('using the CPU'));
 
   // 10. Compile rules. x is the op under test; two(b) reads a 3-channel and a b-channel conv, one(cin) a cin-channel conv.
   const two = (b, x) => [conv('a', 'input', 1, 3), conv('b', 'input', 1, b), { id: 'x', in: ['a', 'b'], ...x }, conv('head', 'x', 3, 2)];

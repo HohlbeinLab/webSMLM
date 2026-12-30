@@ -272,12 +272,12 @@ try {
   record('R13c refusal starts no self-test and allocates no tile (largest Float32Array < 8 MiB)', !tn.ok && !tn.selfTestRan && tn.maxElems * 4 < 8 * 1048576 && !tc.selfTestRan,
     `self-test ran ${tn.selfTestRan}, largest Float32Array ${tn.maxElems * 4} bytes`);
   // Contract-2 twins (design v3 §4.7, ruling RP1): R0, R13 and R13c bound contract-1 files only. The R13c file as contract 2
-  // reaches its (hooked) self-test.
+  // reaches its (hooked) self-test, whose 256 x 256 image must fit the canonical tile.
   const c2A = writeSegModel(asContract2(A, { canonicalTile: 64, halo: pa.halo }));
   for (const [id, opts] of [['R0', { maxFileBytes: 1000 }], ['R13a', { maxParams: 100 }]]) {
     const r = await parse(c2A, opts); record(`contract 2: no ${id} (fixture A as contract 2 with ${JSON.stringify(opts)} loads)`, r.ok, JSON.stringify(r).slice(0, 300));
   }
-  const t2 = await hostileMac(undefined, writeSegModel(asContract2(macHostile.m, { canonicalTile: 64, halo: 9 })));
+  const t2 = await hostileMac(undefined, writeSegModel(asContract2(macHostile.m, { canonicalTile: 256, halo: 9 })));
   record('contract 2: no R13c (the same 1.18 M MAC per pixel file as contract 2 loads; its self-test runs)', t2.ok && t2.selfTestRan, JSON.stringify(t2));
   // 4c'. An oversized fixed tensor (an F16 ood.reference of 1025 x 512 values, over 1024 x 512) is refused by R11
   // before anything is decoded.

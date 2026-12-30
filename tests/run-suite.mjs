@@ -49,6 +49,7 @@ const ROSTER = [
   T('gpu', 'sim-memory', 'test-sim-memory.mjs'),
   T('gpu', 'comet-drift', 'test-comet-drift.mjs'),
   T('gpu', 'segmodel-gpu', 'test-segmodel-gpu.mjs'),
+  T('gpu', 'segmodel-c2-gpu', 'test-segmodel-c2-gpu.mjs'),
   T('gpu', 'dme-drift', 'test-dme-drift.mjs'),
   T('cpu', 'viewport', 'test-viewport-render.mjs'),
   T('cpu', 'point-cloud', 'test-point-cloud.mjs'),
