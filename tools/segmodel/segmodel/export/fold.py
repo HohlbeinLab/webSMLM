@@ -25,6 +25,10 @@ def check_modules(model):
         elif isinstance(module, ops.MaskAttention):      # the runtime's attn: exactly this class, only heads and window
             allowed = (type(module) is ops.MaskAttention and not module._parameters and not module._buffers
                        and set(vars(module)) - set(vars(nn.Module())) == {"heads", "window"})
+        elif isinstance(module, ops.TemporalMaskAttention):      # tattn: exactly this class with its bias_t, one row per head
+            allowed = (type(module) is ops.TemporalMaskAttention and set(module._parameters) == {"bias_t"} and not module._buffers
+                       and module.bias_t.ndim == 2 and module.bias_t.shape[0] == module.heads
+                       and set(vars(module)) - set(vars(nn.Module())) == {"heads", "radius"})
         elif isinstance(module, nn.MaxPool2d):
             allowed = (module.kernel_size in (2, (2, 2)) and module.stride in (2, (2, 2))
                        and module.padding in (0, (0, 0)) and module.dilation in (1, (1, 1)) and not module.ceil_mode)

@@ -72,7 +72,8 @@ BENCH = {"id": "rod-bf-unet16-seeded", "name": "Seeded v1 topology (latency benc
          "h_min": 0.2, "min_area_um2": 0.1, "ood_feature": "bott.conv1", "window_px": 256, "k": 5}
 
 
-def describe(spec, ops, fg_threshold, ood_threshold, n_ref, trained=False, contract=1, canonical_tile=512, halo=None):
+def describe(spec, ops, fg_threshold, ood_threshold, n_ref, trained=False, contract=1, canonical_tile=512, halo=None,
+             frames=None):
     """The model description (§3.4 key order; the writer appends `tensors`)."""
     desc = {
         "schema": "webSMLM-segmodel/1",
@@ -98,7 +99,7 @@ def describe(spec, ops, fg_threshold, ood_threshold, n_ref, trained=False, contr
         "metrics": {"evaluated": "2026-11-12", "sets": []},
         "parity": {"atol": 1e-4, "rtol": 1e-3},
     }
-    return as_contract(desc, contract, canonical_tile, halo)
+    return as_contract(desc, contract, canonical_tile, halo, frames)
 
 
 _OPS = ("conv2d", "maxpool2d", "upsample2d", "concat", "instance_norm", "add", "mul", "attn", "tattn")
@@ -143,8 +144,9 @@ def receptive_halo(ops):
     interval of level-l pixel blocks: a conv at level l widens it by (k//2)·2^l per side; a max-pool reads exactly the
     blocks of its output, so it adds nothing; an upsample to level l rounds the interval out to the coarser grid, up to
     2^l per side for nearest, and reads one more coarse pixel for bilinear, up to 2^(l+1) per side (also when the op
-    records no mode). Every op is summed, so a skip path is never undercounted (the longest path is the bound). Attention
-    and instance_norm are not spatial stencils here. Test: perturbation oracle in tests/test_export.py."""
+    records no mode); a tattn at level l reads tokens up to radius·2^l away. Every op is summed, so a skip path is never
+    undercounted (the longest path is the bound). attn and instance_norm are not spatial stencils here: their windows and
+    statistics belong to the tile. Test: perturbation oracles in tests/test_export.py."""
     info = _level_channels(ops)
     total = 0
     for op in ops:
@@ -153,18 +155,24 @@ def receptive_halo(ops):
             total += (op["k"] // 2) << level
         elif op["op"] == "upsample2d":
             total += (1 if op.get("mode") == "nearest" else 2) << level
+        elif op["op"] == "tattn":
+            total += op["radius"] << level
     stride = 1 << max(level for level, _ in info.values())
     return -(-total // stride) * stride
 
 
-def as_contract(desc, contract, canonical_tile, halo):
-    """Contract 1: `desc` unchanged. Contract 2 (spec 4.1): schema /2, `input.frames` (one frame, no interval), the
-    graph's own stride as `pad.multiple`, and `tiling` right after `graph` (halo defaults to receptive_halo()). Tiling the
-    runtime would refuse (spec 4.1: both multiples of 2^D, canonical_tile >= 2*halo + 2^D) raises ValueError."""
+def as_contract(desc, contract, canonical_tile, halo, frames=None):
+    """Contract 1: `desc` unchanged. Contract 2 (spec 4.1): schema /2, `input.frames` ({count, interval_s}; default one
+    frame, no interval), the graph's own stride as `pad.multiple`, and `tiling` right after `graph` (halo defaults to
+    receptive_halo()). Frames or tiling the runtime would refuse (spec 4.1: an interval exactly when count > 1; tile and halo
+    multiples of 2^D, canonical_tile >= 2*halo + 2^D) raise ValueError."""
     if contract not in (1, 2):
         raise ValueError(f"contract must be 1 or 2, not {contract!r}")
     if contract == 1:
         return desc
+    frames = frames or {"count": 1, "interval_s": None}
+    if frames["count"] < 1 or (frames["interval_s"] is not None) != (frames["count"] > 1):
+        raise ValueError(f"input.frames {frames} needs a count >= 1 and an interval_s exactly when the count is above 1")
     ops, out = desc["graph"]["ops"], {}
     halo = halo or receptive_halo(ops)
     stride = 2 ** graph_depth(ops)
@@ -176,7 +184,7 @@ def as_contract(desc, contract, canonical_tile, halo):
             value = "webSMLM-segmodel/2"
         elif key == "input":
             value = {**value, "pad": {**value["pad"], "multiple": 2 ** graph_depth(ops)},
-                     "frames": {"count": 1, "interval_s": None}}
+                     "frames": dict(frames)}
         out[key] = value
         if key == "graph":
             out["tiling"] = {"canonical_tile": canonical_tile, "halo": halo}
@@ -472,6 +480,9 @@ def describe_model(cfg, graph, tuned, manifest, evaluation, created=None, contra
     feature = next((op for op in graph if op["id"] == tuned["ood"]["feature"]), None)
     if feature is None or feature.get("cout", 0) > 512:
         raise SegmodelError("export", "ood.feature must name a feature with at most 512 channels", "choose a supported feature op")
+    if contract == 2 and feature["op"] != "conv2d":
+        raise SegmodelError("export", f"ood.feature {feature['id']!r} is a {feature['op']} op, but contract 2 needs a conv2d",
+                            "name a conv2d op as ood.feature")
     if tuned["ood"]["threshold"] <= 0 or cfg["ood"]["window_px"] % (2 ** (m["levels"] if contract == 1 else graph_depth(graph))):
         raise SegmodelError("export", "OOD needs a positive threshold and a window divisible by the graph stride", "rerun tune with valid OOD settings")
     moment = created or datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")

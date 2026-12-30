@@ -23,6 +23,7 @@ from tests.test_train import scenes
 from segmodel.export.fold import quantise
 from segmodel.export.graph import run_graph
 from segmodel.export.reader import read_segmodel
+from segmodel.export.selftest import make_selftest
 from segmodel.export.writer import write_segmodel
 
 
@@ -248,6 +249,17 @@ class TestProductionExport(unittest.TestCase):
         self.assertEqual(one["schema"], "webSMLM-segmodel/1")
         self.assertNotIn("tiling", one)
 
+    def test_contract_2_ood_feature_must_be_a_conv2d(self):
+        """The runtime's compile rule for contract 2; a contract-1 header keeps accepting any op."""
+        tap = lambda op: [conv("c", "input", 1, 4), {"id": "bott.conv0", "in": ["c"], **op}, conv("up", "c", 4, 4), conv("head", "up", 4, 2, 1, "none")]
+        for op in ({"op": "instance_norm", "act": "relu"}, {"op": "maxpool2d"}):
+            with self.subTest(op=op["op"]), self.assertRaisesRegex(SegmodelError, f"bott.conv0.*{op['op']}"):
+                cases.describe_model(self.cfg, tap(op), self.tuned, self.manifest, [self.evaluation], contract=2)
+        one = cases.describe_model(self.cfg, tap({"op": "maxpool2d"}), self.tuned, self.manifest, [self.evaluation])
+        self.assertEqual((one["schema"], one["ood"]["feature"]), ("webSMLM-segmodel/1", "bott.conv0"))
+        two = cases.describe_model(self.cfg, self.model.to_graph(), self.tuned, self.manifest, [self.evaluation], contract=2)
+        self.assertEqual(two["ood"]["feature"], "bott.conv0")
+
     def test_synth_config_hash_keeps_old_hashes_and_follows_the_stress_levers(self):
         def digest(cfg):
             return cases.describe_model(cfg, self.model.to_graph(), self.tuned, self.manifest,
@@ -460,6 +472,69 @@ class TestContract2Format(unittest.TestCase):
         rest = lambda d: {k: v for k, v in d.items() if k not in ("schema", "input", "tiling")}
         self.assertEqual(rest(two), rest(one))
         self.assertEqual(two["input"]["normalisation"], one["input"]["normalisation"])
+
+    def test_receptive_halo_covers_the_radius_of_tattn(self):
+        """tattn reads tokens up to `radius` level-l pixels away, so it widens the halo like a conv does. The oracle: perturb one
+        input pixel of either frame and take the farthest output pixel that moves."""
+        frame = lambda op: {**op, "scope": "frame"}
+        ops = [frame(conv("a", "input", 1, 2, 3, "none")), frame({"id": "p", "op": "maxpool2d", "in": ["a"]}),
+               frame(conv("q", "p", 2, 2, 1, "none")), frame(conv("kvg", "p", 2, 5, 1, "none")),
+               {"id": "t", "op": "tattn", "in": ["q", "kvg"], "heads": 1, "radius": 2},
+               {"id": "u", "op": "upsample2d", "in": ["t"], "mode": "nearest"}, conv("head", "u", 2, 1, 1, "none")]
+        halo = cases.receptive_halo(ops)
+        self.assertEqual(halo, 6)                              # conv 1 + radius 2·2 + upsample 1 = 6, a multiple of 2
+        torch.manual_seed(0)
+        weights = {o["id"]: (torch.rand(o["cout"], o["cin"], o["k"], o["k"]) + .5, torch.zeros(o["cout"])) for o in ops if o["op"] == "conv2d"}
+        weights["t"] = (torch.zeros(1, 2), None)
+        run = lambda x: run_graph(ops, [{"from": "head", "channel": 0, "act": "none"}], weights, x, "a")[0][0]
+        centre, still, reach = 16, run(torch.zeros(2, 1, 40, 40)), 0
+        for tau in (0, 1):
+            for phase in (0, 1):
+                x = torch.zeros(2, 1, 40, 40)
+                x[tau, 0, centre + phase, centre + phase] = 1
+                ys, xs = torch.nonzero(run(x) != still, as_tuple=True)
+                reach = max(reach, int((ys - centre - phase).abs().max()), int((xs - centre - phase).abs().max()))
+        self.assertGreater(reach, 2)                           # beyond conv + upsample alone
+        self.assertGreaterEqual(halo, reach)
+
+    def test_describe_contract_2_takes_a_frame_count_with_its_interval(self):
+        spec, ops = cases.FIXTURES[0], [conv("bott.conv1", "input", 1, 2, 1, "none")]
+        clip = {"count": 3, "interval_s": {"min": .5, "max": 60.}}
+        desc = cases.describe(spec, ops, .5, 1., 8, contract=2, canonical_tile=64, frames=clip)
+        self.assertEqual(desc["input"]["frames"], clip)
+        for bad in ({"count": 3, "interval_s": None}, {"count": 1, "interval_s": {"min": .5, "max": 60.}}, {"count": 0, "interval_s": None}):
+            with self.subTest(frames=bad), self.assertRaisesRegex(ValueError, "frames"):
+                cases.describe(spec, ops, .5, 1., 8, contract=2, canonical_tile=64, frames=bad)
+
+    def test_contract_2_selftest_must_fit_the_canonical_tile(self):
+        """Every device runs the self-test as one tile, so the runtime refuses a larger one; contract 1 has no such tile."""
+        spec, ops = cases.FIXTURES[0], [conv("bott.conv1", "input", 1, 2, 1, "none")]
+        weights = {"bott.conv1": (torch.ones(2, 1, 1, 1), torch.zeros(2))}
+        bridge = types.SimpleNamespace(call=lambda name, img, *_: (0., 4095.) if name == "segPercentile" else img / np.float32(4095))
+        spec = {**spec, "outputs": [{"name": "foreground", "from": "bott.conv1", "channel": 0, "act": "sigmoid"}]}
+        one, two = (cases.describe(spec, ops, .5, 1., 8, contract=c, canonical_tile=64) for c in (1, 2))
+        for frames in (1, 3):
+            with self.subTest(frames=frames), self.assertRaisesRegex(SegmodelError, "96x96.*64"):
+                make_selftest(two, weights, 96, 1, None, frames)                      # refused before any work: no bridge needed
+            self.assertEqual(make_selftest(two, weights, 64, 1, bridge, frames)[0].shape, (frames, 1, 64, 64))   # the boundary
+        self.assertEqual(make_selftest(one, weights, 96, 1, bridge)[0].shape, (1, 1, 96, 96))
+
+    def test_make_selftest_runs_the_whole_clip_through_a_temporal_graph(self):
+        frame = lambda op: {**op, "scope": "frame"}
+        ops = [frame(conv("bott.conv1", "input", 1, 2, 3, "none")), frame(conv("q", "bott.conv1", 2, 2, 1, "none")),
+               frame(conv("kvg", "bott.conv1", 2, 5, 1, "none")), {"id": "t", "op": "tattn", "in": ["q", "kvg"], "heads": 1, "radius": 1},
+               conv("head", "t", 2, 1, 1, "none")]
+        spec = {**cases.FIXTURES[0], "outputs": [{"name": "foreground", "from": "head", "channel": 0, "act": "sigmoid"}]}
+        desc = cases.describe(spec, ops, .5, 1., 8, contract=2, canonical_tile=64, frames={"count": 3, "interval_s": {"min": .5, "max": 60.}})
+        torch.manual_seed(3)
+        weights = {o["id"]: (torch.randn(o["cout"], o["cin"], o["k"], o["k"]), torch.randn(o["cout"])) for o in ops if o["op"] == "conv2d"}
+        weights["t"] = (torch.randn(1, 3), None)
+        bridge = types.SimpleNamespace(call=lambda name, img, *_: (0., 4095.) if name == "segPercentile" else img / np.float32(4095))
+        x, y = make_selftest(desc, weights, 32, 5, bridge, frames=3)
+        self.assertEqual((x.shape, y.shape), ((3, 1, 32, 32), (1, 1, 32, 32)))
+        run = lambda avail: run_graph(ops, desc["graph"]["outputs"], weights, torch.from_numpy(x), "bott.conv1", avail)[0][0].numpy()
+        np.testing.assert_array_equal(y[0, 0], run([True] * 3))
+        self.assertGreater(np.abs(y[0, 0] - run([False, False, True])).max(), 1e-3)       # the past frames do count
 
     def test_describe_contract_2_refuses_tiling_the_runtime_would_refuse(self):
         """spec 4.1: canonical_tile and halo are multiples of 2^D and canonical_tile >= 2*halo + 2^D (here D = 2, halo 28)."""

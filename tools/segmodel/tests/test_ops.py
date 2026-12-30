@@ -1,4 +1,4 @@
-"""The contract-2 static ops (spec 4.2-4.3): the torch reference (export/ops.py, graph.run_graph) against naive
+"""The contract-2 ops (spec 4.2-4.4): the torch reference (export/ops.py, graph.run_graph) against naive
 pure-Python oracles that share no code with it, and the independent NumPy f32 executor (proxy32) against run_graph."""
 import math
 import unittest
@@ -50,8 +50,75 @@ def naive_attention(x, heads, window):
     return out
 
 
+def naive_temporal_attention(q, kvg, bias, avail, heads, radius):
+    """Spec 4.4 one token at a time in float64: q [C,H,W] (current frame), kvg [T,2C+1,H,W] (oldest first), bias [heads,T]
+    indexed by age (0 = the current frame)."""
+    frames, c = kvg.shape[0], q.shape[0]
+    d = c // heads
+    h, w = q.shape[1:]
+    reach = range(-radius, radius + 1)
+    out = np.zeros((c, h, w))
+    for hh in range(heads):
+        lo, hi = hh * d, (hh + 1) * d
+        for y in range(h):
+            for x in range(w):
+                logit, value = [], []
+                for tau in range(frames):
+                    for dy in reach:
+                        for dx in reach:
+                            ky, kx = y + dy, x + dx
+                            if not avail[tau] or not (0 <= ky < h and 0 <= kx < w):
+                                continue
+                            token = kvg[tau, :, ky, kx].astype(np.float64)
+                            g = token[2 * c]
+                            logsig = -math.log1p(math.exp(-g)) if g >= 0 else g - math.log1p(math.exp(g))
+                            logit.append(float(np.dot(q[lo:hi, y, x].astype(np.float64), token[lo:hi])) / math.sqrt(d)
+                                         + logsig + float(bias[hh, frames - 1 - tau]))
+                            value.append(token[c + lo:c + hi])
+                m = max(logit)
+                e = [math.exp(l - m) for l in logit]
+                out[lo:hi, y, x] = sum(a * v for a, v in zip(e, value)) / sum(e)
+    return out
+
+
 def conv(op_id, src, cin, cout, k, act):
     return {"id": op_id, "op": "conv2d", "in": [src], "cin": cin, "cout": cout, "k": k, "act": act}
+
+
+def frame(op):
+    return {**op, "scope": "frame"}
+
+
+# A clip graph: a frame-scope encoder (conv, instance_norm, the q and kvg convs) runs on every frame, tattn reads all the
+# instances of q and kvg, and the clip-scope rest reads the current frame's (the add takes n0's). C = 4, heads = 2.
+CLIP = [frame(conv("e0", "input", 1, 6, 3, "none")),
+        frame({"id": "n0", "op": "instance_norm", "in": ["e0"], "act": "relu"}),
+        frame(conv("q", "n0", 6, 4, 1, "none")),
+        frame(conv("kvg", "n0", 6, 9, 1, "none")),
+        {"id": "t", "op": "tattn", "in": ["q", "kvg"], "heads": 2, "radius": 1},
+        conv("proj", "t", 4, 6, 1, "none"),
+        {"id": "s", "op": "add", "in": ["proj", "n0"], "act": "relu", "scope": "clip"},
+        conv("head", "s", 6, 2, 1, "none")]
+
+
+def clip_weights(rng, frames):
+    def cw(co, ci, k):
+        return (rng.normal(size=(co, ci, k, k)).astype(np.float32) * .5, rng.normal(size=co).astype(np.float32) * .3)
+    return {"e0": cw(6, 1, 3), "q": cw(4, 6, 1), "kvg": cw(9, 6, 1), "proj": cw(6, 4, 1), "head": cw(2, 6, 1),
+            "n0": (rng.uniform(.5, 1.5, 6).astype(np.float32), rng.normal(size=6).astype(np.float32)),
+            "t": (rng.normal(size=(2, frames)).astype(np.float32), None)}
+
+
+def hand_clip(x, W, avail):
+    """CLIP written out with torch built-ins; only the attention core is ops.temporal_mask_attention."""
+    T = {k: tuple(None if a is None else torch.from_numpy(a) for a in v) for k, v in W.items()}
+    n0 = [F.relu(F.instance_norm(F.conv2d(f[None], *T["e0"], padding=1), weight=T["n0"][0], bias=T["n0"][1], eps=1e-5))
+          for f in x]
+    t = ops.temporal_mask_attention(F.conv2d(n0[-1], *T["q"]), torch.stack([F.conv2d(f, *T["kvg"]) for f in n0]),
+                                    T["t"][0], avail, 2, 1)
+    s = F.relu(F.conv2d(t, *T["proj"]) + n0[-1])
+    head = F.conv2d(s, *T["head"])
+    return [torch.sigmoid(head[0, 0]), head[0, 1]], n0[-1][0], s[0]
 
 
 # conv -> instance_norm -> conv to 3C+1 -> attn (partial windows on a 10x14 tile) -> conv -> add with the norm's skip
@@ -211,7 +278,198 @@ class TestExecutors(unittest.TestCase):
         self.assertNotIn("torch", vars(proxy32))
 
 
+class TestTemporalAttention(unittest.TestCase):
+    def tokens(self, frames=3, c=4, h=5, w=7, heads=2, seed=21):
+        rng = np.random.default_rng(seed)
+        return (rng.normal(size=(c, h, w)).astype(np.float32) * 1.5,
+                rng.normal(size=(frames, 2 * c + 1, h, w)).astype(np.float32) * 1.5,
+                rng.normal(size=(heads, frames)).astype(np.float32))
+
+    @staticmethod
+    def attend(q, kvg, bias, avail, heads=2, radius=1):
+        return ops.temporal_mask_attention(torch.from_numpy(q)[None], torch.from_numpy(kvg)[:, None], torch.from_numpy(bias),
+                                           torch.tensor(avail), heads, radius)[0].numpy()
+
+    def test_matches_naive_on_odd_sizes_for_every_radius_head_count_and_mask(self):
+        for (h, w), radius, heads, avail in (((5, 7), 0, 2, [True] * 3), ((5, 7), 1, 1, [True] * 3), ((5, 7), 1, 4, [False, True, True]),
+                                             ((3, 5), 2, 2, [True, False, True]), ((1, 3), 2, 2, [True] * 3),   # radius > height
+                                             ((1, 1), 1, 2, [False, False, True])):
+            q, kvg, bias = self.tokens(h=h, w=w, heads=heads)
+            with self.subTest(size=(h, w), radius=radius, heads=heads, avail=avail):
+                want = naive_temporal_attention(q, kvg, bias, avail, heads, radius)
+                np.testing.assert_allclose(self.attend(q, kvg, bias, avail, heads, radius), want, atol=2e-5)
+                got = proxy32._temporal_attention(q[None], [f[None] if a else None for f, a in zip(kvg, avail)], bias, heads, radius)
+                np.testing.assert_allclose(got[0], want, atol=2e-5)
+                self.assertEqual(got.dtype, np.float32)
+
+    def test_batch_entries_are_independent(self):
+        (q0, k0, bias), (q1, k1, _) = self.tokens(seed=1), self.tokens(seed=2)
+        both = ops.temporal_mask_attention(torch.from_numpy(np.stack([q0, q1])), torch.from_numpy(np.stack([k0, k1], 1)),
+                                           torch.from_numpy(bias), [True] * 3, 2, 1).numpy()
+        for got, q, k in zip(both, (q0, q1), (k0, k1)):
+            np.testing.assert_allclose(got, self.attend(q, k, bias, [True] * 3), atol=1e-6)
+
+    def test_no_past_frame_available_equals_the_current_frame_alone(self):
+        q, kvg, bias = self.tokens()
+        np.testing.assert_array_equal(self.attend(q, kvg, bias, [False, False, True]),
+                                      self.attend(q, kvg[2:], bias[:, :1], [True]))      # bias age 0 = the current frame
+
+    def test_output_depends_on_exactly_the_available_frames(self):
+        q, kvg, bias = self.tokens()
+        parts = {"k": slice(0, 4), "v": slice(4, 8), "g": slice(8, 9)}
+        for avail in ([True, True, True], [False, True, True], [True, False, True], [False, False, True]):
+            base = self.attend(q, kvg, bias, avail)
+            for tau in range(3):
+                for name, part in parts.items():
+                    moved = kvg.copy()
+                    moved[tau, part] += np.random.default_rng(tau).normal(size=moved[tau, part].shape).astype(np.float32)
+                    with self.subTest(avail=avail, frame=tau, part=name):
+                        self.assertEqual(not np.array_equal(self.attend(q, moved, bias, avail), base), avail[tau])
+
+    def test_an_unavailable_frame_is_never_read(self):
+        q, kvg, bias = self.tokens()
+        for avail in ([False, True, True], [True, False, True], [False, False, True]):
+            poisoned, bad_bias = kvg.copy(), bias.copy()
+            for tau in range(3):
+                if not avail[tau]:
+                    poisoned[tau], bad_bias[:, 2 - tau] = np.nan, np.nan
+            got = self.attend(q, poisoned, bad_bias, avail)
+            self.assertTrue(np.isfinite(got).all(), avail)
+            np.testing.assert_array_equal(got, self.attend(q, kvg, bias, avail))
+
+    def test_result_does_not_depend_on_the_thread_count(self):
+        """A committed fixture must not change its bytes with the number of cores of the machine that regenerates it."""
+        previous, results = torch.get_num_threads(), []
+        q, kvg, bias = self.tokens(c=8, h=16, w=20)
+        try:
+            for threads in (1, 2, 6):
+                torch.set_num_threads(threads)
+                results.append(self.attend(q, kvg, bias, [True] * 3))
+        finally:
+            torch.set_num_threads(previous)
+        for got in results[1:]:
+            np.testing.assert_array_equal(got, results[0])
+
+    def test_refuses_a_missing_current_frame_and_wrong_shapes(self):
+        q, kvg, bias = self.tokens()
+        for why, args in (("current", (q, kvg, bias, [True, True, False])), ("avail", (q, kvg, bias, [True, True])),
+                          ("2C\\+1", (q, kvg[:, :8], bias, [True] * 3)), ("bias_t", (q, kvg, bias[:, :2], [True] * 3)),
+                          ("bias_t", (q, kvg, bias[:1], [True] * 3)), ("heads", (q, kvg, np.zeros((3, 3), np.float32), [True] * 3, 3)),
+                          ("radius", (q, kvg, bias, [True] * 3, 2, -1))):
+            with self.subTest(why=why), self.assertRaisesRegex(ValueError, why):
+                self.attend(*args)
+
+    def test_module_holds_a_zero_bias_per_head_and_frame_and_calls_the_function(self):
+        m = ops.TemporalMaskAttention(2, 1, 3)
+        self.assertEqual({k: tuple(p.shape) for k, p in m.named_parameters()}, {"bias_t": (2, 3)})
+        self.assertEqual((float(m.bias_t.detach().abs().max()), list(m.buffers())), (0., []))
+        q, kvg, bias = self.tokens()
+        with torch.no_grad():
+            m.bias_t.copy_(torch.from_numpy(bias))
+        tq, tk = torch.from_numpy(q)[None], torch.from_numpy(kvg)[:, None]
+        np.testing.assert_array_equal(m(tq, tk)[0].detach().numpy(), self.attend(q, kvg, bias, [True] * 3))
+        np.testing.assert_array_equal(m(tq, tk, [False, True, True])[0].detach().numpy(), self.attend(q, kvg, bias, [False, True, True]))
+        m(tq, tk).square().sum().backward()                        # trainable: every head and age gets a finite gradient
+        self.assertTrue(torch.isfinite(m.bias_t.grad).all() and (m.bias_t.grad != 0).all())
+
+
+class TestClipExecutors(unittest.TestCase):
+    MASKS = ([True, True, True], [False, True, True], [True, False, True], [False, False, True])
+
+    def setUp(self):
+        rng = np.random.default_rng(31)
+        self.W = clip_weights(rng, 3)
+        self.x = rng.normal(size=(3, 1, 9, 11)).astype(np.float32)
+
+    def run_torch(self, x, feature="s", avail=None, weights=None, graph=CLIP):
+        outs, feat = run_graph(graph, OUTPUTS, to_torch(weights or self.W), torch.from_numpy(x), feature, avail)
+        return torch.stack(outs).numpy(), feat.numpy()
+
+    def run_proxy(self, x, feature="s", avail=None, graph=CLIP):
+        outs, feat = proxy32.forward(graph, OUTPUTS, self.W, x, feature, avail)
+        return np.stack(outs), feat
+
+    def test_run_graph_clip_equals_the_hand_composed_forward(self):
+        for avail in self.MASKS:
+            with self.subTest(avail=avail):
+                want, n0, s = hand_clip(torch.from_numpy(self.x), self.W, avail)
+                got, feat = self.run_torch(self.x, "s", avail)
+                np.testing.assert_allclose(got, torch.stack(want).numpy(), atol=1e-6)
+                np.testing.assert_allclose(feat, s.numpy(), atol=1e-6)
+                np.testing.assert_allclose(self.run_torch(self.x, "n0", avail)[1], n0.numpy(), atol=1e-6)   # a frame-scope feature
+        np.testing.assert_array_equal(self.run_torch(self.x)[0], self.run_torch(self.x, avail=[True] * 3)[0])   # the default
+
+    def test_proxy_clip_equals_run_graph_within_the_spec_tolerance(self):
+        for avail in self.MASKS:
+            with self.subTest(avail=avail):
+                (ref, ref_feat), (got, got_feat) = self.run_torch(self.x, "s", avail), self.run_proxy(self.x, "s", avail)
+                self.assertLess(proxy32.check(list(got), list(ref), 1e-4, 1e-3)["proxy_max_abs"], 1e-4)
+                self.assertTrue(np.all(np.abs(got_feat - ref_feat) <= 1e-4 + 1e-3 * np.abs(ref_feat)))
+                self.assertEqual((got.dtype, got_feat.dtype), (np.float32, np.float32))
+
+    def test_neither_executor_reads_an_unavailable_frame(self):
+        for run in (self.run_torch, self.run_proxy):
+            for avail in self.MASKS[1:]:
+                poisoned = self.x.copy()
+                poisoned[~np.array(avail)] = np.nan
+                with self.subTest(run=run.__name__, avail=avail):
+                    got, _ = run(poisoned, avail=avail)
+                    self.assertTrue(np.isfinite(got).all())
+                    np.testing.assert_array_equal(got, run(self.x, avail=avail)[0])
+
+    def test_no_past_frame_available_equals_the_one_frame_path(self):
+        alone, _ = self.run_torch(self.x[2:], weights={**self.W, "t": (self.W["t"][0][:, :1], None)})
+        np.testing.assert_array_equal(self.run_torch(self.x, avail=[False, False, True])[0], alone)
+
+    def test_a_static_graph_on_a_clip_runs_the_current_frame_only(self):
+        rng = np.random.default_rng(7)
+        W, x = graph_weights(rng), rng.normal(size=(3, 1, 10, 14)).astype(np.float32)
+        for clip, alone in ((run_graph(GRAPH, OUTPUTS, to_torch(W), torch.from_numpy(x), "m1"),
+                             run_graph(GRAPH, OUTPUTS, to_torch(W), torch.from_numpy(x[2:]), "m1")),
+                            (proxy32.forward(GRAPH, OUTPUTS, W, x, "m1"), proxy32.forward(GRAPH, OUTPUTS, W, x[2:], "m1"))):
+            for a, b in zip([*clip[0], clip[1]], [*alone[0], alone[1]]):
+                np.testing.assert_array_equal(np.asarray(a), np.asarray(b))
+
+    def test_both_executors_enforce_the_scope_rules_and_the_availability_flags(self):
+        def edit(op_id, **kw):
+            return [{**o, **kw} if o["id"] == op_id else o for o in CLIP]
+        for why, graph, avail in (("'q'", edit("q", scope="clip"), None),                    # tattn reads frame-scope tensors only
+                                  ("'kvg'", edit("kvg", scope="clip"), None),
+                                  ("'n0'", edit("e0", scope="clip"), None),                  # a frame-scope op reading a clip-scope one
+                                  ("'t'", edit("t", scope="frame"), None),                   # tattn makes the current frame only
+                                  ("window", edit("s", scope="window"), None),
+                                  ("avail", CLIP, [True, True]), ("current", CLIP, [True, True, False])):
+            for run, error in ((self.run_torch, ValueError), (self.run_proxy, SegmodelError)):
+                with self.subTest(why=why, run=run.__name__), self.assertRaisesRegex(error, why):
+                    run(self.x, avail=avail, graph=graph)
+        for run, error in ((self.run_torch, ValueError), (self.run_proxy, SegmodelError)):   # 2 frames for a 3-frame bias_t
+            with self.subTest(run=run.__name__), self.assertRaisesRegex(error, "bias_t"):
+                run(self.x[1:])
+
+    def test_both_executors_refuse_an_unknown_frame_scope_op(self):
+        bogus = [frame({"id": "x", "op": "bogus", "in": ["input"]})]
+        with self.assertRaisesRegex(ValueError, "bogus"):
+            run_graph(bogus, [], {}, torch.zeros(2, 1, 4, 4), "x")
+        with self.assertRaisesRegex(SegmodelError, "bogus"):
+            proxy32.forward(bogus, [], {}, np.zeros((2, 1, 4, 4), np.float32), "x")
+
+
 class TestCheckModules(unittest.TestCase):
+    def test_accepts_temporal_mask_attention_and_refuses_anything_it_does_not_export(self):
+        check_modules(nn.Sequential(ops.TemporalMaskAttention(2, 1, 3)))
+
+        class Sub(ops.TemporalMaskAttention):
+            pass
+
+        extra, weighted, buffered, wrong = (ops.TemporalMaskAttention(2, 1, 3) for _ in range(4))
+        extra.scale = 3.0
+        weighted.w = nn.Parameter(torch.ones(1))
+        buffered.register_buffer("b", torch.ones(1))
+        wrong.bias_t = nn.Parameter(torch.zeros(3, 3))                 # one row per head
+        for module in (Sub(2, 1, 3), extra, weighted, buffered, wrong):
+            with self.subTest(module=type(module).__name__), self.assertRaisesRegex(SegmodelError, "unsupported module offender:"):
+                check_modules(nn.Sequential(OrderedDict(offender=module)))
+
     def test_accepts_mask_attention_and_instance_norm_and_refuses_running_statistics(self):
         check_modules(nn.Sequential(ops.MaskAttention(2, 4), ops.MaskAttention(1, 0),
                                     nn.InstanceNorm2d(3, affine=True, track_running_stats=False)))

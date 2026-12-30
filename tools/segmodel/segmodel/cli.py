@@ -154,7 +154,7 @@ def _parser():
     f.add_argument("--out", type=Path)
     f.add_argument("--bench", action="store_true")
     f.add_argument("--trained", action="store_true")
-    f.add_argument("--contract2", action="store_true", help="the six random-weight contract-2 fixtures (static ops) into --out")
+    f.add_argument("--contract2", action="store_true", help="the random-weight contract-2 fixtures (six static, c2-tattn with its cases) into --out")
     f.add_argument("--work-dir", metavar="DIR", help="default: [run] work_dir, else <repo>/temp/segmodel")
     sub.add_parser("test", help="the kit's unit tests")
     return p

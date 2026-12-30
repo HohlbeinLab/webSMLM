@@ -105,7 +105,7 @@ command lists them. `fixtures` takes `--out`, `--bench`, `--trained`, `--contrac
 | `check [--headless]` | Browser parity test. A Chrome window opens unless `--headless` (or `--set check.headless=true`). | `runs/<id>/check.json` |
 | `report [--compare RUN ...]` | The report page. `--compare` writes tables comparing several finished runs (ablations, seeds). | `runs/<id>/report.html`, `runs/compare-<date>.html` and `.json` |
 | `all [--from STEP] [--to STEP] ...` | Every step in order. Takes the options of `download` too. | all of the above |
-| `fixtures --out DIR [--trained] [--bench] [--work-dir DIR]` | Developer: the small model files the browser tests use (`tests/fixtures/segmodel/`). `fixtures --contract2 --out DIR` alone writes the six random-weight contract-2 models of the static ops (`c2-*.safetensors`, 250 KB budget, no Node needed). | the given folder |
+| `fixtures --out DIR [--trained] [--bench] [--work-dir DIR]` | Developer: the small model files the browser tests use (`tests/fixtures/segmodel/`). `fixtures --contract2 --out DIR` alone writes the random-weight contract-2 models (`c2-*.safetensors`, no Node needed): six of the static ops (250 KB budget) and the three-frame `c2-tattn` with `c2-tattn.cases.json`, its expected output per availability mask (90 KB). | the given folder |
 | `test` | Developer: the kit's unit tests. | nothing |
 
 ### Options that change what runs

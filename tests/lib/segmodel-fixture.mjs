@@ -13,7 +13,7 @@ export const FIXTURES = {
 // the distance-watershed.
 export const FLOW_FIXTURE = { model: join(FIXTURE_DIR, 'tiny-flow-d2-1.0.0.safetensors'), cases: join(FIXTURE_DIR, 'tiny-flow-d2-1.0.0.cases.safetensors') };
 // Random-weight contract-2 models of the static ops (kit: segmodel.py fixtures --contract2). No cases file: the file's own
-// selftest.input/output (the kit's run_graph) is the oracle. The temporal fixture gets its own export when it exists.
+// selftest.input/output (the kit's run_graph) is the oracle.
 export const C2_FIXTURES = {
   'c2-conv': { model: join(FIXTURE_DIR, 'c2-conv.safetensors') },
   'c2-norm': { model: join(FIXTURE_DIR, 'c2-norm.safetensors') },
@@ -21,6 +21,12 @@ export const C2_FIXTURES = {
   'c2-attn': { model: join(FIXTURE_DIR, 'c2-attn.safetensors') },
   'c2-attn-global': { model: join(FIXTURE_DIR, 'c2-attn-global.safetensors') },
   'c2-mix': { model: join(FIXTURE_DIR, 'c2-mix.safetensors') },
+};
+// The contract-2 model with a tattn op (3 frames, selftest.input [3,1,H,W] oldest first), kept out of C2_FIXTURES, whose loops
+// run one-frame models. cases: JSON {format, contract, model_sha256, shape: [1,2,H,W], cases: [{avail: [1,1,1] | [0,1,1] |
+// [0,0,1], output: base64 of little-endian float32}]}, the kit's run_graph on selftest.input with those frames available.
+export const C2_TEMPORAL = {
+  'c2-tattn': { model: join(FIXTURE_DIR, 'c2-tattn.safetensors'), cases: join(FIXTURE_DIR, 'c2-tattn.cases.json') },
 };
 export const BENCH_MODEL = join(repoRoot, 'temp', 'segmodel', 'bench', 'rod-bf-unet16-seeded-0.0.0.safetensors');
 export const b64 = buf => Buffer.from(buf).toString('base64');
