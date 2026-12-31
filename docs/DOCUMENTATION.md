@@ -76,6 +76,10 @@ below for what it does.
 | **View data/filtering** | `tableBtn` | Opens the sortable, filterable localizations table — see [§5](#5-table--filter-grammar). Disabled until there are localizations; during **Live streaming** this enables as soon as any localization has arrived, same as **Correct drift**/NeNA/FRC — see [§2](#table)'s "Available during Live streaming" note for what's restricted (committing a new filter) vs. not (browsing/sorting/histograms). Loading a CSV back in (via **Load data** above) works exactly as after a Run — table, reconstruction, NeNA/FRC/drift/re-export all function on it, using only what's in the CSV plus the *current* Pixel size / Magnification controls; there's no raw frame data, so `stack` is left untouched and re-detection/live preview stay unavailable for CSV-loaded data — see [§6](#6-csv-export-format). |
 | **Quick guide** | `helpBtn` | Opens the in-app quick-reference modal (guided workflow, acknowledgements, licence). Shares its row with **View data/filtering**. |
 
+**Where files are saved** (Chrome and Edge): every save dialog opens in the folder of the data loaded last: a movie, a
+localization file or smFRET time traces, opened with **Load data** or dropped on it. Loading settings, a calibration, a mask
+or a model does not change it, nor does a simulated movie. Before any data is loaded, the browser chooses the folder.
+
 **Greyed-out buttons**: a button can be clicked only when it has what it needs. Hover over a greyed-out one and its
 tooltip starts with the reason, for example *Needs localizations: run Localize*. While something is being calculated,
 all action buttons are locked except **Stop** (where the step can be stopped), **Save settings** and **Save plot/image**. While
@@ -4451,11 +4455,11 @@ No page control — settings-JSON only.
 
 `rawPreviewMs` gates the raw (left) panel's live redraw during a Run —
 time-based rather than a frame count, so updates land at a steady cadence
-regardless of per-frame detect/fit cost. `srPreviewMs` is the *starting*
-reconstruction preview interval; it adaptively grows (up to `srPreviewMaxMs`)
-as each preview's own render cost grows through a long Run, so preview
-overhead stays a roughly bounded fraction of wall time instead of growing
-unboundedly. See the **pipeline** module / `run()`.
+regardless of per-frame detect/fit cost. `srPreviewMs` is the shortest time
+between two updates of the reconstruction (right panel). For large images or
+many localizations it grows to three times what an update takes (the fastest
+of the last three, at most `srPreviewMaxMs`), so the updates stay a small part
+of a long Run. See the **pipeline** module / `run()`.
 
 ---
 

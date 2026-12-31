@@ -429,7 +429,10 @@ what makes GUI and command-line use interchangeable.
   string). Every save (`saveBlob()`, `pickLocSaveTarget()`/`writeLocSave()`) uses the File System Access
   picker where it exists, else `downloadBlob()` (Firefox/Safari); a file type is
   therefore always asked in the page, one click = one file (**Save plot/image**: `saveImageClicked()`, `#saveImgModal`, a row per
-  window, `exportPanel(which, 'png'|'svg')`); one hint, `logNoPickerHint()`. Test: `tests/io/test-browser-fallbacks.mjs`. Optional columns appear only when a loc carries the field (`sigma_x/y`, `angle`, `x2/y2/
+  window, `exportPanel(which, 'png'|'svg')`); one hint, `logNoPickerHint()`. Test: `tests/io/test-browser-fallbacks.mjs`.
+  Save dialogs go through `saveFileDialog()`, which starts in the folder of `dataFile` (the data loaded last). A page learns that
+  folder only from a file handle, so **a Load button calls `openFileDialog(inputId)`**, never `input.click()`, and a drop keeps its
+  handle too (`fileHandles`). Test: `tests/io/test-file-dialogs.mjs`. Optional columns appear only when a loc carries the field (`sigma_x/y`, `angle`, `x2/y2/
   pairAngle`, `sx0th…`, `sx_AA/sy_AA`, `channel_id`, `cell_id/cell_area`, `track_id/D_coeff`, `llr`). `analyze()` returns
   `csvParts` always and `csvText` only below `CSV_TEXT_MAX_CHARS`; `config.exportCsvRows` streams
   chunks via `onRecord('csv', …)` (the CLI always sets it). **A new per-loc field from the
@@ -676,6 +679,9 @@ what makes GUI and command-line use interchangeable.
     `undefined`.
   - Raw preview during GPU-fit runs keeps a small ring of recent frames, each collecting its fits as they arrive,
     and shows the newest one whose fits are back.
+  - Reconstruction previews (Run and live streaming) are paced by `previewPacer()`: at least `srPreviewMs` apart, or 3 × the fastest
+    of the last three. How long one takes includes waiting behind the Run, so never pace by a single preview. Whatever runs per
+    preview on the main thread must not grow with the locs (`zRange()` samples there). Test: `tests/cpu/test-sr-preview.mjs`.
   - `_sessionEpoch`: every long action captures `myEpoch = newEpoch()` and checks
     `staleEpoch(myEpoch)` before later writes (especially after an await).
   - **Buttons**: `BUTTON_RULES` (next to `newEpoch()`; button id → why it can't be used now, `''` when it can) is the only
@@ -711,7 +717,7 @@ what makes GUI and command-line use interchangeable.
   - **Drag-and-drop loading** (`DROP_TARGETS`, `dnd*()`, window-level drag listeners, file drags only): each
     Load button in the table is a target while enabled and visible (`dndLiveTargets()`: `elementFromPoint()` at its
     centre); a drop sets the target's hidden input's `files` and fires `change`, so the picker's handler runs. A new
-    Load button is one table row. Every file drag is cancelled, so a missed drop never replaces the page. Test:
+    Load button is one table row (and `openFileDialog()`). Every file drag is cancelled, so a missed drop never replaces the page. Test:
     `tests/io/test-drag-drop.mjs`.
   - `registerTerminalFile(f, {asDefault=true})` sets `_lastTerminalFile`, the terminal's fallback
     `config.file`, only when `asDefault`; model, segmentation-source and mask files register with

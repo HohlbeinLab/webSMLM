@@ -66,6 +66,7 @@ try {
   const o0 = await options();
   record('initial list on an http page: Watershed and Load model… (the bundled model is a button, not an entry)',
     json(o0) === json([['watershed', 'Watershed', false], ['load-model', 'Load model…', false]]), json(o0));
+  await page.evaluate(() => { window.showOpenFilePicker = undefined; });   // the plain file input, which Playwright can see
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.selectOption('#segMethod', 'load-model')]);
   const kept = await page.evaluate(() => $('segMethod').value);
   record('choosing Load model… opens the model file picker and keeps Watershed selected', chooser.element && kept === 'watershed'

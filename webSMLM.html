@@ -92,20 +92,20 @@
     detect           7954  band-pass (wavelet/DoG/box) + local-maxima detection
     fit              8211  phasor, LSQ and Poisson-MLE fitters; aperture photometry
     render           8900  super-resolution accumulation, view, colour maps, plots
-    workers         11859  frame-parallel detect/fit worker pool
-    gpu             12634  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
-    export          15271  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15789  astigmatic width-vs-z bead calibration
-    drift           16216  AIM and cross-correlation drift correction
-    locprecision    18165  NeNA and FRC
-    sSMLM           19346  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          19993  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22079  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23275  single-particle tracking and diffusion coefficients
-    pipeline        25935  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26896  Micro-Manager/pycromanager bridge (experimental)
-    table           30434  localizations table, filters, histograms, clustering
-    headless API    31081  window.webSMLM.analyze()/analyzeBatch()
+    workers         11871  frame-parallel detect/fit worker pool
+    gpu             12646  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
+    export          15283  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15838  astigmatic width-vs-z bead calibration
+    drift           16265  AIM and cross-correlation drift correction
+    locprecision    18214  NeNA and FRC
+    sSMLM           19395  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          20042  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22129  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23325  single-particle tracking and diffusion coefficients
+    pipeline        25985  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26943  Micro-Manager/pycromanager bridge (experimental)
+    table           30480  localizations table, filters, histograms, clustering
+    headless API    31127  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1769,7 +1769,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.4 · proof-of-concept</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.5-dev · build 2026-12-31a</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -11104,11 +11104,22 @@ function drawScaleBar(ctx,DW,DH,nmPerDisp){
   ctx.fillText(bar>=1000?(bar/1000)+' µm':bar+' nm', x+barPx/2, y-3);
 }
 // 1st–99th percentile of `field` ('z', or 'dist' for sSMLM) as a robust colour
-// range.
-function zRange(locs, field='z'){
-  const zs=[]; for(const L of locs) if(isFinite(L[field])) zs.push(L[field]);
-  if(zs.length<2) return null; zs.sort((a,b)=>a-b);
-  return {lo:zs[Math.floor(zs.length*0.01)], hi:zs[Math.floor(zs.length*0.99)]};
+// range. With maxN, from evenly spaced locs, at most that many (live previews: ~8 ms at any size).
+const ZRANGE_PREVIEW_LOCS=100000;
+function zRange(locs, field='z', maxN=Infinity){
+  const step=Math.max(1, Math.ceil(locs.length/maxN)), all=new Float64Array(Math.ceil(locs.length/step)); let n=0;
+  for(let i=0;i<locs.length;i+=step){ const v=locs[i][field]; if(isFinite(v)) all[n++]=v; }
+  if(n<2) return null;
+  const zs=all.subarray(0,n).sort();
+  return {lo:zs[Math.floor(n*0.01)], hi:zs[Math.floor(n*0.99)]};
+}
+// Pace of the live previews of a Run and of live streaming: next(ms the last one took) -> ms from its start to the
+// next, 3 times the fastest of the last three, within [minMs, maxMs]. The time a preview takes includes its wait
+// behind the Run's own GPU batches and workers and, for the first, compiling the kernels; the fastest of three is
+// close to its own cost, which is what must stay a small part of the Run.
+function previewPacer(minMs, maxMs){
+  const last=[];
+  return ms=>{ last.push(ms); if(last.length>3) last.shift(); return Math.min(maxMs, Math.max(minMs, 3*Math.min(...last))); };
 }
 // Async (renderSuperRes() may run in the worker). Calls are serialized by one
 // latest-request-wins queue: one render at a time, at most one pending job;
@@ -11386,12 +11397,13 @@ async function rerenderNow(keepView,isPreview,mySeq,pcLive){
     // and an sSMLM dist view (e.g. the "Show standard"/"Show spectral"
     // toggle) must not read a stale range computed for the other field.
     if(!lastResult.zr) lastResult.zr={};
-  // During a Run locs grow: recompute the colour range after > 25% growth
-  // only (zRange() sorts; per-preview it was the largest main-thread cost).
-    if(lastResult._zrN && lastResult.locs.length > lastResult._zrN*1.25) lastResult.zr={};
+    // During a Run locs grow: a new colour range only after > 25% growth, so the colours stay put, and from a
+    // sample. Any other render replaces a sampled range by the exact one.
+    const live=!!(isPreview || pcLive);
+    if((lastResult._zrN && lastResult.locs.length > lastResult._zrN*1.25) || (lastResult._zrSampled && !live)) lastResult.zr={};
     if(!lastResult.zr[colorField]){
-      lastResult.zr[colorField]=zRange(lastResult.locs, colorField);
-      lastResult._zrN=lastResult.locs.length;
+      lastResult.zr[colorField]=zRange(lastResult.locs, colorField, live ? ZRANGE_PREVIEW_LOCS : Infinity);
+      lastResult._zrN=lastResult.locs.length; lastResult._zrSampled=live;
     }
     const auto=lastResult.zr[colorField]||{lo:0,hi:1};
     // Never fill zmin/zmax from a preview (an early partial sample would clip
@@ -15285,14 +15297,52 @@ async function downloadBlob(blob,name){
   setTimeout(()=>URL.revokeObjectURL(url),1000);
   await new Promise(r=>setTimeout(r,300));
 }
+// File dialogs (File System Access API: Chrome, Edge). A file opened through openFileDialog() or dropped on a Load
+// button keeps its handle here, and every Save-As dialog starts in the folder of the data loaded last (dataFile: a
+// movie, localizations or time traces, not settings, a calibration or a model). A page never sees the folder itself.
+const fileHandles=new WeakMap();   // File -> its handle, or a promise of it (null: none)
+let dataFile=null;
+// Shows the browser's file dialog for one of the page's hidden <input type=file> and delivers the files to it. The
+// input's own dialog, which gives no handle, is the fallback (and used on Android, where only file types filter).
+let _openDialogOn=false;
+async function openFileDialog(inputId){
+  const input=$(inputId);
+  if(!window.showOpenFilePicker || /Android/i.test(navigator.userAgent)){ input.click(); return; }
+  if(_openDialogOn) return;
+  _openDialogOn=true;
+  let files;
+  try{
+    const handles=await window.showOpenFilePicker({id:'load', multiple:input.multiple,
+      types:[{description:'Files webSMLM reads', accept:{'application/x-websmlm':input.accept.split(',')}}]});   // no known type: only the extensions count
+    files=await Promise.all(handles.map(h=>h.getFile()));
+    files.forEach((f,i)=>fileHandles.set(f,handles[i]));
+  }catch(err){ if(!(err && err.name==='AbortError')) input.click(); return; }
+  finally{ _openDialogOn=false; }
+  deliverFiles(input, files);
+}
+// Hands files to a hidden file input, whose change handler loads them.
+function deliverFiles(input, files){
+  const dt=new DataTransfer();
+  for(const f of files) dt.items.add(f);
+  input.files=dt.files;
+  // The input may wrap a file in a new File object: that one is what gets loaded.
+  [...input.files].forEach((f,i)=>{ if(fileHandles.has(files[i])) fileHandles.set(f, fileHandles.get(files[i])); });
+  input.dispatchEvent(new Event('change',{bubbles:true}));
+}
+async function saveFileDialog(name, desc, mime, ext){
+  const opts={suggestedName:name, types:[{description:desc, accept:{[mime]:[ext]}}]};
+  const startIn=await fileHandles.get(dataFile);
+  if(startIn) try{ return await window.showSaveFilePicker({...opts, startIn}); }
+    catch(err){ if(err && err.name==='AbortError') throw err; }   // cancelled; anything else: without the folder
+  return window.showSaveFilePicker(opts);
+}
 // Save a Blob with a "Save As" dialog where the File System Access API is
 // available (not in Firefox/Safari or some page contexts: they download
 // directly). Returns the saved name or null if cancelled.
 async function saveBlob(blob,name,desc,mime,ext){
   if(window.showSaveFilePicker){
     try{
-      const h=await window.showSaveFilePicker({suggestedName:name,
-        types:[{description:desc,accept:{[mime]:[ext]}}]});
+      const h=await saveFileDialog(name, desc, mime, ext);
       const ws=await h.createWritable(); await ws.write(blob); await ws.close();
       return h.name;
     }catch(err){ if(err&&err.name==='AbortError') return null;   // cancelled
@@ -15459,8 +15509,7 @@ async function pickLocSaveTarget(format, base){
   const typeOf=name=>Object.keys(LOC_SAVE_TYPES).find(k=>name.toLowerCase().endsWith(LOC_SAVE_TYPES[k].ext))||format, T=LOC_SAVE_TYPES[format];
   if(window.showSaveFilePicker){
     try{
-      const h=await window.showSaveFilePicker({suggestedName:base+T.ext,
-        types:[{description:T.desc, accept:{[T.mime]:[T.ext]}}]});
+      const h=await saveFileDialog(base+T.ext, T.desc, T.mime, T.ext);
       return {format:typeOf(h.name), name:h.name, handle:h};
     }catch(err){ if(err&&err.name==='AbortError') return null;   // cancelled
       log(`(save dialog unavailable: ${err&&err.message||err})`); }
@@ -21183,6 +21232,7 @@ async function loadSmfretTraces(f){
     if(staleEpoch(myEpoch)) return;   // superseded while reading the file
     if(payload.format!=='webSMLM-smfret-traces') throw new Error('not a webSMLM smFRET traces file');
     if(!Array.isArray(payload.sites) || !payload.sites.length) throw new Error('no sites in file');
+    dataFile=f;
     // JSON null -> NaN (isFinite(null) is true, so a gap would read as 0).
     const toArr=a=>Float64Array.from(a, v=>v===null?NaN:v);
     smfretTraces = payload.sites.map(s=>({
@@ -24678,7 +24728,7 @@ function selectSegMethod(value){
 function segMethodAvailable(v){ return String(v)!==SEG_LOAD_MODEL_OPTION && [...$('segMethod').options].some(o=>!o.disabled && o.value===String(v)); }
 // Segmentation method → Load model…: the previous method stays selected; the picked file goes to loadSegModel(), which
 // selects the new model.
-function pickSegModelFile(){ $('segMethod').value=_segMethodShown; $('segModelFile').click(); }
+function pickSegModelFile(){ $('segMethod').value=_segMethodShown; openFileDialog('segModelFile'); }
 function changeSegMethod(){
   const v=$('segMethod').value;
   if(v===SEG_LOAD_MODEL_OPTION) return pickSegModelFile();
@@ -25896,8 +25946,8 @@ for(const id of ['alexEnabled','alexFirstFrame','alexProjToggleBtn'])
   $(id).addEventListener(id==='alexProjToggleBtn'?'click':'change',()=>{
     if($('applySegmentation').checked && (!segmentedImageLabels || segmentedImageLabels.source==='watershed' || segmentedImageLabels.source==='model')) runAutoSegmentation();
   });
-$('segLoadBtn').addEventListener('click', ()=>$('segFile').click());
-$('segSourceBtn').addEventListener('click', ()=>$('segSourceFile').click());
+$('segLoadBtn').addEventListener('click', ()=>openFileDialog('segFile'));
+$('segSourceBtn').addEventListener('click', ()=>openFileDialog('segSourceFile'));
 $('segRememberModels').checked=segRememberOn();
 $('segRememberModels').addEventListener('change', e=>setRememberSegModels(e.target.checked));
 restoreSavedSegModelList();
@@ -26143,11 +26193,8 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
   const t0=performance.now(); let lastYield=t0, previewMs=0, lastSrMs=0, lastRawMs=0, lastPreviewFi=-1;
   const RAW_PREVIEW_MS=config.rawPreviewMs;   // time-based, not frame-count — see PARAMS.rawPreviewMs
   const SR_PREVIEW_MS=config.srPreviewMs;   // reconstruction is expensive — preview at most ~1/s (raw stays frequent)
-  // Adaptive preview interval: scales to ~10x the last preview render's cost
-  // (a fixed interval let previews dominate long runs), capped at
-  // srPreviewMaxMs.
   let previewInterval=SR_PREVIEW_MS;
-  const srPreviewMaxMs=config.srPreviewMaxMs;
+  const nextPreviewInterval=previewPacer(SR_PREVIEW_MS, config.srPreviewMaxMs);
   // Only one SR preview in flight at a time (rerender() is async; overlapping
   // previews cancel each other). The interval is timed from the settled
   // promise, not the synchronous call.
@@ -26157,7 +26204,7 @@ async function runCore(config, stack, {zcal=null, wcal=null}={}, hooks={}){
     const tp=lastSrMs=performance.now(); srPreviewBusy=true;
     new Promise(res=>res(onSrPreview(locs,w,h,px,{sigma,k,win,border,exactBP,mode}))).catch(e=>console.warn('SR preview:',e)).finally(()=>{
       const dt=performance.now()-tp;
-      previewInterval=Math.min(srPreviewMaxMs, Math.max(SR_PREVIEW_MS, dt*10));
+      previewInterval=nextPreviewInterval(dt);
       previewMs+=dt; srPreviewBusy=false;   // overlapping occupancy; the localization wall already includes it
     });
   };
@@ -26967,12 +27014,12 @@ function startLiveStreamingSession(){
   $('zmin').value=''; $('zmax').value=''; lastDrift=null; clearPairingState(); clearTrackState();
   // A fresh Start always begins a new session: a previous one's raw-frame history and scrub position are
   // discarded. lastSrMs/previewInterval: runCore()'s adaptive render cadence (at most once per srPreviewMs,
-  // growing to ~10x a render's own cost, capped at srPreviewMaxMs). lastSrMs:-Infinity, so the first chunk
+  // longer for slow renders, see previewPacer()). lastSrMs:-Infinity, so the first chunk
   // renders at once even when a bridge starts within srPreviewMs of page load.
   liveStreamState={cfg, zcal, wcal, allLocs:[], frameOffset:0, chunkCount:0, active:true,
                rawFrames:[], rawFrameBaseIdx:0, rawFrameCap:null, followLive:true, w:0, h:0,
                idleTimer:null, lastChunkAt:0, chunkIntervalMs:null, renderBusy:false,
-               lastSrMs:-Infinity, previewInterval:paramValue('srPreviewMs')};
+               lastSrMs:-Infinity, previewInterval:paramValue('srPreviewMs'), nextPreviewInterval:previewPacer(paramValue('srPreviewMs'), paramValue('srPreviewMaxMs'))};
   // Live segmentation follows the session: the movie's masks and cache belong to another source, and the newest streamed frame is
   // segmented as the chunks arrive (a source image loaded into the session still ends it: the model then segments that once).
   segLiveReset();
@@ -27038,7 +27085,7 @@ async function liveStreamPushChunkFile(file){
     const tp=performance.now(); liveStreamState.lastSrMs=tp; liveStreamState.renderBusy=true;
     rerender(true,false,true).finally(()=>{
       const dt=performance.now()-tp;
-      liveStreamState.previewInterval=Math.min(paramValue('srPreviewMaxMs'), Math.max(paramValue('srPreviewMs'), dt*10));
+      liveStreamState.previewInterval=liveStreamState.nextPreviewInterval(dt);
       liveStreamState.renderBusy=false;
     });
   }
@@ -27866,7 +27913,7 @@ async function loadGroundTruth(file){
   logCmd({}, `loadGroundTruth(${JSON.stringify(file.name)})`);
 }
 $('gtSaveBtn').addEventListener('click', saveGroundTruth);
-$('gtLoadBtn').addEventListener('click', ()=>$('gtFileInput').click());
+$('gtLoadBtn').addEventListener('click', ()=>openFileDialog('gtFileInput'));
 $('gtFileInput').addEventListener('change', async e=>{ const f=e.target.files[0]; e.target.value=''; registerTerminalFile(f); await loadGroundTruth(f); });
 // Shows a newly set `stack` (load or rotation): scrubber, contrast, SR-panel
 // projection, frame 1. False if superseded.
@@ -27939,6 +27986,7 @@ async function loadMovieFiles(fs){
     clearAnalysisOutputs(); setSimMovie(null);   // a loaded movie replaces the simulated one (frees its memory)
     syncSaveImg();   // the previous stack's content (if any) is gone until showFrame(0) below draws something new
     stackName = multi ? `${fs[0].name} (+${fs.length-1} more)` : fs[0].name;
+    dataFile=fs[0];
     stack = rotateNewStack(loaded);
     segLoadRestore(segCarry, stack.w, stack.h, 'movie');   // before presentStack(): its frame 1 then takes the panel
     if(!(await presentStack(myEpoch))) return;
@@ -28423,7 +28471,7 @@ function logParamValues(values){
 }
 // Load settings: PARAMS ids from JSON. Controls are set and 'change'
 // dispatched (listeners re-run); id:null entries go into paramOverrides.
-$('loadSetBtn').addEventListener('click',()=>$('setFile').click());
+$('loadSetBtn').addEventListener('click',()=>openFileDialog('setFile'));
 async function loadSettingsJson(f){
   if(!f) return;
   // Register the file and log a recallable command.
@@ -28484,7 +28532,7 @@ async function saveSettingsJson(){
   else log('Save cancelled.');
 }
 $('saveSetBtn').addEventListener('click', saveSettingsJson);
-$('loadCalBtn').addEventListener('click',()=>$('calFile').click());
+$('loadCalBtn').addEventListener('click',()=>openFileDialog('calFile'));
 async function loadCalibrationJson(f){
   if(!f) return;
   // Same gap loadSettingsJson() had — see that function's own comment above.
@@ -29137,7 +29185,7 @@ async function loadCsvFile(f, opts={}){
       px=paramValue('pxnm');
     }
     const segCarry=segLoadCarry();
-    replaced=true;
+    replaced=true; dataFile=f;
     liveStreamEndHold(); clearSegmentationForNewData(); dropMovie();
     srFull=null; srIsPlot=false; srSpots=null; srLocs=null; setSrRecon(false);
     measureLine=null; measurePt0=null; cropPt0=null; cropRect=null;
@@ -29320,7 +29368,7 @@ async function loadJsonFile(f){
   else if(fmt==='webSMLM-groundtruth') await loadGroundTruth(f);
   else log(`!!! Load data: ${f.name} is not a JSON file webSMLM recognises (expected saved smFRET traces, settings, a 3D calibration or a ground truth${fmt?`; found format "${fmt}"`:''}).`);
 }
-$('loadBtn').addEventListener('click',()=>$('file').click());
+$('loadBtn').addEventListener('click',()=>openFileDialog('file'));
 $('file').addEventListener('change', async e=>{
   const fs=[...e.target.files]; e.target.value='';
   await loadFiles(fs);
@@ -29429,7 +29477,9 @@ function dndOnDrop(e){
     if(it.kind!=='file') continue;
     const en=it.webkitGetAsEntry && it.webkitGetAsEntry();
     if(en && en.isDirectory) dirs.push(en.name);
-    else{ const f=it.getAsFile(); if(f) files.push(f); }
+    else{ const f=it.getAsFile(); if(!f) continue;
+      files.push(f);
+      if(it.getAsFileSystemHandle) fileHandles.set(f, it.getAsFileSystemHandle().catch(()=>null)); }
   }
   if(!files.length && !dirs.length) files.push(...e.dataTransfer.files);
   dndEnd();
@@ -29444,11 +29494,7 @@ function dndDeliver(t, files, dirs){
     log(`!!! ${label}: ${files.length} files dropped — loading only ${files[0].name}; drop one file at a time.`);
     files=[files[0]];
   }
-  const dt=new DataTransfer();
-  for(const f of files) dt.items.add(f);
-  const input=$(t.input);
-  input.files=dt.files;
-  input.dispatchEvent(new Event('change',{bubbles:true}));
+  deliverFiles($(t.input), files);
 }
 window.addEventListener('dragenter',dndOnEnter);
 window.addEventListener('dragover',dndOnOver);
@@ -30322,7 +30368,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.4 · proof-of-concept — tracking again no longer keeps old D_coeff values, cells cut by the image border are left out of tracking (switch: Exclude cells at the border), Save data writes track and cell numbers to every file type, and Noise estimate = Median finds more dim spots in crowded frames.`);
+log(`webSMLM v0.14.5-dev · build 2026-12-31a — Save dialogs start in the folder the data was loaded from (Chrome and Edge), and the reconstruction is updated about once a second during a Localize, also in 3D.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
