@@ -88,24 +88,24 @@
     params           2842  PARAMS registry, param controls, log/terminal helpers, memory defaults
     in/out           3901  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
     simulation       4132  synthetic stack generator ("Simulate movie")
-    validation       7016  ground-truth scoring for simulated data ("Compare to GT")
-    detect           7954  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8211  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           8900  super-resolution accumulation, view, colour maps, plots
-    workers         11871  frame-parallel detect/fit worker pool
-    gpu             12646  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
-    export          15283  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15838  astigmatic width-vs-z bead calibration
-    drift           16265  AIM and cross-correlation drift correction
-    locprecision    18214  NeNA and FRC
-    sSMLM           19395  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          20042  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22129  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23325  single-particle tracking and diffusion coefficients
-    pipeline        25985  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   26943  Micro-Manager/pycromanager bridge (experimental)
-    table           30480  localizations table, filters, histograms, clustering
-    headless API    31127  window.webSMLM.analyze()/analyzeBatch()
+    validation       7028  ground-truth scoring for simulated data ("Compare to GT")
+    detect           7966  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8223  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           8912  super-resolution accumulation, view, colour maps, plots
+    workers         11883  frame-parallel detect/fit worker pool
+    gpu             12658  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
+    export          15295  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15850  astigmatic width-vs-z bead calibration
+    drift           16277  AIM and cross-correlation drift correction
+    locprecision    18226  NeNA and FRC
+    sSMLM           19407  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          20054  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22141  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23337  single-particle tracking and diffusion coefficients
+    pipeline        25997  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   26955  Micro-Manager/pycromanager bridge (experimental)
+    table           30492  localizations table, filters, histograms, clustering
+    headless API    31139  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1769,7 +1769,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.5-dev · build 2026-12-31a</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.5-dev · build 2026-12-31b</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -4468,14 +4468,24 @@ function resolveMtSeed(){
   const s=paramValue('simulation_mt_seed');
   return s===0 ? 1+Math.floor(Math.random()*2147483646) : s;
 }
+// The cell-field module aborts when a window needs more than its 2 GB of memory, and is unusable after that. What fits
+// depends on how many dyes are in the window: at the default settings 20x20 µm for any seed, 25–30 µm for most.
+const cellFieldOutOfMemory=err=>/abort|memory|bad window/i.test(String(err&&err.message||err));
+function cellFieldTooLarge(w,h,px,after=''){
+  return new Error(`a microtubule field of ${(w*px/1000).toFixed(0)}×${(h*px/1000).toFixed(0)} µm (the field of view plus a 10% margin) needs more memory than the cell-field module can use — `+
+    `lower FOV (pixels), Simulated pixel size (nm) or Structure Z range (±nm); 20×20 µm works with any cell field seed, somewhat larger fields with some${after}.`);
+}
 function buildMicrotubuleStructure(w,h){
   const px=paramValue('simulation_pxnm');
   const seed=resolveMtSeed();
   const opts={pxnm:px, mtDensity:paramValue('simulation_mt_density'), cellDensity:paramValue('simulation_mt_cellDensity'),
     focusUm:paramValue('simulation_mt_focusZ')/1000, slabNm:paramValue('simulation_zRange')};
-  const st=mtStartPosition(seed,w,h,opts);
-  const xUm=Math.round((st.x+paramValue('simulation_mt_x'))*1000)/1000, yUm=Math.round((st.y+paramValue('simulation_mt_y'))*1000)/1000;
-  const res=CellField.buildWindow(w,h,Object.assign({seed,xUm,yUm},opts));
+  let st, xUm, yUm, res;
+  try{
+    st=mtStartPosition(seed,w,h,opts);
+    xUm=Math.round((st.x+paramValue('simulation_mt_x'))*1000)/1000; yUm=Math.round((st.y+paramValue('simulation_mt_y'))*1000)/1000;
+    res=CellField.buildWindow(w,h,Object.assign({seed,xUm,yUm},opts));
+  }catch(err){ throw cellFieldOutOfMemory(err) ? cellFieldTooLarge(w,h,px,'. Reload the page before the next microtubule simulation') : err; }
   logMicrotubuleStructure(seed,st,xUm,yUm,w,h,px,res,res.sites.length);
   return res.sites;
 }
@@ -4530,6 +4540,8 @@ async function buildMicrotubuleStructureAsync(w,h){
       worker.postMessage({id, w, h, seed, opts, dxUm:paramValue('simulation_mt_x'), dyUm:paramValue('simulation_mt_y')});
     });
   }catch(err){
+    if(cellFieldOutOfMemory(err)){   // the main thread has the same limit; the next simulation starts a new worker
+      worker.terminate(); _cellFieldWorker=undefined; throw cellFieldTooLarge(w,h,px); }
     log(`!!! Cell-field worker failed (${err.message}) — building on the main thread instead.`);
     _cellFieldWorker=null; return buildMicrotubuleStructure(w,h);
   }
@@ -27602,7 +27614,7 @@ async function runSimulation(){
     await showFrame(0);         // paints frame 1 (live preview if RT-update is checked)
     log(`Stack ready: ${stack.n} frames · ${stack.w}×${stack.h}. Click “Localize”.`);
   }catch(err){
-    log(`!!! Simulation failed: ${err.name}: ${err.message}`); setProgRange(null); setProg(null);
+    log(`!!! Simulate movie failed: ${err.name==='Error'?'':err.name+': '}${err.message}`); setProgRange(null); setProg(null);
   }finally{ setProgRange(null); busyEnd(busy); }
 }
 $('genBtn').addEventListener('click',runSimulation);
@@ -30368,7 +30380,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.5-dev · build 2026-12-31a — Save dialogs start in the folder the data was loaded from (Chrome and Edge), and the reconstruction is updated about once a second during a Localize, also in 3D.`);
+log(`webSMLM v0.14.5-dev · build 2026-12-31b — Save dialogs start in the folder the data was loaded from (Chrome and Edge), and the reconstruction is updated about once a second during a Localize, also in 3D. Simulate movie says when a microtubule field is too large instead of “Aborted()”.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));

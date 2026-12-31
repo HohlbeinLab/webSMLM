@@ -796,6 +796,8 @@ fixed, well-covered view, independent of the Movie seed: the world origin if a 3
 sub-windows finds dyes in at least 5 of 9, else the first such position from a seed-fixed list within
 ±500 µm (the best of 16 otherwise; about a second per try, cached). **Move view** offsets from there.
 **Focus height** is how far above the coverslip the optical section sits (cells are 3–6 µm tall).
+The cell-field module has 2 GB of memory: fields up to about 20×20 µm (FOV × pixel size, plus the 10 % margin) always fit,
+larger ones depend on the seed, and Simulate movie says so when one doesn't.
 Cell and microtubule densities have no sidebar field (settings JSON / `paramOverrides`). A new
 region takes a few seconds to generate.
 
