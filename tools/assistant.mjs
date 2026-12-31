@@ -3,6 +3,7 @@
 // Never serve arbitrary files, forward arbitrary requests or expose provider credentials to HTML.
 // https://developers.openai.com/siwc/token-sharing-open-source/sign-in
 import {createServer} from 'node:http';
+import {spawn} from 'node:child_process';
 import {createHash, createPublicKey, randomBytes, randomUUID, verify} from 'node:crypto';
 import {readFileSync, writeFileSync, renameSync, mkdirSync} from 'node:fs';
 import {homedir} from 'node:os';
@@ -246,5 +247,13 @@ export async function startAssistant({send=fetch,env=process.env,folder=join(hom
 }
 if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const {link}=await startAssistant();
-  console.log('Open this private link in your browser. Do not share it. Ctrl+C stops the helper.\n'+link);
+  const launch=process.platform==='win32' && process.argv.includes('--open');
+  const url=launch?link+'&setup=chatgpt':link;
+  console.log('Keep this window open while using the assistant. Ctrl+C stops the helper.');
+  console.log('Private link for this session only. Do not share it.\n'+url);
+  if(launch){
+    console.log('Opening webSMLM. If the browser does not open, use the private link above.');
+    spawn(join(process.env.SystemRoot,'explorer.exe'),[url],{windowsHide:true,stdio:'ignore'})
+      .on('error',()=>console.error('Open the private link above in your browser.')).unref();
+  }
 }

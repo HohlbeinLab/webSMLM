@@ -8,7 +8,12 @@ page.setDefaultTimeout(8000);
 page.on('pageerror',e=>errors.push(e.message));
 page.on('request',req=>{ if(/^https?:/.test(req.url())) requests.push(req.url()); });
 page.on('dialog',d=>d.accept());
-const ask=async q=>{ await page.fill('#aiQuestion',q); await page.click('#aiSend'); await idle(); };
+const review=async q=>{ await page.fill('#aiQuestion',q); await page.click('#aiSend'); };
+const ask=async q=>{
+  await review(q);
+  if(await page.isVisible('#aiReview')) await page.click('#aiConfirm');
+  await idle();
+};
 const idle=()=>page.waitForFunction(()=>!aiJob);
 const log=()=>page.innerText('#aiLog');
 const button=name=>page.locator('#aiLog').getByRole('button',{name,exact:true}).last().click();
@@ -37,7 +42,9 @@ try{
     ['What is FRC?',/reports image resolution/],['PSF width',/width.*0\.8 to 5/],
     ['How to correct drift?',/Correct drift works on localizations/],['What is AIM?',/adaptive intersection maximization/],
     ['How do I segment cells?',/labelled cell mask/],['Which movie formats are supported?',/TIFF.*ND2/i],
-    ['Can you move the stage?',/no stage/],['nonsensexyz',/couldn’t find/]
+    ['Can you move the stage?',/no stage/],['nonsensexyz',/couldn’t find/],
+    ['How can I sign in with a ChatGPT plan?',/Start webSMLM AI\.cmd/],
+    ['Does my data leave the browser?',/store or forward/]
   ]){
     await page.click('#aiClear'); await ask(q); assert.match(await log(),expected);
   }
@@ -107,6 +114,60 @@ try{
   });
   console.log('AIM holdout and residual, stream lock and no-signal fallback passed. 192x192 sample median/p95 (ms)',times);
   assert.deepEqual(requests,[]);
+  await page.click('#aiSetup');
+  for(const provider of ['openai','claude']){
+    await page.selectOption('#aiProvider',provider);
+    assert(await page.isHidden('#aiDone') && await page.isHidden('#aiSetup'));
+    assert.match(await page.innerText('#aiHelperGuide'),/Start webSMLM AI\.cmd/);
+    assert.match(await page.innerText('#aiPrivacy'),provider==='claude'?/Anthropic/:/OpenAI/);
+  }
+  await page.selectOption('#aiProvider','chatgpt');
+  assert(await page.isHidden('#aiDone') && await page.isHidden('#aiSetup'));
+  assert.match(await page.innerText('#aiHelperGuide'),/Start webSMLM AI\.cmd/);
+  await page.click('#aiChooseCopy');
+  assert.equal(await page.inputValue('#aiProvider'),'copy');
+  assert.match(await page.innerText('#aiPrivacy'),/OpenAI/);
+  assert(await page.isHidden('#aiAuth') && await page.isHidden('#aiAllow'));
+  assert.match(await page.innerText('#aiDone'),/copy & paste/);
+  assert(!await page.isChecked('#aiContext'));
+  await page.click('#aiDone');
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+    writeText:async text=>{ window.copied=text; }
+  }}));
+  const manualQuestion='What does FRC mean?';
+  await page.fill('#aiQuestion',manualQuestion); await page.press('#aiQuestion','Enter');
+  assert(await page.isDisabled('#aiConfirm'));
+  assert.equal(await page.getAttribute('#aiTransfer a','href'),'https://chatgpt.com/');
+  assert.equal(await page.getAttribute('#aiTransfer a','referrerpolicy'),'no-referrer');
+  const prompt=await page.inputValue('#aiReviewText');
+  assert(prompt.includes(manualQuestion) && prompt.includes('[1]'));
+  assert.doesNotMatch(prompt,/private-sample|Current summary|limited-token/);
+  await page.click('#aiCopy');
+  assert.equal(await page.evaluate(()=>window.copied),prompt);
+  await page.click('#aiEdit');
+  assert.equal(await page.inputValue('#aiQuestion'),manualQuestion);
+  assert.equal(await page.inputValue('#aiReviewText'),'');
+  await page.click('#aiSetup'); await page.check('#aiContext');
+  const summary=await page.innerText('#aiSummary');
+  assert(summary); await page.click('#aiDone'); await page.click('#aiSend');
+  assert((await page.inputValue('#aiReviewText')).includes(summary));
+  await page.evaluate(()=>{ navigator.clipboard.writeText=()=>Promise.reject(Error('denied')); });
+  await page.click('#aiCopy');
+  assert.match(await page.innerText('#aiCopyStatus'),/Ctrl\+C/);
+  assert(await page.evaluate(()=>$('aiReviewText').selectionEnd===$('aiReviewText').value.length));
+  await page.fill('#aiPaste',JSON.stringify({answer:'<img src=secret> hello',actions:['eval','segmentation']}));
+  await page.click('#aiConfirm');
+  assert.match(await log(),/pasted reply/);
+  assert.equal(await page.locator('#aiLog img, #aiLog [data-ai="eval"]').count(),0);
+  assert(await page.isVisible('#aiLog [data-ai="segmentation"]'));
+  assert.equal(await page.inputValue('#aiPaste'),'');
+  await review('One more question');
+  assert.doesNotMatch(await page.inputValue('#aiReviewText'),/src=secret|What does FRC mean\?/);
+  await page.fill('#aiPaste','Plain text reply'); await page.click('#aiConfirm');
+  assert.match(await log(),/Plain text reply/);
+  await page.click('#aiSetup'); await page.click('#aiReset'); await page.click('#aiClear');
+  assert.deepEqual(requests,[]);
+  console.log('Standalone disclosure, clipboard fallback, safe reply import and zero automatic requests passed.');
   await page.click('#aiSetup'); await page.selectOption('#aiProvider','local');
   await page.fill('#aiBase','https://example.invalid/v1'); await page.click('#aiList');
   assert.match(await page.innerText('#aiListStatus'),/loopback/);
@@ -126,8 +187,19 @@ try{
   await page.check('#aiAllow'); await page.click('#aiList');
   await page.waitForFunction(()=>$('aiModel').value==='test-model');
   await page.selectOption('#aiEffort','low'); await page.click('#aiDone');
-  await ask('How to choose the PSF?');
+  await review('Do not send this');
+  assert.match(await page.innerText('#aiRecipient'),/127\.0\.0\.1:11434/);
+  assert.equal(calls.length,1);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.inputValue('#aiQuestion'),'Do not send this');
+  assert.equal(calls.length,1);
+  await review('How to choose the PSF?');
+  const preview=await page.inputValue('#aiReviewText');
+  assert.doesNotMatch(preview,/Do not send this|limited-token|src=secret/);
+  assert.equal(calls.length,1);
+  await page.click('#aiConfirm'); await idle();
   assert.equal(calls.length,2);
+  assert.equal(preview,calls[1].body.messages.map(m=>m.role.toUpperCase()+'\n'+m.content).join('\n\n'));
   assert.equal(calls[1].auth,'Bearer limited-token');
   assert.equal(calls[1].body.reasoning_effort,'low');
   assert.equal(calls[1].body.model,'test-model');
@@ -138,7 +210,13 @@ try{
   await button('Localize'); assert.match(await log(),/Ask again for a current suggestion/);
   await ask('Tell me more'); assert.equal(calls.at(-1).body.messages.length,4);
   await page.click('#aiSetup'); await page.check('#aiContext'); await page.click('#aiDone');
-  await ask('Current settings'); assert.match(calls.at(-1).body.messages[0].content,/Current summary/);
+  await review('Current settings');
+  const approved=await page.inputValue('#aiReviewText');
+  await page.evaluate(()=>{ $('detection_wavelet_thr').value='6'; });
+  await page.click('#aiConfirm'); await idle();
+  assert.match(calls.at(-1).body.messages[0].content,/Current summary/);
+  assert(approved.includes(calls.at(-1).body.messages[0].content));
+  assert.match(await log(),/Data or settings changed while the model answered/);
   assert.equal(calls.at(-1).body.messages.length,2);
   await ask('Unavailable'); assert.match(await log(),/HTTP 429/); assert.doesNotMatch(await log(),/limited-token/);
   assert.equal(await page.inputValue('#aiQuestion'),'Unavailable');

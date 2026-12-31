@@ -126,18 +126,26 @@ drift settings and leaves the decision to correct coordinates to you.
 **Monitor live frames** measures incoming images from the existing stream.
 The bridge has no controls for the microscope stage, lenses or illumination.
 
-For conversational answers, open **Model settings**.
+For conversational answers, open **Model settings**. The offline guide is
+the default. Choose how you want to use a model.
 
+- **ChatGPT · copy & paste** works from the single HTML file without installing
+  anything. Choose **Use copy & paste**, write a question, then **Review prompt**.
+  Copy the text into ChatGPT yourself. Paste the answer back and choose **Use reply**.
+- **ChatGPT plan** connects directly through a small local helper. On Windows,
+  double-click `Start webSMLM AI.cmd` in the project folder. On any platform,
+  run `node tools/assistant.mjs`, open the private link and select **ChatGPT plan**.
+  Both paths use Node.js 22+ with no npm packages. Keep the terminal open.
+  Choose **Continue with ChatGPT**, approve access with an eligible account,
+  enable **Allow requests**, then **List models**, select a model and choose **Done**.
+  The new tab starts empty. Save any work in the old tab before switching.
 - **Local model** connects to an existing OpenAI-compatible server, for
   example `http://127.0.0.1:11434/v1`. An **HTTPS gateway** can expose the
   same API. Check the destination, allow requests, list models or enter an ID,
   then choose **Done**. Leave reasoning at its default unless your model supports it.
-- **ChatGPT plan**, **OpenAI API** and **Claude API** use an optional local
-  helper. From the project folder run `node tools/assistant.mjs` with Node 22+
-  and open the private link printed in the terminal. No package install is needed.
-  Use **Continue with ChatGPT** for eligible accounts. For paid API access,
-  supply `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` to the helper through its
-  environment before launching it. Keep these keys out of the HTML file.
+- **OpenAI API** and **Claude API** use the same local helper. Set
+  `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in its environment before launching it,
+  then select the API in **Model settings**. Keep these keys out of the HTML file.
 
 See the [assistant guide](docs/DOCUMENTATION.md#assistant) for what each check
 measures, how to connect a model and how to end a session.
@@ -147,9 +155,16 @@ measures, how to connect a model and how to end a session.
 The static page makes no model requests on load. Images, tables and masks
 stay in the browser. Each optional connection has a separate control. You can
 download the bundled segmentation model after a warning, connect a live stream,
-or enable a language service. **Send** shares your text, guide excerpts and
-up to three recent exchanges with the selected service. A separate opt-in
-includes settings and summary measurements. Avoid identifiers in your questions.
+or enable a language service.
+
+**A third party may receive and store what you write.** Sign-in and listing
+models contact the selected service. For direct messages, **Review** shows
+the destination and lets you inspect the complete text before sending.
+This includes your question, instructions, guide excerpts and up to three
+recent exchanges. Settings and summary measurements require a separate opt-in.
+A local server can forward requests. In copy and paste mode, webSMLM sends
+no prompt. Your clipboard may sync across devices and OpenAI receives
+what you send in ChatGPT. Leave out confidential details and identifiers.
 
 ## Advanced: scripting & headless analysis
 

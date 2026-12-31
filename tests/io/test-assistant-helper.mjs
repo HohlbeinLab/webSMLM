@@ -10,11 +10,12 @@ import {launchPage} from '../lib/launch.mjs';
 const folder=mkdtempSync(join(tmpdir(),'websmlm-assistant-'));
 const {publicKey,privateKey}=generateKeyPairSync('rsa',{modulusLength:2048});
 const issuer='https://auth.openai.com',api='https://api.openai.com/v1',grant='chatgpt.tokens.use.direct';
-let auth,mode='',revoked=0,chatCalls=0;
+let auth,mode='',revoked=0,chatCalls=0,providerCalls=0;
 const json=v=>Response.json(v);
 const encode=v=>Buffer.from(JSON.stringify(v)).toString('base64url');
 const client='oaiapp_fixture',fake='test-only-credential';
 async function send(url,init){
+  providerCalls++;
   url=String(url);
   assert.equal(init.redirect,'error');
   if(url===issuer+'/api/accounts/oauth/token'){
@@ -93,8 +94,16 @@ try{
   mode='cut';
   assert.equal((await plan('chat/completions',{model:'example-plan',messages:[{role:'system',content:'webSMLM'},{role:'user',content:'hello'}],reasoning_effort:'low'})).status,502);
   mode='';
-  await page.goto(link); await page.click('#assistantBtn'); assert(!page.url().includes(session));
   page.setDefaultTimeout(7500);
+  const beforeLaunch=providerCalls;
+  await page.goto(link+'&setup=chatgpt');
+  await page.waitForFunction(()=>aiSignedIn);
+  assert.equal(await page.inputValue('#aiProvider'),'chatgpt');
+  assert(await page.isVisible('#aiAuth') && await page.isHidden('#aiDone'));
+  assert(!page.url().includes(session));
+  assert.equal(providerCalls,beforeLaunch,'opening the private link should only contact the loopback helper');
+  await page.goto('about:blank');
+  await page.goto(link); await page.click('#assistantBtn'); assert(!page.url().includes(session));
   for(const [provider,reply] of [['openai','API reply'],['claude','Claude reply'],['chatgpt','Plan reply']]){
     await page.click('#aiSetup'); await page.selectOption('#aiProvider',provider);
     if(provider==='chatgpt'){
@@ -103,8 +112,16 @@ try{
     }
     await page.check('#aiAllow'); await page.click('#aiList');
     await page.waitForFunction(()=>$('aiListStatus').textContent.startsWith('1 model'));
+    const callsBeforeReview=providerCalls;
     await page.click('#aiDone'); await page.fill('#aiQuestion','What is drift correction?'); await page.click('#aiSend');
+    assert.match(await page.innerText('#aiRecipient'),provider==='claude'?/Anthropic/:/OpenAI/);
+    assert.match(await page.innerText('#aiDisclosure'),/store or forward/);
+    assert.doesNotMatch(await page.inputValue('#aiReviewText'),/test-only-credential|test-claude|test-openai|Current summary|API reply|Claude reply/);
+    await page.click('#aiEdit');
+    assert.equal(providerCalls,callsBeforeReview);
+    await page.click('#aiSend'); await page.click('#aiConfirm');
     await page.waitForFunction(()=>!aiJob);
+    assert.equal(providerCalls,callsBeforeReview+1);
     assert((await page.innerText('#aiLog')).includes(reply),await page.innerText('#aiLog'));
     assert(!await page.evaluate(secret=>[document.body.textContent,JSON.stringify(localStorage),JSON.stringify(logHistory)].join('').includes(secret),fake));
   }
@@ -120,8 +137,13 @@ try{
   });
   await page.click('#aiSetup'); await page.selectOption('#aiProvider','chatgpt');
   await page.waitForFunction(()=>$('aiProfiles').options.length===2);
+  assert(await page.isHidden('#aiSetup') && await page.isHidden('#aiDone'));
+  assert(await page.isVisible('#aiSignIn') && await page.isHidden('#aiModelFields'));
+  assert.match(await page.innerText('#aiPrivacy'),/OpenAI/);
   await page.click('#aiSignIn');
   await page.waitForFunction(()=>aiSignedIn,null,{timeout:8000});
+  assert(await page.isHidden('#aiDone') && await page.isVisible('#aiAllow'));
+  assert(!await page.isChecked('#aiAllow'));
   await page.click('#aiSignOut'); await page.waitForFunction(()=>!aiSignedIn);
   assert.equal(revoked,2);
   assert.equal(auth.get('client_id'),client);

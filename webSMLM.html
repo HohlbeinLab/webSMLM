@@ -102,28 +102,28 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2998  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           4057  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4288  synthetic stack generator ("Simulate movie")
-    validation       7259  ground-truth scoring for simulated data ("Compare to GT")
-    detect           8197  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8454  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           9143  super-resolution accumulation, view, colour maps, plots
-    workers         12114  frame-parallel detect/fit worker pool
-    gpu             12920  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
-    export          15812  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  16407  astigmatic width-vs-z bead calibration
-    drift           16834  AIM and cross-correlation drift correction
-    locprecision    18784  NeNA and FRC
-    sSMLM           19965  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          20612  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22699  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             24329  single-particle tracking and diffusion coefficients
-    pipeline        27065  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   28024  Micro-Manager/pycromanager bridge (experimental)
-    table           31603  localizations table, filters, histograms, clustering
-    headless API    32250  window.webSMLM.analyze()/analyzeBatch()
-    assistant       32830  offline guide, measurements, reviewed actions and optional model requests
+    params           3067  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           4126  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4357  synthetic stack generator ("Simulate movie")
+    validation       7328  ground-truth scoring for simulated data ("Compare to GT")
+    detect           8266  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8523  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           9212  super-resolution accumulation, view, colour maps, plots
+    workers         12183  frame-parallel detect/fit worker pool
+    gpu             12989  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
+    export          15881  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  16476  astigmatic width-vs-z bead calibration
+    drift           16903  AIM and cross-correlation drift correction
+    locprecision    18853  NeNA and FRC
+    sSMLM           20034  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          20681  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22768  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             24398  single-particle tracking and diffusion coefficients
+    pipeline        27134  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   28093  Micro-Manager/pycromanager bridge (experimental)
+    table           31672  localizations table, filters, histograms, clustering
+    headless API    32319  window.webSMLM.analyze()/analyzeBatch()
+    assistant       32899  offline guide, measurements, reviewed actions and optional model requests
   ============================================================================
 -->
 <html lang="en">
@@ -1787,6 +1787,22 @@ X.B(E,Y);return E}return J}())
   #aiSettings label{display:block;margin:10px 0 3px}
   #aiSettings input[type=checkbox],#aiLive input{vertical-align:middle}
   #aiSettings .ai-line{margin-top:7px}
+  #assistant .ai-privacy{margin:12px 0;padding:10px 12px;border:1px solid var(--warn);border-radius:8px;
+    background:var(--bg);color:var(--fg);font-size:12px;overflow-wrap:anywhere}
+  #assistant .ai-privacy strong{display:block;font-size:13px;margin-bottom:3px}
+  #assistant .ai-privacy small{margin-top:5px}
+  #assistant .ai-help{margin:10px 0;padding:10px 12px;background:var(--surface);border-radius:8px;font-size:12px}
+  #assistant .ai-help ol{padding-left:17px;margin:6px 0}
+  #assistant .ai-help li+li{margin-top:4px}
+  #assistant .ai-help strong{display:block;margin-bottom:4px}
+  #assistant #aiError:not(:empty){margin-top:9px;color:var(--fg);border-left:3px solid var(--warn);padding-left:8px}
+  #assistant #aiPromptInfo{padding-left:8px;border-left:3px solid var(--warn);color:var(--fg)}
+  #assistant #aiReview label,#aiReviewDirect strong{display:block;font-weight:600;margin:12px 0 4px}
+  #assistant #aiReview .ai-line{margin:10px 0}
+  #assistant #aiReview a{display:inline-block;padding:6px}
+  #assistant #aiReviewText{height:clamp(115px,26vh,250px);max-height:42vh}
+  #assistant #aiReview summary{cursor:pointer;color:var(--accent)}
+  #aiReviewQuestion{white-space:pre-wrap;overflow-wrap:anywhere;max-height:21vh;overflow:auto}
   #aiLive{background:var(--surface);padding:10px 12px;border-bottom:1px solid var(--line);overflow:auto;max-height:36%}
   #aiMetrics{font-variant-numeric:tabular-nums;margin:4px 0}
   #aiWelcome{padding:6px 0}
@@ -1837,7 +1853,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.6-dev · build 2027-01-01a</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.6-dev · build 2027-01-01b</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -1863,11 +1879,32 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
       <option value="guide">Offline guide · no model</option>
       <option value="local">Local model · OpenAI-compatible</option>
       <option value="gateway">HTTPS gateway · OpenAI-compatible</option>
-      <option value="chatgpt">ChatGPT plan</option>
+      <option value="copy">ChatGPT · copy &amp; paste</option>
+      <option value="chatgpt">ChatGPT plan · direct sign-in</option>
       <option value="openai">OpenAI API</option>
       <option value="claude">Claude API</option>
     </select>
     <p id="aiSetupNote" class="ai-note"></p>
+    <div id="aiPrivacy" class="ai-privacy" hidden>
+      <strong id="aiPrivacyTitle"></strong>
+      <span id="aiPrivacyBody"></span>
+      <small>Keep names, confidential information and credentials out of your questions. webSMLM attaches no images, files or localization tables.</small>
+    </div>
+    <div id="aiManual" hidden>
+      <ol class="ai-help" style="padding-left:28px">
+        <li>Write a question and review the prompt here.</li>
+        <li>Copy it into ChatGPT and send it there.</li>
+        <li>Paste the answer back to review suggested actions.</li>
+      </ol>
+    </div>
+    <div class="ai-help" id="aiHelperGuide" hidden>
+      <strong>Start the local helper</strong>
+      <p id="aiHelperWhy"></p>
+      <p>On Windows, double-click <b>Start webSMLM AI.cmd</b> in the project folder. It opens a new webSMLM tab.</p>
+      <p>Or run <code>node tools/assistant.mjs</code> from that folder on any platform and open the private link it prints.</p>
+      <p id="aiHelperNext"></p>
+      <small>Requires Node.js 22+. No npm install. Keep the terminal open and the link private. The new tab starts empty. Save your work before switching.</small>
+    </div>
     <div id="aiAddress" hidden>
       <label for="aiBase">API base URL</label>
       <input id="aiBase" type="url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:11434/v1">
@@ -1878,13 +1915,13 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
     <div id="aiAuth" hidden>
       <label id="aiProfilesLabel" for="aiProfiles" hidden>ChatGPT account</label>
       <select id="aiProfiles" hidden></select>
-      <div class="ai-line"><button id="aiSignIn">Continue with ChatGPT</button><button id="aiSignOut" hidden>Sign out</button></div>
-      <small id="aiAccount"></small>
+      <div class="ai-line"><button id="aiSignIn" class="primary">Continue with ChatGPT</button><button id="aiSignOut" hidden>Sign out</button></div>
+      <small id="aiAccount" role="status"></small>
       <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage usage</a>
     </div>
     <div id="aiModelFields" hidden>
       <label><input id="aiAllow" type="checkbox"> Allow requests to <strong id="aiDestination"></strong></label>
-      <small>List models contacts the service. Send shares your question, relevant guide text and up to three recent exchanges with this model. No files, pixels or coordinates are attached. Provider charges may apply.</small>
+      <small>List models contacts the service. You review each message before sending. Provider charges may apply.</small>
       <label for="aiModel">Model</label>
       <input id="aiModel" list="aiModels" autocomplete="off" spellcheck="false" placeholder="Enter a model ID or list available models">
       <datalist id="aiModels"></datalist>
@@ -1893,12 +1930,44 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
       <label for="aiEffort">Reasoning effort</label>
       <select id="aiEffort"><option value="">Model default</option><option>none</option><option>minimal</option><option>low</option><option>medium</option><option>high</option><option>xhigh</option></select>
       <small id="aiEffortHint">Only override if your model supports it.</small>
-      <label><input id="aiContext" type="checkbox"> Include analysis summary in questions</label>
-      <small>When enabled, each message includes current settings, counts and the latest local check. Preview below.</small>
-      <small id="aiSummary"></small>
     </div>
-    <div class="ai-line"><button class="primary" id="aiDone">Done</button><button id="aiReset">Use offline guide</button></div>
-    <small id="aiError" role="alert"></small>
+    <div id="aiSharing" hidden>
+      <label><input id="aiContext" type="checkbox"> Include analysis summary</label>
+      <small>Optional. Adds current settings, counts and the latest local check.</small>
+      <small id="aiSummary" hidden></small>
+    </div>
+    <div class="ai-line">
+      <button class="primary" id="aiDone">Done</button>
+      <button class="primary" id="aiChooseCopy" hidden>See copy &amp; paste steps</button>
+      <button id="aiReset">Use offline guide</button>
+    </div>
+    <small id="aiError" role="alert" tabindex="-1"></small>
+  </div>
+  <div class="ai-scroll" id="aiReview" hidden>
+    <h3 id="aiReviewTitle" tabindex="-1"></h3>
+    <div class="ai-privacy"><strong id="aiRecipient"></strong><span id="aiDisclosure"></span></div>
+    <div id="aiReviewDirect">
+      <strong>Your question</strong>
+      <div id="aiReviewQuestion"></div>
+      <small id="aiIncludes"></small>
+    </div>
+    <details id="aiReviewDetails">
+      <summary id="aiReviewLabel">Review all message text</summary>
+      <textarea id="aiReviewText" aria-labelledby="aiReviewLabel" readonly spellcheck="false"></textarea>
+    </details>
+    <div id="aiTransfer" hidden>
+      <div class="ai-line">
+        <button id="aiCopy" class="primary">Copy prompt</button>
+        <a href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open ChatGPT ↗</a>
+      </div>
+      <small id="aiCopyStatus" role="status"></small>
+      <label for="aiPaste">Paste the ChatGPT reply</label>
+      <textarea id="aiPaste" rows="4" maxlength="24000" spellcheck="false" placeholder="Plain text or a structured answer"></textarea>
+    </div>
+    <div class="ai-line">
+      <button id="aiEdit">Back to question</button>
+      <button id="aiConfirm" class="primary">Send</button>
+    </div>
   </div>
   <div id="aiLive" hidden>
     <div class="ai-line"><strong>Live quality</strong><button data-ai="live">Stream controls</button><button id="aiWatchStop">Stop watching</button></div>
@@ -1924,7 +1993,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
   </div>
   <div id="aiComposer">
     <small id="aiPromptInfo" hidden></small>
-    <textarea id="aiQuestion" aria-label="Ask the assistant" rows="2" maxlength="2400" placeholder="How do I segment cells?"></textarea>
+    <textarea id="aiQuestion" aria-label="Ask the assistant" rows="2" maxlength="2400" spellcheck="false" placeholder="How do I segment cells?"></textarea>
     <div class="ai-line">
       <span id="aiStatus" class="ai-note" role="status">Offline guide</span>
       <button id="aiHome" title="Show local tools">Tools</button>
@@ -31491,7 +31560,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.6-dev · build 2027-01-01a — AI assistant offers local guidance, frame checks and drift comparisons. Connecting a language model is optional. Segmentation supports flow tracking and contract 2.`);
+log(`webSMLM v0.14.6-dev · build 2027-01-01b — AI assistant starts offline. ChatGPT supports manual copy and paste or sign-in through the optional helper. Review messages before sharing.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -33077,6 +33146,8 @@ function aiGuideIndex(){
   add('correction','Drift correction','AIM stands for adaptive intersection maximization. It estimates shifts between segments by maximizing the overlap of localized points. Choose a search radius that covers the drift between segments.','aim');
   add('correction','Drift correction','Correct drift works on localizations. Choose the method in Drift correction & precision, click Correct drift and inspect Show drift. Each run starts from the original coordinates. AIM (adaptive intersection maximization) aligns groups of localizations. Only interpret motion as drift for stationary structures.','correct drift correction aim');
   add('locate','Focus and detection','Check focus and detection compares relative sharpness on a sample of raw frames. Show the top-scoring frame and inspect the spots. To measure z, acquire a bead stack and use 3D calibration.','focus sharpness');
+  add('settings','ChatGPT plan','Choose ChatGPT · copy & paste in Model settings to use ChatGPT from this HTML file without installing anything. For direct sign-in, double-click Start webSMLM AI.cmd on Windows or run node tools/assistant.mjs and open its private link. The helper uses Node.js 22+ with no npm packages. Choose ChatGPT plan and Continue with ChatGPT, then allow requests, list models and pick one.','chatgpt plan sign in subscription helper node npm');
+  add('settings','Assistant privacy','The offline guide and image analysis stay in your browser. Connected models receive your question, instructions, guide excerpts and up to three recent exchanges after you review and send. Sharing a summary is optional. A service may store or forward your text. Copy & paste sends no prompt from webSMLM. OpenAI receives what you send in ChatGPT.','privacy private assistant sharing data leave browser upload');
   return entries;
 }
 function aiWords(text){
@@ -33196,7 +33267,7 @@ function aiToggle(open=$('assistant').hidden){
   $('assistantBtn').setAttribute('aria-expanded',String(open));
   if(open){
     if(isMobileViewport() && !document.body.classList.contains('side-hidden')) $('sideToggle').click();
-    ($('aiSettings').hidden?$('aiQuestion'):$('aiProvider')).focus({preventScroll:true});
+    (!$('aiReview').hidden?$('aiReviewTitle'):$('aiSettings').hidden?$('aiQuestion'):$('aiProvider')).focus({preventScroll:true});
   }else $('assistantBtn').focus({preventScroll:true});
 }
 function aiWatch(on){
@@ -33355,11 +33426,18 @@ async function aiAction(action,signal){
 
 // Optional model transport. The local helper keeps OAuth credentials and cloud API keys outside the page.
 // The page has a short-lived capability only when launched from the helper's private loopback URL.
-const aiHelper=location.hostname==='127.0.0.1' && /^#assistant=[\w-]{43}$/.test(location.hash)?location.hash.slice(11):'';
+const aiLink=location.hostname==='127.0.0.1' && location.hash.match(/^#assistant=([\w-]{43})(&setup=chatgpt)?$/);
+const aiHelper=aiLink?.[1]||'';
 if(aiHelper) history.replaceState(null,'',location.pathname);
-let aiSignedIn=false, aiConfig=null, aiLoginChannel=null, aiListJob=null;
+let aiSignedIn=false, aiConfig=null, aiLoginChannel=null, aiListJob=null, aiPending=null;
 function aiProviderLabel(){
+  if(aiConfig?.manual) return 'ChatGPT · manual';
   return aiConfig?aiConfig.model+' · '+aiConfig.name:'Offline guide';
+}
+function aiRecipient(cfg){
+  if(cfg.provider==='claude') return 'Anthropic (Claude API)';
+  if(cfg.provider==='chatgpt') return 'OpenAI (ChatGPT plan)';
+  return cfg.name;
 }
 function aiSummary(){
   const s=liveStreamState?.active?liveStreamState:stack;
@@ -33392,24 +33470,46 @@ function aiSettings(show){
   for(const id of ['aiThread','aiComposer']) $(id).hidden=show;
   $('aiLive').hidden=show||!aiWatching;
   $('aiSettings').hidden=!show;
-  $('aiSetup').textContent=show?'Done':'Model settings';
   $('aiSetup').setAttribute('aria-expanded',String(show));
-  $('aiSummary').textContent=aiSummary();
+  aiSetupState();
+  if(show) $('aiSettings').scrollTop=0;
   (show?$('aiProvider'):$('aiQuestion')).focus({preventScroll:true});
 }
+function aiSetupState(){
+  const p=$('aiProvider').value, manual=p==='copy', plan=p==='chatgpt';
+  const needsHelper=(plan||p==='openai'||p==='claude') && !aiHelper;
+  const waiting=plan && !aiSignedIn, blocked=needsHelper || waiting || (plan && !$('aiPlanModel').value);
+  $('aiChooseCopy').hidden=!plan||!!aiHelper;
+  $('aiDone').hidden=blocked;
+  $('aiDone').textContent=manual?'Use copy & paste':'Done';
+  $('aiSetup').hidden=!!aiPending || (!$('aiSettings').hidden && (blocked||manual));
+  $('aiSetup').textContent=$('aiSettings').hidden?'Model settings':'Done';
+  $('aiModelFields').hidden=p==='guide'||manual||needsHelper||waiting;
+  $('aiSharing').hidden=p==='guide'||needsHelper||waiting;
+  $('aiSummary').hidden=!$('aiContext').checked;
+  $('aiSummary').textContent=$('aiContext').checked?aiSummary():'';
+  $('aiPlanModel').disabled=!$('aiPlanModel').options.length;
+  $('aiError').textContent='';
+}
+function aiSetupError(message){
+  $('aiError').textContent=message;
+  $('aiError').scrollIntoView({block:'nearest'});
+  $('aiError').focus({preventScroll:true});
+}
 function aiChangeEndpoint(){
-  aiListJob?.abort();
+  aiListJob?.abort(); aiListJob=null;
   $('aiToken').value=''; $('aiAllow').checked=false; $('aiContext').checked=false;
   $('aiModel').value=''; $('aiModels').replaceChildren(); $('aiPlanModel').replaceChildren();
   $('aiListStatus').textContent=''; $('aiError').textContent=''; $('aiEffort').value='';
   try{ $('aiDestination').textContent=aiEndpoint().name; }
   catch{ $('aiDestination').textContent='the configured service'; }
+  aiSetupState();
 }
 function aiProviderChanged(){
-  const p=$('aiProvider').value, manual=p==='local'||p==='gateway', plan=p==='chatgpt';
-  $('aiAddress').hidden=!manual; $('aiAuth').hidden=!plan||!aiHelper;
+  const p=$('aiProvider').value, endpoint=p==='local'||p==='gateway', plan=p==='chatgpt', manual=p==='copy';
+  $('aiAddress').hidden=!endpoint; $('aiAuth').hidden=!plan||!aiHelper;
+  $('aiManual').hidden=!manual;
   $('aiBase').value=p==='local'?'http://127.0.0.1:11434/v1':'';
-  $('aiModelFields').hidden=p==='guide'||(!manual&&!aiHelper);
   $('aiPlanModel').hidden=!plan; $('aiModel').hidden=plan;
   $('aiEffort').disabled=p==='claude';
   $('aiEffortHint').textContent=p==='claude'?'The Claude adapter uses the model default.':'Only override if your model supports it.';
@@ -33417,13 +33517,24 @@ function aiProviderChanged(){
     guide:'Search the built-in guide and use local tools. No network access or AI subscription required.',
     local:'Use a running local server such as Ollama or LM Studio. The server must allow this page’s origin.',
     gateway:'Use a trusted service that supports /models and /chat/completions. Check its data policy.',
-    chatgpt:'Eligible plans only. Sign-in opens OpenAI in a new tab. List models after approving plan usage.',
+    copy:'Use your ChatGPT account in another tab. No installation or direct connection.',
+    chatgpt:aiHelper?'Sign in with an eligible plan. Then allow requests, list models and choose one.':'Direct sign-in needs the local helper. Copy & paste works in this tab without installing anything.',
     openai:'Uses OPENAI_API_KEY from the local helper. API billing is separate from ChatGPT.',
     claude:'Uses ANTHROPIC_API_KEY from the local helper. Claude subscriptions do not authorize this API.'
   };
-  $('aiSetupNote').textContent=notes[p]+(!manual&&p!=='guide'&&!aiHelper?
-    ' From the project folder run node tools/assistant.mjs and open its private link. Cloud sign-in and keys require this optional helper.':'');
+  $('aiSetupNote').textContent=notes[p];
+  $('aiHelperGuide').hidden=!!aiHelper||endpoint||manual||p==='guide';
+  $('aiHelperWhy').textContent=plan?'OpenAI returns the sign-in result to a listener on this computer. A standalone HTML file cannot start one.':'Set the provider key in the helper’s environment before starting it. The key stays outside the page.';
+  $('aiHelperNext').textContent=plan?'In the new tab, select ChatGPT plan and choose Continue with ChatGPT. No API key needed.':'Select this API in the new tab.';
+  $('aiPrivacy').hidden=p==='guide';
+  $('aiPrivacyTitle').textContent=manual?'Sending in ChatGPT shares text with OpenAI':
+    p==='local'?'Local servers can forward your text':
+    p==='gateway'?'Your gateway receives your text':(p==='claude'?'Anthropic':'OpenAI')+' receives the messages you send';
+  $('aiPrivacyBody').textContent=manual?'Only you can send the copied prompt. It contains your question, guide excerpts and any summary you choose. Your clipboard may sync across devices.':
+    (plan?'Sign-in opens OpenAI in another tab. ':'')+
+    'Sending a message shares your question, guide excerpts and up to three recent exchanges. A summary is optional. The service may store or forward this text.';
   aiChangeEndpoint();
+  $('aiSettings').scrollTop=0;
   if(plan && aiHelper) aiLoadAccounts();
 }
 function aiConsent(){
@@ -33435,22 +33546,27 @@ function aiConsent(){
 function aiDone(){
   try{
     let next=null;
-    if($('aiProvider').value!=='guide'){
+    if($('aiProvider').value==='copy'){
+      next={manual:true,provider:'copy',name:'OpenAI',model:'ChatGPT · pasted reply',context:$('aiContext').checked};
+    }else if($('aiProvider').value!=='guide'){
       const cfg=aiConsent(), model=$(cfg.provider==='chatgpt'?'aiPlanModel':'aiModel').value.trim();
       if(!model || model.length>200 || /[\u0000-\u001f]/.test(model)) throw Error('Choose a model or enter its exact ID.');
       next={...cfg,model,effort:$('aiEffort').value,context:$('aiContext').checked};
     }
     if(JSON.stringify(aiConfig)!==JSON.stringify(next)) aiHistory=[];
+    aiListJob?.abort(); aiListJob=null;
     aiConfig=next;
-    $('aiWelcomeNote').textContent=next?'Messages go to the selected model. The tools below run locally.':'Search the built-in guide or work with your data. Analysis runs in this browser.';
-    $('aiQuestion').placeholder=next?'Ask '+next.model+' about webSMLM…':'How do I segment cells?';
+    $('aiWelcomeNote').textContent=next?.manual?'Write a question below, then review and copy the prompt into ChatGPT. The tools here run locally.':
+      next?'Review messages before sharing. The tools below run locally.':'Search the built-in guide or work with your data. Analysis runs in this browser.';
+    $('aiQuestion').placeholder=next?.manual?'Write a question for ChatGPT…':next?'Ask '+next.model+' about webSMLM…':'How do I segment cells?';
     $('aiStatus').textContent=aiProviderLabel();
     $('aiUsage').hidden=next?.provider!=='chatgpt';
-    $('aiSend').textContent=next?'Send':'Ask';
+    $('aiSend').textContent=next?.manual?'Review prompt':next?'Review':'Ask';
     $('aiPromptInfo').hidden=!next;
-    $('aiPromptInfo').textContent=next?'Sends text'+(next.context?' + current summary':'')+' to '+next.name+'. Tools stay local.':'';
+    $('aiPromptInfo').textContent=next?.manual?'Copy & paste only. You decide what to send to OpenAI.':
+      next?'Text'+(next.context?' and summary':'')+' will go to '+aiRecipient(next)+' after review.':'';
     $('aiError').textContent=''; aiSettings(false);
-  }catch(e){ $('aiError').textContent=e.message; }
+  }catch(e){ aiSetupError(e.message); }
 }
 function aiReset(){
   $('aiProvider').value='guide'; aiProviderChanged(); aiDone();
@@ -33487,7 +33603,8 @@ async function aiList(){
       list.append(new Option(entry.name||entry.id,entry.id));
     }
     if(list.options.length===1 && !$('aiModel').value) $('aiModel').value=list.options[0].value;
-    out.textContent=list.options.length+' models available.';
+    out.textContent=list.options.length?list.options.length+' models available.':'No models returned. Check account access.';
+    aiSetupState();
     if(cfg.provider!=='chatgpt') $('aiModel').focus();
   }catch(e){ if(job===aiListJob) out.textContent=job.signal.aborted?'Listing cancelled.':e.message; }
   finally{ clearTimeout(timer); if(job===aiListJob) aiListJob=null; }
@@ -33500,6 +33617,7 @@ function aiAccount(signedIn,description){
   $('aiAccount').textContent=description;
   $('aiPlanModel').replaceChildren();
   aiHistory=[];
+  aiSetupState();
 }
 async function aiLoadAccounts(){
   try{
@@ -33507,11 +33625,11 @@ async function aiLoadAccounts(){
     if($('aiProvider').value!=='chatgpt') return;
     $('aiProfiles').replaceChildren(...data.accounts.map(a=>new Option(a.label,a.client)),new Option('New account or workspace',''));
     aiAccount(!!data.active,data.active?'Using ChatGPT plan · '+data.active:'');
-  }catch{ $('aiError').textContent='Local helper unavailable. Use the private link from the running helper.'; }
+  }catch{ if($('aiProvider').value==='chatgpt') aiSetupError('Local helper unavailable. Restart it and open its private link.'); }
 }
 async function aiSignIn(){
   const popup=window.open('about:blank','_blank');
-  if(!popup){ $('aiError').textContent='Allow pop-ups to sign in.'; return; }
+  if(!popup){ aiSetupError('Allow pop-ups to sign in.'); return; }
   popup.opener=null;
   try{
     const cfg=aiEndpoint(), {url,channel}=await aiRequest(cfg,'login',{client:$('aiProfiles').value},AbortSignal.timeout(15000));
@@ -33525,7 +33643,7 @@ async function aiSignIn(){
     };
     popup.location.replace(url);
     $('aiAccount').textContent='Complete sign-in in the new tab.';
-  }catch(e){ popup.close(); $('aiError').textContent=e.message; }
+  }catch(e){ popup.close(); aiSetupError(e.message); }
 }
 async function aiSignOut(){
   try{
@@ -33533,7 +33651,7 @@ async function aiSignOut(){
     aiAccount(false,r.message);
     aiReset();
     aiSay(r.message);
-  }catch(e){ $('aiError').textContent=e.message; }
+  }catch(e){ aiSetupError(e.message); }
 }
 function aiModelMessages(question,docs,cfg){
   const instructions=[
@@ -33544,7 +33662,7 @@ function aiModelMessages(question,docs,cfg){
     cfg.context?'Current summary: '+aiSummary():'No current measurements supplied.',
     ...docs.map((d,i)=>'['+(i+1)+'] '+d.title+' — '+d.body.slice(0,1300))
   ].join('\n');
-  return [{role:'system',content:instructions},...aiHistory,{role:'user',content:question}];
+  return [{role:'system',content:instructions},...(cfg.manual?[]:aiHistory),{role:'user',content:question}];
 }
 function aiModelReply(raw,docs,cfg,question,stamp){
   if(typeof raw!=='string'||!raw.trim()) throw Error('The selected model returned no text.');
@@ -33559,25 +33677,83 @@ function aiModelReply(raw,docs,cfg,question,stamp){
   aiSay(answer+(unchanged?'':'\nData or settings changed while the model answered. Request an updated suggestion.'),buttons,cfg.model+' · suggestion');
   if(docs.length){
     const sources=docs.map((d,i)=>aiNamed('['+(i+1)+'] '+d.title,()=>aiSay(d.body,[d.section],'Built-in guide · '+d.title)));
-    aiSay('Excerpts provided to the model',sources,'Guide');
+    aiSay('Guide excerpts in the prompt',sources,'Guide');
   }
   if(unchanged && valid && parsed.setting) aiSuggestSetting(parsed.setting.id,parsed.setting.value);
-  aiHistory=[...aiHistory,{role:'user',content:question},{role:'assistant',content:answer.slice(0,2400)}].slice(-6);
+  if(!cfg.manual) aiHistory=[...aiHistory,{role:'user',content:question},{role:'assistant',content:answer.slice(0,2400)}].slice(-6);
 }
-async function aiAsk(){
+// Freeze the reviewed text, including any live measurements, until the user sends or goes back.
+function aiAsk(){
   const question=$('aiQuestion').value.trim();
-  if(!question || aiJob) return;
+  if(!question || aiJob || aiPending) return;
   const docs=aiSearch(question), cfg=aiConfig;
+  if(!cfg){
+    $('aiQuestion').value='';
+    aiSay(question,[],'You').className='ai-user';
+    return aiOffline(question,docs);
+  }
+  const messages=aiModelMessages(question,docs,cfg);
+  const body={model:cfg.model,messages,stream:false};
+  if(cfg.effort) body.reasoning_effort=cfg.effort;
+  aiPending={question,docs,cfg,body,stamp:aiStamp()};
+  const manual=!!cfg.manual;
+  for(const id of ['aiThread','aiComposer','aiSetup','aiLive']) $(id).hidden=true;
+  $('aiReview').hidden=false;
+  $('aiReviewTitle').textContent=manual?'Copy a prompt into ChatGPT':'Review your message';
+  $('aiRecipient').textContent=manual?'Only you can send this to OpenAI':'Recipient · '+aiRecipient(cfg);
+  $('aiDisclosure').textContent=manual?
+    'Copying puts the prompt on your clipboard. Review it before sending it in ChatGPT. OpenAI may retain what you send there.':
+    'This service may store or forward your text. Remove any sensitive details before sending. Usage charges may apply.';
+  $('aiReviewDirect').hidden=manual;
+  $('aiReviewQuestion').textContent=question;
+  const turns=(messages.length-2)/2;
+  $('aiIncludes').textContent='Includes instructions'+(docs.length?', '+docs.length+' guide excerpt'+(docs.length===1?'':'s'):'')+
+    (turns?' and '+turns+' previous exchange'+(turns===1?'':'s'):'')+'. '+(cfg.context?'Includes your analysis summary.':'No analysis summary.');
+  $('aiReviewDetails').open=manual;
+  $('aiReviewLabel').textContent=manual?'Prompt to copy':'Review all message text';
+  $('aiReviewText').value=manual?'My webSMLM question\n'+question+'\n\n'+messages[0].content:
+    messages.map(m=>m.role.toUpperCase()+'\n'+m.content).join('\n\n');
+  $('aiTransfer').hidden=!manual;
+  $('aiConfirm').textContent=manual?'Use reply':'Send to '+aiRecipient(cfg);
+  $('aiConfirm').disabled=manual;
+  $('aiReview').scrollTop=0;
+  $('aiReviewTitle').focus({preventScroll:true});
+}
+async function aiCopyPrompt(){
+  const pending=aiPending;
+  if(!pending?.cfg.manual) return;
+  const prompt=$('aiReviewText');
+  try{
+    await navigator.clipboard.writeText(prompt.value);
+    if(aiPending===pending) $('aiCopyStatus').textContent='Copied. Paste into ChatGPT, then bring its reply back here.';
+  }catch{
+    if(aiPending!==pending) return;
+    $('aiReviewDetails').open=true;
+    prompt.focus(); prompt.select();
+    $('aiCopyStatus').textContent='Prompt selected. Press Ctrl+C or ⌘C to copy.';
+  }
+}
+function aiBackToQuestion(){
+  aiPending=null;
+  $('aiReview').hidden=true;
+  $('aiReviewText').value=$('aiPaste').value='';
+  $('aiCopyStatus').textContent=$('aiReviewQuestion').textContent='';
+  aiSettings(false);
+}
+async function aiConfirmMessage(){
+  if(!aiPending || aiJob) return;
+  const {question,docs,cfg,body,stamp}=aiPending, reply=$('aiPaste').value.trim();
+  if(cfg.manual && !reply) return;
+  aiBackToQuestion();
+  if(cfg!==aiConfig || (!cfg.manual && !$('aiAllow').checked)) return;
   $('aiQuestion').value='';
   aiSay(question,[],'You').className='ai-user';
-  if(!cfg) return aiOffline(question,docs);
-  const job=new AbortController(), stamp=aiStamp();
+  if(cfg.manual) return aiModelReply(reply,docs,cfg,question,stamp);
+  const job=new AbortController();
   job.cancel=true;
   const timer=setTimeout(()=>job.abort(),90000);
   aiLock(job,'Waiting for '+cfg.model+'…');
   try{
-    const body={model:cfg.model,messages:aiModelMessages(question,docs,cfg),stream:false};
-    if(cfg.effort) body.reasoning_effort=cfg.effort;
     const r=await aiRequest(cfg,'chat/completions',body,job.signal);
     if(!job.signal.aborted) aiModelReply(r.choices?.[0]?.message?.content,docs,cfg,question,stamp);
   }catch(e){
@@ -33590,10 +33766,13 @@ function wireAssistant(){
   on('assistantBtn',()=>aiToggle()); on('aiClose',()=>aiToggle(false));
   on('aiSetup',()=>$('aiSettings').hidden?aiSettings(true):aiDone());
   on('aiDone',aiDone); on('aiReset',aiReset); on('aiList',aiList);
+  on('aiChooseCopy',()=>{ $('aiProvider').value='copy'; aiProviderChanged(); });
   on('aiSignIn',aiSignIn); on('aiSignOut',aiSignOut);
   $('aiProvider').addEventListener('change',aiProviderChanged);
   $('aiBase').addEventListener('input',aiChangeEndpoint);
-  $('aiContext').addEventListener('change',()=>{ aiHistory=[]; });
+  $('aiContext').addEventListener('change',()=>{ aiHistory=[]; aiSetupState(); });
+  on('aiCopy',aiCopyPrompt); on('aiEdit',aiBackToQuestion); on('aiConfirm',aiConfirmMessage);
+  $('aiPaste').addEventListener('input',()=>{ $('aiConfirm').disabled=!$('aiPaste').value.trim(); });
   on('aiSend',aiAsk); on('aiClear',aiClear); on('aiCancel',aiCancel); on('aiWatchStop',()=>aiWatch(false));
   on('aiHome',()=>{ $('aiWelcome').hidden=false; $('aiThread').scrollTop=0; });
   on('assistant',e=>{ const b=e.target.closest('button[data-ai]'); if(b) aiPerform(b.dataset.ai); });
@@ -33601,8 +33780,12 @@ function wireAssistant(){
     if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){ e.preventDefault(); aiAsk(); }
   });
   document.addEventListener('keydown',e=>{
-    if(e.key==='Escape'&&!$('assistant').hidden&&!document.querySelector('.modal-bg.open')) aiToggle(false);
+    if(e.key==='Escape'&&!$('assistant').hidden&&!document.querySelector('.modal-bg.open')){
+      if(aiPending) aiBackToQuestion();
+      else aiToggle(false);
+    }
   });
+  if(aiLink?.[2]){ $('aiProvider').value='chatgpt'; aiToggle(true); aiSettings(true); }
   aiProviderChanged();
 }
 
@@ -33733,7 +33916,7 @@ if(document.readyState==='loading') window.addEventListener('DOMContentLoaded',i
   <div class="modal">
     <button class="close" id="helpClose" title="close">×</button>
     <h2>webSMLM — how it works</h2>
-    <p>A proof-of-concept single-molecule localization pipeline that runs entirely in your browser. Images stay local. The optional AI assistant sends text to a model only with your permission.</p>
+    <p>A proof-of-concept single-molecule localization pipeline that runs entirely in your browser. Images and the offline guide stay local. If you connect a model, review the recipient and text before sending. The service may store or forward your message. You can also copy a prompt into ChatGPT yourself.</p>
     <p>This is a deliberately short in-app guide. For the full reference — every button, control, parameter and module, plus the settings/calibration/CSV file formats and the headless API — see the <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">webSMLM documentation on Read the Docs</a>.</p>
 
     <h3>Guided workflow</h3>

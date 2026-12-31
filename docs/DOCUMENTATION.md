@@ -62,8 +62,9 @@ below for what it does.
 
 ### AI assistant (experimental) {#assistant}
 
-**AI assistant** opens beside the analysis panels. Press **Esc** to close
-it and **Tools** to return to its starting choices. The conversation stays
+**AI assistant** opens beside the analysis panels. **Esc** backs out of
+a message review or closes the assistant. **Tools** returns to the starting choices.
+The page's conversation history stays
 in the current page until you click **Clear** or reload. The offline guide
 searches the built-in help, control descriptions and parameter reference.
 It can quote a related passage even when that passage only covers part of
@@ -131,6 +132,19 @@ hardware, change exposure, adjust an astigmatic lens or perform autofocus.
 
 #### Optional language service
 
+Open **Model settings**. The **Offline guide** works without a connection.
+If you select another option, check who will receive your message before
+sharing it. Leave out identifying details, credentials and confidential data.
+
+- **ChatGPT · copy & paste** works with just `webSMLM.html`. Choose
+  **Use copy & paste**, type your question, then choose **Review prompt**.
+  Read the text and choose **Copy prompt**. If the browser blocks copying,
+  copy the selected text with Ctrl+C or Command+C. Your clipboard may sync
+  across devices. **Open ChatGPT** opens the site without passing your question.
+  Paste and send the prompt there to share it with OpenAI. Paste the reply
+  back into webSMLM and choose **Use reply**. Plain text works. A structured
+  reply can also offer actions for you to review. Each prompt is independent
+  of earlier replies in webSMLM. ChatGPT may have its own conversation history.
 - **Local model** accepts a loopback API base such as
   `http://127.0.0.1:11434/v1` for an existing [Ollama server](https://docs.ollama.com/api/openai-compatibility).
   **HTTPS gateway** accepts an OpenAI-compatible service you trust. Both
@@ -139,12 +153,17 @@ hardware, change exposure, adjust an astigmatic lens or perform autofocus.
   requires the server to allow the page origin and any authorization
   header. If opening a file directly fails, serve the page locally and
   allow that specific origin. Avoid permissive cross-origin settings.
-- **ChatGPT plan**, **OpenAI API** and **Claude API** need a trusted local
-  process for the browser callback or cloud API keys. With Node 22 or
-  newer, run `node tools/assistant.mjs` from the repository. Open its
-  private link in a new tab before loading data. The helper listens on
-  127.0.0.1 only. Keep the link private. Reopen it after a reload.
-  The helper needs no npm install.
+- Direct **ChatGPT plan** sign-in requires a [local callback listener](https://developers.openai.com/siwc/token-sharing-open-source/sign-in).
+  An HTML file cannot accept that incoming HTTP connection. The optional helper
+  uses only Node.js 22+ built-ins. It listens on `127.0.0.1` on your computer.
+  No npm packages or hosted relay are needed. Save your work first because the
+  new tab starts empty. Keep the terminal open and the private link secret.
+  Use the printed link again after a reload.
+  - On Windows, double-click `Start webSMLM AI.cmd` in the project folder.
+    This opens webSMLM at **ChatGPT plan**. If the browser does not open,
+    use the private link in the terminal.
+  - On any platform, run `node tools/assistant.mjs` from the project folder.
+    Open the printed link and choose **AI assistant → Model settings → ChatGPT plan**.
 - For an [eligible ChatGPT plan](https://developers.openai.com/siwc/quickstart),
   select the account or a new workspace and **Continue with ChatGPT**.
   Approve access in the OpenAI tab. **Manage usage** opens the plan settings.
@@ -166,9 +185,14 @@ hardware, change exposure, adjust an astigmatic lens or perform autofocus.
   connection. Sign out separately to end a ChatGPT session and stop the
   helper with Ctrl+C.
 
-**Send** transmits your message, matching excerpts, fixed instructions,
-available action names and up to three recent question/answer pairs for
-that configuration. **Include analysis summary** adds selected settings,
+**Review** or Enter opens a preview for a connected model. Verify the
+recipient and expand **Review all message text**. **Back to question** keeps
+your draft without sending anything. **Send to …** sends the reviewed
+message, matching excerpts, fixed instructions, available action names and
+up to three recent question/answer pairs for that configuration. Only the
+text you reviewed is included even if a live stream advances. The request
+also identifies the selected model and any reasoning preference.
+**Include analysis summary** is off by default. It adds selected settings,
 dimensions, counts and recent local measurements. No image, mask, file name,
 table, log or coordinate list is attached. Text you enter can itself be
 sensitive. Your service may store requests or forward them elsewhere,
