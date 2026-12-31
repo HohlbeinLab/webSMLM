@@ -141,6 +141,12 @@ what makes GUI and command-line use interchangeable.
     which both open. Positions stay in camera px (`lastResult.coordsInPx`: `rescaleLoadedCsv()` only records the new
     Pixel size); `Pixelsize` from `/metadata` or a `.yaml` picked with the file (`parsePicassoYaml()`)
     sets Pixel size.
+  - **Segmentation in the `.hdf5`** (only with a committed mask; a file without one stays byte-identical): `/segmentation` (int32), `/segmentation_source`
+    (float32, NaN kept) and the metadata key `webSMLM` (`HDF5_SEG_LAYOUT`; keys in `docs/DOCUMENTATION.md` §6). Written from `segForFile()`, read by
+    `hdf5Segmentation()` → `segRestoreFromFile()`. A mask or source image from a file carries `ofData` and goes with its localizations
+    (`segLoadCarry()` leaves it out). `readHdf5Table(file, table, arrayNames)` is copied unchanged into other tools: keep it self-contained. `f32SamePixel()` keeps a
+    float32 position in its mask pixel. `segmentedImageLabels` records `method` and `sourceImg` when the mask is made. Test and sample file for other tools:
+    `tests/io/test-hdf5-segmentation.mjs`, `tests/fixtures/hdf5/tracks-mask-source.hdf5`.
   - **`channel_id`** (multicolour): only loaded files set it so far (columns `channel_id`/`channel`, or the table's
     index in a multi-table `.smlm`), numbers as in the file, −1 = none. Localizations of different channels are never
     merged (`clusterEventSteps()`, hence FRC linking) nor linked (`linkTracks()`); pairing carries it through. Test:
@@ -611,6 +617,8 @@ what makes GUI and command-line use interchangeable.
   displacements (as the authors' sptPALM-Python pipeline), MSD cached so frametime/locError rescale
   without re-linking; ensemble MSD-vs-lag plot. `D_coeff` always belongs to the last Track: `withTrackD()` clears it
   where a loc's track has none. Test: `tests/cpu/test-track-again.mjs`.
+  - `lastResult.tracking` (`trackingInfo()`) says how the present tracks were linked, never the current settings; it is restored from an `.hdf5` and cleared by
+    `clearTrackState()`. `tracksPerCell()` reads it. Track over the whole field while a mask is there logs a `!!!` with `tracksAcrossCells()`.
   - **Colour tracks/graphs by mean D** (`sptTracksColorByD`) and **Colour map (tracking)** (`sptLut`): `sptDColors()` is the one D
     scale (log10 over D plot min/max, ends held) for the tracks overlay, the D histogram's bars (`histData.logX`: x is
     log10, labels the value) and the MSD dots; `refreshTrackColors()` repaints. The reconstruction itself is never coloured by

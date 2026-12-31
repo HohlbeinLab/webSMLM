@@ -84,27 +84,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2841  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3900  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4131  synthetic stack generator ("Simulate movie")
-    validation       7091  ground-truth scoring for simulated data ("Compare to GT")
-    detect           8029  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8286  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           8975  super-resolution accumulation, view, colour maps, plots
-    workers         11946  frame-parallel detect/fit worker pool
-    gpu             12721  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
-    export          15358  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15913  astigmatic width-vs-z bead calibration
-    drift           16340  AIM and cross-correlation drift correction
-    locprecision    18289  NeNA and FRC
-    sSMLM           19470  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          20117  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22204  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23400  single-particle tracking and diffusion coefficients
-    pipeline        26060  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   27018  Micro-Manager/pycromanager bridge (experimental)
-    table           30555  localizations table, filters, histograms, clustering
-    headless API    31202  window.webSMLM.analyze()/analyzeBatch()
+    params           2843  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3902  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4133  synthetic stack generator ("Simulate movie")
+    validation       7093  ground-truth scoring for simulated data ("Compare to GT")
+    detect           8031  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8288  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           8977  super-resolution accumulation, view, colour maps, plots
+    workers         11948  frame-parallel detect/fit worker pool
+    gpu             12723  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
+    export          15360  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15955  astigmatic width-vs-z bead calibration
+    drift           16382  AIM and cross-correlation drift correction
+    locprecision    18331  NeNA and FRC
+    sSMLM           19512  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          20159  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22246  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23442  single-particle tracking and diffusion coefficients
+    pipeline        26158  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   27116  Micro-Manager/pycromanager bridge (experimental)
+    table           30685  localizations table, filters, histograms, clustering
+    headless API    31332  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1768,7 +1768,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.5-dev · build 2026-12-31c</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.5-dev · build 2026-12-31d</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2643,6 +2643,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <p><b>Show image</b>, beside <b>Apply segmentation</b>: hold it to see the original source in both panels, with reconstruction localizations over it; release to restore the segmentation at the same opacity and zoom. <b>Segmentation opacity</b> blends cell colours over the grayscale source and the reconstruction: 0% shows the source or ordinary reconstruction alone; 100% gives opaque cell colours while localization signal remains visible. This display scaling does not change watershed pixel values. An imported mask with no matching source remains an opaque mask; the hold preview needs a matching source. The raw-panel toggle on the segmentation view cycles the segmented image, its source (the loaded source image, e.g. bright field, else the Data projection) and the cell-area histogram. <b>Min./Max. cell area (px)</b> (default 50 to no limit; inclusive) select the cells that are tracked <i>and</i> drawn, by one rule: what you see is what <b>Track</b> tracks, and the counts read "N cells tracked of M found". <b>Exclude cells at the border</b> (on by default) also leaves out the cells the image border cuts off, whose length, area and tracks would be biased; untick it when cells are larger than the image. Changing a limit repaints at once, without running the model again; press <b>Track</b> again to re-track. The area histogram dims the cells outside the limits, marks Min. and Max. as dashed lines and follows a change at once; its axis ends just above a Max. you entered, and before that leaves off a region far larger than the cells, such as a watershed's background (counted in its label); the default Min. of 50 px hides slivers on screen too. Blank Max. means no upper limit; a new mask of another kind sets it to its largest cell. <b>Apply segmentation to filter tracks</b>, the first row of <b>Single-particle tracking</b>, makes <b>Track</b> link each cell separately with these limits. <b>Track</b> reports an invalid area range or a missing mask (with only a live mask it points to <b>Load source image</b> or <b>Load segm. image</b>).</p>
           <p>Once a segmentation image is loaded, <b>SMLM reconstruction</b>'s panel title gains a <b>Show segm.</b> button — the full mask is blended over the ordinary reconstruction at the same opacity as the raw panel, with sparse localization signal kept visible. Click again, now <b>Show overlay</b>, for the localizations on the source image itself (a loaded source image such as bright field, else the Data projection), as while holding <b>Show image</b> but kept on (offered once there are localizations and a source image of the mask's size); <b>Show recon.</b> goes back. Before Localize the same button blends the cells over the Data projection (with one-frame data and a model as soon as the mask is committed); cells outside the area limits are not drawn. Both panels use the same image-pixel coordinates, and per-cell tracking reads those mask pixels. For CSV data, <b>Pixel size (nm)</b> converts positions in nm to image pixels; use the acquisition's camera calibration. Changing it moves localizations relative to the fixed image, but does not trim the mask, change cell areas or delete CSV rows. The reconstruction keeps all CSV points visible, including those outside the mask. Their count is reported, and <b>Track</b> stops until the coordinates are calibrated. After changing Pixel size, click <b>Track</b> again to recompute previous per-cell results. Watershed itself needs only image pixels; sparse localization bounds cannot establish the camera pixel size exactly.</p>
           <p>CSV detections can leave an empty rim inside the image when localization fitting needs space near its edges. The mask still covers the source image's real pixels; an edge without detections cannot create tracks. The app reports the observed rim when it spans every edge. Keep the image mask at its native size rather than trimming it to the outermost detection.</p>
+          <p><b>Saving.</b> <b>Save data</b> as <code>.hdf5</code> also stores the mask and the image it was made from; <b>Load data</b> puts both back with the area limits, and keeps the file's cell and track numbers.</p>
           <p><b>Crop and zoom.</b> Cropping (and restoring the full frame) keeps the segmentation on and segments the new region: the model sees only the cropped pixels, live mode restarts on the cropped frames, one-frame data gives one mask of the region. A loaded source image or mask of the original movie's size is cut with the same rectangle and restored on uncrop; one of any other size is dropped with a <code>!!!</code> line saying why. When a parameter changes (<b>Foreground threshold</b>, <b>Seed dynamics</b>, <b>Invert intensity</b>, the Watershed's settings, the method), the left panel keeps its zoom and pan, and the reconstruction panel its own; the view is fitted again only for a new image size.</p>
         </div>
       </details>
@@ -2683,6 +2684,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         <button type="button" class="infobtn">more info…</button>
         <div class="hint" hidden id="hint-spt"><span class="pill">module: spt</span>
           <p><b>Apply segmentation to filter tracks</b> (first row, off by default): ticked, it opens <b>Segmentation</b>, and <b>Track</b> stays greyed out until a mask is there (<b>Apply segmentation</b> or <b>Load segm. image</b>). With it ticked, <b>Track</b> links each qualifying cell's own localizations SEPARATELY (a track can never cross a cell boundary), rather than one whole-field-of-view pass — ported from the user's own <code>sptPALM-Python</code> pipeline's <code>apply_cell_segmentation_sptPALM.py</code>/<code>tracking_sptPALM.py</code> (<code>use_segmentations</code> branch). Localizations in no cell are not tracked.</p>
+          <p>If there is a mask but <b>Apply segmentation to filter tracks</b> is off, <b>Track</b> links the whole field and the log warns how many tracks run from one cell into another.</p>
           <p><b>Cell numbers</b>: as soon as there is a mask, every localization has a <code>cell_id</code> (the cell it lies in, counted from 1; −1 = none: background, or a cell outside <b>Min./Max. cell area</b>) and that cell's <code>cell_area [px]</code>, with or without <b>Track</b>. Both are columns of <b>View data/filtering</b> (try <code>cell_id &gt; 0</code>) and of <b>Save data</b>, and follow a new mask or other area limits. One mask holds for the whole movie: dividing cells and generations are not followed.</p>
           <p>Links each frame's localizations onto the previous frames' active tracks — a trackpy-<b>inspired</b> variant (same <code>search_range</code>/<code>memory</code> terminology and linking philosophy as the Python <code>trackpy</code> package), not a literal port of its source, since there's no way to call real Python trackpy from a static HTML page. Frame-to-frame candidates within <b>Search range</b> are grouped into small connected clusters and each solved via an optimal (minimum total squared displacement) assignment, which keeps crossing trajectories from swapping identity in the common case. <b>Memory</b> lets a track skip up to that many frames with no detection and still be relinked when it reappears.</p>
           <p>Every localization gets a <code>track_id</code> (even length-1 tracks); track-length filtering happens only at the diffusion-coefficient step. <b>Track</b> is safe to re-run any time — it only sets/overwrites <code>track_id</code>/<code>D_coeff</code>, never drops or replaces rows, so there's no separate "original vs. tracked" state to manage the way sSMLM's Pair/Unpair needs.</p>
@@ -15558,7 +15560,7 @@ async function exportLocs(format){
     }else if(format==='smlm'){
       blob=await buildSmlmBlob(locs, px, sigPSF, target.name);
     }else{
-      const r=await buildPicassoBlob(locs, px, sigPSF, target.name, {w, h, frames:stack?stack.n:0, frametime:paramValue('frametime')});
+      const r=await buildPicassoBlob(locs, px, sigPSF, target.name, {w, h, frames:stack?stack.n:0, frametime:paramValue('frametime'), seg:segForFile()});
       blob=r.blob; notes=r.notes;
     }
     if(moves!==_posMoves) throw new Error('the positions changed while the file was written (Pixel size or drift correction), nothing was saved — save again');
@@ -15724,9 +15726,11 @@ async function buildSmlmBlob(locs, px, sigPSF, fileName, onProgress=setProg){
 // (4-byte columns, contiguous) and the string dataset /metadata (Picasso's
 // JSON metadata, read by Picasso >= 0.11 and parsePicassoLocs()). Superblock
 // v0, v1 object headers, symbol-table group, the layout h5py writes by default
-// (readHdf5Table() reads it back). Returns the file's bytes before the table
-// data, which follows at `dataStart`.
-function hdf5LocsHead(cols, n, metaText){
+// (readHdf5Table() reads it back). arrays: further 2D datasets [{name, dtype
+// 'int32' | 'float32', rows, cols}], stored after the table. Returns the file's
+// bytes before the table data, which follows at `dataStart`, the address of
+// every array and the file's length.
+function hdf5LocsHead(cols, n, metaText, arrays=[]){
   const enc=new TextEncoder(), meta=enc.encode(metaText+'\0'), rowLen=4*cols.length;
   const a8=v=>Math.ceil(v/8)*8, UNDEF=-1;   // UNDEF: the all-ones address
   // growable little-endian writer
@@ -15743,47 +15747,85 @@ function hdf5LocsHead(cols, n, metaText){
   const u32t=W().u8(0x10,0,0,0).u32(4).u16(0).u16(32).bytes(), i32t=W().u8(0x10,8,0,0).u32(4).u16(0).u16(32).bytes();
   const cmp=W().u8(0x16).u8(cols.length&255,cols.length>>8,0).u32(rowLen);
   cols.forEach((c,j)=>{ const nb=enc.encode(c.name); cmp.str(c.name).u8(0).pad(cmp.length+a8(nb.length+1)-nb.length-1).u32(4*j).pad(cmp.length+28); for(const b of (c.dtype==='uint32'?u32t:c.dtype==='int32'?i32t:f32)) cmp.u8(b); });
-  // fixed layout up to the two dataset headers
-  const ROOT=96, HEAP=ROOT+40, TREE=HEAP+32+32, SNOD=TREE+544, LOCS=SNOD+328;
-  const space1=[1,1,0,0,0,0,0,0, ...W().u64(n).bytes()], spaceScalar=[1,0,0,0,0,0,0,0];
+  const space=(...dims)=>{ const w=W().u8(1,dims.length,0,0,0,0,0,0); for(const d of dims) w.u64(d); return w.bytes(); };
   const fill=[2,2,2,0], metaType=W().u8(0x13,0x10,0,0).u32(meta.length).bytes();
-  const sizeOf=(dt,sp)=>16+(8+a8(sp.length))+(8+a8(dt.length))+(8+8)+(8+24);
-  const META=LOCS+sizeOf(cmp.bytes(),space1), dataMeta=META+sizeOf(metaType,spaceScalar), dataStart=a8(dataMeta+meta.length);
+  // The datasets in the order of their headers in the file, and the names in the group's order (sorted, as HDF5 looks them
+  // up by bisection): each name's place in the heap after the empty name.
+  const sets=[{name:'locs', dt:cmp.bytes(), sp:space(n), size:n*rowLen}, {name:'metadata', dt:metaType, sp:space(), size:meta.length},
+    ...arrays.map(a=>({name:a.name, dt:a.dtype==='int32'?i32t:f32, sp:space(a.rows,a.cols), size:4*a.rows*a.cols}))];
+  const names=sets.map(d=>d.name).sort(), nameAt={}; let heapLen=8;
+  for(const nm of names){ nameAt[nm]=heapLen; heapLen+=a8(nm.length+1); }
+  if(names.length>8) throw new Error('hdf5LocsHead(): more datasets than one group node holds');
+  const ROOT=96, HEAP=ROOT+40, TREE=HEAP+32+heapLen, SNOD=TREE+544;
+  let at=SNOD+328;
+  for(const d of sets){ d.header=at; at+=16+(8+a8(d.sp.length))+(8+a8(d.dt.length))+(8+8)+(8+24); }
+  const [locsSet, metaSet, ...arraySets]=sets;
+  metaSet.addr=at; const dataStart=a8(at+meta.length); locsSet.addr=dataStart;
+  let end=dataStart+n*rowLen;
+  for(const d of arraySets){ d.addr=a8(end); end=d.addr+d.size; }
   const dsHead=(dt,sp,addr,size)=>header([msgBytes(1,sp), msgBytes(3,dt), msgBytes(5,fill),
     msgBytes(8,[3,1,...W().u64(addr).u64(size).bytes()])]);
   // pieces
-  const sb=W().u8(0x89,0x48,0x44,0x46,0x0d,0x0a,0x1a,0x0a, 0,0,0,0,0,8,8,0).u16(4).u16(16).u32(0).u64(0).u64(UNDEF).u64(dataStart+n*rowLen).u64(UNDEF)
+  const sb=W().u8(0x89,0x48,0x44,0x46,0x0d,0x0a,0x1a,0x0a, 0,0,0,0,0,8,8,0).u16(4).u16(16).u32(0).u64(0).u64(UNDEF).u64(end).u64(UNDEF)
     .u64(0).u64(ROOT).u32(1).u32(0).u64(TREE).u64(HEAP).bytes();
   const root=header([msgBytes(0x11, [...W().u64(TREE).u64(HEAP).bytes()])]);
-  const heap=W().str('HEAP').u8(0,0,0,0).u64(32).u64(1).u64(HEAP+32).pad(32)
-    .str('').pad(40).str('locs').pad(48).str('metadata').pad(64).bytes();   // data segment: '', 'locs' at 8, 'metadata' at 16
-  const tree=W().str('TREE').u8(0,0).u16(1).u64(UNDEF).u64(UNDEF).u64(0).u64(SNOD).u64(16).pad(544).bytes();
-  const snod=W().str('SNOD').u8(1,0).u16(2).u64(8).u64(LOCS).u32(0).u32(0).pad(8+40).u64(16).u64(META).u32(0).u32(0).pad(8+80).pad(328).bytes();
+  const heap=W().str('HEAP').u8(0,0,0,0).u64(heapLen).u64(1).u64(HEAP+32).pad(32);
+  for(const nm of names) heap.pad(32+nameAt[nm]).str(nm);
+  heap.pad(32+heapLen);
+  const tree=W().str('TREE').u8(0,0).u16(1).u64(UNDEF).u64(UNDEF).u64(0).u64(SNOD).u64(nameAt[names[names.length-1]]).pad(544).bytes();   // the last key: the last name
+  const snod=W().str('SNOD').u8(1,0).u16(names.length);
+  names.forEach((nm,i)=>snod.pad(8+40*i).u64(nameAt[nm]).u64(sets.find(d=>d.name===nm).header));
+  snod.pad(328);
   const head=new Uint8Array(dataStart);
   let o=0; for(const p of [sb, root]){ head.set(p,o); o+=p.length; }
-  head.set(heap, HEAP); head.set(tree, TREE); head.set(snod, SNOD);
-  head.set(dsHead(cmp.bytes(), space1, dataStart, n*rowLen), LOCS);
-  head.set(dsHead(metaType, spaceScalar, dataMeta, meta.length), META);
-  head.set(meta, dataMeta);
-  return {head, dataStart};
+  head.set(heap.bytes(), HEAP); head.set(tree, TREE); head.set(snod.bytes(), SNOD);
+  for(const d of sets) head.set(dsHead(d.dt, d.sp, d.addr, d.size), d.header);
+  head.set(meta, metaSet.addr);
+  return {head, dataStart, arrayAt:arraySets.map(d=>d.addr), end};
 }
+// A position as the float32 the file stores, in the same mask pixel: rounding may land exactly on the next pixel's edge
+// (k + 0.5), and the localization would then lie outside the cell of its cell_id.
+function f32SamePixel(v){
+  const f=Math.fround(v);
+  return Math.floor(f+LOC_PX_EDGE)===Math.floor(v+LOC_PX_EDGE) ? f : Math.fround(f-Math.abs(f)*2**-23);
+}
+const HDF5_SEG_LAYOUT=1;   // the version of the segmentation's part of the file (metadata key webSMLM.layout)
 // Picasso .hdf5 (+ embedded metadata): positions in camera px with pixel
 // centres at i, frames from 0 (Picasso's own convention, no LOC_PX_EDGE). field:
 // the camera frame size and the movie's frame count, for Picasso's metadata.
+// field.seg (segForFile()): the segmentation, for tracking programs and Load data, as two
+// more datasets (rows × columns, row 0 at the top; Picasso ignores them):
+// /segmentation, int32, every cell of the mask under its cell_id, 0 = background,
+// and /segmentation_source, float32, the image it was made from (NaN = a pixel
+// without data), if there is one. The metadata's key webSMLM says how both the
+// mask and the tracks were made. Pixel (floor(x+0.5), floor(y+0.5)) of the mask
+// holds a localization. A file without a mask has none of this.
 async function buildPicassoBlob(locs, px, sigPSF, fileName, field={}, onProgress=setProg){
   const {cols, dropped, unused}=picassoTableColumns(locs, px, sigPSF), notes=[];
   let maxX=0, maxY=0, maxF=0, nNeg=0;
   for(const L of locs){ if(L.x>maxX) maxX=L.x; if(L.y>maxY) maxY=L.y; if(L.frame>maxF) maxF=L.frame; if(L.x<0||L.y<0) nNeg++; }
   const info=[{'Generated by':'webSMLM', 'Byte Order':'<', 'File':fileName,
     'Frames':Math.max(maxF+1, field.frames||0), 'Height':Math.max(field.h||0, Math.ceil(maxY+1)), 'Width':Math.max(field.w||0, Math.ceil(maxX+1)), 'Pixelsize':px, ...(field.frametime>0?{'Frame time (s)':field.frametime}:{})}];
-  const {head, dataStart}=hdf5LocsHead(cols, locs.length, JSON.stringify(info));
+  const seg=field.seg, arrays=[];
+  if(seg){
+    for(const c of cols) if(c.name==='x' || c.name==='y'){ const get=c.get; c.get=L=>f32SamePixel(get(L)); }
+    arrays.push({name:'segmentation', dtype:'int32', rows:seg.h, cols:seg.w, data:Int32Array.from(seg.arr, v=>v>0 ? Math.round(v) : 0)});
+    if(seg.source) arrays.push({name:'segmentation_source', dtype:'float32', rows:seg.h, cols:seg.w, data:Float32Array.from(seg.source)});
+    const t=locs.some(L=>L.track_id>=0) ? seg.tracking : null;
+    info[0].webSMLM={layout:HDF5_SEG_LAYOUT,
+      segmentation:{method:seg.method, min_cell_area_px:seg.lo, max_cell_area_px:isFinite(seg.hi)?seg.hi:null, exclude_border_cells:!!seg.noBorder},
+      ...(t ? {tracking:{search_range_nm:t.searchNm, memory_frames:t.memory, min_track_length:t.minLength, per_cell:!!t.perCell}} : {})};
+  }
+  const {head, dataStart, arrayAt, end:total}=hdf5LocsHead(cols, locs.length, JSON.stringify(info), arrays);
   const parts=[head];
   await packTable(cols, locs, u8=>parts.push(u8), onProgress);
-  const total=dataStart+locs.length*4*cols.length;
+  let at=dataStart+locs.length*4*cols.length;
+  arrays.forEach((a,i)=>{ if(arrayAt[i]>at) parts.push(new Uint8Array(arrayAt[i]-at)); parts.push(a.data); at=arrayAt[i]+a.data.byteLength; });
   if(total>=2**32) notes.push('!!! the file is above 4 GB; some HDF5 readers may refuse it.');
   if(dropped.length) notes.push(`!!! Picasso drops every row with a missing value, so column(s) ${dropped.join(', ')} (missing for some localizations) were left out.`);
   if(nNeg) notes.push(`!!! ${nNeg.toLocaleString()} localizations lie at a negative x or y; Picasso discards those when it opens the file.`);
   if(unused.length) notes.push(`Picasso has no column for ${unused.join(', ')} — save a CSV or .smlm to keep them.`);
+  if(seg) notes.push(`The file also holds the segmentation mask (/segmentation, ${seg.w}×${seg.h})${seg.source ? ' and the image it was made from (/segmentation_source)' : ''}, for tracking programs and Load data.`);
   notes.push('Positions are in camera pixels (pixel centres at i, frames from 0), the metadata is embedded in the file (Picasso 0.11 and later; older versions also need a .yaml).');
   return {blob:new Blob(parts,{type:'application/x-hdf5'}), notes};
 }
@@ -23576,7 +23618,7 @@ let _cellMarks=new WeakMap();
 // After a per-cell Track the locs keep the numbers their tracks were linked with, until the next Track or mask.
 function syncCellIds(rows=lastResult?.locs){
   const M=segmentedImageLabels;
-  if(!rows || !M || (rows===lastResult?.locs && lastSpt?.usedSegmentation)) return;
+  if(!rows || !M || (rows===lastResult?.locs && tracksPerCell())) return;
   const g=segAreaGate(), was=_cellMarks.get(rows), same=was && was.mask===M && was.key===g.key;
   if(same && was.n===rows.length) return;
   markCells(rows, M, cellAreaMap(segmentedImageData, g.lo, g.hi, g.noBorder), same && was.n<rows.length ? was.n : 0);
@@ -23591,7 +23633,7 @@ function refreshCellIds(){
 // The mask is dropped while its localizations stay: their numbers go with it, and so do filters on them, except the
 // numbers a per-cell Track used.
 function forgetCellIds(){
-  if(!lastResult || lastSpt?.usedSegmentation) return;
+  if(!lastResult || tracksPerCell()) return;
   for(const rows of [lastResult.locs, _clusterCache?.events])
     if(rows && rows[0]?.cell_id!==undefined) for(const L of rows){ L.cell_id=undefined; L.cell_area=undefined; }
   _cellMarks=new WeakMap();
@@ -23783,6 +23825,22 @@ async function sptCore(locs, px, config, hooks={}, segCtx=null){
 // Latest sptCore() result — kept so Show D histogram can redraw without
 // re-tracking, same stash pattern lastNena/pcfoLast* use.
 let lastSpt=null;
+// How the track_id of the localizations were linked, kept with them (lastResult.tracking): the settings may have changed
+// since. Also restored from an .hdf5 (hdf5Segmentation()); absent for a file that doesn't say. Per cell with the limits then
+// in force, which the cell_id follow (syncCellIds()).
+const trackingInfo=(cfg, segCtx)=>({searchNm:cfg.sptSearchRange, memory:cfg.sptMemory, minLength:cfg.sptTrackLenMin, perCell:!!segCtx,
+  ...(segCtx ? {lo:segCtx.areaMin, hi:segCtx.areaMax, noBorder:segCtx.noBorder} : {})});
+function tracksPerCell(){ return !!lastResult?.tracking?.perCell; }
+// Tracks that run from one cell of a mask into another: {n, of}, of = tracks of two or more localizations.
+function tracksAcrossCells(locs, segLabels){
+  const t=new Map();
+  for(const L of locs) if(L.track_id>=0){
+    const id=cellIdForLoc(L, segLabels); let a=t.get(L.track_id); if(!a) t.set(L.track_id, a={n:0, cell:-1, cross:false});
+    a.n++; if(id>0){ if(a.cell>0 && a.cell!==id) a.cross=true; a.cell=id; }
+  }
+  let n=0, of=0; for(const a of t.values()){ if(a.n>1) of++; if(a.cross) n++; }
+  return {n, of};
+}
 // "Track" button handler: runs sptCore() (linking + per-track D), stashes
 // the result in lastSpt, and shows the default (MSD-vs-lag) histogram.
 async function runSptTrack(){
@@ -23822,8 +23880,12 @@ async function runSptTrack(){
     // Superseded while sptCore() was running: `lastResult` may be a DIFFERENT object by then; see newEpoch()'s
     // own comment.
     if(staleEpoch(myEpoch) || segmentedImageLabels!==maskAtStart || segFiltersTracks()!==applyAtStart) return;
-    lastResult.locs=r.locs; lastSpt=r; lastSpt.usedSegmentation=!!segCtx;
+    lastResult.locs=r.locs; lastSpt=r; lastResult.tracking=trackingInfo(cfg, segCtx);
     clearTableState();   // reset filters, as for every action that replaces locs
+    if(maskAtStart && !segCtx){
+      const c=tracksAcrossCells(r.locs, maskAtStart);
+      log(`!!! Track: there is a segmentation mask, but Apply segmentation to filter tracks is off, so tracks can run from one cell into another (${c.n.toLocaleString()} of ${c.of.toLocaleString()} tracks with two or more localizations do${c.n ? `, ${(100*c.n/c.of).toFixed(1)} %` : ''}) — tick it and click Track again to track every cell by itself.`);
+    }
     // A fresh Track opens on the MSD plot; falls back to D, then to the
     // track-length histogram when there's no data for the former.
     sptHistMode='msd';
@@ -24476,9 +24538,9 @@ function clearSegmentationResult(restoreRaw=false){
   }
 }
 function clearSegmentationForNewData(){
-  _segLogged.source=_segLogged.run='';   // a new dataset states what is segmented again, even in the same words
   segLiveReset();
   segJob++; segPending=false; segSource=null; segSourceLoading=null; segSourceImage=null; segDefaultsFor=null; segModelMapCache=null;
+  _segLogged.source=_segLogged.run='';   // a new dataset states what is segmented again, even in the same words
   $('applySegmentation').checked=false;
   syncSegRows();
   clearSegmentationResult();
@@ -24507,7 +24569,7 @@ function segCropCarry(rect, ow, oh){
   const L=segmentedImageLabels;
   if(L && L.source==='imported'){
     const full=L.full||L;
-    if(full.w===ow && full.h===oh) carry.mask={arr:rect ? segCutToRect(full.arr, ow, rect) : full.arr, w:cw, h:ch, full:rect ? {arr:full.arr, w:ow, h:oh} : undefined};
+    if(full.w===ow && full.h===oh) carry.mask={method:L.method, arr:rect ? segCutToRect(full.arr, ow, rect) : full.arr, w:cw, h:ch, full:rect ? {arr:full.arr, w:ow, h:oh} : undefined};
     else drop('the imported segmentation mask', full.w, full.h);
   }
   return carry;
@@ -24521,7 +24583,7 @@ function segRestoreAfterCrop(carry){
   if(carry.source) segSourceImage=carry.source;
   if(carry.keepDefaults) segDefaultsFor=segSourceImage||stack;   // the Watershed's settings stay (not recomputed from the new region)
   syncSegRows();
-  if(carry.mask){ acceptSegmentation(carry.mask.arr, carry.mask.w, carry.mask.h, 'imported'); if(carry.mask.full) segmentedImageLabels.full=carry.mask.full; }
+  if(carry.mask){ acceptSegmentation(carry.mask.arr, carry.mask.w, carry.mask.h, 'imported', {method:carry.mask.method}); if(carry.mask.full) segmentedImageLabels.full=carry.mask.full; }
 }
 // After the crop's redraw: the segmentation runs again on the new stack (live restarts on the cropped frames, one-frame
 // data gives one committed mask of the region, the Watershed takes the cropped projection; the network sees only the
@@ -24537,12 +24599,15 @@ async function segAfterCrop(carry){
 // cell-area limits, so "segment first, then load the movie" works. A mask of the old movie (its Data projection, a live
 // frame) is not: it is dropped with the old data. The uncropped planes are carried (the new data is uncropped).
 function segLoadCarry(){
-  const L=segmentedImageLabels, si=segSourceImage;
+  // What came with a localization file (ofData) belongs to its localizations and goes with them.
+  const L=segmentedImageLabels?.ofData ? null : segmentedImageLabels, si=segSourceImage?.ofData ? null : segSourceImage;
   const maskFromSource = !!(L && si && (L.source==='watershed' || L.source==='model'));
   if(!si && !(L && L.source==='imported')) return null;
   const full=x=>x && (x.full ? {...x, ...x.full, full:undefined} : x);
-  return { apply:$('applySegmentation').checked, source:full(si), keepDefaults:segDefaultsFor!==null,
-    mask: L && (L.source==='imported' || maskFromSource) ? {...full(L), kind:L.source} : null };
+  const source=full(si), mask=L && (L.source==='imported' || maskFromSource) ? {...full(L), kind:L.source} : null;
+  // A mask made from the cropped source has no uncropped plane: the source is carried whole, so the mask must be made again.
+  const cut=!!(mask && source && (mask.w!==source.w || mask.h!==source.h));
+  return { apply:$('applySegmentation').checked && !cut, source, keepDefaults:segDefaultsFor!==null, mask:cut ? null : mask, cut };
 }
 // Puts the carried segmentation back on the new data (w×h: a movie's frame size; null for a localization file, whose
 // size is only estimated); one of another size is dropped with a line saying why.
@@ -24556,17 +24621,50 @@ function segLoadRestore(carry, w, h, what){
   if(carry.source){ segSourceImage=carry.source; if(carry.keepDefaults) segDefaultsFor=segSourceImage; }
   $('applySegmentation').checked=carry.apply;
   syncSegRows();
-  if(carry.mask){ acceptSegmentation(carry.mask.arr, carry.mask.w, carry.mask.h, carry.mask.kind); }
+  if(carry.mask){ acceptSegmentation(carry.mask.arr, carry.mask.w, carry.mask.h, carry.mask.kind, {method:carry.mask.method, sourceImg:carry.mask.sourceImg}); }
   log(`Segmentation kept for the ${what}: ${[carry.source && `source image ${carry.source.name}`, carry.mask && `its mask (${segmentedImageData.length} cells)`].filter(Boolean).join(', ')}.`);
+  if(carry.cut) log('!!! Its mask covered only the crop and was dropped — click Apply segmentation to segment the whole source image.');
 }
-function acceptSegmentation(img,w,h,source){
+// ---- The segmentation in a Picasso .hdf5 (Save data, Load data) ----
+// What buildPicassoBlob() writes: the committed mask with all its cells (never the live per-frame one), the image it was made
+// from (for an imported mask a loaded source image), the limits its cell numbers follow and how the tracks were linked. Null
+// without a mask. The mask has the size of the localizations' field: a crop cuts both, Rotate movie clears both.
+function segForFile(){
+  const L=segmentedImageLabels; if(!L || !lastResult) return null;
+  const si=segSourceImage && segSourceImage.w===L.w && segSourceImage.h===L.h ? segSourceImage.img : null;
+  const {lo,hi,noBorder}=tracksPerCell() && lastResult.tracking.lo!==undefined ? lastResult.tracking : segAreaGate();
+  return {arr:L.arr, w:L.w, h:L.h, source:L.sourceImg||si, method:L.method, lo, hi, noBorder, tracking:lastResult.tracking||null};
+}
+// Puts the segmentation of a loaded file (hdf5Segmentation()) in place as Load source image and Load segm. image do, with
+// the file's area limits, and keeps the file's cell and track numbers. ofData: it doesn't outlive these localizations.
+function segRestoreFromFile(seg, name, hadOwn=false){
+  segJob++; segPending=false;
+  if(seg.source){
+    segSourceImage={name:`/segmentation_source of ${name}`, img:seg.source, w:seg.w, h:seg.h, projection:null, ofData:true};
+    setSegmentationDefaults(seg.source, segSourceImage);
+  }
+  const g=seg.limits;
+  if(g){ $('segAreaMin').value=String(g.lo); $('segAreaMax').value=''; $('segExcludeBorder').checked=g.noBorder; }
+  $('applySegmentation').checked=true;
+  acceptSegmentation(seg.arr, seg.w, seg.h, 'imported', {method:seg.method, ofData:true});
+  if(g && isFinite(g.hi) && paramValue('segAreaMax')!==g.hi){ $('segAreaMax').value=String(g.hi); changeSegArea(); }
+  if(lastResult.locs[0].cell_id!==undefined) _cellMarks.set(lastResult.locs, {mask:segmentedImageLabels, key:segAreaGate().key, n:lastResult.locs.length});
+  lastResult.tracking=seg.tracking;
+  _segLogged.source=segSourceText();   // the mask is there: nothing is segmented now, so no "Segmenting:" line
+  syncSegRows(); syncButtons();
+  const t=seg.tracking;
+  log(`Segmentation from the file: ${segmentedImageData.length} cells (${seg.method})${seg.source ? ' and its source image' : ''}${g ? '; Min./Max. cell area and Exclude cells at the border are set as in the file' : ''}.${t ? ` Its tracks: search range ${t.searchNm} nm, memory ${t.memory} frame(s), ${t.perCell ? 'linked per cell' : 'linked over the whole field'}.` : ''}`);
+  if(hadOwn) log('It replaces the segmentation image or source image that was loaded before.');
+}
+function acceptSegmentation(img,w,h,source,made={}){
   // Tracks linked per cell belong to the mask they were linked with; other tracks and the table's filters stay.
-  if(lastSpt?.usedSegmentation){
+  // made: {method, for a file (segForFile()); sourceImg, the image a generated mask was made from; ofData, see segRestoreFromFile()}.
+  if(tracksPerCell()){
     for(const L of lastResult.locs){ L.cell_id=undefined; L.cell_area=undefined; L.track_id=undefined; L.D_coeff=undefined; }
     clearDerivedSptState();
     log('Segmentation changed; click Track to recompute tracks and cell assignments.');
   }
-  drawSegmentedImage(img,w,h,source);
+  drawSegmentedImage(img,w,h,source,made);
   if(updateCsvSegmentationField()) rerender();
   const nBorder=paramValue('segExcludeBorder') ? segmentedImageData.filter(c=>c.id>0 && c.border).length : 0;
   log(`Segmented image: ${segmentedImageData.length} cell(s), ${w}×${h}${nBorder ? `; ${nBorder} at the border left out (Exclude cells at the border)` : ''}.`);
@@ -24579,7 +24677,7 @@ function acceptSegmentation(img,w,h,source){
 }
 // Drops the tracks and the overlay and toggles that show them.
 function clearTrackState(){
-  lastSpt=null; srTracksOverlayOn=false; selectedTrackId=null;
+  lastSpt=null; if(lastResult) lastResult.tracking=null; srTracksOverlayOn=false; selectedTrackId=null;
   $('sptHistModeBtn').style.display='none';
   $('srTracksOverlayBtn').style.display='none'; $('srTracksOverlayBtn').textContent='Show tracks';
 }
@@ -24644,7 +24742,7 @@ async function runAutoSegmentation(){
     if(!ws || shouldStop() || source.key!==currentWatershedSourceKey(st)) return;   // null: a newer run superseded this one
     const img=ws.labels;
     for(const i of missing) img[i]=0;
-    acceptSegmentation(img,source.w,source.h,'watershed');
+    acceptSegmentation(img,source.w,source.h,'watershed',{sourceImg:source.img});
     committed=true;
   }catch(err){ if(job===segJob) log(`!!! Watershed failed: ${err.message}`); }
   finally{ if(job===segJob){ segPending=false; if(!committed) clearSegmentationResult(true); } }
@@ -25035,7 +25133,7 @@ async function segmentWithModel(){
       shouldStop, onLog:log, memBudgetGB:paramValue('memBudgetGB'), residentBytes:(st&&st.residentBytes||0)+segModelsResidentBytes()+segLive.cache.bytes,
       postRunner:p=>segPostRun('post', p, 'oneshot'), onPath:busy.path, onProgress:p=>{ if(job===segJob){ barMoved=true; setProg(p); busy.progress(p); } }});
     if(r.cancelled || shouldStop() || source.key!==currentWatershedSourceKey(st)) return;
-    acceptSegmentation(r.labels, source.w, source.h, 'model');
+    acceptSegmentation(r.labels, source.w, source.h, 'model', {method:`model ${model.name} ${model.version}`, sourceImg:source.img});
     segModelMapCache={key:model.key, sourceRef:source.img, f:r.info.f, invert:inv, w:source.w, h:source.h, fg:r.maps.fg, dist:r.maps.dist, ood:r.ood, info:r.info};
     committed=true;
     model.lastRunInfo={nCells:r.nCells, cells:segAreaRows(r.areas, segBorderIds(r.labels, source.w, source.h, segImageBounds(source.img, source.w, source.h))), path:r.info.path, adapter:r.info.adapter, msNetwork:r.info.msNetwork, msPost:r.info.msPost,
@@ -25479,12 +25577,17 @@ function segAreaMaxIsAuto(){ const v=$('segAreaMax').value; return v==='' || v==
 // The raw panel's zoom and pan stay when the image it shows (a frame or a mask) has the size of the new mask: a threshold,
 // Invert, Watershed or method change replaces the mask in place; the view is fitted only for a new size (new data, a crop or
 // uncrop) or when nothing was shown before.
-function drawSegmentedImage(labelArr,w,h,source='imported'){
-  segmentedImageLabels={arr:labelArr,w,h,source};   // kept independently of the raw panel, for Show image and per-cell tracking
+function drawSegmentedImage(labelArr,w,h,source='imported',made={}){
+  segmentedImageLabels={method:source, ...made, arr:labelArr,w,h,source};   // kept independently of the raw panel, for Show image and per-cell tracking
   const src=cachedSegDisplaySource();                // the image under the mask says where the camera's image ends
   segmentedImageData=computeSegmentedImageData(labelArr,w,h, src && src.w===w && src.h===h ? segImageBounds(src.img,w,h) : undefined);
   if(segAreaMaxIsAuto() && segmentedImageData.length) $('segAreaMax').value=_segAreaMaxAuto=String(segmentedImageData.reduce((m,c)=>c.areaPx>m?c.areaPx:m,0));
   segmentedImageLabels.coversField=segmentedImageData.reduce((n,c)=>n+(c.id>0?c.areaPx:0),0)===w*h;
+  showSegmentedMask();
+}
+// The committed mask on the raw panel; the mask itself stays the same object (its cell numbers and uncropped plane belong to it).
+function showSegmentedMask(){
+  const {arr:labelArr,w,h}=segmentedImageLabels;
   segSourceShowing=false; segImageHeld=false;
   { const rt=$('rawTitle'); if(rt) rt.textContent='Segmented image'; }
   hideOtherRawToggleBtns('segShowModeBtn');
@@ -25928,12 +26031,7 @@ function drawSegShow(){
   if(!segmentedImageLabels) return;
   if(segShowMode==='hist') drawSegAreaHist();
   else if(segShowMode==='source') return drawSegSourceView();
-  else{
-    const {arr,w,h,source,csvOutside,csvBounds}=segmentedImageLabels;
-    drawSegmentedImage(arr,w,h,source);
-    segmentedImageLabels.csvOutside=csvOutside;
-    segmentedImageLabels.csvBounds=csvBounds;
-  }
+  else showSegmentedMask();
   syncSegShowModeBtn();
 }
 async function showSegmentationSourceWhileHeld(){
@@ -28976,7 +29074,10 @@ async function parseSmlmLocs(file, {onLog=()=>{}, onProgress=()=>{}, memBudgetGB
 // and pandas.to_hdf() files are refused with a message. Structure is read
 // through 64 KiB pages fetched on demand: parsing throws a page request,
 // which is fetched and the parse retried, so only the table itself is large.
-async function readHdf5Table(file, tableName){
+// arrayNames: 2D number datasets to read as well, whole. arrays[name] = {rows,
+// cols, data (typed array, row by row)}, {err} when it can't be read, absent
+// when the file has none.
+async function readHdf5Table(file, tableName, arrayNames=[]){
   const PAGE=65536, pages=new Map(), dec=new TextDecoder();
   const need=(a,n)=>{ for(let pg=Math.floor(a/PAGE); pg<=Math.floor((a+n-1)/PAGE); pg++) if(!pages.has(pg)) throw {hdf5Page:pg}; };
   const byte=a=>{ need(a,1); return pages.get(Math.floor(a/PAGE))[a%PAGE]; };
@@ -29060,7 +29161,7 @@ async function readHdf5Table(file, tableName){
         else if(m.type===0x11) throw new Error('is a group, not a table');
       }
       if(!shape || !type) throw new Error('incomplete HDF5 dataset header');
-      return {n:shape.reduce((a,b)=>a*b,1), type, addr};
+      return {n:shape.reduce((a,b)=>a*b,1), shape, type, addr};
     };
     // A variable-length string: length, global heap collection, object index.
     const vlenString=o=>{
@@ -29097,7 +29198,16 @@ async function readHdf5Table(file, tableName){
       const md=dataset(links.metadata);
       if(md.addr!=null) metadata = md.type.kind==='vlen' ? vlenString(md.addr) : md.type.kind==='string' ? str(md.addr,md.type.size).replace(/\0+$/,'') : null;
     }
-    return {table, metadata, format:rootAttr('picasso_format')};
+    const arrays={};
+    for(const name of arrayNames) if(name in links){
+      try{
+        const d=dataset(links[name]);
+        if(d.shape.length!==2 || !(d.type.kind.startsWith('get') || d.type.kind==='int64')) throw new Error('not a two-dimensional array of numbers');
+        if(d.addr!==null && d.addr+d.n*d.type.size>file.size) throw new Error('the file ends before its data');
+        arrays[name]={rows:d.shape[0], cols:d.shape[1], n:d.n, type:d.type, addr:d.addr};
+      }catch(e){ if(e.hdf5Page!==undefined) throw e; arrays[name]={err:e.message}; }
+    }
+    return {table, metadata, format:rootAttr('picasso_format'), arrays};
   };
   let parsed;
   for(let tries=0;;tries++){
@@ -29106,6 +29216,11 @@ async function readHdf5Table(file, tableName){
       if(e && e.hdf5Page!==undefined && tries<10000){ const a=e.hdf5Page*PAGE; pages.set(e.hdf5Page, new Uint8Array(await file.slice(a, a+PAGE).arrayBuffer())); continue; }
       throw e;
     }
+  }
+  for(const [name,a] of Object.entries(parsed.arrays)) if(!a.err){   // never written (no address): zeros
+    const {kind,size,signed}=a.type, buf=a.addr===null ? new ArrayBuffer(a.n*size) : await file.slice(a.addr, a.addr+a.n*size).arrayBuffer();
+    const T={getInt8:Int8Array, getUint8:Uint8Array, getInt16:Int16Array, getUint16:Uint16Array, getInt32:Int32Array, getUint32:Uint32Array, getFloat32:Float32Array, getFloat64:Float64Array}[kind];
+    parsed.arrays[name]={rows:a.rows, cols:a.cols, data:T ? new T(buf) : Float64Array.from(signed ? new BigInt64Array(buf) : new BigUint64Array(buf), Number)};
   }
   return parsed;
 }
@@ -29137,7 +29252,7 @@ function picassoMeta(docs, key){
 // so no shift. Metadata: the /metadata JSON (Picasso >= 0.11), else a .yaml
 // picked together with the file.
 async function parsePicassoLocs(file, {onLog=()=>{}, onProgress=()=>{}, memBudgetGB=Infinity, yamlFile=null, px=paramValue('pxnm')}={}){
-  const {table, metadata, format}=await readHdf5Table(file, 'locs');
+  const {table, metadata, format, arrays}=await readHdf5Table(file, 'locs', ['segmentation','segmentation_source']);
   if(format!=null && !(parseInt(format,10)<=1)) throw new Error(`the file has Picasso format ${format}, which is newer than webSMLM can read (1.x)`);
   const inNm=format!=null;
   let docs=null, metaSrc='';
@@ -29174,7 +29289,21 @@ async function parsePicassoLocs(file, {onLog=()=>{}, onProgress=()=>{}, memBudge
               height:+picassoMeta(docs,'Height')||null, frames:+picassoMeta(docs,'Frames')||null, source:metaSrc};
   if(!docs) onLog('!!! Picasso file: no metadata (the file has none embedded and no .yaml was selected with it) — the current Pixel size is used and the field size is taken from the data. Select the .yaml together with the .hdf5 to use the file\'s own values.');
   const b=locTableBounds(locs);
-  return {locs, w:meta.width||b.w, h:meta.height||b.h, px:filePx||(inNm?px:null), coordsInPx:!inNm||!!filePx, pixelEdge:false, picassoMeta:meta};   // nm without a Pixelsize: positions follow Pixel size like a CSV's
+  return {locs, segmentation:hdf5Segmentation(arrays, picassoMeta(docs,'webSMLM'), onLog), w:meta.width||b.w, h:meta.height||b.h, px:filePx||(inNm?px:null), coordsInPx:!inNm||!!filePx, pixelEdge:false, picassoMeta:meta};   // nm without a Pixelsize: positions follow Pixel size like a CSV's
+}
+// The segmentation in a file of buildPicassoBlob() (field.seg there) as segRestoreFromFile() takes it, or null. info: the
+// metadata's key webSMLM. The localizations are used whatever is wrong with the mask.
+function hdf5Segmentation(arrays, info, onLog){
+  const M=arrays.segmentation, S=arrays.segmentation_source; if(!M) return null;
+  if(info?.layout>HDF5_SEG_LAYOUT){ onLog(`!!! The segmentation in this file has layout ${info.layout}, which is newer than webSMLM can read (${HDF5_SEG_LAYOUT}) — only the localizations are loaded.`); return null; }
+  if(M.err){ onLog(`!!! The segmentation in this file can't be read (${M.err}) — only the localizations are loaded.`); return null; }
+  let source=null;
+  if(S) if(S.err || S.rows!==M.rows || S.cols!==M.cols) onLog(`!!! The segmentation's source image in this file can't be used (${S.err || `it is ${S.cols}×${S.rows}, the mask ${M.cols}×${M.rows}`}) — the mask is loaded without it.`);
+    else source=Float32Array.from(S.data);
+  const g=info?.segmentation, t=info?.tracking, num=v=>typeof v==='number' && isFinite(v);
+  const limits=g && num(g.min_cell_area_px) ? {lo:g.min_cell_area_px, hi:num(g.max_cell_area_px) ? g.max_cell_area_px : Infinity, noBorder:!!g.exclude_border_cells} : null;
+  return {arr:Int32Array.from(M.data, v=>v>0 ? Math.round(v) : 0), w:M.cols, h:M.rows, source, method:g?.method ? String(g.method) : 'imported', limits,
+    tracking:t ? {searchNm:t.search_range_nm, memory:t.memory_frames, minLength:t.min_track_length, perCell:!!t.per_cell, ...(limits||{})} : null};
 }
 // One entry point for every localization-table format Load data accepts.
 const LOC_TABLE_RE=/\.(csv|smlm|hdf5|h5)$/i;
@@ -29197,7 +29326,7 @@ function rescaleLoadedCsv(newPx){
   const posFields=['x','y','x0','y0','x2','y2'], E=lastResult.pixelEdge===false ? 0 : LOC_PX_EDGE;
   const pixelFields=['sigma','sigma1st','sx','sy','lpx','lpy',
     'sx0th','sy0th','sx1st','sy1st','sxAA','syAA'];
-  const hadSpt=!!lastSpt?.usedSegmentation;
+  const hadSpt=tracksPerCell();
   for(const rows of [lastResult.locs,sSmlmOriginalLocs,sSmlmPairedLocs,lastSpt?.locs,_clusterCache?.events,renderLocs]){
     if(!rows) continue;
     for(const L of rows){
@@ -29281,7 +29410,8 @@ async function loadCsvFile(f, opts={}){
         `${nFrames.toLocaleString()} frames (${(locs.length/Math.max(1,nFrames)).toFixed(1)} loc/frame)`+
         `${has3d?' (3D)':''}${hasDist?' (sSMLM paired)':''} — using the current Pixel size (${px} nm) and Magnification to render; `+
         `no raw frame data, so re-detection/live preview aren't available for this data.`);
-    segLoadRestore(segCarry, null, null, 'localization file');
+    if(parsed.segmentation) segRestoreFromFile(parsed.segmentation, f.name, !!segCarry);
+    else segLoadRestore(segCarry, null, null, 'localization file');
   }catch(err){ setProg(null); log(`!!! Load data failed: ${err.message}${!replaced && (stack || lastResult) ? ' — the data loaded before is unchanged' : ''}`); }
   finally{ busyEnd(busy); }
 }
@@ -30443,7 +30573,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.5-dev · build 2026-12-31c — Save dialogs start in the folder the data was loaded from (Chrome and Edge), and the reconstruction is updated about once a second during a Localize, also in 3D. The simulated microtubule cells come from a newer insiliscope version: every cell field seed gives a different field than before, and fields can be larger (30×30 µm with any seed).`);
+log(`webSMLM v0.14.5-dev · build 2026-12-31d — Save data as Picasso .hdf5 also stores the segmentation mask with its source image, and Load data puts both back. Track warns when it ignores a mask. Save dialogs start in the folder the data was loaded from (Chrome and Edge), and the reconstruction is updated about once a second during a Localize, also in 3D. The simulated microtubule cells come from a newer insiliscope version: every cell field seed gives a different field than before, and fields can be larger (30×30 µm with any seed).`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -31356,6 +31486,7 @@ async function analyze(config){
     const parsed = await parseLocTableFile(cfg.file, {onLog, memBudgetGB:cfg.memBudgetGB, px:cfg.pxnm});
     if(!parsed.locs.length) throw new Error('analyze(): the localization file has no data rows');
     if(parsed.coordsInPx && parsed.px>0 && parsed.px!==cfg.pxnm) onLog(`!!! The file's metadata gives a pixel size of ${parsed.px} nm; this run uses pxnm=${cfg.pxnm} (set pxnm to match).`);
+    if(parsed.segmentation) onLog('!!! This file holds a segmentation mask, which analyze() does not use — give the mask as segmentationFile.');
     locs = parsed.locs; locSource={coordsInPx:!!parsed.coordsInPx, pixelEdge:parsed.pixelEdge};
     r = { w:parsed.w, h:parsed.h, timings:null };
     clampCfgMag(parsed.w, parsed.h);
@@ -31515,7 +31646,7 @@ async function analyze(config){
     segmentation={method:'model', model:{name:model.name, version:model.version, key:model.key, file:mf.name||null}, w:sw, h:sh, nCells:res.nCells, labels:res.labels,
       ood:{score:res.ood.score, threshold:res.ood.threshold, flagged:res.ood.flagged},
       resample:info.resampled ? {fromNm:cfg.pxnm, toNm:info.pT, f:info.f} : null, path:info.path, msNetwork:info.msNetwork, msPost:info.msPost};
-    segLabels={arr:res.labels, w:sw, h:sh, bounds:segImageBounds(img, sw, sh)};
+    segLabels={arr:res.labels, w:sw, h:sh, bounds:segImageBounds(img, sw, sh), method:`model ${model.name} ${model.version}`, sourceImg:img};
     if(cfg.onRecord){
       // segmentation.tif: uint16 labels, streamed like the other binary records.
       if(res.nCells>65535) onLog(`!!! segmentation.tif: ${res.nCells} cells do not fit a 16-bit TIFF (at most 65,535) — not written.`);
@@ -31534,7 +31665,7 @@ async function analyze(config){
         onLog(`The segmentation image (${segStack.w}×${segStack.h}) is the size of the uncropped movie: cut with the crop to x ${cropRect.x0}–${cropRect.x1}, y ${cropRect.y0}–${cropRect.y1} (${mw}×${mh}).`);
       }
       if(mw!==r.w || mh!==r.h) onLog(`!!! Segmentation image size (${mw}×${mh}) doesn't match the loaded movie (${r.w}×${r.h}) — pixel correspondence will be off.`);
-      segCtx = { labels:{arr:segImg,w:mw,h:mh}, areaMin:cfg.segAreaMin, areaMax:cfg.segAreaMax, noBorder:cfg.segExcludeBorder };
+      segCtx = { labels:{arr:segImg,w:mw,h:mh,method:'imported'}, areaMin:cfg.segAreaMin, areaMax:cfg.segAreaMax, noBorder:cfg.segExcludeBorder };
     }
     else if(segLabels) segCtx = { labels:segLabels, areaMin:cfg.segAreaMin, areaMax:cfg.segAreaMax, noBorder:cfg.segExcludeBorder };
   }
@@ -31586,7 +31717,9 @@ async function analyze(config){
     let blob;
     if(fmt==='smlm') blob=await buildSmlmBlob(locs, cfg.pxnm, cfg.psf, 'result.smlm', ()=>{});
     else{
-      const pr=await buildPicassoBlob(locs, cfg.pxnm, cfg.psf, 'result.hdf5', {w:r.w, h:r.h, frames:stack?stack.n:0, frametime:cfg.frametime}, ()=>{});
+      const M=segCtx && segCtx.labels;   // as segForFile()
+      const seg=M ? {arr:M.arr, w:M.w, h:M.h, source:M.sourceImg||null, method:M.method, lo:segCtx.areaMin, hi:segCtx.areaMax, noBorder:segCtx.noBorder, tracking:cfg.sptTrack ? trackingInfo(cfg, segCtx) : null} : null;
+      const pr=await buildPicassoBlob(locs, cfg.pxnm, cfg.psf, 'result.hdf5', {w:r.w, h:r.h, frames:stack?stack.n:0, frametime:cfg.frametime, seg}, ()=>{});
       blob=pr.blob; for(const n of pr.notes) onLog(n);
     }
     if(cfg.onRecord) await onRecordBlob(cfg.onRecord, fmt, blob);
@@ -31783,7 +31916,7 @@ if(document.readyState==='loading') window.addEventListener('DOMContentLoaded',i
     <div class="savefmts">
       <button id="saveLocsCsv" title="Comma-separated table, readable by ThunderSTORM, Excel and most SMLM tools">CSV (ThunderSTORM)</button>
       <button id="saveLocsSmlm" title="Compressed binary table for ShareLoc; the same columns as the CSV in a smaller file">.smlm (ShareLoc)</button>
-      <button id="saveLocsHdf5" title="Picasso's own localization file, with track and cell numbers; other columns Picasso does not know are left out">.hdf5 (Picasso)</button>
+      <button id="saveLocsHdf5" title="Picasso's own localization file, with track and cell numbers and, if there is one, the segmentation mask with its source image; other columns Picasso does not know are left out">.hdf5 (Picasso)</button>
     </div>
     <button id="saveLocsCancel" style="margin-top:10px">Cancel</button>
   </div>

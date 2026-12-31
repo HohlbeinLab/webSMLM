@@ -98,6 +98,7 @@ const ROSTER = [
   T('io', 'odd-locs', 'test-odd-loc-files.mjs'),
   T('io', 'picasso', 'test-picasso-hdf5.mjs'),
   T('io', 'save-loc-formats', 'test-save-loc-formats.mjs'),
+  T('io', 'hdf5-segmentation', 'test-hdf5-segmentation.mjs'),
   T('io', 'resident-bytes', 'test-resident-bytes.mjs'),
   T('io', 'segmodel-format', 'test-segmodel-format.mjs'),
   T('io', 'live-mothermachine', 'test-live-mothermachine.mjs'),

@@ -2383,7 +2383,8 @@ priority until the data is rotated or a simulation replaces it (a crop cuts it w
 a movie or a localization file afterwards keeps it, with the mask made from it (or an imported
 mask), **Apply segmentation** and the cell-area limits, so you can segment first and load the
 movie second; one of another pixel size than the new movie is dropped with a `!!!` line. A mask
-made from the previous movie (its Data projection, a live frame) is dropped with it. It does not
+made from the previous movie (its Data projection, a live frame) is dropped with it, and so is one
+made from a cropped source image: the image is kept whole, so click **Apply segmentation** again. It does not
 replace the Data projection view or the localization stack. When a movie is
 loaded, its width and height must match the source image exactly.
 For CSV localizations, no raw stack exists, so the source image supplies the
@@ -4374,6 +4375,7 @@ config is ignored with one info line.
 <p><b>Show image</b>, beside <b>Apply segmentation</b>: hold it to see the original source in both panels, with reconstruction localizations over it; release to restore the segmentation at the same opacity and zoom. <b>Segmentation opacity</b> blends cell colours over the grayscale source and the reconstruction: 0% shows the source or ordinary reconstruction alone; 100% gives opaque cell colours while localization signal remains visible. This display scaling does not change watershed pixel values. An imported mask with no matching source remains an opaque mask; the hold preview needs a matching source. The raw-panel toggle on the segmentation view cycles the segmented image, its source (the loaded source image, e.g. bright field, else the Data projection) and the cell-area histogram. <b>Min./Max. cell area (px)</b> (default 50 to no limit; inclusive) select the cells that are tracked <i>and</i> drawn, by one rule: what you see is what <b>Track</b> tracks, and the counts read "N cells tracked of M found". <b>Exclude cells at the border</b> (on by default) also leaves out the cells the image border cuts off, whose length, area and tracks would be biased; untick it when cells are larger than the image. Changing a limit repaints at once, without running the model again; press <b>Track</b> again to re-track. The area histogram dims the cells outside the limits, marks Min. and Max. as dashed lines and follows a change at once; its axis ends just above a Max. you entered, and before that leaves off a region far larger than the cells, such as a watershed's background (counted in its label); the default Min. of 50 px hides slivers on screen too. Blank Max. means no upper limit; a new mask of another kind sets it to its largest cell. <b>Apply segmentation to filter tracks</b>, the first row of <b>Single-particle tracking</b>, makes <b>Track</b> link each cell separately with these limits. <b>Track</b> reports an invalid area range or a missing mask (with only a live mask it points to <b>Load source image</b> or <b>Load segm. image</b>).</p>
 <p>Once a segmentation image is loaded, <b>SMLM reconstruction</b>'s panel title gains a <b>Show segm.</b> button — the full mask is blended over the ordinary reconstruction at the same opacity as the raw panel, with sparse localization signal kept visible. Click again, now <b>Show overlay</b>, for the localizations on the source image itself (a loaded source image such as bright field, else the Data projection), as while holding <b>Show image</b> but kept on (offered once there are localizations and a source image of the mask's size); <b>Show recon.</b> goes back. Before Localize the same button blends the cells over the Data projection (with one-frame data and a model as soon as the mask is committed); cells outside the area limits are not drawn. Both panels use the same image-pixel coordinates, and per-cell tracking reads those mask pixels. For CSV data, <b>Pixel size (nm)</b> converts positions in nm to image pixels; use the acquisition's camera calibration. Changing it moves localizations relative to the fixed image, but does not trim the mask, change cell areas or delete CSV rows. The reconstruction keeps all CSV points visible, including those outside the mask. Their count is reported, and <b>Track</b> stops until the coordinates are calibrated. After changing Pixel size, click <b>Track</b> again to recompute previous per-cell results. Watershed itself needs only image pixels; sparse localization bounds cannot establish the camera pixel size exactly.</p>
 <p>CSV detections can leave an empty rim inside the image when localization fitting needs space near its edges. The mask still covers the source image's real pixels; an edge without detections cannot create tracks. The app reports the observed rim when it spans every edge. Keep the image mask at its native size rather than trimming it to the outermost detection.</p>
+<p><b>Saving.</b> <b>Save data</b> as <code>.hdf5</code> also stores the mask and the image it was made from; <b>Load data</b> puts both back with the area limits, and keeps the file's cell and track numbers.</p>
 <p><b>Crop and zoom.</b> Cropping (and restoring the full frame) keeps the segmentation on and segments the new region: the model sees only the cropped pixels, live mode restarts on the cropped frames, one-frame data gives one mask of the region. A loaded source image or mask of the original movie's size is cut with the same rectangle and restored on uncrop; one of any other size is dropped with a <code>!!!</code> line saying why. When a parameter changes (<b>Foreground threshold</b>, <b>Seed dynamics</b>, <b>Invert intensity</b>, the Watershed's settings, the method), the left panel keeps its zoom and pan, and the reconstruction panel its own; the view is fitted again only for a new image size.</p>
 <!-- /HINT:segmentation -->
 
@@ -4408,6 +4410,7 @@ and the temporary `sptFrameTime` back-compat alias.
 
 <!-- HINT:spt -->
 <p><b>Apply segmentation to filter tracks</b> (first row, off by default): ticked, it opens <b>Segmentation</b>, and <b>Track</b> stays greyed out until a mask is there (<b>Apply segmentation</b> or <b>Load segm. image</b>). With it ticked, <b>Track</b> links each qualifying cell's own localizations SEPARATELY (a track can never cross a cell boundary), rather than one whole-field-of-view pass — ported from the user's own <code>sptPALM-Python</code> pipeline's <code>apply_cell_segmentation_sptPALM.py</code>/<code>tracking_sptPALM.py</code> (<code>use_segmentations</code> branch). Localizations in no cell are not tracked.</p>
+<p>If there is a mask but <b>Apply segmentation to filter tracks</b> is off, <b>Track</b> links the whole field and the log warns how many tracks run from one cell into another.</p>
 <p><b>Cell numbers</b>: as soon as there is a mask, every localization has a <code>cell_id</code> (the cell it lies in, counted from 1; −1 = none: background, or a cell outside <b>Min./Max. cell area</b>) and that cell's <code>cell_area [px]</code>, with or without <b>Track</b>. Both are columns of <b>View data/filtering</b> (try <code>cell_id &gt; 0</code>) and of <b>Save data</b>, and follow a new mask or other area limits. One mask holds for the whole movie: dividing cells and generations are not followed.</p>
 <p>Links each frame's localizations onto the previous frames' active tracks — a trackpy-<b>inspired</b> variant (same <code>search_range</code>/<code>memory</code> terminology and linking philosophy as the Python <code>trackpy</code> package), not a literal port of its source, since there's no way to call real Python trackpy from a static HTML page. Frame-to-frame candidates within <b>Search range</b> are grouped into small connected clusters and each solved via an optimal (minimum total squared displacement) assignment, which keeps crossing trajectories from swapping identity in the common case. <b>Memory</b> lets a track skip up to that many frames with no detection and still be relinked when it reappears.</p>
 <p>Every localization gets a <code>track_id</code> (even length-1 tracks); track-length filtering happens only at the diffusion-coefficient step. <b>Track</b> is safe to re-run any time — it only sets/overwrites <code>track_id</code>/<code>D_coeff</code>, never drops or replaces rows, so there's no separate "original vs. tracked" state to manage the way sSMLM's Pair/Unpair needs.</p>
@@ -4738,6 +4741,31 @@ Written by **Save data** (`exportCSV()`), ThunderSTORM-compatible:
   `.smlm` to keep them. The metadata holds the pixel size, the camera frame size,
   the number of frames and **Frame time (s)** as set when saving.
 
+  With a segmentation mask, the file also holds everything about the cells, so that one
+  file describes the movie for programs that analyse the tracks and for **Load data**. Picasso ignores these parts, and drops
+  them when it saves the file again. A file without a mask has none of them.
+
+  | In the file | Content |
+  |---|---|
+  | `/segmentation` | The mask, int32, rows × columns, row 0 at the top. 0 = background, otherwise the number used in `cell_id`. It holds every cell, also those outside **Min./Max. cell area** or at the border, which have no localizations of their number. |
+  | `/segmentation_source` | The image the mask was made from, float32, same size; for an imported mask, the loaded source image. NaN = a pixel without data (a camera row or column left blank). Left out if there is no such image. |
+  | `/metadata`, first entry, key `webSMLM` | How the mask and the tracks were made, see below. |
+
+  ```json
+  "webSMLM": {
+    "layout": 1,
+    "segmentation": { "method": "watershed", "min_cell_area_px": 50, "max_cell_area_px": 900, "exclude_border_cells": true },
+    "tracking": { "search_range_nm": 800, "memory_frames": 0, "min_track_length": 5, "per_cell": true }
+  }
+  ```
+
+  `method` is `watershed`, `imported` or `model` with the model's name and version; `max_cell_area_px`
+  is `null` without a limit. `tracking` says how the tracks in the file were linked, whatever the
+  settings are when it is saved; it is left out without tracks, and when webSMLM doesn't know (tracks
+  loaded from a CSV). A localization at (`x`, `y`) lies in the mask pixel in column floor(x + 0.5) and row
+  floor(y + 0.5). Both arrays are stored in one block, uncompressed. The mask is the one
+  **Track** uses, never the live mask of single frames.
+
 Both load back through **Load data** (§1). The files are written by
 `buildSmlmBlob()` and `buildPicassoBlob()`; the HDF5 file is a minimal writer
 of the structure `h5py` produces, checked against `h5py` and Picasso 0.11.3 and 1.0.0
@@ -4838,6 +4866,11 @@ by `pandas.to_hdf()` are refused with a message.
 - Positions stay in camera pixels: changing **Pixel size** later rescales the
   nm values (scale bar, export), not where the localizations are, unlike a CSV
   whose positions are in nm. Only a 1.0 file without a `Pixelsize` behaves like a CSV.
+- A segmentation in the file (see **Other file types** above) is put back: the mask, its source image,
+  **Min./Max. cell area** and **Exclude cells at the border**. The localizations keep the file's cell
+  and track numbers. It belongs to these localizations: loading other data drops it, and it replaces a
+  mask or source image loaded before. If the mask can't be read, the localizations are loaded without it and the log
+  says why. `analyze()` does not use a mask inside `config.file`: give it as `segmentationFile`.
 
 ---
 
@@ -5196,6 +5229,7 @@ const result = await window.webSMLM.analyze({
   `onRecord('smlm' | 'hdf5', [base64 chunk])` (the CLI writes `result.smlm` /
   `result.hdf5`; `--exportSmlm`, `--exportPicasso`); without it
   `analyze()` returns them as Blobs in `locFiles.smlm` / `locFiles.hdf5`.
+  With `segmentationFile` or `segmentationModel`, the `.hdf5` holds the mask too.
   Any other entry throws. On a CSV, `.smlm` or Picasso input, `pxnm` converts
   the nm values to pixels (the page's Pixel size field is not consulted).
 - `config.onRecord(kind, batch)` — optional, paired with the five flags

@@ -96,6 +96,7 @@
     "io:test:odd-locs": "node ../tests/io/test-odd-loc-files.mjs",
     "io:test:picasso": "node ../tests/io/test-picasso-hdf5.mjs",
     "io:test:save-loc-formats": "node ../tests/io/test-save-loc-formats.mjs",
+    "io:test:hdf5-segmentation": "node ../tests/io/test-hdf5-segmentation.mjs",
     "io:test:resident-bytes": "node ../tests/io/test-resident-bytes.mjs",
     "io:test:segmodel-format": "node ../tests/io/test-segmodel-format.mjs",
     "io:test:live-mothermachine": "node ../tests/io/test-live-mothermachine.mjs",
