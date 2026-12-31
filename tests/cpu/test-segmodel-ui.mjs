@@ -30,6 +30,7 @@ const variant = (fx, name) => { const p = readSegModel(readFileSync(fx.model)); 
 const notModel = (() => { const p = readSegModel(readFileSync(FIXTURES.A.model)); p.metadata.format = 'other'; return b64(writeSegModel(p, { rehash: false })); })();
 
 const { browser, page, url } = await launchPage({ headless: true, http: true });
+await page.evaluate(() => { $('segExcludeBorder').checked = false; });   // the small images' cells touch the border (test-seg-border-cells.mjs)
 const lines = () => readLogLines(page);
 const cmds = () => page.evaluate(() => logHistory.filter(e => e.type === 'cmd').map(e => e.jsOverride || jsCommandFor(e.config)));
 const after = async action => { const before = (await lines()).length; const r = await action(); return { r, added: (await lines()).slice(before) }; };
@@ -37,7 +38,7 @@ const waitModelRun = () => page.waitForFunction(() => segmentedImageLabels?.sour
 const tickApply = on => page.evaluate(on => { $('applySegmentation').checked = on; $('applySegmentation').dispatchEvent(new Event('change')); }, on);
 const options = () => page.evaluate(() => [...$('segMethod').options].map(o => [o.value, o.textContent, o.disabled]));
 const visible = ids => page.evaluate(ids => Object.fromEntries(ids.map(id => [id, $(id).style.display !== 'none'])), ids);
-const COMMON = ['segAreaMinRow', 'segAreaMaxRow'];
+const COMMON = ['segAreaMinRow', 'segAreaMaxRow', 'segExcludeBorderRow'];
 const WATERSHED = ['segHMinRow', 'segThresholdRow', 'segPeakFloodingRow', 'segInvertRow'];
 const MODEL = ['segModelFgRow', 'segModelHMinRow', 'segLiveRow'];
 const allRows = [...COMMON, ...WATERSHED, ...MODEL];
@@ -65,6 +66,7 @@ try {
   const o0 = await options();
   record('initial list on an http page: Watershed and Load model… (the bundled model is a button, not an entry)',
     json(o0) === json([['watershed', 'Watershed', false], ['load-model', 'Load model…', false]]), json(o0));
+  await page.evaluate(() => { window.showOpenFilePicker = undefined; });   // the plain file input, which Playwright can see
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.selectOption('#segMethod', 'load-model')]);
   const kept = await page.evaluate(() => $('segMethod').value);
   record('choosing Load model… opens the model file picker and keeps Watershed selected', chooser.element && kept === 'watershed'

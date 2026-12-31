@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Save localisations as .smlm and Picasso .hdf5 (buildSmlmBlob(), buildPicassoBlob()).
+// Save data as .smlm and Picasso .hdf5 (buildSmlmBlob(), buildPicassoBlob()).
 //   1. .smlm: read back in Python (zipfile + numpy: manifest, header names, units,
 //      values in nm in ThunderSTORM's pixel-edge frame) and through Load data
 //      (parseLocTableFile()) — every field within float32 rounding.
@@ -7,6 +7,8 @@
 //      camera px, frames from 0), through Load data, and — when picasso is
 //      importable (PICASSO_PYTHON, or python3 with picassosr) — with Picasso's own
 //      io.load_locs() and export_thunderstorm().
+//      With tracks and cells the file also has track_id, cell_id (−1 = none) and cell_area, and its frame time;
+//      D_coeff only when every loc has one.
 //   3. A column missing for some locs (z) is left out of the Picasso file, with a note.
 // Needs python3 with numpy and h5py; skips otherwise.
 import { launchPage, repoRoot } from '../lib/launch.mjs';
@@ -41,12 +43,13 @@ try {
       if (kind === 'zpartial' && i % 7 === 0) { L.z = NaN; L.lpz = NaN; }
       return L;
     });
-    const sets = { '2d': mk(300, '2d', true), '3d': mk(200, '3d'), zpartial: mk(200, 'zpartial') };
+    const sets = { '2d': mk(300, '2d', true), '3d': mk(200, '3d'), zpartial: mk(200, 'zpartial'), tracks: mk(200, '2d') };
+    sets.tracks.forEach((L, i) => { L.track_id = i % 5 ? i >> 3 : -1; L.D_coeff = i % 5 && i < 100 ? 0.4 : undefined; L.cell_id = i % 4 ? 1 + (i >> 5) : -1; L.cell_area = i % 4 ? 80 + (i >> 5) : -1; });
     sets['2d'][5].x = -0.25;   // Picasso discards negative positions on load
     const b64 = async blob => { const u8 = new Uint8Array(await blob.arrayBuffer()); let r = ''; for (let i = 0; i < u8.length; i += 32768) r += String.fromCharCode(...u8.subarray(i, i + 32768)); return btoa(r); };
     const res = {};
     for (const [k, locs] of Object.entries(sets)) {
-      const smlm = await buildSmlmBlob(locs, px, 1.3, `${k}.smlm`), pic = await buildPicassoBlob(locs, px, 1.3, `${k}.hdf5`);
+      const smlm = await buildSmlmBlob(locs, px, 1.3, `${k}.smlm`), pic = await buildPicassoBlob(locs, px, 1.3, `${k}.hdf5`, k === 'tracks' ? { frametime: 0.05 } : {});
       // Load data on the written bytes
       const reSmlm = await parseLocTableFile(new File([smlm], `${k}.smlm`), {});
       const rePic = await parseLocTableFile(new File([pic.blob], `${k}.hdf5`), {});
@@ -54,6 +57,7 @@ try {
       const clean = v => (typeof v === 'number' && !isFinite(v)) ? null : v;
       const norm = L => Object.fromEntries(Object.entries(pick(L)).map(([a, v]) => [a, clean(v)]));
       res[k] = { locs: locs.map(norm), smlm: await b64(smlm), hdf5: await b64(pic.blob), notes: pic.notes,
+                 ids: locs.map(L => [L.track_id, L.cell_id, L.cell_area]), reIds: rePic.locs.map(L => [L.track_id, L.cell_id, L.cell_area]),
                  reSmlm: reSmlm.locs.map(norm), rePic: rePic.locs.map(norm), picMeta: rePic.picassoMeta };
     }
     return res;
@@ -95,12 +99,18 @@ import h5py, json, sys, numpy as np
 f = h5py.File(sys.argv[1], 'r'); d = f['locs'][...]; meta = json.loads(f['metadata'][()].decode() if isinstance(f['metadata'][()], bytes) else f['metadata'][()])
 print(json.dumps({'names': list(d.dtype.names), 'types': [str(d.dtype[n]) for n in d.dtype.names], 'n': int(len(d)), 'first': {n: float(d[n][0]) for n in d.dtype.names}, 'meta': meta}))`, h5Path));
     assert.deepEqual(h5.names.slice(0, 9), ['frame', 'x', 'y', 'photons', 'sx', 'sy', 'bg', 'lpx', 'lpy']);
-    assert.equal(h5.types[0], 'uint32'); assert.ok(h5.types.slice(1).every(t => t === 'float32'));
+    assert.equal(h5.types[0], 'uint32'); assert.ok(h5.types.slice(1).every((t, i) => t === (/_id$/.test(h5.names[i + 1]) ? 'int32' : 'float32')));
     assert.equal(h5.n, r.locs.length);
     assert.equal(h5.first.frame, L0.frame); close(h5.first.x, L0.x, 2e-6, `${k} hdf5 x in camera px, centres at i`);
     assert.equal(h5.meta[0].Pixelsize, PX); assert.ok(h5.meta[0].Width >= 64 && h5.meta[0].Height >= 48 && h5.meta[0].Frames >= 1);
     if (k === 'zpartial') { assert.ok(!h5.names.includes('z'), 'z is missing for some locs: left out'); assert.ok(r.notes.some(n => n.includes('z') && n.includes('left out'))); }
     else if (k === '3d') { assert.ok(h5.names.includes('z') && h5.names.includes('lpz')); close(h5.first.z, L0.z, 2e-6, '3d hdf5 z (nm)'); }
+    assert.equal(h5.meta[0]['Frame time (s)'], k === 'tracks' ? 0.05 : undefined);
+    if (k === 'tracks') {
+      assert.deepEqual(h5.names.slice(9), ['track_id', 'cell_id', 'cell_area']); assert.deepEqual([h5.first.track_id, h5.first.cell_id, h5.first.cell_area], [-1, -1, -1]);
+      assert.deepEqual(r.reIds, r.ids, 'track and cell numbers come back through Load data');
+      assert.ok(r.notes.some(n => n.includes('D_coeff')) && !r.notes.some(n => /no column for .*(track_id|cell_id)/.test(n)), r.notes.join('\n'));
+    } else assert.ok(!h5.names.includes('track_id'));
     // ---- .hdf5 through Load data ----
     r.locs.forEach((L, i) => { const B = r.rePic[i];
       assert.equal(B.frame, L.frame); for (const f of ['x', 'y', 'photons', 'bg', 'lpx', 'lpy']) close(B[f], L[f], 2e-6, `${k} hdf5 reload row ${i} ${f}`); });
@@ -118,23 +128,24 @@ print(json.dumps({'n': int(len(locs)), 'nm': hasattr(io, 'FORMAT_VERSION'), 'col
       console.log(`  ${k}: .hdf5 — h5py, Load data and Picasso io.load_locs() agree (${pc.n} rows kept${nNeg ? `, ${nNeg} negative dropped by Picasso` : ''}); columns ${pc.cols.join(', ')}`);
     } else console.log(`  ${k}: .hdf5 — h5py and Load data agree (Picasso not installed: set PICASSO_PYTHON to check with io.load_locs())`);
   }
-  // CSV: ThunderSTORM skips any row with an empty cell, so a column that is empty for some locs is left out whole.
+  // CSV: every column and row is kept; a missing value is NaN, because ThunderSTORM skips any row with an empty cell.
   const csv = await page.evaluate(() => {
     const base = i => ({ frame: i, x: 1 + i, y: 2 + i, photons: 1000, bg: 2, bgstd: 1, sigma: 1.2, lpx: 0.1, lpy: 0.1 });
     const part = Array.from({ length: 6 }, (_, i) => ({ ...base(i), z: i % 3 ? i * 10 : NaN, lpz: 12, D_coeff: i < 2 ? 0.5 : undefined, track_id: i }));
     const full = Array.from({ length: 6 }, (_, i) => ({ ...base(i), z: i * 10, lpz: 12 }));
-    const f = locs => { const r = buildCsvText(locs, 100, 1.3), lines = r.parts.join('').trim().split('\n'); return { head: lines[0], omitted: r.omitted, empty: lines.slice(1).filter(l => l.split(',').some(c => c === '')).length }; };
+    const f = locs => { const r = buildCsvText(locs, 100, 1.3), lines = r.parts.join('').trim().split('\n'); return { head: lines[0], rows: lines.length - 1, line2: lines[3], back: (() => { const q = parseCsvLocs(r.parts.join(''), () => {}, 100); return q.locs.map(L => [L.track_id, L.D_coeff]); })(), empty: lines.slice(1).filter(l => l.split(',').some(c => c === '')).length }; };
     return { part: f(part), full: f(full) };
   });
-  assert.deepEqual(csv.part.omitted, ['z [nm]', 'sigma_z [nm]', 'D_coeff [um^2/s]']);
-  assert.ok(!csv.part.head.includes('z [nm]') && !csv.part.head.includes('D_coeff') && csv.part.head.includes('track_id') && !csv.part.head.includes('sigma_z'), csv.part.head);   // sigma_z goes with z
+  for (const c of ['"z [nm]"', 'sigma_z [nm]', 'D_coeff [um^2/s]', 'track_id']) assert.ok(csv.part.head.includes(c), csv.part.head);
+  assert.equal(csv.part.rows, 6); assert.ok(csv.part.line2.split(',').includes('NaN'), csv.part.line2);
+  assert.deepEqual(csv.part.back.map(b => [b[0], Number.isFinite(b[1]) ? b[1] : null]), [[0, 0.5], [1, 0.5], [2, null], [3, null], [4, null], [5, null]], 'Load data reads NaN as missing');
   // Filters: every table column can be used, in any case and with digits in its name.
   const filt = await page.evaluate(() => TABLE_COLUMN_ORDER.concat('d_COEFF').filter(c => { const r = parseFilter(`${c} > 1`, TABLE_COLUMN_ORDER, () => 5); return !r.ok || !r.fn({}, 0); }));
   assert.deepEqual(filt, [], 'every column of the data table can be filtered');
   assert.equal(await page.evaluate(() => LOC_OUT_GROUPS.flatMap(g => g.cols).filter(c => !TABLE_COLUMN_ORDER.includes(c.table.name)).length), 0, 'every exported column has a place in the data table');
   assert.equal(csv.part.empty, 0, 'no row of the CSV has an empty cell');
-  assert.deepEqual(csv.full.omitted, []); assert.ok(csv.full.head.includes('z [nm]')); assert.equal(csv.full.empty, 0);
-  console.log('  CSV: a column empty for some localizations (z, D_coeff) is left out and named; complete columns stay');
+  assert.ok(csv.full.head.includes('z [nm]')); assert.equal(csv.full.empty, 0);
+  console.log('  CSV: a column missing for some localizations (z, D_coeff) is kept, with NaN and no empty cell');
   // Headless: analyze({exportLocFormats}) returns Blobs; the CLI streams the same files (--exportSmlm --exportPicasso).
   const csvIn = ['"id [webSMLM]","frame","x [nm]","y [nm]","sigma [nm]","intensity [photon]","offset [photon]","bkgstd [photon]","uncertainty [nm]"',
     ...Array.from({ length: 400 }, (_, i) => `${i + 1},${1 + (i % 20)},${1000 + 13 * i},${800 + 7 * i},130,${900 + i},5,2,15`)].join('\n') + '\n';
@@ -175,6 +186,6 @@ print(json.dumps({'smlm_rows': n, 'h5_rows': int(len(d)), 'x0': float(d['x'][0])
   }
   await page.click('#saveBtn'); await page.keyboard.press('Escape');
   assert.equal(await page.locator('#saveLocsModal').isVisible(), false, 'Escape closes the format question');
-  console.log('  Save localisations asks for the format; exportCSV() / exportSmlm() / exportPicasso(): download as movie_locs.csv / .smlm / .hdf5');
+  console.log('  Save data asks for the format; exportCSV() / exportSmlm() / exportPicasso(): download as movie_locs.csv / .smlm / .hdf5');
   console.log('Save localisation formats: PASS');
 } finally { await browser.close(); }

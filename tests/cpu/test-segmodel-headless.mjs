@@ -121,8 +121,8 @@ try {
   }));
   await page.evaluate(({ spots, labelMask }) => { __f.spots = __mk('spots.tif', spots); __f.labelMask = __mk('labels.tif', labelMask); },
     { spots: b64(encodeMultiFrameTiff16(spotFrames, natA.w, natA.h)), labelMask: b64(encodeMultiFrameTiff16([Uint16Array.from(inter.labels)], natA.w, natA.h)) });
-  const viaModel = await page.evaluate(() => __try({ file: '@spots', sptTrack: true, segAreaMin: 1 }));
-  const viaFile = await page.evaluate(() => __try({ file: '@spots', sptTrack: true, segAreaMin: 1, segmentationModel: null, segmentationSource: null, segmentationFile: '@labelMask' }));
+  const viaModel = await page.evaluate(() => __try({ file: '@spots', sptTrack: true, segExcludeBorder: false, segAreaMin: 1 }));
+  const viaFile = await page.evaluate(() => __try({ file: '@spots', sptTrack: true, segExcludeBorder: false, segAreaMin: 1, segmentationModel: null, segmentationSource: null, segmentationFile: '@labelMask' }));
   await check('with sptTrack the model mask feeds sptCore() as segmentationFile does: the same cell ids on spots in the cells',
     () => ({ ok: viaModel.ok && viaFile.ok && viaModel.nLocs > 0 && !!viaModel.spt && viaModel.cellIds.some(c => c > 0) && json(viaModel.cellIds) === json(viaFile.cellIds),
       detail: json({ spotsAt, model: [viaModel.ok, viaModel.message, viaModel.nLocs, viaModel.cellIds && viaModel.cellIds.slice(0, 12)], file: [viaFile.ok, viaFile.message, viaFile.nLocs, viaFile.cellIds && viaFile.cellIds.slice(0, 12)] }) }));

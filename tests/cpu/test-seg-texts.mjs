@@ -29,6 +29,7 @@ try {
     addEventListener('unhandledrejection', e => window.__unhandled.push(String(e.reason && e.reason.message || e.reason)));
     $('useGpu').checked = false; $('useGpu').dispatchEvent(new Event('change'));
     $('segAreaMin').value = 0;
+    $('segExcludeBorder').checked = false;   // the small fixtures' cells touch the border (test-seg-border-cells.mjs)
   });
   const info = () => page.evaluate(() => segSourceText());
   const load = (buf, n) => page.evaluate(() => { window.__old = stack; }).then(() => page.setInputFiles('#file', { name: 'movie.tif', mimeType: 'image/tiff', buffer: buf }))

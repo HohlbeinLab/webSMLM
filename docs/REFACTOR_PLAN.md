@@ -23,7 +23,7 @@ not show them. Next, in this order:
    defaults (green/magenta, as in the drift and alignment plots), same for the saved image.
 2. **Load several localization files as channels** (**Load data** takes only the first now), with an alignment computed from
    the localizations: a shift or an affine transform. `smfretSearchDisplacement()`/`smfretFitAffine()` do
-   this for smFRET sites; Picasso 1.0's point-based alignment is a model for the uncertainty and for leaving out regions without overlap.
+   this for smFRET sites. The alignment should state its uncertainty and leave out regions without overlap.
 3. **Assign channels from one movie**. Which method depends on the setup:
    - *one movie per colour*: nothing to assign, step 2 is enough;
    - *split view or two cameras, one laser* (spectral demixing): pair the two images and use the brightness ratio, with an
@@ -37,20 +37,6 @@ not show them. Next, in this order:
 
 Waiting for raw data from a user who asked for this. Needed with it: the setup (split view, cameras, grating, lasers),
 the dyes, a bead movie seen in all channels, one sample per dye alone (it gives the crosstalk), pixel size, gain and offset.
-
-## Ideas from Picasso 1.0
-
-Reviewed 2026-12-25 (its files, with lengths in nm, load since 0.14.1). Worth considering here:
-
-- **Decorrelation analysis** (Descloux et al., *Nat. Methods* 2019): a resolution from one image, without halves or a threshold;
-  a useful second opinion beside FRC, and the FFTs exist.
-- **FRC in several regions** in one go: see "Local resolution map" below.
-- **Overlapping emitters** (3D-DAOSTORM): see "Multi-emitter fitting" below.
-- **Automatic detection threshold**: see "Robust detection threshold" below.
-- **Magnification factor** in z (Loginov et al. 2024) for the refractive-index mismatch: would also serve
-  the tilt/rotate view's z stretch.
-- **Writing the 1.0 layout** (nm, `picasso_format`) instead of the older one: only once Picasso stops converting
-  old files; the present export opens in both.
 
 ## Next
 
@@ -130,7 +116,7 @@ Reviewed 2026-12-25 (its files, with lengths in nm, load since 0.14.1). Worth co
   - Detection stays on the CPU (WebAssembly with SIMD); a WebGPU port was slower. Only a different algorithm would be worth
     another try.
 
-- **Cubic-spline PSF fitting** (`picasso/fitting/splinefit.py`) for PSFs that deviate from
+- **Cubic-spline PSF fitting** (not planned at present) for PSFs that deviate from
   Gaussian — meaningfully bigger scope than the rotated-elliptical MLE fitter (shipped): its own
   3D calibration volume and PSF-model representation, not just another free parameter. Key
   references: Babcock & Zhuang, "Analyzing Single Molecule Localization Microscopy Data Using
@@ -252,15 +238,23 @@ Reviewed 2026-12-25 (its files, with lengths in nm, load since 0.14.1). Worth co
 - **3D detection beyond astigmatism** — Double Helix, Biplane, etc. could be added later as
   additional methods in the `3D calibration` module, alongside today's astigmatic σ_x/σ_y-vs-z
   approach.
-- **NeNA and FRC against Picasso** — done for Picasso 1.0 on one real movie (GATTA-PAINT 80R, 11,665 drift-corrected localizations,
-  2026-12-26): NeNA 2.8 nm (Picasso 2.9). FRC with the same way of splitting: random halves 13.4 nm (12.7), random halves
-  after linking 14.3 (14.4), blocks 21.0 (21.1). Picasso always splits at random, so its own number for this file, 14.4 nm, is lower
-  than webSMLM's 22.2. The two meet once repeats are linked far enough: with a radius of 8.5 nm (3 × NeNA) Picasso's
-  random halves give 20.5 nm. The automatic radius was only 1.3 nm here,
-  because the camera's gain was not set; since then NeNA's is used in that case. Open: a second
-  dataset with a calibrated camera, and 3D (Picasso has no 3D FRC to compare with).
+- **Validation against established software** (`tests/validation/`). Independent implementations are the best check on webSMLM's own
+  numbers, beside simulated ground truth.
+  - *Localizations*: `npm --prefix tools run validation:compare` runs Picasso on the same simulated or published challenge data. Open: the same movies with a second reference,
+    SMAP (Ries, *Nat. Methods* 17, 870–872, 2020; Python version [SMAPpy](https://github.com/ries-lab/SMAPpy)), for 2D and
+    astigmatic 3D Gaussian fits.
+  - *NeNA and FRC*: compared with Picasso 1.0 on one real movie (GATTA-PAINT 80R, 11,665 drift-corrected localizations, 2026-12-26).
+    NeNA 2.8 nm (Picasso 2.9); FRC with random halves 13.4 nm (12.7), random halves after linking 14.3 (14.4), blocks 21.0 (21.1).
+    The packages' defaults differ in how the halves are made, so their default values for this file differ too (22.2 and 14.4 nm).
+    Open: a second dataset with a calibrated camera, and 3D.
+  - *Saved files*: Picasso `.hdf5` is tested with Picasso; other programs that read it or the CSV are untested.
+- **Uncertainty of a drift estimate** — the correction is reported without an error. Estimating it again from two spatial halves of
+  the data would give one (not for a bias both halves share). To be tested on simulated drift first.
+- **A second resolution estimate** beside FRC, from a single image: decorrelation analysis (Descloux et al., *Nat. Methods* 2019).
+- **Refractive-index mismatch in z** — fitted z is not corrected for it; a scaling factor (Loginov et al. 2024) is the usual first
+  approximation.
 - **Local resolution map** — FRC per region instead of one value for the field; the tiles of `frcTilePass()` are
-  the starting point. A smaller first step is FRC in several drawn regions at once, as Picasso 1.0 has.
+  the starting point. A smaller first step is FRC in several drawn regions at once.
 - **Multi-emitter fitting** for dense/overlapping PSFs, as the follow-up to the MLE **shape test**
   (`shapeTest`, v0.13.0; Smith et al. 2010). Single-emitter fitting biases positions where PSFs
   overlap, and a faster single-emitter fit can't fix that — a better initial guess doesn't help when
@@ -274,7 +268,7 @@ Reviewed 2026-12-25 (its files, with lengths in nm, load since 0.14.1). Worth co
     principal axis for merged pairs; keep the better converged solution. Both maxima of one pair
     give the same solution, so de-duplicate emitters closer than ~1 px within a frame (and against
     kept single fits). Each emitter gets its CRLB from the *joint* Fisher matrix, so the overlap
-    shows in the precision. ThunderSTORM's multi-emitter fitting (`MFA_MLEFitter`) does the same:
+    shows in the precision. ThunderSTORM's published criterion is a reference for the stopping rule:
     add an emitter while the χ² p-value of −2·ΔlogL (degrees of freedom = the extra parameters) is
     below 1e-6, at most 5 per region (`CrowdedFieldEstimatorUI` defaults); for one extra emitter
     (3 parameters) that is 2·ΔlogL ≈ 30.7. The method originates in Huang, Schwartz, Byars & Lidke,
@@ -318,29 +312,46 @@ Reviewed 2026-12-25 (its files, with lengths in nm, load since 0.14.1). Worth co
     isolated-fit gate, opt-in without it; whether a rescued emitter is marked (CSV column/flag).
     Recommended first version: 2D spherical Gaussian only, up to two emitters, CPU and worker
     paths, GPU runs through the worker-pool phase, gated.
-- **Robust detection threshold.** `mean + k·σ_noise` is computed over the whole filtered frame
-  including signal, so at high blink density the threshold rises and dim localizations get
-  silently dropped — detection sensitivity is density-dependent. Consider MAD or a low percentile
-  of the filtered image instead. Also: threshold statistics currently include border pixels never
-  searched for maxima.
+- **Robust detection threshold.** `mean + k·σ_noise` is computed over the whole filtered frame including the signal, so the
+  threshold rises with the density of spots and their brightness, and dim ones are missed. The statistics also include border
+  pixels that are never searched for maxima.
 
-  **Feasibility check (2026-09-13), real GATTA-PAINT data + a line-for-line port of Picasso's own
-  `identify_in_image`/net-gradient detector for comparison:** a naive MAD (sort a copy of the frame,
-  twice) is 10-33x slower than the current threshold and gets worse with size — not shippable. MAD
-  via quickselect (median + MAD-of-deviations, two O(n)-average selections, no full sort) is the only
-  realistic version: ~2x the current threshold's cost at 1024×1024 (the current mean+k·σ is
-  essentially free, ~O(n), next to the band-pass itself). A single percentile via quickselect is
-  cheaper still (~1.2x) but has no size/density-stable default the way `k` does. Picasso's own
-  single-parameter net-gradient detector was, surprisingly, the SLOWEST option tested — 6-7x the
-  current cost at every size and worsening with frame size — because its local-maxima test is a
-  naive box×box window scan with no separable acceleration (numba JIT buys it a constant factor, not
-  a change in that O(box²·w·h) scaling); "one parameter" isn't "cheap" here. **Open question, not yet
-  tested**: could just lowering `k` in the current formula recover the same dim localizations MAD
-  does, without the cost? Likely not robustly — MAD's real benefit is that its noise estimate stays
-  roughly constant as density varies *within* one movie (high breakdown point), while a single fixed,
-  manually-lowered `k` has no such adaptivity: tuned low enough to help on a dense frame, it would be
-  too permissive (more noise false-positives) on a sparser frame from the same movie. Needs a
-  synthetic density-sweep check before treating either claim as settled.
+  **Density sweep** (2026-12-30; simulated only: 128×128 px, σ 1.3 px, background 20 photons, wavelet filter, 60 frames per
+  condition), candidates before fitting. Share of all spots found, in %, at 0.01–0.6 spots per µm² and frame. (a) the present rule,
+  k = 4; (b) median + k·(median − 15.9 % quantile) of the filtered pixels, k = 4.08 for the same false rate on empty frames; (c)
+  quantiles of the frame's local maxima, as in SMAP (Ries 2020), with its default factor of 1.7.
+
+  | brightness | rule | 0.01 | 0.03 | 0.1 | 0.3 | 0.6 |
+  |---|---|---|---|---|---|---|
+  | 1000 photons, CV 1 | (a) | 97 | 85 | 72 | 43 | 29 |
+  | | (b) | 99 | 98 | 95 | 86 | 68 |
+  | | (c) | 99 | 97 | 95 | 88 | 60 |
+  | 1000 photons, CV 0.3 | (a) | 100 | 100 | 98 | 84 | 54 |
+  | | (b) | 100 | 100 | 99 | 92 | 85 |
+  | | (c) | 100 | 100 | 99 | 92 | 22 |
+
+  False candidates stayed below 1 per frame in every case.
+
+  **After the fit** (2026-12-30): (b) is available as **Noise estimate** = Median. At k = 5 it gives about the false rate of (a) at
+  k = 4. Recall and precision in %, wavelet filter:
+
+  | movie | (a), k = 4 | (b), k = 5 |
+  |---|---|---|
+  | simulated, 0.03 per µm², CV 0.4 | 60 / 98 | 62 / 98 |
+  | simulated, 0.3 per µm², CV 0.4 | 27 / 99 | 45 / 99 |
+  | simulated, 0.3 per µm², CV 1.2 | 17 / 99 | 36 / 99 |
+  | SMLM challenge 2016, astigmatic, high density | 36 / 98 | 46 / 97 |
+  | SMLM challenge 2016, astigmatic, low density (1500 frames) | 77 / 96 | 80 / 98 |
+
+  Real recordings have no known answer; there, the share of extra localizations that lie within 0.4 px of one the present rule
+  finds in another frame was used: 80 % on DNA-PAINT nanorulers (chance 11 %), 83 % in *L. lactis* (chance 8 %). A sparse
+  smFRET movie gave fewer localizations at k = 5 than (a) at k = 4. **Where it does worse**: a recording with one bright area in
+  dark surroundings, where many of the extra spots trace the outline of that area. A noise estimate per 64-px region halved
+  their number and changed little elsewhere. With temporal median filtering it needs a higher k (about 7), as the corrected
+  frames are cut off at the camera offset.
+
+  **Not settled**: a noise estimate that also holds for unevenly lit frames; whether the default should change, and with which
+  k; the effect on resolution (FRC) and on tracking. The present rule stays the default until then.
 - **σ_PSF estimation from the data**, instead of a fixed, user-supplied value.
 - **Photon calibration beyond a single scalar gain/offset.** Single-image gain/offset estimation
   from the data itself (PCFO, a photon-transfer-curve variant) shipped in 0.10.2. A scalar still
@@ -348,7 +359,7 @@ Reviewed 2026-12-25 (its files, with lengths in nm, load since 0.14.1). Worth co
   and read noise are all pixel-dependent — still open: **per-pixel** calibration maps, with a noise
   model that uses them.
 
-  **Complexity comparison, Huang/Picasso vs. ACCéNT** — both reduce to the SAME two-step shape: (1)
+  **Two published protocols** (Huang et al. 2013, also used by Picasso; ACCéNT, Diekmann et al. 2022) — both reduce to the SAME two-step shape: (1)
   per-pixel offset + read-noise from dark data alone, a simple temporal mean/variance pass,
   architecturally identical to FTM's own per-pixel temporal computation (already proven at scale
   here); (2) per-pixel GAIN from a per-pixel linear regression of variance vs. mean across several
@@ -361,7 +372,7 @@ Reviewed 2026-12-25 (its files, with lengths in nm, load since 0.14.1). Worth co
     data-management overhead (matching several movies to their own intensity "level") on top of the
     easy dark-only step.
   - **ACCéNT** varies signal level via EXPOSURE TIME instead, exploiting that dark current is
-    itself Poisson and scales with exposure time — no light source needed, a genuine ergonomic win.
+    itself Poisson and scales with exposure time — no light source needed.
     But the published protocol uses 5–10 exposure times × up to a few thousand frames each
     (~8,000–20,000 frames total, per Diekmann et al.) — MORE total acquisition than Picasso's own
     single 1,000-frame dark series — and needs precise per-block EXPOSURE-TIME bookkeeping
@@ -373,7 +384,7 @@ Reviewed 2026-12-25 (its files, with lengths in nm, load since 0.14.1). Worth co
     higher-resolution than a coarse/near-global estimate in practice — dark current's usable
     dynamic range is small next to real photon flux, so it may not clearly beat Picasso's
     bright-series gain map on FIDELITY, only on acquisition ergonomics.
-  - **Neither is obviously the smaller port** — both need new multi-movie/multi-condition data
+  - **Similar effort**: both need new multi-movie/multi-condition data
     plumbing for the gain step specifically; the dark-only offset/noise step is the easy part
     either way, common to both.
 
@@ -427,7 +438,7 @@ Reviewed 2026-12-25 (its files, with lengths in nm, load since 0.14.1). Worth co
     (https://picassosr.readthedocs.io/en/latest/localize.html#scmos-camera-calibration): dark movie
     (1000+ frames) → offset + read-noise-variance maps; optional bright reference series at several
     illumination levels → gain map. Loaded maps override the scalar `gain`/`camoffset` fields (set
-    to the maps' own medians, then disabled) — matches the idea above closely.
+    to the maps' own medians, then disabled).
   - Diekmann, Deschamps, Li et al., "Photon-free (s)CMOS camera characterization…," *Nat. Commun.*
     **13**, 3362 (2022), https://doi.org/10.1038/s41467-022-30907-2, and its companion tool
     **ACCéNT** (github.com/ries-lab/Accent, GPL-3.0) — see the comparison above.
@@ -440,8 +451,7 @@ Reviewed 2026-12-25 (its files, with lengths in nm, load since 0.14.1). Worth co
     it's obtained: read-noise variance enters the Poisson likelihood as an ADDITIVE
     equivalent-photon term on both data and model (`data+var/gain²` vs `model+var/gain²`), not a
     separate noise term. The MLE fitters' shared `mleFit()` already adds a read-noise variance
-    to data and model (Picasso's own `_estimator_terms(mle, value, data, var)`, see **fit** in
-    `CLAUDE.md`) — swapping today's scalar `rnVar` for a per-pixel lookup needs no new solver.
+    to data and model (see **fit** in `CLAUDE.md`) — swapping today's scalar `rnVar` for a per-pixel lookup needs no new solver.
     Phasor/LS have no equivalent hook, so a first pass should scope this to MLE methods only.
 
   Genuinely unscoped beyond the above: storage format for a computed/loaded map (a JSON sidecar of

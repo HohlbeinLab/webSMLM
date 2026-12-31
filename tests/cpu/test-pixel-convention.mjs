@@ -4,7 +4,7 @@
 // wherever it meets the pixel-edge frame (pixel i spans [i, i+1)):
 //   - the reconstruction, CPU and (when WebGPU works) GPU: the brightest srFull
 //     pixel is the middle of camera pixel i's mag×mag block;
-//   - the table's x/y and Save localisations: (i + 0.5)·pixel size;
+//   - the table's x/y and Save data: (i + 0.5)·pixel size;
 //   - a segmentation mask: pixel i.
 import { launchPage, checkGpu } from '../lib/launch.mjs';
 import assert from 'node:assert/strict';

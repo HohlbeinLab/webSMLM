@@ -141,6 +141,12 @@ what makes GUI and command-line use interchangeable.
     which both open. Positions stay in camera px (`lastResult.coordsInPx`: `rescaleLoadedCsv()` only records the new
     Pixel size); `Pixelsize` from `/metadata` or a `.yaml` picked with the file (`parsePicassoYaml()`)
     sets Pixel size.
+  - **Segmentation in the `.hdf5`** (only with a committed mask; a file without one stays byte-identical): `/segmentation` (int32), `/segmentation_source`
+    (float32, NaN kept) and the metadata key `webSMLM` (`HDF5_SEG_LAYOUT`; keys in `docs/DOCUMENTATION.md` §6). Written from `segForFile()`, read by
+    `hdf5Segmentation()` → `segRestoreFromFile()`. A mask or source image from a file carries `ofData` and goes with its localizations
+    (`segLoadCarry()` leaves it out). `readHdf5Table(file, table, arrayNames)` is copied unchanged into other tools: keep it self-contained. `f32SamePixel()` keeps a
+    float32 position in its mask pixel. `segmentedImageLabels` records `method` and `sourceImg` when the mask is made. Test and sample file for other tools:
+    `tests/io/test-hdf5-segmentation.mjs`, `tests/fixtures/hdf5/tracks-mask-source.hdf5`.
   - **`channel_id`** (multicolour): only loaded files set it so far (columns `channel_id`/`channel`, or the table's
     index in a multi-table `.smlm`), numbers as in the file, −1 = none. Localizations of different channels are never
     merged (`clusterEventSteps()`, hence FRC linking) nor linked (`linkTracks()`); pairing carries it through. Test:
@@ -210,9 +216,14 @@ what makes GUI and command-line use interchangeable.
     drops the truth whenever the stack it describes is replaced, cropped or rotated.
 
 - **detect** — `detectSpots()` dispatches one of three band-pass filters (`#detFilter`): à trous
-  wavelet (default), DoG (both threshold `mean + k·σ`), or uniform box filter (plain intensity
+  wavelet (default), DoG (both threshold `background + k·σ_noise`), or uniform box filter (plain intensity
   threshold, maxima over a σ_PSF-sized window, Huang et al. 2011). Each filter has its own threshold field
   (`detection_<method>_thr`); they mean different things, don't unify them.
+  - **Noise estimate** (`detection_noise`, wavelet/DoG): `mean` (default, `noiseThreshold()`: mean + k·SD) or `median`
+    (`medianThreshold()`: median + k·(median − 15.87 % quantile) from one histogram, JavaScript only; the kernel then searches
+    above that plain value). The threshold travels as one value `thr`/`k`: a number or `{median:k}`. Take it from
+    `detThr(config)`, the live settings from `detParams()`, logged fields from `detCmdFields()`; never read the threshold
+    fields by hand.
   - It runs in WebAssembly with SIMD (`wasmDetect()`, one instance per page/worker, `detectKernels()`), else the
     JavaScript functions (`waveletBP()`/`bandpass()`/`uniformBP()` + `localMaxima()`): no SIMD, no memory, or a frame
     smaller than the filter. **Both give the same bits** (f32 samples, f64 arithmetic in the same order; no relaxed
@@ -361,6 +372,8 @@ what makes GUI and command-line use interchangeable.
     two decades), short unlabelled ticks at every other 1–9 × 10ⁿ.
   - `setupPlot(cv, isPlot, ratio)` letterboxes plots (default 4:3; square for the polar plot;
     `null` = whole canvas, the smFRET trace); `canvas#sr,#raw{min-height:320px}` keeps plots usable at extreme frame aspects.
+  - Column histograms (`computeHist()`): data of whole numbers get whole-number bin widths with edges at half numbers (any
+    other width gives gaps); the log count axis starts at 0.5. Test: `tests/cpu/test-histogram-bins.mjs`.
   - SVG export: `SvgRecordingContext` duck-types the Canvas2D subset the vector plots use. `arc()`
     only fills (stroke circles as polygons); a method it lacks throws only on export, so a plot that uses a new one
     needs it there too (`tests/cpu/test-plot-svg.mjs`); `save()`/
@@ -405,24 +418,28 @@ what makes GUI and command-line use interchangeable.
   `WGSL_SEG_ADD`, `WGSL_SEG_MUL`, `WGSL_SEG_INORM`, `WGSL_SEG_ATTN`, `WGSL_SEG_TATTN`, compiled only for a graph that has the op;
   stage `segModel`), sized to the default limits too, with the weights in buffers of at most one binding each; see **segmodel**.
 
-- **export** — **Save localisations** (`saveLocalisations()` asks for the format in the page, `#saveLocsModal`:
+- **export** — **Save data** (`saveLocalisations()` asks for the format in the page, `#saveLocsModal`:
   a browser's save dialog has no type choice everywhere; its buttons call `exportCSV()`/`exportSmlm()`/`exportPicasso()`,
   all through `exportLocs(format)`, which locks the buttons and saves nothing when `_posMoves`, counted by `pcForgetIndex()`, shows
   that positions changed while the table was written).
   `.smlm` (`buildSmlmBlob()`: ZIP via `zipEntryWriter()`/`zipBlob()`, pako raw deflate, CRC-32, no ZIP64;
   columns from `smlmTableColumns()`, the CSV's set in nm with `LOC_PX_EDGE`, names `LOC_COLUMNS` reads
   back) and Picasso `.hdf5` (`buildPicassoBlob()`: `hdf5LocsHead()` writes a minimal h5py-style file,
-  superblock v0 + v1 object headers + symbol-table group, `/locs` compound of 4-byte columns (`channel` int32), `/metadata`
+  superblock v0 + v1 object headers + symbol-table group, `/locs` compound of 4-byte columns (`channel`, `track_id`, `cell_id` int32, −1 = none), `/metadata`
   a fixed-length JSON string; `picassoTableColumns()`: Picasso's names, px, frames from 0, no pixel-edge
-  shift, a column missing for some locs is left out because Picasso drops rows with NaN). The columns of all three
+  shift, a column missing for some locs is left out because Picasso drops rows with NaN; other programs read tracks from this file, so keep `track_id`,
+  `cell_id` and the metadata keys `Pixelsize` and `Frame time (s)`). The columns of all three
   come from `LOC_COLUMNS` (MODULE: pipeline) through `locOutColumns()`, with compiled per-column accessors (a generic
   `L[key]` lookup is several times slower). Test:
   `tests/io/test-save-loc-formats.mjs` (h5py, and Picasso when `PICASSO_PYTHON`/python3 has it).
-  ThunderSTORM-compatible CSV (`buildCsvText()`, whose `uncertainty` stays even if some cells are empty, with a warning; returns ~5000-row `parts`, never one
+  ThunderSTORM-compatible CSV (`buildCsvText()`, every column and row, a missing value is `NaN`: ThunderSTORM reads that but skips rows with an empty cell; returns ~5000-row `parts`, never one
   string). Every save (`saveBlob()`, `pickLocSaveTarget()`/`writeLocSave()`) uses the File System Access
   picker where it exists, else `downloadBlob()` (Firefox/Safari); a file type is
   therefore always asked in the page, one click = one file (**Save plot/image**: `saveImageClicked()`, `#saveImgModal`, a row per
-  window, `exportPanel(which, 'png'|'svg')`); one hint, `logNoPickerHint()`. Test: `tests/io/test-browser-fallbacks.mjs`. Optional columns appear only when a loc carries the field (`sigma_x/y`, `angle`, `x2/y2/
+  window, `exportPanel(which, 'png'|'svg')`); one hint, `logNoPickerHint()`. Test: `tests/io/test-browser-fallbacks.mjs`.
+  Save dialogs go through `saveFileDialog()`, which starts in the folder of `dataFile` (the data loaded last). A page learns that
+  folder only from a file handle, so **a Load button calls `openFileDialog(inputId)`**, never `input.click()`, and a drop keeps its
+  handle too (`fileHandles`). Test: `tests/io/test-file-dialogs.mjs`. Optional columns appear only when a loc carries the field (`sigma_x/y`, `angle`, `x2/y2/
   pairAngle`, `sx0th…`, `sx_AA/sy_AA`, `channel_id`, `cell_id/cell_area`, `track_id/D_coeff`, `llr`). `analyze()` returns
   `csvParts` always and `csvText` only below `CSV_TEXT_MAX_CHARS`; `config.exportCsvRows` streams
   chunks via `onRecord('csv', …)` (the CLI always sets it). **A new per-loc field from the
@@ -635,6 +652,11 @@ what makes GUI and command-line use interchangeable.
     the neighbouring cell (gate G1b fails with it; numbers in `CHANGELOG.md`); never restore it. Tests `tools/segmodel/tests/test_flows.py`
     (every pixel away from contacts matches Cellpose to 1e-4 when `cellpose==4.2.1.1` is installed) and `test_flow_roundtrip.py` (the oracle round
     trip); evidence in `docs/superpowers/notes/cellpose-flows-verification.md`.
+  - **Missing pixels are NaN in a segmentation source**: `segMarkBadEdges()` sets an outermost camera row/column that does not
+    belong to the image (`segBadEdges()`) to NaN in a copy, on every path (loaded source, Data projection `segSource.img`, live
+    frame, `analyze()`); the movie and the projection as recorded (`segSource.raw`, which **Fix bead x,y** detects in) stay. NaN
+    is drawn blank, is no cell, and gets the median only for the calculation (`segFillMissing()`): a black or white line there
+    makes a false cell. Code that reads a source image must expect NaN. Test: `tests/cpu/test-seg-bad-edge.mjs`.
   - Refusals are logged verbatim with `!!!`, other failures as `!!! Segmentation model failed: <reason>`;
     header text is shown only via `textContent`.
   - **GPU or CPU is never silent**: `segNetwork()` (runStage's `segModel` stage) logs one `!!! … Use GPU acceleration is on,
@@ -651,7 +673,10 @@ what makes GUI and command-line use interchangeable.
   per-frame bipartite components via union-find, Hungarian assignment, greedy above
   `HUNGARIAN_MAX`=120), D per track `= MSD/(4·frametime) − locError²/frametime` from 1-step
   displacements (as the authors' sptPALM-Python pipeline), MSD cached so frametime/locError rescale
-  without re-linking; ensemble MSD-vs-lag plot.
+  without re-linking; ensemble MSD-vs-lag plot. `D_coeff` always belongs to the last Track: `withTrackD()` clears it
+  where a loc's track has none. Test: `tests/cpu/test-track-again.mjs`.
+  - `lastResult.tracking` (`trackingInfo()`) says how the present tracks were linked, never the current settings; it is restored from an `.hdf5` and cleared by
+    `clearTrackState()`. `tracksPerCell()` reads it. Track over the whole field while a mask is there logs a `!!!` with `tracksAcrossCells()`.
   - **Colour tracks/graphs by mean D** (`sptTracksColorByD`) and **Colour map (tracking)** (`sptLut`): `sptDColors()` is the one D
     scale (log10 over D plot min/max, ends held) for the tracks overlay, the D histogram's bars (`histData.logX`: x is
     log10, labels the value) and the MSD dots; `refreshTrackColors()` repaints. The reconstruction itself is never coloured by
@@ -667,7 +692,9 @@ what makes GUI and command-line use interchangeable.
   - **Per-cell tracking** (`linkTracksPerCell()`, `segLabels` passed in, headless-safe). A mask stays in
     its own camera-pixel coordinates (`segIndexForLoc()` floors `x + LOC_PX_EDGE`): never stretch it to
     the CSV bounds or the canvas, never edit its labels to fit the localizations. Min./Max. cell area is
-    one rule, `segAreaPasses()`, for tracking and every overlay (what is shown is what Track tracks); a
+    one rule with **Exclude cells at the border** (`segExcludeBorder`, default on: a cell cut by the image border, `segBorderIds()`,
+    has no true length or area; a blank outermost line moves the border inwards, `segImageBounds()`): `segCellPasses()`, for
+    tracking and every overlay (what is shown is what Track tracks; test `tests/cpu/test-seg-border-cells.mjs`); a
     limits change repaints and recounts, never re-segments.
   - **Watershed**: a 2D port of Fiji Interactive-H-Watershed (`hWatershedLabels()`; BSD-3-Clause notice
     in the head banner). **Load source image** takes priority over the Data projection (a stack is
@@ -678,7 +705,7 @@ what makes GUI and command-line use interchangeable.
     mask made from it or an imported mask (same pixel size) over to the new data (`segLoadCarry()`/`segLoadRestore()`).
   - **Sidebar**: its own section, **(Advanced) Segmentation** (`segBox`, above `sptBox`; the code stays in MODULE: spt):
     the load buttons first, the method menu, **Remember loaded models** (shown only with a loaded or remembered model), then the
-    method's own rows indented (padding-left:40px), then what every method has: Invert intensity, Min./Max. cell area.
+    method's own rows indented (padding-left:40px), then what every method has: Invert intensity, Min./Max. cell area, Exclude cells at the border.
     The **Apply segmentation** button (`applySegmentationNow()`, greyed out with nothing to segment, `segApplyPossible()`)
     switches the segmentation on; that state is the hidden checkbox `applySegmentation` (every reader and the tests use it;
     new data clears it, a loaded mask sets it without a run). Once on, a changed setting segments again. **Apply
@@ -718,6 +745,9 @@ what makes GUI and command-line use interchangeable.
     `undefined`.
   - Raw preview during GPU-fit runs keeps a small ring of recent frames, each collecting its fits as they arrive,
     and shows the newest one whose fits are back.
+  - Reconstruction previews (Run and live streaming) are paced by `previewPacer()`: at least `srPreviewMs` apart, or 3 × the fastest
+    of the last three. How long one takes includes waiting behind the Run, so never pace by a single preview. Whatever runs per
+    preview on the main thread must not grow with the locs (`zRange()` samples there). Test: `tests/cpu/test-sr-preview.mjs`.
   - `_sessionEpoch`: every long action captures `myEpoch = newEpoch()` and checks
     `staleEpoch(myEpoch)` before later writes (especially after an await).
   - **Buttons**: `BUTTON_RULES` (next to `newEpoch()`; button id → why it can't be used now, `''` when it can) is the only
@@ -753,7 +783,7 @@ what makes GUI and command-line use interchangeable.
   - **Drag-and-drop loading** (`DROP_TARGETS`, `dnd*()`, window-level drag listeners, file drags only): each
     Load button in the table is a target while enabled and visible (`dndLiveTargets()`: `elementFromPoint()` at its
     centre); a drop sets the target's hidden input's `files` and fires `change`, so the picker's handler runs. A new
-    Load button is one table row. Every file drag is cancelled, so a missed drop never replaces the page. Test:
+    Load button is one table row (and `openFileDialog()`). Every file drag is cancelled, so a missed drop never replaces the page. Test:
     `tests/io/test-drag-drop.mjs`.
   - `registerTerminalFile(f, {asDefault=true})` sets `_lastTerminalFile`, the terminal's fallback
     `config.file`, only when `asDefault`; model, segmentation-source and mask files register with

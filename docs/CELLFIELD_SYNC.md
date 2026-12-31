@@ -20,17 +20,13 @@ insiliscope's **webSMLM block** workflow (`.github/workflows/release.yml`, manua
 as the artifact `cellfield_block` (a zip holding `cellfield_block.js` and its `.sha256`). Given a
 release tag, it also publishes both as a GitHub release asset.
 
-Download it with any of these:
+Download it with any of these (the release asset is the simplest):
 
+- **Release asset** (each insiliscope release has one):
+  `gh release download <tag> -R kjamartens/insiliscope -p 'cellfield_block*' -D /tmp/cf`, then compare the file with its `.sha256`
 - **Browser**: open the run page (`https://github.com/kjamartens/insiliscope/actions/runs/<run id>`)
   and download the `cellfield_block` artifact from the bottom of the page, then unzip it.
 - **gh CLI**: `gh run download <run id> -R kjamartens/insiliscope -n cellfield_block -D /tmp/cf`
-- **Release asset** (only if the run was given a tag):
-  `gh release download <tag> -R kjamartens/insiliscope -p cellfield_block.js`
-
-- **Committed copy**: insiliscope `main` may carry the latest block at
-  `bin/websmlm/cellfield_block.js` (with its `.sha256`). This is the easiest route from a Claude Code
-  cloud session: clone or fetch insiliscope and sync from that path.
 
 The block's bytes depend on the Emscripten version (pinned as `EMSDK_VERSION` in insiliscope's
 workflows). Use the CI-built file rather than a local build, so the embedded checksum always
@@ -65,24 +61,29 @@ just after the END marker):
 
 ```js
 CellField.buildWindow(w, h, { seed, xUm, yUm, pxnm, mtDensity, cellDensity, focusUm, slabNm })
-// -> { sites: [[x px, y px, z nm], ...], nCells, nMt, removed: null, packed }
+// -> { sites: [[x px, y px, z nm, structure], ...], nCells, nMt, removed: null, packed }
 ```
 
 When the ABI number changes, diff the new block's `function buildWindow` and `DEFAULTS` against the
 old one:
 
 - If an option was renamed or added, update the call site.
-- New core parameters (for example ABI 5's dye labelling/activation rates) reach the model through
+- New core parameters (for example the nuclear pore and lamina densities, 0 by default) reach the model through
   `opts.params` and otherwise keep the block's `DEFAULTS`. Expose one in webSMLM only by adding a
   `simulation_mt_*` PARAMS entry and passing it through `params`.
-- The block ships `labelEfficiency: 1` on purpose, because webSMLM applies its own
-  `simulation_labelEfficiency` to the returned sites. Don't enable both.
+- The block labels every lattice site, because webSMLM applies its own `simulation_labelEfficiency` to
+  the returned sites. Don't pass a label efficiency in `params` as well.
+- Changed `DEFAULTS` change every seed's cell field: check the cell sizes `docs/DOCUMENTATION.md` §2 gives.
+- Head banner of `webSMLM.html`: the source commit, and the licence text against that commit's `LICENSE`.
+- Measure which field sizes still fit in the module's memory (a dozen seeds or more) and update
+  `cellFieldTooLarge()`, the comment above it, `docs/DOCUMENTATION.md` §2 and
+  `tests/cpu/test-cellfield-worker.mjs`.
 
 ## 4. Smoke test
 
 Open `webSMLM.html` and set **Structure type** to *Microtubules*, then click **Simulate movie**. The
 log should report cells, microtubules and dye sites. Then pan once with **Move 1 µm** and simulate
-again; the field must shift, not re-pack. For a headless check with Playwright, load the page and
+again; the field must shift, not re-pack. **Localize**, **Compare to GT** and **View ground truth** must work too. For a headless check with Playwright, load the page and
 call `buildMicrotubuleStructure(128,128)` in the page context, then confirm it returns a non-empty
 array.
 
@@ -91,5 +92,5 @@ array.
 - Bump the build letter (the `.pill` and the `#logText` seed text, see CLAUDE.md →
   *Branch & release workflow*).
 - Commit the block update **on its own**, with no other changes, and name the insiliscope commit and
-  ABI in the message. Example: `CellField block: insiliscope 2dca7fa (ABI 5), build 2026-09-28a`.
+  ABI in the message. Example: `CellField block: insiliscope 21e0f76 (ABI 21), build 2026-12-31c`.
 - Dev builds get no CHANGELOG row. The next release's entry summarises the new block.

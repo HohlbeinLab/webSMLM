@@ -87,7 +87,7 @@ class TestDownstream(unittest.TestCase):
 
     def test_cli_part_arguments_are_exact(self):
         expected = ["node", "tools/webSMLM-cli.mjs", "--file", "part.csv", "--pxnm", "119", "--sptTrack",
-                    "--segmentation", "mask.tif", "--segAreaMin", "50", "--segAreaMax", "500", "--out", "out",
+                    "--segmentation", "mask.tif", "--segAreaMin", "50", "--segAreaMax", "500", "--segExcludeBorder", "false", "--out", "out",
                     "--frametime", "0.01", "--sptLocError", "35", "--sptSearchRange", "800", "--sptMemory", "0", "--sptTrackLenMin", "2", "--exportTrackData"]
         self.assertEqual(D.cli_command("part.csv", "mask.tif", "out"), expected)
 

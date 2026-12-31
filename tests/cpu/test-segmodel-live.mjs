@@ -69,6 +69,7 @@ try {
     addEventListener('unhandledrejection', e => window.__unhandled.push(String(e.reason && e.reason.message || e.reason)));
     $('useGpu').checked = false; $('useGpu').dispatchEvent(new Event('change'));
     $('segAreaMin').value = 0;   // the default of 50 px would hide the fixture's small cells; section 2n2 tests the gate
+    $('segExcludeBorder').checked = false;   // the small fixtures' cells touch the border (test-seg-border-cells.mjs)
   });
   const keyA = await page.evaluate(async ({ b, name }) => (await loadSegModel(__mk(name, b))).key, { b: bA, name: FILE_A });
 

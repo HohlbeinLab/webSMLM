@@ -92,7 +92,7 @@ try {
   // 8. Tracks of the whole field keep the numbers and survive a new mask; the track table has the cell.
   same('whole-field Track: numbers stay, track table has the cell', await page.evaluate(async () => {
     lastResult.locs.splice(6, 1); __set('sptSearchRange', '100'); await runSptTrack(); openTrackTable();
-    return [lastSpt.usedSegmentation, _trackTableData.rows.map(r => r.cell_id).sort((a, b) => a - b), buildSptSummaryCsvText(_trackTableData.rows).split('\n')[0].endsWith(',"cell_id"')];
+    return [tracksPerCell(), _trackTableData.rows.map(r => r.cell_id).sort((a, b) => a - b), buildSptSummaryCsvText(_trackTableData.rows).split('\n')[0].endsWith(',"cell_id"')];
   }), [false, [-1, 1, 7], true]);
   same('a new mask renumbers but keeps whole-field tracks', await page.evaluate(() => {
     $('trackTableModal').classList.remove('open');
@@ -104,7 +104,7 @@ try {
   same('per-cell Track gives the same numbers', await page.evaluate(async () => {
     __close(); $('segFilterTracks').checked = true; await runSptTrack(); const t = __ids().sort((a, b) => a - b);
     __set('segAreaMin', '50'); openTable(); const kept = __ids().sort((a, b) => a - b); __set('segAreaMin', '0');
-    return [lastSpt.usedSegmentation, t, kept, lastResult.locs.filter(L => L.track_id >= 0).length];
+    return [tracksPerCell(), t, kept, lastResult.locs.filter(L => L.track_id >= 0).length];
   }), [true, [-1, -1, 1, 1, 3, 3], [-1, -1, 1, 1, 3, 3], 4]);
 
   // 10. The mask goes: the numbers and the filters on them go too, other filters stay.

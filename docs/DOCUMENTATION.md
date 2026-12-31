@@ -65,16 +65,20 @@ below for what it does.
 
 | Button | id | Does |
 |---|---|---|
-| **Load data** | `loadBtn` | Opens a file picker accepting EITHER a movie (one multi-frame TIFF or BigTIFF, a native Nikon `.nd2`, a FITS file, or Ctrl/Cmd+click several files to combine them into one stack, natural-sorted by filename — either several single-frame TIFFs, one file = one frame, e.g. a per-frame camera dump, OR several multi-frame files (TIFF, ND2 or FITS, not mixed) from ONE continuous acquisition, each file = a chunk of frames; which one is auto-detected from the first file's own frame count) OR a single localization file — a CSV written by **Save localisations** (or ThunderSTORM), an `.smlm` archive (ShareLoc.XYZ), or a Picasso `.hdf5` (optionally Ctrl/Cmd+click its `.yaml` with it; see [§6](#6-csv-export-format)) — OR a single JSON file webSMLM saved — smFRET traces (**Save traces**), settings (**Save settings**) or a 3D calibration — told apart by the file's own `format` field (older settings/calibration files without one are recognised by their contents). Movie vs. localization file (`.csv`/`.smlm`/`.hdf5`) vs. JSON is detected by file extension; mixing types in one selection is refused with a logged error — pick one type at a time. See **in/out**/**pipeline** below. |
+| **Load data** | `loadBtn` | Opens a file picker accepting EITHER a movie (one multi-frame TIFF or BigTIFF, a native Nikon `.nd2`, a FITS file, or Ctrl/Cmd+click several files to combine them into one stack, natural-sorted by filename — either several single-frame TIFFs, one file = one frame, e.g. a per-frame camera dump, OR several multi-frame files (TIFF, ND2 or FITS, not mixed) from ONE continuous acquisition, each file = a chunk of frames; which one is auto-detected from the first file's own frame count) OR a single localization file — a CSV written by **Save data** (or ThunderSTORM), an `.smlm` archive (ShareLoc.XYZ), or a Picasso `.hdf5` (optionally Ctrl/Cmd+click its `.yaml` with it; see [§6](#6-csv-export-format)) — OR a single JSON file webSMLM saved — smFRET traces (**Save traces**), settings (**Save settings**) or a 3D calibration — told apart by the file's own `format` field (older settings/calibration files without one are recognised by their contents). Movie vs. localization file (`.csv`/`.smlm`/`.hdf5`) vs. JSON is detected by file extension; mixing types in one selection is refused with a logged error — pick one type at a time. See **in/out**/**pipeline** below. |
 | **Simulate movie** | `genBtn` | Generates a synthetic stack from the *Simulation* module — no file needed, useful for a quick smoke-test or teaching demo. |
 | **Load settings** | `loadSetBtn` | Opens a `.json` file (as saved by **Save settings**) and applies every recognised `{id: value}` pair to the `PARAMS` registry — unknown/legacy keys are logged and ignored, not errored on. |
 | **Save settings** | `saveSetBtn` | Dumps the *current* value of every `PARAMS` entry (not just ones with a page control) to a `webSMLM_settings.json` file — see [§4](#4-settings-json-format). |
 | **Localize** | `runBtn` | Runs detection + fitting over the Localisation frame range (**First/Last frame**, the whole stack by default) of the loaded/simulated movie, then renders the reconstruction — the main action. Disabled until a stack is loaded. |
 | **Stop** | `stopBtn` | Requests an early stop of a running **Localize**, **Correct drift** or **3D calibration**, or ends a live-streaming session. Localize keeps whatever localizations were gathered so far (a partial result is still valid). If Localize fails on the way, for example because the file can't be read further, it keeps them too, but marks the result as incomplete: frames may be missing in between. Drift correction previews the partial curve but doesn't apply it. Calibration discards everything instead — a calibration fit needs the WHOLE configured z-range, so a partial one would be silently biased, not just smaller; press **Calibrate** again to restart with a narrower/correct frame range. |
-| **Save localisations** | `saveBtn` | Exports the current (filtered) localizations. You are first asked for the file type: a ThunderSTORM-compatible CSV, a `.smlm` (ShareLoc) or a Picasso `.hdf5` — see [§6](#6-csv-export-format). Disabled until there are localizations. |
+| **Save data** | `saveBtn` | Saves the table of the current (filtered) localizations, including their track and cell numbers after **Track** or a segmentation. You are first asked for the file type: a ThunderSTORM-compatible CSV, a `.smlm` (ShareLoc) or a Picasso `.hdf5` — see [§6](#6-csv-export-format). Disabled until there are localizations. |
 | **Save plot/image** | `saveImgBtn` | Asks which window to save and as what file type, one row per window; each click saves one file. The raw frame or reconstruction saves as a supersampled PNG; a plot (calibration/drift/NeNA/FRC/PCFO/line-profile/histogram) as PNG or as SVG (a vector graphic: sharp at any size and editable). **Both windows** saves two files. With a single image on screen there is nothing to ask and it is saved as PNG at once. Chrome and Edge then ask where to save; Firefox and Safari download the file directly (enable the browser's “Ask where to save each file” setting to choose the location). |
 | **View data/filtering** | `tableBtn` | Opens the sortable, filterable localizations table — see [§5](#5-table--filter-grammar). Disabled until there are localizations; during **Live streaming** this enables as soon as any localization has arrived, same as **Correct drift**/NeNA/FRC — see [§2](#table)'s "Available during Live streaming" note for what's restricted (committing a new filter) vs. not (browsing/sorting/histograms). Loading a CSV back in (via **Load data** above) works exactly as after a Run — table, reconstruction, NeNA/FRC/drift/re-export all function on it, using only what's in the CSV plus the *current* Pixel size / Magnification controls; there's no raw frame data, so `stack` is left untouched and re-detection/live preview stay unavailable for CSV-loaded data — see [§6](#6-csv-export-format). |
 | **Quick guide** | `helpBtn` | Opens the in-app quick-reference modal (guided workflow, acknowledgements, licence). Shares its row with **View data/filtering**. |
+
+**Where files are saved** (Chrome and Edge): every save dialog opens in the folder of the data loaded last: a movie, a
+localization file or smFRET time traces, opened with **Load data** or dropped on it. Loading settings, a calibration, a mask
+or a model does not change it, nor does a simulated movie. Before any data is loaded, the browser chooses the folder.
 
 **Greyed-out buttons**: a button can be clicked only when it has what it needs. Hover over a greyed-out one and its
 tooltip starts with the reason, for example *Needs localizations: run Localize*. While something is being calculated,
@@ -483,7 +487,7 @@ A representative sample (module order matches [§2](#2-module-reference)):
 | Show data projection / Show reconstruction | `toggleDataProjection()` | needs a reconstruction and the loaded movie |
 | Tilt/rotate view / Exit tilt view | `toggleView3D()` (`enterView3D()`, `exitView3D()`, `setView3D(tilt,rot)`, `resetView3dAngles()`, `setView3dField()`) | needs a reconstruction with z |
 | **Track** (spt) | `runSptTrack()` | |
-| Save track data | `exportSptSummary()` | |
+| *(no button)* | `exportSptSummary()` | saves one row per track as CSV (`track_id`, `n_locs`, `D_coeff`, mean x/y, first/last frame); **Save data** has `track_id` and `D_coeff` for every localization |
 | Show track data | `openTrackTable()` | |
 | Load segm. image | `loadSegmentedImage(file)` | |
 | Remember loaded models | `setRememberSegModels(on)` / `forgetSegModels()` / `loadSavedSegModel(key)` | off deletes the models kept in this browser |
@@ -502,7 +506,7 @@ A representative sample (module order matches [§2](#2-module-reference)):
 | Fix SOI x,y (unchecked) | `clearSmfretFixSOI()` | |
 | Show raw frame/time trace (smFRET) | `toggleSmfretTraceMode()` | |
 | Committing a table filter | `commitFilter()` / `resetFilters()` | reads `#tableFilter`'s current text |
-| Save localisations | `saveLocalisations()` (asks: CSV, `.smlm` or Picasso `.hdf5`) / `exportCSV()` / `exportSmlm()` / `exportPicasso()` | the last three skip the choice |
+| Save data | `saveLocalisations()` (asks: CSV, `.smlm` or Picasso `.hdf5`) / `exportCSV()` / `exportSmlm()` / `exportPicasso()` | the last three skip the choice |
 | Save settings | `saveSettingsJson()` | |
 | Save calibration | `exportCalibration()` | |
 | Save plot/image | `saveImageClicked()` / `exportPanel('sr'\|'raw', 'png'\|'svg')` / `saveBothPanels('png'\|'svg')` | the type applies to plots (default PNG); an image is always PNG. `saveBothPanels()` saves left then right |
@@ -791,7 +795,9 @@ new random one every Simulate movie (logged, so a good one can be typed back in)
 fixed, well-covered view, independent of the Movie seed: the world origin if a 3×3 probe of 2 µm
 sub-windows finds dyes in at least 5 of 9, else the first such position from a seed-fixed list within
 ±500 µm (the best of 16 otherwise; about a second per try, cached). **Move view** offsets from there.
-**Focus height** is how far above the coverslip the optical section sits (cells are 3–6 µm tall).
+**Focus height** is how far above the coverslip the optical section sits (cells are 0.2–0.5 µm thick at the rim and 2–3.5 µm in the middle).
+The cell-field module has 2 GB of memory: at the default densities, fields up to about 30×30 µm (FOV × pixel size, plus the
+10 % margin) fit with any seed and 40×40 µm with most, and Simulate movie says so when one doesn't.
 Cell and microtubule densities have no sidebar field (settings JSON / `paramOverrides`). A new
 region takes a few seconds to generate.
 
@@ -1027,9 +1033,38 @@ fallback; both give identical results. DoG blurs each frame at a small scale (0.
 (3×σ_PSF), subtracting the large-scale blur from the small-scale one —
 `DoG = G(0.8σ) − G(3σ)` — removing flat background/slow gradients while
 keeping PSF-sized spots; candidates are then strict 8-neighbour local
-maxima above `mean + k·σ_noise` of the filtered image (σ_noise is the
+maxima above `background + k·σ_noise` of the filtered image (σ_noise is the
 filtered image's own spread, not σ_PSF). A completely flat frame has no
 candidates.
+
+**Noise estimate** (`detection_noise`, wavelet and DoG) sets where that
+background and σ_noise come from:
+
+- **Mean and SD** (default): the mean and standard deviation of all filtered
+  pixels. The spots are part of them, so the threshold rises with the density
+  and brightness of the spots.
+- **Median**: the median, and the distance from it down to the 15.87 %
+  quantile, which is one standard deviation for Gaussian noise. Spots are in
+  the upper tail and hardly change either. On a frame without spots both
+  settings give the same threshold.
+
+In simulated movies (spherical MLE fit, wavelet and DoG), **Median** at k = 5
+gave about as many false localizations as **Mean and SD** at k = 4 and found
+more of the true ones: slightly more at 0.03 spots per µm² and frame, 1.6–2.3
+times as many at 0.3. On the two astigmatic test movies of the 2016 SMLM
+challenge (elliptical fit, wavelet) recall went from 36 to 46 % (high density)
+and from 77 to 80 % (low density) at a similar precision (98 to 97 % and
+96 to 98 %). The extra
+localizations are dimmer or closer to a neighbour, so their precision is
+lower on average. Two things to know:
+
+- *Unevenly lit frames.* One threshold holds for the whole frame. If a bright
+  area covers a small part of it, **Median** follows the dark surroundings and
+  is too low inside the bright area and on its outline. Crop to the area, or
+  stay with **Mean and SD**.
+- *Temporal median filtering* cuts the corrected frames off at the camera
+  offset, which makes the lower tail narrower than the noise. Start at k = 7
+  instead of 5.
 
 ### Localisation (`fit`) {#fit}
 
@@ -1861,7 +1896,7 @@ Every successful run — the first click, or a later auto-rerun — also
 writes `smfretSOI` into `lastResult` (`{locs:smfretSOI, w, h, px, mag,
 det:null, fromSmfretSOI:true}`, the same minimal shape a loaded CSV uses
 for locs with no real per-frame Run behind them), enabling **View
-data/filtering**, **Save localisations**, and — the actual point — **Pairing
+data/filtering**, **Save data**, and — the actual point — **Pairing
 for sSMLM or FRET**'s own **Preview pairs**/**Pair & plot sSMLM** (or the
 **Pair DD + DA** shortcut below, which drives exactly those two
 functions): sSMLM's directional distance+bearing-angle matching (built for
@@ -2246,7 +2281,9 @@ the D histogram above and the track-length one: it plots the distribution
 of every linked track's length (regardless of whether it met **SPT min
 track length**) with a log-scaled count axis — track counts fall off
 steeply with length, so a linear axis would flatten the useful range into
-a sliver — overlaid with an exponential decay fit (a photobleaching-limited
+a sliver. There is one bar per length (several lengths per bar when the
+longest track has more than about 75 localizations), and a length that occurs
+once still has a small bar — overlaid with an exponential decay fit (a photobleaching-limited
 survival model, count ~ e<sup>−L/τ</sup>) whose lifetime τ is logged and
 shown on the plot in both localizations and seconds (via **Frame time** —
 an approximation once **Memory** &gt; 0, since a bridged gap still counts
@@ -2337,20 +2374,24 @@ projection, the same sampled average as the **Data projection** (up to the
 Data-projection frame sample cap, all frames, no ALEX parity); that average is shown
 in the left panel as **Source image projection**, a red `!!! Caution` line in the
 log says so, and it is the source for every further segmentation and per-cell
-tracking (it is not a single frame). Once loaded, that image always takes
+tracking (it is not a single frame). Some cameras write an outermost row or
+column that does not belong to the image; when one differs strongly from its
+neighbour, the segmentation leaves it out: it is shown blank (black, or white with
+**Invert intensity**), no cell includes it, and a log line names it. The movie itself, and so
+Localize, keeps the recorded pixels. Once loaded, that image always takes
 priority until the data is rotated or a simulation replaces it (a crop cuts it with the region). Loading
 a movie or a localization file afterwards keeps it, with the mask made from it (or an imported
 mask), **Apply segmentation** and the cell-area limits, so you can segment first and load the
 movie second; one of another pixel size than the new movie is dropped with a `!!!` line. A mask
-made from the previous movie (its Data projection, a live frame) is dropped with it. It does not
+made from the previous movie (its Data projection, a live frame) is dropped with it, and so is one
+made from a cropped source image: the image is kept whole, so click **Apply segmentation** again. It does not
 replace the Data projection view or the localization stack. When a movie is
 loaded, its width and height must match the source image exactly.
 For CSV localizations, no raw stack exists, so the source image supplies the
 mask's pixel grid; its coordinates must correspond to the CSV positions.
 Loading another dataset or rotating clears both the source image and the
 mask; a crop keeps them, cut to the region (*Crop and the segmentation*,
-below). A multi-frame source is rejected to avoid silently choosing
-the wrong frame.
+below).
 
 **Seed dynamics (H)** suppresses shallow peaks (larger H tends to merge
 cells), **Intensity threshold** excludes dim pixels in the source's original
@@ -2359,7 +2400,7 @@ threshold, and **Invert intensity** makes dark cells bright peaks. Each method h
 **Invert intensity** (Watershed's and the model's); the one of the selected method also flips
 the image as shown (Source image, the grey under the cells, Show image, the overlay), so
 what you see is what is segmented; the source pixels stay unchanged. Each new
-source starts at H = 5% of its pixel range, threshold = its minimum,
+source starts at H = 10% of its pixel range, threshold = its minimum,
 flooding = 100%, inversion off. The source pixels are cached, so changing a
 control reruns watershed without rereading the movie or source file. A
 stack average or inversion changes the input pixels relative to the
@@ -2392,7 +2433,11 @@ bounds; blank Max. means no upper limit). One rule serves two things: a cell is
 **tracked** only when its area is inside the limits, and a cell is **drawn**
 (the Segmented image on the raw panel, the reconstruction overlay **Show
 segm.**, the live mask) only when it is inside them too, so what you see is what
-**Track** tracks. The counts read "N cells tracked of M found". Changing a limit
+**Track** tracks. The counts read "N cells tracked of M found". **Exclude cells at the border** (default on)
+belongs to the same rule: a cell with a pixel on the outermost line of the image is cut
+off, so its length, area and tracks are biased, and it is neither shown nor tracked; the log says how
+many were left out. This also holds after a crop and for a loaded mask. Untick it when cells are
+larger than the image. Changing a limit
 repaints and recounts at once, without running the network or the watershed
 again; press **Track** again to re-track with the new limits. The area
 histogram dims the cells outside the limits, marks Min. and Max. as dashed lines, reads
@@ -2737,7 +2782,7 @@ localisations**. A new mask, other area limits and a drift correction renumber t
 localizations, and a filter on `cell_id` is applied again. After a per-cell
 **Track** the localizations keep the numbers their tracks were linked with, until the
 next **Track** or mask. Merged events (temporal clustering) get the cell of their
-averaged position. The track table and **Save track data** have a `cell_id` too
+averaged position. The track table and its CSV (`exportSptSummary()`) have a `cell_id` too
 (`-1` for a track of the whole field that crosses a cell's border). The live
 per-frame mask of a model numbers nothing: it is a display, and its labels change from
 frame to frame. One mask holds for the whole movie, so cells that grow, move or divide
@@ -3520,7 +3565,7 @@ brings the last simulated movie and its ground truth back after Calib. 3D stack 
 saves the simulated movie (or bead stack) as a 16-bit TIFF with its pixel size and frame time, and a
 movie's ground truth as a CSV: one row per emitter per frame it was on, with its position in the
 movie (drift included) and without the drift, z, photons in that frame and molecule id, in the same
-units and frame numbering as <b>Save localisations</b>. Loading the TIFF back gives exactly the same
+units and frame numbering as <b>Save data</b>. Loading the TIFF back gives exactly the same
 frames.</p>
 <p>The sub-groups hold the detail: <b>Sample</b>, <b>Fluorophore</b>, <b>Background</b>,
 <b>Camera</b>, <b>Point spread function</b> and <b>Ground-truth comparison</b>, each with its own "more info…". In
@@ -3634,6 +3679,7 @@ each bin too sparse to mean anything.
 | `detFilter` | Detection filter | enum | — | — | — | `wave` (options: `wave`, `dog`, `box`) |
 | `detection_wavelet_thr` | Wavelet threshold (k·σ_noise) | number | 1 | 8 | 0.5 | 4 |
 | `detection_DoG_thr` | DoG threshold (k·σ_noise) | number | 1 | 8 | 0.5 | 4 |
+| `detection_noise` | Noise estimate (wavelet and DoG): where background and σ_noise come from | enum | — | — | — | `mean` (options: `mean`, `median`) |
 | `detection_box_thr` | Uniform box filter threshold (intensity) | number | 0 | 65535 | 1 | 25 |
 | `detection_DoG_exactbp` | Exact band-pass (DoG only) | bool | — | — | — | false |
 | `psf` | σ_PSF — PSF width (px) | number | 0.8 | 5 | 0.1 | 1.3 |
@@ -3683,6 +3729,7 @@ here, then run the script, never edit the `.hint` div directly):
 <p><b>Fit radius 2D</b>/<b>Fit radius 3D</b> set the fit window half-width used for a 2D vs. a genuinely 3D fit respectively — whichever one is relevant switches in automatically as you change method/<b>3D localisation</b>, so there's no separate "current Fit radius" field to keep in sync by hand.</p>
 <p><b>Shape test</b> (MLE methods only, on by default) drops a fit whose shape does not match the Gaussian model: the mean log-likelihood ratio per pixel over the fit window (Smith et al. 2010, Stirling form) must be at least <b>Min. log-lik. ratio</b>. A correct single-emitter fit scores about −0.5 whatever its photons or background, so the default −1 leaves a wide margin; a second emitter reaching into the window, or a PSF the model does not describe, scores far lower. Mostly it removes windows with a neighbour in reach, not pairs closer than a fixed distance. sCMOS read noise (<b>Readout noise σ</b> under Gain, offset &amp; 3D calibration) is allowed for; for an aberrated PSF fitted with a Gaussian (astigmatism, double helix) switch it off. The score is kept as <code>llr</code> in the table and CSV. It assumes photon units: it is greyed out and not applied while Gain is 1 and Camera offset 0, and a camera that is set but wrong makes it skip itself and untick the box (the log says so) rather than dropping every fit.</p>
 <p><b>Detection filter</b> — Wavelet and DoG both band-pass the frame (suppress smooth background, enhance PSF-sized spots); candidates are local maxima above <b>k·σ_noise</b> (of equal neighbouring pixels, as in a saturated spot, only one counts). The three filters respond very differently, so <b>re-tune the threshold</b> when switching between them.</p>
+<p><b>Noise estimate</b> (Wavelet and DoG) — <b>Mean and SD</b> (default) takes background and σ_noise from all filtered pixels, spots included, so many or bright spots raise the threshold and dim ones are missed. <b>Median</b> uses the median and the lower half of the distribution, which spots hardly change: more dim spots in crowded frames. Start at k = 5 (with <b>Temporal median filtering</b> at 7) and compare. In a frame with a small bright area it also finds the outline of that area.</p>
 <ul>
   <li><b>Wavelet (B-spline)</b> (default) — the à trous cubic-B-spline wavelet used by ThunderSTORM: no σ (scale is fixed by the wavelet levels), roughly 2× faster to filter, and the recommended choice.</li>
   <li><b>DoG band-pass</b> — a difference of Gaussians whose scale is tuned by σ_PSF; its <b>Exact band-pass</b> option replaces the fast box approximation of the background with a true Gaussian (~2× slower, but exactly reproducible — on the GATTA-PAINT test stack it changes 0.38% of detections).</li>
@@ -4425,7 +4472,7 @@ for the first implementation.
 <p>Single-molecule FRET (donor/acceptor pair analysis), <b>experimental</b> and early — v1 is the first two steps: finding real emitter positions, then reading out their intensity over time.</p>
 <p><b>Analyse FRET</b> (default checked, right below <b>Average # of frames</b>) makes explicit that this module also works as a plain time-traces tool, not only a FRET one — unticking it disables/greys out <b>Pair DD + DA</b> (the one control that only makes sense once a real donor/acceptor pair is wanted); <b>Localize SOI</b>, <b>Get traces</b> and <b>Plot/Save traces</b> all stay fully usable regardless. With <b>Alternating-laser excitation</b> on and <b>Analyse FRET</b> off, <b>Get traces</b> still plots real <b>DD</b> and <b>AA</b> — there's just no donor→acceptor pair to derive an E/S value from, so the <b>E(S) histogram</b> stays unavailable, same as for any other unpaired result.</p>
 <p><b>Alternating-laser excitation</b> (default unchecked) is for movies where the excitation laser alternates frame-by-frame (ALEX) — checking it reveals <b>First frame</b>, picking whether the movie's own first frame is a direct donor- or direct acceptor-excitation frame. This also affects the <b>Data projection</b> view (shown before any Localize/Calibration result exists) and smFRET's own <b>SOI composite</b> (once Localize SOI has run) the same way: both share one toggle next to the panel title (named for whichever channel it would switch to) that averages only the even- or only the odd-indexed frames instead of the whole movie, so the two excitation channels can be inspected — or localized — separately. Checking this box after a composite already exists recomputes it automatically.</p>
-<p><b>Localize SOI</b> averages the first <b>Average # of frames</b> frames (from frame 1) into one stable composite — real molecule positions stay bright and stack up in an average the way transient noise doesn't — then detects and fits each real emitter ROI once on that composite, the same "average, then detect once" approach <b>3D calibration</b>'s own <b>Fix bead x,y</b> uses. Uses the current detection/fit settings (Localisation). Results ("sites of interest", SOI) are shown in the reconstruction panel: ROI boxes + fit crosshairs over the composite image, not a real reconstruction — and also become the current result everywhere else (<b>View data/filtering</b>, <b>Save localisations</b>, and <b>Pairing for sSMLM or FRET</b>'s own <b>Preview pairs</b>/<b>Pair &amp; plot sSMLM</b>, useful for pairing a donor/acceptor SOI candidate the same way sSMLM pairs a 0th/1st order — see <b>Pair DD + DA</b> below for a shortcut that does this from right here), replacing whatever the current result was before. <b>Fix sites of interest (SOI)</b> is checked automatically once sites are found — it's a status flag, not something you need to check by hand — and unchecking it discards the sites, that result, and both panels return to normal. Loading a different movie does NOT uncheck it by itself (only Localize SOI itself has any real consequence for it). With <b>Alternating-laser excitation</b> checked, the log line also breaks the total down by channel: it reports the candidate count on the channel just localized AND runs a second, on-demand detect+fit pass on the OTHER channel purely to report its own independent count too (no pairing has run yet at this point, so there's no real donor/acceptor IDENTITY to split by — see below).</p>
+<p><b>Localize SOI</b> averages the first <b>Average # of frames</b> frames (from frame 1) into one stable composite — real molecule positions stay bright and stack up in an average the way transient noise doesn't — then detects and fits each real emitter ROI once on that composite, the same "average, then detect once" approach <b>3D calibration</b>'s own <b>Fix bead x,y</b> uses. Uses the current detection/fit settings (Localisation). Results ("sites of interest", SOI) are shown in the reconstruction panel: ROI boxes + fit crosshairs over the composite image, not a real reconstruction — and also become the current result everywhere else (<b>View data/filtering</b>, <b>Save data</b>, and <b>Pairing for sSMLM or FRET</b>'s own <b>Preview pairs</b>/<b>Pair &amp; plot sSMLM</b>, useful for pairing a donor/acceptor SOI candidate the same way sSMLM pairs a 0th/1st order — see <b>Pair DD + DA</b> below for a shortcut that does this from right here), replacing whatever the current result was before. <b>Fix sites of interest (SOI)</b> is checked automatically once sites are found — it's a status flag, not something you need to check by hand — and unchecking it discards the sites, that result, and both panels return to normal. Loading a different movie does NOT uncheck it by itself (only Localize SOI itself has any real consequence for it). With <b>Alternating-laser excitation</b> checked, the log line also breaks the total down by channel: it reports the candidate count on the channel just localized AND runs a second, on-demand detect+fit pass on the OTHER channel purely to report its own independent count too (no pairing has run yet at this point, so there's no real donor/acceptor IDENTITY to split by — see below).</p>
 <p>Once an SOI composite is showing, changing <b>Average # of frames</b> or any Localisation field that affects detection (Threshold, σ_PSF, Window radius, the detection filter or its own threshold, Exact ±3σ box) re-runs <b>Localize SOI</b> automatically, no re-click needed — real SOI signals are commonly faint, so expect to hand-tune the threshold down and watch the composite update live rather than getting everything on the first try. Zoom/pan is preserved across each auto-refresh (only resets on an actual frame-size change), the same as the raw frame panel's own live preview, so zooming in on one faint candidate while tuning the threshold doesn't keep snapping back out. Whenever either composite is showing, a <b>Contrast</b> slider appears next to the reconstruction panel too (same fixed black/white stretch as the raw panel's own). Each of the two channels (<b>DD+DA</b>/<b>AA</b>, or <b>Donor</b>/<b>Acceptor dir. exc.</b> before Localize SOI) remembers its own Contrast range independently — the first time a channel's composite is shown it's auto-estimated, but a by-hand adjustment sticks: toggling to the other channel and back does not silently reset it. Clicking <b>Auto</b> explicitly reverts the CURRENT channel back to auto-estimating on future toggles.</p>
 <p><b>Pairing method</b> picks which of two genuinely different approaches <b>Pair DD + DA</b> below actually runs — they target different optical layouts, not overlapping options, so the right choice depends on your setup rather than being a quality trade-off. <b>Via distances and angles</b> (default) fits a Distance/Angle histogram — suits an OVERLAPPING-region setup (diffraction-grating/prism), where donor and acceptor images share the same general sensor area and are only distinguished by a small wavelength-dependent dispersion offset. <b>Via channel matching</b> directly registers two independently-detected point sets instead — suits a spatially SEPARATED setup (dual-view/image-splitter), where a histogram-based fit can't tell a genuine peak apart from a purely geometric bias: in a field of view much wider than tall, random point pairs are naturally more likely to be oriented along the long axis regardless of any real signal, and that axis commonly coincides with the true physical donor→acceptor bearing for a horizontal split. Selecting <b>Via channel matching</b> reveals <b>Align channels match tolerance (px)</b> (default 2), which controls how close a mapped point must land to a real one to count as a match ONCE THE GEOMETRIC TRANSFORM HAS CONVERGED — an initial coarse translation-only search only seeds a full affine fit (rotation + scale + shear + translation, refined over a few rounds of fit-then-re-match at progressively tighter tolerance), since a real optical dual-view/image-splitter path commonly has a small relative rotation or magnification difference between its two channels that a plain shift can't capture; the converged mapping is expected to hold to genuine sub-pixel-to-few-px accuracy, so widen this only if genuine matches are still being missed after that refinement, not to compensate for an uncorrected shift. Changing it re-runs <b>Pair DD + DA</b> automatically whenever a pairing already exists.</p>
 <p><b>Pair DD + DA</b> runs whichever method <b>Pairing method</b> selects, using the current sites of interest. <b>Via distances and angles</b> uses the distance/angle window of <b>Pairing for sSMLM or FRET</b> (the note under <b>Pairing method</b> links to it): it runs that section's own candidate-fit-and-pair steps (the same computation <b>Preview pairs</b> then <b>Pair &amp; plot sSMLM</b> do): it fits the distance/angle window, redraws the raw (left) panel with the resulting Distances/Angles histogram, and commits the pairing (writing each site's paired acceptor position/distance) — but skips the reconstruction panel's own side effects (no colour-map switch, no z-range change, no re-render), so it doesn't disturb whichever composite or time trace the reconstruction (right) panel is currently showing. With <b>Alternating-laser excitation</b> ticked, this always pairs the <b>direct donor excitation</b> channel's own sites — refuses with a log message if the SOI composite currently showing is the acceptor-excitation one instead; without ALEX there's only one channel, so it just runs. <b>Via channel matching</b> instead finds the x-position GAP between the two channels directly from where the sites of interest themselves are detected (not an assumed frame-half-width), splits into a DD region and a DA region, builds a "truth" pool for the acceptor side — DA candidates plus, with ALEX on, a fresh independent AA localization (DA alone without ALEX) — then searches for the initial displacement that maximises how many DD points land near a real truth point once shifted by it (starting from half the frame width at 180°), refines that shift into a full geometric transform (rotation + scale + shear on top of translation) by repeatedly fitting the mapping from the current matches and re-matching at a progressively tighter tolerance, and the final match set under the converged transform becomes the pairing directly, no separate histogram/window step needed. Unlike <b>Via distances and angles</b>, a successful <b>Via channel matching</b> run DOES touch the reconstruction (right) panel: it automatically shows an <b>Alignment overlay</b> — the donor channel (green), warped through the just-fitted transform, composited over the acceptor/DA channel (magenta), so a genuinely well-registered feature reads white and a real misalignment shows as separated green/magenta fringes — a direct visual check of the transform's own quality. A new <b>Show alignment</b>/<b>Show SOI composite</b> toggle next to the panel title switches back to the ordinary SOI composite and back again without recomputing anything (also swapping <b>Show alignment</b> in for the SOI composite's own <b>DD+DA</b>/<b>AA</b> cycle button while the overlay is up, since that button's own cycle has nothing to do with the overlay). The overlay shares the SOI composite's own <b>Contrast</b> slider — dragging it re-stretches both the green and magenta channels together from cached, already-warped data, no need to recompute the transform. Either way, once a pairing succeeds and the SOI composite is still showing, every site that became the ACCEPTOR side of a pair has its own ROI box and crosshair recoloured — the matching donor site keeps its usual colour, since a coloured box marks "this is the confirmed acceptor," not just "this site paired." <b>Via distances and angles</b> always colours dark orange (every acceptor position there is another entry of the SAME donor-excitation composite that's on screen). <b>Via channel matching</b> colours dark orange too when the match came from that same DA region, but a match sourced from the separate, independently-fit AA composite (only possible with ALEX on) instead colours gold — a real but purely geometric, nearest-neighbour match rather than one validated against data visible in the composite you're looking at, worth being able to tell apart at a glance. The match itself uses a small position tolerance (a few px) rather than requiring an exact coordinate match, since an AA-sourced position comes from a genuinely different image/fit pass than the composite's own site list — an acceptor position with no sufficiently close site of interest nearby (rare, but possible for a noisier AA fit) is left in its ordinary colour even though it IS part of a real pair. Every site stays visible regardless, so it's easy to see how many (and which) actually paired, rather than the unpaired majority disappearing — toggling the <b>DD+DA</b>/<b>AA</b> composite view next to the reconstruction title afterward does NOT lose this. Once it succeeds, <b>Get traces</b> below automatically reads the resulting paired positions and splits DD into DD/DA.</p>
@@ -4449,6 +4496,7 @@ for the first implementation.
 |---|---|---|---|---|---|---|
 | `segAreaMin` | Min. cell area (px) | number (int) | 0 | — | 1 (buttons 10) | 50 |
 | `segAreaMax` | Max. cell area (px) | number (int) | 0 | — | 1 (buttons 50) | ∞ (shown in the empty field; then the largest cell of the mask until a value is entered) |
+| `segExcludeBorder` | Exclude cells at the border | bool | — | — | — | true |
 | `segMethod` | Segmentation method | enum (`watershed`, `model:<key>`) | — | — | — | Watershed |
 | `segLiveEnabled` | Live segmentation (movies) | bool | — | — | — | true |
 | `segHMin` | Seed dynamics (H) | number | 0 | — | any (buttons: about 2% of the source range) | 10% of source range on load |
@@ -4476,13 +4524,14 @@ config is ignored with one info line.
 
 <!-- HINT:segmentation -->
 <p>The <b>Segmentation</b> section makes a labelled cell mask (0 = background, 1, 2, 3, … = cells) from a bright-field image or the loaded data, with <b>Watershed</b> or a learned model; <b>Single-particle tracking</b> can then track each cell separately. Choose the method and its settings, load a source image if you have one, then click <b>Apply segmentation</b>. After that, a changed setting segments again by itself, and clicking <b>Apply segmentation</b> again segments at once. Loading another dataset or rotating clears the source image and the mask (a crop cuts them with the region).</p>
-<p><b>Load source image</b> loads a separate image to segment, e.g. bright field, even while localizations come from the movie or CSV; its width and height must match a loaded movie. A stack is averaged into its projection (as the Data projection), shown in the left panel and used for all further segmentation; a red Caution line in the log says so. A separate image always takes priority. <b>Load segm. image</b>, beside it, loads an integer-labelled mask (0 = background, positive integers = cells) instead of segmenting; it is used at once. Changing a watershed control segments the selected source again. Replacing the mask clears earlier Track results; click <b>Track</b> again.</p>
+<p><b>Load source image</b> loads a separate image to segment, e.g. bright field, even while localizations come from the movie or CSV; its width and height must match a loaded movie. A stack is averaged into its projection (as the Data projection), shown in the left panel and used for all further segmentation; a red Caution line in the log says so. An outermost camera row or column that differs strongly from the rest is left blank and belongs to no cell (the log names it); the movie itself is not changed. A separate image always takes priority. <b>Load segm. image</b>, beside it, loads an integer-labelled mask (0 = background, positive integers = cells) instead of segmenting; it is used at once. Changing a watershed control segments the selected source again. Replacing the mask clears earlier Track results; click <b>Track</b> again.</p>
 <p><b>Segmentation method</b> chooses what makes the mask: <b>Watershed</b> or a learned model. <b>Load model…</b>, the last entry of the menu (also <b>Load data</b>), opens the file picker and adds a <code>.safetensors</code> model file written by <code>tools/segmodel</code> to the list and selects it (the menu keeps the previous method if you cancel), without touching the loaded movie or any result. At most 4 stay loaded (the least recently selected is unloaded). The bundled model is in <a href="https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation" target="_blank">models/segmentation</a> of the repository; on the web page a <b>Download</b> button below the menu fetches it from the same site, but only after a warning that this is a network request and you accept it. <b>Remember loaded models</b> (on by default; shown once a model is loaded or remembered) keeps a loaded model in this browser, so after a reload it is listed as <i>(saved)</i> and loaded when chosen; switching it off deletes the remembered models. What a model segments is automatic (see below) and gives an ordinary mask that the preview, <b>Show image</b>, the area limits and per-cell <b>Track</b> use as before; its rows replace the watershed rows, right below the menu. <b>Foreground threshold</b> is the probability from which a pixel belongs to a cell and <b>Seed dynamics (distance)</b> merges (larger) or splits (smaller) touching cells; 0 or blank uses the model's own value, shown as the placeholder, and changing them re-runs only the post-processing, in a background worker (the mask on screen stays until the new one is ready, and the page keeps responding). <b>Invert intensity</b> flips the image before the network, for cells brighter than their surroundings (the opposite of the training images): it can help or hurt, and the out-of-range warning may not notice a wrong polarity, so judge the mask by eye. A model is trained across a range of pixel sizes: inside it the image is used as it is, outside it is resampled to the nearer bound of the range (logged), and a <b>Pixel size (nm)</b> more than 4× outside is refused. When the image's features lie far from the model's training images a <code>!!!</code> line warns that the masks may be wrong; the result is never blocked or changed. The log shows the model and its last run (cells tracked of cells found, GPU with its adapter name / CPU workers / main thread, times: the network, and <b>cell splitting</b>, the model's own step that cuts touching cells apart; it is not the Watershed method).</p>
 <p><b>Seed dynamics (H)</b> suppresses shallow peaks; larger values tend to merge cells. <b>Intensity threshold</b> excludes dim pixels in the source's own units. <b>Peak flooding</b> sets how far peaks grow toward that threshold (100% reaches it). <b>Invert intensity</b> makes dark cells bright peaks; the image is shown inverted too (Source image, the grey under the cells, Show image, the overlay), as is a model's own Invert intensity while that model is selected. Each source starts with H at 10% of its intensity range, threshold at its minimum (rounded down to a whole number), flooding at 100%, and inversion off. The − and + buttons (and the arrow keys) move in steps that fit the source: about 2% of its intensity range for H and 5% for the threshold (5 and 10 for an 8-bit image); any value can be typed. At that minimum, watershed may assign visible background to cells; raise the threshold or load a mask with 0-valued background if it should be excluded from Track. Changing a control regenerates the mask without rereading the source.</p>
 <p><b>What Apply segmentation segments</b> follows one rule, and the log says what, right now (a <i>Segmenting: …</i> line each time it changes). <b>Watershed</b> segments a loaded source image, else the Data projection. A <b>model</b> segments a loaded source image (once); else, for one-frame data, the frame (once, committed: <b>Track</b>, <b>Show segm.</b> and the histogram use it); else, for a movie of several frames, the frame shown, live, while <b>Live segmentation (movies)</b> is ticked (the default), or the Data projection, once, while it is unticked. Live mode segments the frame while you move the <b>Frame</b> slider, with no source image; it needs <b>Apply segmentation</b>, <b>Live segmentation (movies)</b>, a model and a movie of several frames, or a live-streaming session (then it segments the newest streamed frame as the chunks arrive). Loading a source image or a mask ends it with one log line. The live mask is only a display layer on the raw panel, at <b>Segmentation opacity</b>: it is never the mask used for the reconstruction overlay or <b>Track</b> (to track from a model on a movie, load a source image of the same size or a mask, or untick <b>Live segmentation (movies)</b> to segment the Data projection). Each frame's network output is cached (up to 512 MiB, 64 MiB on a memory-constrained device; the Mem readout counts it), so going back to a frame or changing the model rows or <b>Use GPU acceleration</b> runs no network again, and the four frames on each side are computed when the browser is idle; a frame still being computed shows the nearest cached mask, named in the `Live:` log line. Turning each displayed frame's maps into labels (cell splitting) runs in a background worker, so the page keeps responding. The older <code>segSourceMode</code> setting is ignored with one info line; <code>analyze()</code> has no live mode.</p>
-<p><b>Show image</b>, beside <b>Apply segmentation</b>: hold it to see the original source in both panels, with reconstruction localizations over it; release to restore the segmentation at the same opacity and zoom. <b>Segmentation opacity</b> blends cell colours over the grayscale source and the reconstruction: 0% shows the source or ordinary reconstruction alone; 100% gives opaque cell colours while localization signal remains visible. This display scaling does not change watershed pixel values. An imported mask with no matching source remains an opaque mask; the hold preview needs a matching source. The raw-panel toggle on the segmentation view cycles the segmented image, its source (the loaded source image, e.g. bright field, else the Data projection) and the cell-area histogram. <b>Min./Max. cell area (px)</b> (default 50 to no limit; inclusive) select the cells that are tracked <i>and</i> drawn, by one rule: what you see is what <b>Track</b> tracks, and the counts read "N cells tracked of M found". Changing a limit repaints at once, without running the model again; press <b>Track</b> again to re-track. The area histogram dims the cells outside the limits, marks Min. and Max. as dashed lines and follows a change at once; its axis ends just above a Max. you entered, and before that leaves off a region far larger than the cells, such as a watershed's background (counted in its label); the default Min. of 50 px hides slivers on screen too. Blank Max. means no upper limit; a new mask of another kind sets it to its largest cell. <b>Apply segmentation to filter tracks</b>, the first row of <b>Single-particle tracking</b>, makes <b>Track</b> link each cell separately with these limits. <b>Track</b> reports an invalid area range or a missing mask (with only a live mask it points to <b>Load source image</b> or <b>Load segm. image</b>).</p>
+<p><b>Show image</b>, beside <b>Apply segmentation</b>: hold it to see the original source in both panels, with reconstruction localizations over it; release to restore the segmentation at the same opacity and zoom. <b>Segmentation opacity</b> blends cell colours over the grayscale source and the reconstruction: 0% shows the source or ordinary reconstruction alone; 100% gives opaque cell colours while localization signal remains visible. This display scaling does not change watershed pixel values. An imported mask with no matching source remains an opaque mask; the hold preview needs a matching source. The raw-panel toggle on the segmentation view cycles the segmented image, its source (the loaded source image, e.g. bright field, else the Data projection) and the cell-area histogram. <b>Min./Max. cell area (px)</b> (default 50 to no limit; inclusive) select the cells that are tracked <i>and</i> drawn, by one rule: what you see is what <b>Track</b> tracks, and the counts read "N cells tracked of M found". <b>Exclude cells at the border</b> (on by default) also leaves out the cells the image border cuts off, whose length, area and tracks would be biased; untick it when cells are larger than the image. Changing a limit repaints at once, without running the model again; press <b>Track</b> again to re-track. The area histogram dims the cells outside the limits, marks Min. and Max. as dashed lines and follows a change at once; its axis ends just above a Max. you entered, and before that leaves off a region far larger than the cells, such as a watershed's background (counted in its label); the default Min. of 50 px hides slivers on screen too. Blank Max. means no upper limit; a new mask of another kind sets it to its largest cell. <b>Apply segmentation to filter tracks</b>, the first row of <b>Single-particle tracking</b>, makes <b>Track</b> link each cell separately with these limits. <b>Track</b> reports an invalid area range or a missing mask (with only a live mask it points to <b>Load source image</b> or <b>Load segm. image</b>).</p>
 <p>Once a segmentation image is loaded, <b>SMLM reconstruction</b>'s panel title gains a <b>Show segm.</b> button — the full mask is blended over the ordinary reconstruction at the same opacity as the raw panel, with sparse localization signal kept visible. Click again, now <b>Show overlay</b>, for the localizations on the source image itself (a loaded source image such as bright field, else the Data projection), as while holding <b>Show image</b> but kept on (offered once there are localizations and a source image of the mask's size); <b>Show recon.</b> goes back. Before Localize the same button blends the cells over the Data projection (with one-frame data and a model as soon as the mask is committed); cells outside the area limits are not drawn. Both panels use the same image-pixel coordinates, and per-cell tracking reads those mask pixels. For CSV data, <b>Pixel size (nm)</b> converts positions in nm to image pixels; use the acquisition's camera calibration. Changing it moves localizations relative to the fixed image, but does not trim the mask, change cell areas or delete CSV rows. The reconstruction keeps all CSV points visible, including those outside the mask. Their count is reported, and <b>Track</b> stops until the coordinates are calibrated. After changing Pixel size, click <b>Track</b> again to recompute previous per-cell results. Watershed itself needs only image pixels; sparse localization bounds cannot establish the camera pixel size exactly.</p>
 <p>CSV detections can leave an empty rim inside the image when localization fitting needs space near its edges. The mask still covers the source image's real pixels; an edge without detections cannot create tracks. The app reports the observed rim when it spans every edge. Keep the image mask at its native size rather than trimming it to the outermost detection.</p>
+<p><b>Saving.</b> <b>Save data</b> as <code>.hdf5</code> also stores the mask and the image it was made from; <b>Load data</b> puts both back with the area limits, and keeps the file's cell and track numbers.</p>
 <p><b>Crop and zoom.</b> Cropping (and restoring the full frame) keeps the segmentation on and segments the new region: the model sees only the cropped pixels, live mode restarts on the cropped frames, one-frame data gives one mask of the region. A loaded source image or mask of the original movie's size is cut with the same rectangle and restored on uncrop; one of any other size is dropped with a <code>!!!</code> line saying why. When a parameter changes (<b>Foreground threshold</b>, <b>Seed dynamics</b>, <b>Invert intensity</b>, the Watershed's settings, the method), the left panel keeps its zoom and pan, and the reconstruction panel its own; the view is fitted again only for a new image size.</p>
 <!-- /HINT:segmentation -->
 
@@ -4517,13 +4566,14 @@ and the temporary `sptFrameTime` back-compat alias.
 
 <!-- HINT:spt -->
 <p><b>Apply segmentation to filter tracks</b> (first row, off by default): ticked, it opens <b>Segmentation</b>, and <b>Track</b> stays greyed out until a mask is there (<b>Apply segmentation</b> or <b>Load segm. image</b>). With it ticked, <b>Track</b> links each qualifying cell's own localizations SEPARATELY (a track can never cross a cell boundary), rather than one whole-field-of-view pass — ported from the user's own <code>sptPALM-Python</code> pipeline's <code>apply_cell_segmentation_sptPALM.py</code>/<code>tracking_sptPALM.py</code> (<code>use_segmentations</code> branch). Localizations in no cell are not tracked.</p>
-<p><b>Cell numbers</b>: as soon as there is a mask, every localization has a <code>cell_id</code> (the cell it lies in, counted from 1; −1 = none: background, or a cell outside <b>Min./Max. cell area</b>) and that cell's <code>cell_area [px]</code>, with or without <b>Track</b>. Both are columns of <b>View data/filtering</b> (try <code>cell_id &gt; 0</code>) and of <b>Save localisations</b>, and follow a new mask or other area limits. One mask holds for the whole movie: dividing cells and generations are not followed.</p>
+<p>If there is a mask but <b>Apply segmentation to filter tracks</b> is off, <b>Track</b> links the whole field and the log warns how many tracks run from one cell into another.</p>
+<p><b>Cell numbers</b>: as soon as there is a mask, every localization has a <code>cell_id</code> (the cell it lies in, counted from 1; −1 = none: background, or a cell outside <b>Min./Max. cell area</b>) and that cell's <code>cell_area [px]</code>, with or without <b>Track</b>. Both are columns of <b>View data/filtering</b> (try <code>cell_id &gt; 0</code>) and of <b>Save data</b>, and follow a new mask or other area limits. One mask holds for the whole movie: dividing cells and generations are not followed.</p>
 <p>Links each frame's localizations onto the previous frames' active tracks — a trackpy-<b>inspired</b> variant (same <code>search_range</code>/<code>memory</code> terminology and linking philosophy as the Python <code>trackpy</code> package), not a literal port of its source, since there's no way to call real Python trackpy from a static HTML page. Frame-to-frame candidates within <b>Search range</b> are grouped into small connected clusters and each solved via an optimal (minimum total squared displacement) assignment, which keeps crossing trajectories from swapping identity in the common case. <b>Memory</b> lets a track skip up to that many frames with no detection and still be relinked when it reappears.</p>
 <p>Every localization gets a <code>track_id</code> (even length-1 tracks); track-length filtering happens only at the diffusion-coefficient step. <b>Track</b> is safe to re-run any time — it only sets/overwrites <code>track_id</code>/<code>D_coeff</code>, never drops or replaces rows, so there's no separate "original vs. tracked" state to manage the way sSMLM's Pair/Unpair needs.</p>
 <p>One diffusion coefficient (D, µm²/s) is computed per track with at least <b>Min track length</b> localizations, from the gap-corrected mean of ALL of that track's own single-frame squared displacements (an average, not a linear MSD-vs-lag-time fit) — corrected for <b>Localization error</b>: D = MSD/(4·frame time) − error²/frame time. Changing <b>Frame time</b> (pinned in the sidebar next to <b>Pixel size (nm)</b>, not inside this section) or <b>Localization error</b> after <b>Track</b> has run instantly rescales every already-computed D (and the shown histogram) from cached per-track MSDs, no re-tracking needed — only <b>Search range</b>/<b>Memory</b>/<b>Min track length</b> require a fresh <b>Track</b> click, since those change which tracks/steps exist in the first place.</p>
 <p><b>Track</b> immediately plots a histogram of D (on a log axis in µm²/s — D commonly spans orders of magnitude between bound/slow and free/fast populations) in the raw panel; a track whose corrected D comes out non-positive (near-immobile/very-short tracks, where MSD can end up below the subtracted error term) is excluded from that histogram rather than pooled into a fake spike, with the excluded count logged. <b>D plot min/max</b> set the histogram's own display range (tracks outside it are likewise excluded from the plot only — the logged mean/median D always reflect every qualifying track, not just the plotted window); defaults match the reference pipeline's own histogram range. <b>Show histograms</b> redraws it later without re-tracking. A toggle next to the raw panel's own title (labelled <b>Diffusion</b> or <b>Track length</b>, whichever it would switch to) swaps to the underlying track-length distribution instead (every linked track, log-scaled count axis since it usually falls off steeply) with an overlaid exponential fit (count ~ e<sup>−L/τ</sup>, a photobleaching-limited survival model) — τ is logged in both locs and seconds (via <b>Frame time</b>); a marker shows the current <b>Min track length</b> and moves live as that field is edited (no re-Track needed — only the marker moves, the bars themselves don't depend on it), so use the histogram to judge whether it's set sensibly for this data. If a fresh <b>Track</b> run has no track meeting <b>Min track length</b> for a D estimate, <b>Show histograms</b> opens on the track-length view instead of an empty D plot.</p>
 <p><b>Show tracks</b> plots a subset of tracks as lines directly on the <b>SMLM reconstruction</b> (thickness = one reconstruction pixel's own on-screen size at the current zoom, capped so zooming in a long way can't blow a track up into an oversized shape), a filled circle marking each track's own start point (diameter = 2x the line thickness, same colour as the line), and its track number in white on a semi-transparent grey backing box (matching the scale bar's own) for legibility — growing larger the further you zoom in — legible tracks require zooming in, since real data is usually dense. Only tracks meeting <b>Min track length</b> are eligible (the same threshold Track's own D estimate uses); <b>Show tracks (%)</b> (default 10%) then samples a fixed, reproducible percentage of those, so a dense dataset stays plottable — raising it never reshuffles the tracks already shown, it only reveals more, and the exact same track identities come up every time for a given dataset. <b>Colour tracks/graphs by mean D</b> (checked by default) colours each shown track by its own mean diffusion coefficient, and with it the bars of the D histogram and the dots of the MSD plot, all with <b>Colour map (tracking)</b> on one log scale over <b>D plot min/max</b> (a D outside the range, or ≤ 0, takes the colour of the nearest end; a colour-scale legend is centred along the panel's right edge — a track with no qualifying D estimate, e.g. too short, is drawn a neutral grey instead); uncheck it for plain magenta tracks and single-coloured graphs instead. Click a track (anywhere along its own line) to select it — it highlights magenta in colour-by-D mode, or the same green the raw panel's own ROI boxes use otherwise; click it again, or a different track, to change the selection. Turning the overlay on also switches the reconstruction to the <b>Grey</b> colour map, so the tracks' own colouring doesn't compete with a coloured density map. A toggle next to the <b>SMLM reconstruction</b> title (<b>Show tracks</b>/<b>Hide tracks</b>) switches the overlay on and off without re-plotting.</p>
-<p><b>Show track data</b> opens a sortable, filterable table of the per-track summary — one row per track (<code>track_id</code>, <code>n_locs</code>, <code>D_coeff</code>, mean x/y, first/last frame), the same rows <b>Save track data</b> writes to CSV, not one row per localization (see <b>View data/filtering</b> for that). Click a column header to sort by it; type a filter (e.g. <code>n_locs &gt; 10</code>, joinable with <code>and</code>/<code>or</code>) and press Enter to apply it — cumulative, removable filter chips, same grammar as the main table. A v1 kept deliberately simple for now (no histogram-of-column, no link back to the reconstruction yet).</p>
+<p><b>Show track data</b> opens a sortable, filterable table of the per-track summary — one row per track (<code>track_id</code>, <code>n_locs</code>, <code>D_coeff</code>, mean x/y, first/last frame), not one row per localization (see <b>View data/filtering</b> for that). Click a column header to sort by it; type a filter (e.g. <code>n_locs &gt; 10</code>, joinable with <code>and</code>/<code>or</code>) and press Enter to apply it — cumulative, removable filter chips, same grammar as the main table. A v1 kept deliberately simple for now (no histogram-of-column, no link back to the reconstruction yet).</p>
 <p>Ported from the user's own <code>sptPALM-Python</code> pipeline (L. lactis sptPALM) — see <a href="https://websmlm.readthedocs.io/en/latest/content/09-references-further-reading.html" target="_blank" rel="noopener">References &amp; further reading</a>. No length-resolved D histogram yet — see <code>docs/REFACTOR_PLAN.md</code>.</p>
 <!-- /HINT:spt -->
 
@@ -4566,11 +4616,11 @@ No page control — settings-JSON only.
 
 `rawPreviewMs` gates the raw (left) panel's live redraw during a Run —
 time-based rather than a frame count, so updates land at a steady cadence
-regardless of per-frame detect/fit cost. `srPreviewMs` is the *starting*
-reconstruction preview interval; it adaptively grows (up to `srPreviewMaxMs`)
-as each preview's own render cost grows through a long Run, so preview
-overhead stays a roughly bounded fraction of wall time instead of growing
-unboundedly. See the **pipeline** module / `run()`.
+regardless of per-frame detect/fit cost. `srPreviewMs` is the shortest time
+between two updates of the reconstruction (right panel). For large images or
+many localizations it grows to three times what an update takes (the fastest
+of the last three, at most `srPreviewMaxMs`), so the updates stay a small part
+of a long Run. See the **pipeline** module / `run()`.
 
 ---
 
@@ -4716,7 +4766,7 @@ view zoomed/panned where the crop left it.
 
 ## 6 · CSV export format
 
-Written by **Save localisations** (`exportCSV()`), ThunderSTORM-compatible:
+Written by **Save data** (`exportCSV()`), ThunderSTORM-compatible:
 
 ```
 "id [webSMLM]","frame","x [nm]","y [nm]",["z [nm]",]"sigma [nm]"[,"sigma_x [nm]","sigma_y [nm]"],"intensity [photon]","offset [photon]","bkgstd [photon]","uncertainty [nm]"[,"sigma_z [nm]"][,"dist [nm]"][,"x2 [nm]","y2 [nm]"][,"pairAngle [deg]"][,"sigma1st [nm]"][,"sx0th [nm]","sy0th [nm]","sx1st [nm]","sy1st [nm]"][,"sx_AA [nm]","sy_AA [nm]"][,"n_merged [frames]"][,"track_id"][,"D_coeff [um^2/s]"][,"cell_id","cell_area [px]"][,"llr"]
@@ -4729,25 +4779,19 @@ Written by **Save localisations** (`exportCSV()`), ThunderSTORM-compatible:
   removed on import, and the panels draw localizations with it, so the
   reconstruction lines up with the raw frame, the Data projection and a
   segmentation mask. The table's `x`/`y` and the SR crop use the exported
-  values. The ground-truth CSV (**Save sim. movie**) and **Save track data**
-  (`mean_x`/`mean_y`) use the same convention.
+  values. The ground-truth CSV (**Save sim. movie**) and the per-track CSV
+  (`exportSptSummary()`, `mean_x`/`mean_y`) use the same convention.
 - `id [webSMLM]` marks a file written by webSMLM (since v0.13.4). ThunderSTORM
   reads it as its own `id` column (it drops a `[unit]` it doesn't know and
   renumbers ids anyway); other programs see an ordinary column name. A comment
   line would not do: ThunderSTORM takes the first line as the header and imports
   nothing.
-- ThunderSTORM's importer skips any row with an empty cell. webSMLM writes an
-  empty cell where an optional value is missing (e.g. `z` for a failed z fit),
-  so such rows don't reach ThunderSTORM.
-- **Columns that are empty for some localizations are left out whole.**
-  ThunderSTORM skips every row that has an empty cell, so a CSV with blanks
-  would lose those localizations on import. An optional column (`z`, `sigma_z`,
-  `dist`, `x2`/`y2`, `D_coeff`, …) that has a value for only some localizations
-  is therefore not written, and the log names it (Save localisations, and the
-  CLI / `analyze()` log). Typical cases: `z` when some 3D fits failed;
-  `D_coeff`, which only tracks that pass the length filter have. A `.smlm` keeps
-  such columns (a missing value is NaN). `uncertainty` stays a core column and
-  is empty for a localization with no photons.
+- **Every column and every row is written.** Where a localization has no value,
+  the cell says `NaN`: `D_coeff` of a track below the length filter, `z` of a
+  failed 3D fit, `uncertainty` without photons above the background.
+  ThunderSTORM, Python, R and MATLAB read `NaN` as a missing number; ThunderSTORM
+  would skip a row with an empty cell. An optional column is left out only when
+  no localization has a value for it.
 - `z [nm]` only present for a real 3D result (a 3D fit method).
 - `sigma [nm]` is kept under that literal name (not `sigma_xy`, which the
   in-app table uses) specifically for ThunderSTORM compatibility.
@@ -4776,7 +4820,7 @@ Written by **Save localisations** (`exportCSV()`), ThunderSTORM-compatible:
   files from 0), or the position of its table in a `.smlm` with several tables (from 0; the log
   names them). Numbers are kept as they are, `-1` means none. Localizations of different
   channels are never merged (temporal clustering, the linking step of FRC) and never linked
-  into one track; the track table and **Save track data** have a `channel_id` too.
+  into one track; the track table and its CSV (`exportSptSummary()`) have a `channel_id` too.
 - `dist [nm]` is sSMLM-**Pair**-specific: the inter-order distance
   (see §2 sSMLM) — an INDEPENDENT column from `z [nm]`, never a substitute
   for it; `pairCore()` never sets `z`, so a paired-only export has `dist`
@@ -4826,7 +4870,7 @@ Written by **Save localisations** (`exportCSV()`), ThunderSTORM-compatible:
   applied inside the fit) — if gain is still 1 and offset 0 (i.e. never set),
   a warning is logged that the exported "photon" values are really raw ADU.
 
-**Other file types** — **Save localisations** also writes:
+**Other file types** — **Save data** also writes:
 
 - **`.smlm`** (`exportSmlm()`; ShareLoc / the SMLM file format 0.2): a ZIP with
   `manifest.json` and one binary table, the CSV's columns in the same units (nm,
@@ -4845,9 +4889,38 @@ Written by **Save localisations** (`exportCSV()`), ThunderSTORM-compatible:
   when it opens the file. Picasso discards any row with an empty cell when it opens a file, so a
   column that is missing for some localizations is left out whole, and the log
   says so; localizations at a negative x or y are discarded by Picasso as well.
-  Fields Picasso has no column for (angle, pairing, tracks, cells, `llr`, …) are
-  listed in the log: save a CSV or `.smlm` to keep them. The metadata holds the
-  pixel size, the camera frame size and the number of frames.
+  After **Track** or a segmentation, the file also has `track_id` and `cell_id`
+  (int32, −1 = none) and `cell_area`; Picasso opens a file with extra
+  columns. `D_coeff` is left out unless every
+  localization has one, because short tracks have none. The other fields without
+  a Picasso column (angle, pairing, `llr`, …) are listed in the log: save a CSV or
+  `.smlm` to keep them. The metadata holds the pixel size, the camera frame size,
+  the number of frames and **Frame time (s)** as set when saving.
+
+  With a segmentation mask, the file also holds everything about the cells, so that one
+  file describes the movie for programs that analyse the tracks and for **Load data**. Picasso ignores these parts, and drops
+  them when it saves the file again. A file without a mask has none of them.
+
+  | In the file | Content |
+  |---|---|
+  | `/segmentation` | The mask, int32, rows × columns, row 0 at the top. 0 = background, otherwise the number used in `cell_id`. It holds every cell, also those outside **Min./Max. cell area** or at the border, which have no localizations of their number. |
+  | `/segmentation_source` | The image the mask was made from, float32, same size; for an imported mask, the loaded source image. NaN = a pixel without data (a camera row or column left blank). Left out if there is no such image. |
+  | `/metadata`, first entry, key `webSMLM` | How the mask and the tracks were made, see below. |
+
+  ```json
+  "webSMLM": {
+    "layout": 1,
+    "segmentation": { "method": "watershed", "min_cell_area_px": 50, "max_cell_area_px": 900, "exclude_border_cells": true },
+    "tracking": { "search_range_nm": 800, "memory_frames": 0, "min_track_length": 5, "per_cell": true }
+  }
+  ```
+
+  `method` is `watershed`, `imported` or `model` with the model's name and version; `max_cell_area_px`
+  is `null` without a limit. `tracking` says how the tracks in the file were linked, whatever the
+  settings are when it is saved; it is left out without tracks, and when webSMLM doesn't know (tracks
+  loaded from a CSV). A localization at (`x`, `y`) lies in the mask pixel in column floor(x + 0.5) and row
+  floor(y + 0.5). Both arrays are stored in one block, uncompressed. The mask is the one
+  **Track** uses, never the live mask of single frames.
 
 Both load back through **Load data** (§1). The files are written by
 `buildSmlmBlob()` and `buildPicassoBlob()`; the HDF5 file is a minimal writer
@@ -4949,6 +5022,11 @@ by `pandas.to_hdf()` are refused with a message.
 - Positions stay in camera pixels: changing **Pixel size** later rescales the
   nm values (scale bar, export), not where the localizations are, unlike a CSV
   whose positions are in nm. Only a 1.0 file without a `Pixelsize` behaves like a CSV.
+- A segmentation in the file (see **Other file types** above) is put back: the mask, its source image,
+  **Min./Max. cell area** and **Exclude cells at the border**. The localizations keep the file's cell
+  and track numbers. It belongs to these localizations: loading other data drops it, and it replaces a
+  mask or source image loaded before. If the mask can't be read, the localizations are loaded without it and the log
+  says why. `analyze()` does not use a mask inside `config.file`: give it as `segmentationFile`.
 
 ---
 
@@ -5172,7 +5250,7 @@ const result = await window.webSMLM.analyze({
   `?autorun=1&sptFrameTime=...` URL. A saved Settings JSON with the old key
   gets the same treatment on load ([§4](#4-settings-json-format)). Remove
   once external scripts/settings have had time to migrate — new Save
-  settings/Save localisations always write the new `frametime` key.
+  settings/Save data always write the new `frametime` key.
 - `config.segmentationFile` (v0.11.6) — a `File`, not a `PARAMS` entry. Every
   localization gets its `cell_id`/`cell_area` from it (`-1` = in no cell), with or
   without `sptTrack`, so `tableFilters` can use `cell_id > 0`. Its
@@ -5184,7 +5262,8 @@ const result = await window.webSMLM.analyze({
   `config.calibrationFile` are; only frame 0 is read (a segmentation mask is
   a single image). A size mismatch against the loaded movie logs a warning
   but still proceeds. `config.segAreaMin`/`segAreaMax` (ordinary `PARAMS`
-  fields, default 50/no limit) gate which cells' localizations actually get
+  fields, default 50/no limit) and `config.segExcludeBorder` (default `true`: cells
+  that touch the image border are left out) gate which cells' localizations actually get
   tracked and numbered.
 - `config.segmentationModel` and `config.segmentationSource` — a `File` or
   `Blob` each (or a filename registered in the log terminal), not `PARAMS`
@@ -5301,11 +5380,12 @@ const result = await window.webSMLM.analyze({
   streamed chunk straight to `result.csv`, verbatim (not NDJSON-wrapped —
   see **Streaming per-record exports** below).
 - `config.exportLocFormats` — optional array, `['smlm']`, `['hdf5']` or both
-  (not a `PARAMS` entry): also builds the Save localisations files (§6) of the
+  (not a `PARAMS` entry): also builds the Save data files (§6) of the
   same localizations as the CSV. With `onRecord` they stream as
   `onRecord('smlm' | 'hdf5', [base64 chunk])` (the CLI writes `result.smlm` /
   `result.hdf5`; `--exportSmlm`, `--exportPicasso`); without it
   `analyze()` returns them as Blobs in `locFiles.smlm` / `locFiles.hdf5`.
+  With `segmentationFile` or `segmentationModel`, the `.hdf5` holds the mask too.
   Any other entry throws. On a CSV, `.smlm` or Picasso input, `pxnm` converts
   the nm values to pixels (the page's Pixel size field is not consulted).
 - `config.onRecord(kind, batch)` — optional, paired with the five flags
@@ -5372,7 +5452,7 @@ const result = await window.webSMLM.analyze({
   loaded from an existing `calibrationJson`.
 - `csvText`/`settingsText`/`logText` are ready-to-write strings — the same
   three artifacts (§4, §6) a UI session produces by hand via Save
-  settings/Save localisations/Export log, assembled without ever touching those
+  settings/Save data/Export log, assembled without ever touching those
   buttons. `csvText` is `null` instead of a truncated/broken string once the
   full CSV would exceed a safe per-string character count (measured
   directly against both Node's and Chrome's own V8: `2**29-24 =
@@ -5384,7 +5464,7 @@ const result = await window.webSMLM.analyze({
   that flag above.
 - `csvParts` is the same array `buildCsvText()` returns internally — ~5000-
   row string chunks, never joined into one string by this function.
-  Interactive **Save localisations** already builds its CSV export this same way
+  Interactive **Save data** already builds its CSV export this same way
   (`new Blob(parts, {...})`, MODULE: export) — a headless caller with a
   genuinely huge result should do the same rather than relying on `csvText`,
   which this function may leave `null` (see above) specifically for that
@@ -5818,7 +5898,8 @@ and `summary.json`'s `spt` field records `nTracks`/`nQualify`/`meanD`/
 tracking — a track can never cross a cell boundary. Only frame 0 is read (a
 segmentation mask is a single image); a size mismatch against `--file` logs
 a warning but still proceeds. `--segAreaMin`/`--segAreaMax` (ordinary
-`PARAMS` overrides, default 50/no limit) gate which cells' localizations
+`PARAMS` overrides, default 50/no limit) and `--segExcludeBorder` (default `true`, cells
+that touch the image border are left out) gate which cells' localizations
 actually get tracked. With or without `--sptTrack`, `result.csv` gains the
 `cell_id`/`cell_area` columns (`-1` = in no cell) — see
 [§8](#8-headless-api-window-websmlm)'s `config.segmentationFile`.
