@@ -102,27 +102,28 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2861  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3920  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4151  synthetic stack generator ("Simulate movie")
-    validation       7122  ground-truth scoring for simulated data ("Compare to GT")
-    detect           8060  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8317  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           9006  super-resolution accumulation, view, colour maps, plots
-    workers         11977  frame-parallel detect/fit worker pool
-    gpu             12783  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
-    export          15675  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  16270  astigmatic width-vs-z bead calibration
-    drift           16697  AIM and cross-correlation drift correction
-    locprecision    18646  NeNA and FRC
-    sSMLM           19827  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          20474  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22561  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             24191  single-particle tracking and diffusion coefficients
-    pipeline        26927  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   27885  Micro-Manager/pycromanager bridge (experimental)
-    table           31454  localizations table, filters, histograms, clustering
-    headless API    32101  window.webSMLM.analyze()/analyzeBatch()
+    params           2998  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           4057  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4288  synthetic stack generator ("Simulate movie")
+    validation       7259  ground-truth scoring for simulated data ("Compare to GT")
+    detect           8197  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8454  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           9143  super-resolution accumulation, view, colour maps, plots
+    workers         12114  frame-parallel detect/fit worker pool
+    gpu             12920  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
+    export          15812  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  16407  astigmatic width-vs-z bead calibration
+    drift           16834  AIM and cross-correlation drift correction
+    locprecision    18784  NeNA and FRC
+    sSMLM           19965  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          20612  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22699  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             24329  single-particle tracking and diffusion coefficients
+    pipeline        27065  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   28024  Micro-Manager/pycromanager bridge (experimental)
+    table           31603  localizations table, filters, histograms, clustering
+    headless API    32250  window.webSMLM.analyze()/analyzeBatch()
+    assistant       32830  offline guide, measurements, reviewed actions and optional model requests
   ============================================================================
 -->
 <html lang="en">
@@ -1763,6 +1764,56 @@ X.B(E,Y);return E}return J}())
     .sidebar{padding:14px}
     .modal{padding:18px 16px}
   }
+  /* The assistant stays beside the sidebar so Show me can point to the actual control. */
+  #assistantBtn{display:flex;align-items:center;gap:5px;height:var(--icon-size);color:var(--accent);border-color:var(--line);font-size:12px;font-weight:600}
+  #assistantBtn[aria-expanded=true]{background:var(--accent-tint);border-color:var(--accent)}
+  #assistant[hidden],#assistant [hidden]{display:none}
+  #assistant{position:fixed;z-index:46;top:var(--header-h,56px);bottom:14px;right:14px;width:min(398px,calc(100vw - 28px));
+    display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:12px;
+    box-shadow:0 12px 40px var(--shadow);overflow:hidden;font-size:13px;line-height:1.55}
+  #assistant button{width:auto;margin:0;padding:5px 9px}
+  #assistant button:focus-visible,#assistant :is(input,textarea,select):focus-visible,.ai-point{outline:2px solid var(--accent);outline-offset:2px}
+  #assistant h2{flex:1;font-size:15px;margin:0}
+  #assistant h3{margin:0 0 4px;font-size:14px}
+  #assistant p{margin:0 0 10px}
+  #assistant :is(input:not([type=checkbox]),textarea,select){background:var(--bg);color:var(--fg);border:1px solid var(--line);
+    border-radius:6px;min-width:0;width:100%;padding:7px 8px;font-size:13px}
+  #assistant textarea{resize:vertical;max-height:24vh;display:block}
+  #assistant small,.ai-note{display:block;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+  .ai-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .ai-head{padding:10px 12px;border-bottom:1px solid var(--line)}
+  #assistant .ai-icon{padding:0 6px;font-size:18px;line-height:26px}
+  .ai-scroll{overflow:auto;overscroll-behavior:contain;min-height:0;flex:1;padding:15px}
+  #aiSettings label{display:block;margin:10px 0 3px}
+  #aiSettings input[type=checkbox],#aiLive input{vertical-align:middle}
+  #aiSettings .ai-line{margin-top:7px}
+  #aiLive{background:var(--surface);padding:10px 12px;border-bottom:1px solid var(--line);overflow:auto;max-height:36%}
+  #aiMetrics{font-variant-numeric:tabular-nums;margin:4px 0}
+  #aiWelcome{padding:6px 0}
+  #aiWelcome .ai-menu{display:grid;gap:6px;margin:14px 0}
+  #assistant .ai-menu button{display:flex;justify-content:space-between;text-align:left;padding:9px 12px;background:var(--bg);border-color:var(--line);font-size:13px}
+  #assistant .ai-menu button:hover{border-color:var(--accent)}
+  .ai-menu button::after{content:'→';color:var(--accent)}
+  #aiLog>div{overflow-wrap:anywhere;white-space:pre-wrap;padding:11px 0}
+  #aiLog .ai-user{background:var(--accent-tint);padding:8px 11px;margin:6px 0 4px 12%;border-radius:9px 9px 2px 9px}
+  #aiLog small{font-weight:600;margin-bottom:4px;color:var(--accent)}
+  #aiLog .ai-line{margin-top:8px}
+  #aiComposer{padding:10px 12px 12px;border-top:1px solid var(--line)}
+  #aiComposer .ai-line{margin-top:8px}
+  #aiStatus{flex:1;min-width:80px}
+  #aiPromptInfo{margin-bottom:6px}
+  #aiSettings code{overflow-wrap:anywhere}
+  @media(min-width:1200px){
+    body.ai-open .wrap{margin-right:412px}
+  }
+  @media(max-width:540px){
+    .header-actions{flex-wrap:wrap;flex-shrink:1}
+  }
+  @media(max-width:860px){
+    .header-actions{margin-left:auto}
+    #assistant{top:auto;bottom:0;right:0;width:100%;height:min(78dvh,710px);border-radius:12px 12px 0 0}
+    #assistant :is(input:not([type=checkbox]),textarea,select){font-size:16px}
+  }
 </style>
 <!-- Sets [data-theme] before first paint so a stored light/contrast theme
      doesn't flash dark; applyTheme() sets it again later. Blocked storage:
@@ -1786,7 +1837,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.5 · proof-of-concept</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.6-dev · build 2027-01-01a</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -1796,8 +1847,94 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
       <button id="themeContrastBtn" class="theme-btn" title="High-contrast theme" aria-label="High-contrast theme">◐</button>
     </div>
     <button id="layoutToggleBtn" class="logbtn" title="Switch to stacked panels (full-width, one above the other)">Stack panels</button>
+    <button id="assistantBtn" class="logbtn" aria-expanded="false" aria-controls="assistant" title="Ask about webSMLM or analyse data locally">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M6.5 2.5Q7 8 12 9Q7 9.5 6.5 15Q6 9.5 1 9Q6 8 6.5 2.5Z"/><path d="M12.5 0v5M10 2.5h5"/></svg>AI assistant</button>
   </div>
 </header>
+<section id="assistant" hidden aria-labelledby="aiHeading">
+  <div class="ai-line ai-head">
+    <h2 id="aiHeading">AI assistant</h2>
+    <button id="aiSetup" aria-controls="aiSettings" aria-expanded="false">Model settings</button>
+    <button id="aiClose" class="ai-icon" aria-label="Close assistant" title="Close assistant (Esc)">×</button>
+  </div>
+  <div class="ai-scroll" id="aiSettings" hidden>
+    <label for="aiProvider">Answer with</label>
+    <select id="aiProvider">
+      <option value="guide">Offline guide · no model</option>
+      <option value="local">Local model · OpenAI-compatible</option>
+      <option value="gateway">HTTPS gateway · OpenAI-compatible</option>
+      <option value="chatgpt">ChatGPT plan</option>
+      <option value="openai">OpenAI API</option>
+      <option value="claude">Claude API</option>
+    </select>
+    <p id="aiSetupNote" class="ai-note"></p>
+    <div id="aiAddress" hidden>
+      <label for="aiBase">API base URL</label>
+      <input id="aiBase" type="url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:11434/v1">
+      <label for="aiToken">Endpoint token, if required</label>
+      <input id="aiToken" type="password" autocomplete="off" spellcheck="false" placeholder="Only for this tab">
+      <small>Use a limited token for a trusted service. Keep cloud API keys in the local helper.</small>
+    </div>
+    <div id="aiAuth" hidden>
+      <label id="aiProfilesLabel" for="aiProfiles" hidden>ChatGPT account</label>
+      <select id="aiProfiles" hidden></select>
+      <div class="ai-line"><button id="aiSignIn">Continue with ChatGPT</button><button id="aiSignOut" hidden>Sign out</button></div>
+      <small id="aiAccount"></small>
+      <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage usage</a>
+    </div>
+    <div id="aiModelFields" hidden>
+      <label><input id="aiAllow" type="checkbox"> Allow requests to <strong id="aiDestination"></strong></label>
+      <small>List models contacts the service. Send shares your question, relevant guide text and up to three recent exchanges with this model. No files, pixels or coordinates are attached. Provider charges may apply.</small>
+      <label for="aiModel">Model</label>
+      <input id="aiModel" list="aiModels" autocomplete="off" spellcheck="false" placeholder="Enter a model ID or list available models">
+      <datalist id="aiModels"></datalist>
+      <select id="aiPlanModel" hidden aria-label="ChatGPT model"></select>
+      <div class="ai-line"><button id="aiList">List models</button><span class="ai-note" id="aiListStatus" role="status"></span></div>
+      <label for="aiEffort">Reasoning effort</label>
+      <select id="aiEffort"><option value="">Model default</option><option>none</option><option>minimal</option><option>low</option><option>medium</option><option>high</option><option>xhigh</option></select>
+      <small id="aiEffortHint">Only override if your model supports it.</small>
+      <label><input id="aiContext" type="checkbox"> Include analysis summary in questions</label>
+      <small>When enabled, each message includes current settings, counts and the latest local check. Preview below.</small>
+      <small id="aiSummary"></small>
+    </div>
+    <div class="ai-line"><button class="primary" id="aiDone">Done</button><button id="aiReset">Use offline guide</button></div>
+    <small id="aiError" role="alert"></small>
+  </div>
+  <div id="aiLive" hidden>
+    <div class="ai-line"><strong>Live quality</strong><button data-ai="live">Stream controls</button><button id="aiWatchStop">Stop watching</button></div>
+    <label><input type="checkbox" id="aiLiveTune"> Set k once on the next stream’s first chunk</label>
+    <div id="aiMetrics" class="ai-note"></div>
+    <small>Local only · No microscope commands</small>
+  </div>
+  <div id="aiThread" class="ai-scroll">
+    <div id="aiWelcome">
+      <h3>What would you like to do?</h3>
+      <p class="ai-note" id="aiWelcomeNote">Search the built-in guide or work with your data. Analysis runs in this browser.</p>
+      <div class="ai-menu">
+        <button data-ai="tour">Walk me through webSMLM</button>
+        <button data-ai="load">Load data…</button>
+        <button data-ai="inspect">Check focus and detection</button>
+        <button data-ai="drift">Compare drift settings</button>
+        <button data-ai="auto">Auto analyse a movie</button>
+        <button data-ai="segmentation">Show segmentation controls</button>
+        <button data-ai="watch">Monitor live frames</button>
+      </div>
+    </div>
+    <div id="aiLog" role="log" aria-label="Assistant conversation"></div>
+  </div>
+  <div id="aiComposer">
+    <small id="aiPromptInfo" hidden></small>
+    <textarea id="aiQuestion" aria-label="Ask the assistant" rows="2" maxlength="2400" placeholder="How do I segment cells?"></textarea>
+    <div class="ai-line">
+      <span id="aiStatus" class="ai-note" role="status">Offline guide</span>
+      <button id="aiHome" title="Show local tools">Tools</button>
+      <button id="aiClear" title="Clear the conversation">Clear</button>
+      <button id="aiCancel" hidden>Cancel</button>
+      <button id="aiSend" class="primary">Ask</button>
+    </div>
+    <small id="aiUsage" hidden>Using ChatGPT plan · <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage usage</a></small>
+  </div>
+</section>
 <div id="dropPad" aria-hidden="true"><strong id="dropPadTitle"></strong><span id="dropPadHint"></span></div>
 <div id="compatNotice" role="status" aria-live="polite" hidden><span id="compatNoticeText"></span><button type="button" id="compatNoticeClose" title="Dismiss this notice" aria-label="Dismiss this notice">×</button></div>
 <div id="segBusy" role="status" aria-live="polite" hidden><i aria-hidden="true"></i><span id="segBusyText"></span></div>
@@ -18521,6 +18658,7 @@ async function correctDrift(){
     }
     driftPlotMode='frame';   // a fresh correction always opens on the default view, not wherever a previous session's toggle left it
     drawDriftCurve();
+    return !stopped;
   }catch(err){ log(`!!! Drift correction failed: ${err.name}: ${err.message}`); }
   finally{ stopRequested=false; busyEnd(busy); setProg(null); }
 }
@@ -25508,7 +25646,7 @@ const SEG_MODELS_URL='https://github.com/HohlbeinLab/webSMLM/tree/main/models/se
 // The models in the repo's models/segmentation folder, which GitHub Pages serves next to webSMLM.html. Under Load model a
 // small download button per model (#segBundledRow) is shown while the page comes from http(s) (a file:// page cannot fetch
 // them; it keeps the link above) and no loaded or remembered copy has that file name. Its click asks first (loadBundledSegModel():
-// the app's only request of its own, never made without that accepted warning), then loads the file as Load model does.
+// the request is made only after that warning is accepted), then loads the file as Load model does.
 // A new bundled model is one more entry here (mb: its size).
 const SEG_BUNDLED_MODELS=[{file:'rod-bf-unet16-2.0.0.safetensors', label:'Rod bacteria BF 2.0.0', mb:4}];
 function segBundledAvailable(){ return /^https?:$/.test(location.protocol); }
@@ -26207,7 +26345,7 @@ function segLiveEndsFor(reason){
 function changeApplySegmentation(){
   const on=$('applySegmentation').checked;
   syncSegRows();
-  if(on) runAutoSegmentation();
+  if(on) return runAutoSegmentation();
   else{ segLiveStop(); segJob++; segPending=false; clearSegmentationResult(true); }
 }
 // Apply segmentation (segApplyBtn): switches the segmentation on and segments what the rule of runAutoSegmentation() names
@@ -26215,8 +26353,8 @@ function changeApplySegmentation(){
 // a click segments again at once.
 function applySegmentationNow(){
   if(!segApplyPossible()){ log('!!! Apply segmentation: nothing to segment — load a movie, an image or a CSV with a source image (Load source image), or import a mask with Load segm. image.'); return; }
-  if(!$('applySegmentation').checked){ $('applySegmentation').checked=true; changeApplySegmentation(); }
-  else runAutoSegmentation();
+  if(!$('applySegmentation').checked){ $('applySegmentation').checked=true; return changeApplySegmentation(); }
+  return runAutoSegmentation();
 }
 // Something Apply segmentation can segment: a source image, a loaded movie or image, or (a model, live) a streaming session.
 function segApplyPossible(){
@@ -27870,6 +28008,7 @@ async function run(){
     // now that lastResult exists so locsForFrame() can index them
     if(r.lastFrame) drawRaw(r.lastFrame,r.w,r.h,r.lastSpots, r.lastFrameIdx>=0?locsForFrame(r.lastFrameIdx):null);
     if(groundTruth) log(`Ground-truth emitters in structure: ${groundTruth.length}.`);
+    return {stopped:r.stopped, count:r.locs.length};
   }catch(err){
     log(`!!! Run failed: ${err.name}: ${err.message}`);
     const r=err.partial;
@@ -27983,13 +28122,17 @@ function startLiveStreamingSession(){
 async function liveStreamPushChunkFile(file){
   // The first chunk arms the session (no separate Start).
   if(!liveStreamState || !liveStreamState.active) startLiveStreamingSession();
-  const cfg=liveStreamState.cfg;
+  const session=liveStreamState, cfg=session.cfg;
   // Per-chunk loader/runCore() log lines would flood the log; forward only
   // '!!!' warnings. A periodic milestone line replaces them.
   const quietLog=m=>{ if(/!!!/.test(m)) log(m); };
   const chunkStack=await loadTiffFile(file, quietLog);
   // First chunk: set the Contrast range from this acquisition's data.
-  if(liveStreamState.chunkCount===0) await estimateRawContrastRange(chunkStack);
+  if(session.chunkCount===0) await estimateRawContrastRange(chunkStack);
+  if(aiWatching && $('aiLiveTune').checked && !session.aiDecision && !session.chunkCount && session===liveStreamState){
+    const [frame]=await chunkStack.getFrames(0,1);
+    if(session===liveStreamState) aiLiveSample(session,frame,chunkStack.w,chunkStack.h,true);
+  }
   const r=await runCore(cfg, chunkStack, {zcal:liveStreamState.zcal, wcal:liveStreamState.wcal}, {onLog:quietLog});
   const offset=liveStreamState.frameOffset;
   for(const L of r.locs) L.frame+=offset;   // keep frame numbers meaningful across the whole streamed acquisition, not just this chunk
@@ -28051,6 +28194,8 @@ async function liveStreamPushChunkFile(file){
   $('liveStreamScrubTotal').textContent=` / ${liveStreamState.frameOffset.toLocaleString()}`;
   // Repaint the raw panel only while following the newest frame.
   if(liveStreamState.followLive) liveStreamShowRawFrame(liveStreamState.frameOffset-1);
+  if(aiWatching && session===liveStreamState) aiLiveSample(session,chunkFrames[chunkFrames.length-1],r.w,r.h,false);
+  $('aiLiveTune').disabled=session.active;
   if(liveStreamState.active) $('liveStreamStatus').textContent=`Streaming — ${liveStreamState.frameOffset} frames · ${liveStreamState.chunkCount} chunks · ${liveStreamState.allLocs.length.toLocaleString()} locs`;
   return {chunkFrames:chunkStack.n, chunkLocs:r.locs.length, totalFrames:liveStreamState.frameOffset, totalLocs:liveStreamState.allLocs.length};
 }
@@ -28175,6 +28320,8 @@ function endLiveStreamingSession(){
   // Keep liveStreamState (history stays scrubbable); .active gates new chunks. The retained frames keep their masks and live mode
   // goes on for them while they are scrubbed (liveStreamKept()); a new session, Clear or a fresh load ends that (segLiveReset()).
   liveStreamState.active=false; liveStreamState.kept=true;
+  $('aiLiveTune').disabled=false;
+  if(aiWatching){ $('aiMetrics').textContent='Stream ended. '+$('aiMetrics').textContent; $('aiLiveTune').checked=false; }
   syncSegSourceInfo();
   if(liveStreamState.idleTimer){ clearTimeout(liveStreamState.idleTimer); liveStreamState.idleTimer=null; }
   $('liveStreamStatus').textContent='Not streaming.';
@@ -28190,6 +28337,8 @@ function clearLiveStreamingLocalizations(){
   if(!liveStreamState) return;
   log(`Live streaming: cleared ${liveStreamState.allLocs.length.toLocaleString()} localizations across ${liveStreamState.frameOffset.toLocaleString()} frames — reconstruction restarted from empty${liveStreamState.active?' (stream stays connected/armed, new chunks keep accumulating from frame 1)':''}.`);
   liveStreamState.allLocs=[]; liveStreamState.frameOffset=0; liveStreamState.chunkCount=0;
+  liveStreamState.aiPeak=0;
+  if(aiWatching) $('aiMetrics').textContent='Waiting for the next chunk.';
   liveStreamState.rawFrames=[]; liveStreamState.rawFrameBaseIdx=0; liveStreamState.rawFrameCap=null;
   liveStreamState.followLive=true; liveStreamState.lastChunkAt=0; liveStreamState.chunkIntervalMs=null;
   lastResult=null; srFull=null; clearTableState(); lastDrift=null; clearPairingState(); clearTrackState();
@@ -31342,7 +31491,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.5 · proof-of-concept — Save data as Picasso .hdf5 also stores the segmentation mask with its source image, and Load data puts both back. The reconstruction is updated about every second during a Localize, also in 3D. The simulated microtubule cells are new: every cell field seed gives a different field than before.`);
+log(`webSMLM v0.14.6-dev · build 2027-01-01a — AI assistant offers local guidance, frame checks and drift comparisons. Connecting a language model is optional. Segmentation supports flow tracking and contract 2.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -32677,8 +32826,788 @@ async function runAutorun(){
 }
 window.webSMLM.runAutorun = runAutorun;   // exposed so a driving script can trigger/re-trigger it explicitly too
 
+/* ===========================================================================
+   MODULE: assistant — optional, tab-local. Models can suggest named actions, never call code.
+   =========================================================================== */
+// Focus is a relative sharpness proxy for comparable images, not z or a stage command. A central
+// crop bounds work per frame. Neighbouring-pixel covariance rejects featureless/noise-only fields.
+// Two-pixel differences divided by variance remove uniform background and multiplicative gain.
+function aiFrameSample(img,w,h,cfg,tune){
+  const W=Math.min(192,w), H=Math.min(192,h), x0=(w-W)>>1, y0=(h-H)>>1;
+  if(W<12 || H<12 || !img || img.length!==w*h) return null;
+  const a=new Float32Array(W*H);
+  let sum=0;
+  for(let y=0;y<H;y++) for(let x=0;x<W;x++){
+    const v=img[(y+y0)*w+x+x0];
+    if(!Number.isFinite(v)) return null;
+    sum+=v; a[y*W+x]=v;
+  }
+  const mean=sum/a.length;
+  let variance=0, cov=0, slope=0;
+  for(let y=1;y<H-1;y++) for(let x=1;x<W-1;x++){
+    const i=y*W+x, v=a[i]-mean;
+    variance+=v*v; cov+=v*(a[i+1]+a[i+W]-2*mean);
+    slope+=(a[i-1]-a[i+1])**2+(a[i-W]-a[i+W])**2;
+  }
+  if(!(variance>0 && cov>0.6*variance)) return null;
+  const {sigma,exactBP,mode,k,border}=liveStreamDetectParamsFromCfg(cfg);
+  if(2*border>=Math.min(W,H)) return null;
+  const peaks=(pixels,thr)=>detectSpots(pixels,W,H,sigma,exactBP,mode,thr,border).maxima.length;
+  const spots=peaks(a,k), trials=[];
+  // A sign-reflected control tests for background extrema. It is conservative around bright spots
+  // with negative filter sidelobes. These are counts of candidates, never a measured false-positive rate.
+  if(tune && mode!=='box'){
+    const negative=a.map(v=>2*mean-v);
+    for(const level of [3,3.5,4,4.5,5,5.5,6]){
+      const thr=cfg.detection_noise==='median'?{median:level}:level;
+      trials.push({level,positive:peaks(a,thr),negative:peaks(negative,thr)});
+    }
+  }
+  return {score:slope/(4*variance),spots,trials};
+}
+function aiPickThreshold(rows){
+  if(!rows.length) return null;
+  for(let j=0;j<rows[0].trials.length;j++){
+    let positive=0,negative=0;
+    for(const row of rows){ positive+=row.trials[j].positive; negative+=row.trials[j].negative; }
+    if(positive>=Math.max(5,rows.length) && negative<=positive*0.05)
+      return {k:rows[0].trials[j].level,positive,negative};
+  }
+  return null;
+}
+function aiDetectionConfig(){
+  return {...detParams(),psf:paramValue('psf'),winr:paramValue('winr'),ftmEnabled:paramValue('ftmEnabled'),
+    method:paramValue('method'),localize3D:paramValue('localize3D'),first:$('fitFirstFrame').value,last:$('fitLastFrame').value};
+}
+async function aiInspect(signal){
+  const st=stack, cfg=aiDetectionConfig(), rows=[], epoch=_sessionEpoch;
+  const first=Math.max(0,Number(cfg.first||1)-1), last=Math.min(st.n,Number(cfg.last||st.n))-1;
+  if(last<first || !Number.isInteger(first) || !Number.isInteger(last)) throw Error('Check First frame and Last frame in Localisation.');
+  const n=Math.min(17,last-first+1), tune=!cfg.ftmEnabled && !calFixedPts;
+  for(let j=0;j<n;j++){
+    aiCheck(signal,epoch);
+    const i=first+Math.round((last-first)*j/Math.max(1,n-1));
+    const [frame]=await st.getFrames(i,i+1);
+    const row=aiFrameSample(frame,st.w,st.h,cfg,tune);
+    if(row) rows.push({...row,i});
+    if(j%3===2) await tick();
+  }
+  aiCheck(signal,epoch);
+  if(_busy.length || stack!==st || JSON.stringify(cfg)!==JSON.stringify(aiDetectionConfig())) throw Error('Movie or detection settings changed. Check again.');
+  const best=rows.reduce((b,r)=>!b||r.score>b.score?r:b,null);
+  const choice=aiPickThreshold(rows);
+  let report='Sampled '+n+' raw frame'+(n===1?'':'s')+' · central '+Math.min(st.w,192)+' × '+Math.min(st.h,192)+' px.\n';
+  if(best){
+    report+='Highest sharpness in this sample at frame '+(best.i+1)+' ('+best.score.toFixed(3)+', '+best.spots+' candidates at current settings).';
+    report+='\nCompare only similar scenes. Noise or blinking can shift the peak. This does not measure optical focus or z.';
+  }else report+='No comparable structure. Check the field, contrast and focus before localizing.';
+  if(choice) report+='\nTry k = '+choice.k+' · '+choice.positive+' peaks vs '+choice.negative+' in the reflected control. Lowest tested k with ≤5% as many control peaks. Check the raw overlay for missed or spurious spots.';
+  else report+='\nThreshold unchanged. '+(!tune?'Raw previews cannot tune temporal filtering or fixed bead positions.':cfg.detFilter==='box'?'The box filter uses an intensity cutoff.':'Insufficient peak evidence for automatic selection.');
+  return {best,choice,report,cfg};
+}
+
+// Fit only the training subset. Score agreement of early and late held-out localizations with
+// cosine similarity of 30 nm count grids, averaged over four grid offsets to reduce bin-edge bias.
+function aiOverlap(test,px,frame0,n,d){
+  let total=0;
+  for(const ox of [0,0.5]) for(const oy of [0,0.5]){
+    const a=new Map(), b=new Map();
+    for(const p of test){
+      const f=p.frame-frame0, target=f<n/2?a:b;
+      const x=Math.floor((p.x+(d?d.fdx[f]:0))*px/30+ox), y=Math.floor((p.y+(d?d.fdy[f]:0))*px/30+oy);
+      const key=x+','+y;
+      target.set(key,(target.get(key)||0)+1);
+    }
+    let dot=0,aa=0,bb=0;
+    for(const [key,v] of a){ aa+=v*v; dot+=v*(b.get(key)||0); }
+    for(const v of b.values()) bb+=v*v;
+    total+=dot/Math.sqrt(aa*bb)||0;
+  }
+  return total/4;
+}
+async function aiDriftStudy(signal){
+  const {locs,px}=lastResult, epoch=_sessionEpoch, train=[],test=[], roi=paramValue('driftRoi');
+  let first=Infinity,last=-Infinity;
+  // Bound memory independently of the size of the table. Use original, uncorrected x,y on reruns.
+  const step=Math.max(1,Math.ceil(locs.length/24000));
+  for(let i=0;i<locs.length;i+=step){
+    const L=locs[i], x=L.x0??L.x, y=L.y0??L.y, frame=L.frame;
+    if(!Number.isFinite(x+y) || !Number.isSafeInteger(frame)) continue;
+    first=Math.min(first,frame); last=Math.max(last,frame);
+    (mix32(i/step)%3===0?test:train).push({x,y,frame});
+  }
+  const n=last-first+1;
+  if(train.length<120 || test.length<50 || n<15 || !(px>0) || n>100000 || roi>300)
+    return {report:'No AIM comparison. Use at least 15 frames with about 200 localizations, up to 100,000 frames and a search radius ≤300 nm. Check pixel size and sampling.'};
+  const base=Math.max(5,Math.round(n/40)*5), windows=[...new Set([Math.max(5,Math.round(base/10)*5),base,base*2,paramValue('driftSeg')])]
+    .filter(w=>w<=2000 && w<=n/3 && Math.ceil(n/w)<=64);
+  const baseline=aiOverlap(test,px,first,n,null), results=[];
+  for(const w of windows){
+    aiCheck(signal,epoch);
+    const d=await aimDrift2D(train,n,px,w,15,roi,100,first,()=>{},()=>signal.aborted||staleEpoch(epoch));
+    aiCheck(signal,epoch);
+    if(d.nSeg>=3) results.push({w,score:aiOverlap(test,px,first,n,d)});
+  }
+  if(_busy.length || lastResult?.locs!==locs || lastResult.px!==px || paramValue('driftRoi')!==roi) throw Error('Data or search radius changed. Compare again.');
+  const best=results.sort((a,b)=>b.score-a.score)[0];
+  const recommend=best && best.score>baseline+0.02;
+  const report='AIM x/y · '+train.length+' points for fitting, '+test.length+' held out, ±'+roi+' nm.\nEarly/late overlap (30 nm bins, higher is better)\nUncorrected  '+baseline.toFixed(3)+
+    results.map(v=>'\n'+v.w+' frames  '+v.score.toFixed(3)).join('')+
+    (recommend?'\nTry '+best.w+' frames if the sample is stationary.':'\nNo clear improvement (>0.02). Keep the original coordinates.')+
+    ' Motion or changing structure can mimic drift. No coordinates changed.';
+  return {report,window:recommend?best.w:null};
+}
+
+// Live work is synchronous and bounded. No model request, promise queue or retained frame copy.
+// An optional one-shot choice is made before the first runCore, then fixed for the acquisition.
+function aiLiveSample(session,frame,w,h,first){
+  if(!aiWatching || !session.active) return;
+  const t=performance.now(), tune=first && $('aiLiveTune').checked;
+  if(!tune && first) return;
+  try{
+    const cfg=session.cfg, m=aiFrameSample(frame,w,h,cfg,tune), id=DET_THR[cfg.detFilter];
+    if(tune){
+      const pick=m && aiPickThreshold([m]);
+      if(pick) cfg[id]=pick.k;
+      session.aiDecision=(pick?'Auto selected k = '+pick.k+' ('+pick.positive+' peaks, '+pick.negative+' control)':'No reliable k, kept current setting')+' for this stream.';
+      $('aiLiveTune').checked=false;
+      log('Live quality · '+session.aiDecision);
+    }else{
+      if(m) session.aiPeak=Math.max(session.aiPeak||0,m.score);
+      const ms=performance.now()-t;
+      session.aiMeasurement=m?{frame:session.frameOffset,score:m.score,spots:m.spots}:null;
+      $('aiMetrics').textContent='Frame '+session.frameOffset+' · '+(m?'sharpness '+m.score.toFixed(3)+' (peak '+session.aiPeak.toFixed(3)+') · '+m.spots+' candidates':'no comparable structure')+
+        ' · '+ms.toFixed(2)+' ms for this check.\n'+(session.aiDecision||'Using stream settings.');
+    }
+  }catch{ $('aiMetrics').textContent='Quality check unavailable. Streaming continues.'; }
+}
+
+const AI_SECTIONS={
+  locate:['locBox','Localisation'],render:['renderBox','Rendering'],correction:['driftBox','Drift & precision'],
+  live:['memBox','Streaming'],calibrate:['calibBox','3D calibration'],simulation:['simBox','Simulation'],
+  validation:['validationBox','Validation'],spectral:['sSmlmBox','sSMLM'],fret:['smfretBox','smFRET'],
+  segmentation:['segBox','Segmentation'],tracking:['sptBox','Tracking'],pixel:['pxnm','Pixel size']
+};
+const AI_ACTIONS={
+  tour:'Guided tour',load:'Load data…',inspect:'Check focus and detection',drift:'Compare drift settings',
+  auto:'Auto analyse',watch:'Monitor live frames',localize:'Localize',segment:'Apply segmentation',
+  estimate:'Estimate gain and offset',table:'View data',guide:'Quick guide',quality:'Compute FRC',
+  source:'Load source image…',demo:'Simulate movie',truth:'Compare to ground truth',settings:'Model settings'
+};
+const AI_NUMBERS=['detection_wavelet_thr','detection_DoG_thr','detection_box_thr','winr','psf','mag','driftSeg','driftRoi'];
+let aiWatching=false, aiJob=null, aiHistory=[], aiPointed=null, aiDocs=null, aiMeasurement=null;
+function aiCheck(signal,epoch){
+  if(signal.aborted || staleEpoch(epoch) || liveStreamState?.active) throw Error('Stopped or data changed. Run the check again.');
+}
+function aiNamed(label,action){ return {label,action}; }
+function aiSay(body,buttons=[],source='webSMLM'){
+  $('aiWelcome').hidden=true;
+  const entry=document.createElement('div'), label=document.createElement('small');
+  label.textContent=source; entry.append(label,document.createTextNode(body));
+  if(buttons.length){
+    const row=document.createElement('div'); row.className='ai-line';
+    for(const choice of buttons){
+      const b=document.createElement('button');
+      if(typeof choice==='string'){
+        b.dataset.ai=choice;
+        b.textContent=AI_ACTIONS[choice] || 'Show '+AI_SECTIONS[choice][1];
+      }else{
+        b.textContent=choice.label;
+        b.addEventListener('click',()=>aiPerform(choice.action));
+      }
+      row.append(b);
+    }
+    entry.append(row);
+  }
+  $('aiLog').append(entry);
+  while($('aiLog').childElementCount>80) $('aiLog').firstChild.remove();
+  $('aiThread').scrollTop=$('aiThread').scrollHeight;
+  return entry;
+}
+function aiPoint(id){
+  const el=$(id);
+  if(isMobileViewport()) aiToggle(false);
+  if(document.body.classList.contains('side-hidden') && !document.body.classList.contains('side-float')) $('sideToggle').click();
+  for(let p=el;p;p=p.parentElement) if(p.tagName==='DETAILS') p.open=true;
+  if(id==='memBox'){ $('liveStreamEnabled').checked=true; refreshLiveStreamEnabledUI(); }
+  const target=el.tagName==='DETAILS'?el.querySelector('summary'):el;
+  aiPointed?.classList.remove('ai-point');
+  aiPointed=target; target.classList.add('ai-point');
+  target.scrollIntoView({block:'center'}); target.focus({preventScroll:true});
+  setTimeout(()=>target.classList.remove('ai-point'),5200);
+}
+function aiTour(i=0){
+  const steps=[
+    ['loadBtn','Load a stack or localization table. To practise with known positions, simulate a movie.',['load','demo']],
+    ['pxnm','Check the camera pixel size at the sample and the frame time against acquisition metadata.',['pixel']],
+    ['locBox','Choose the fit method. Inspect green candidate boxes on several frames before running.',['inspect','calibrate']],
+    ['runBtn','Localize fits the selected frame range and renders the accepted positions.',['localize']],
+    ['driftBox','Check drift only for stationary structure. Review the reconstruction, precision and table before saving.',['drift','render','table']]
+  ];
+  const [id,body,actions]=steps[i];
+  aiSay(body,[aiNamed('Show me',()=>aiPoint(id)),...actions,...(steps[i+1]?[aiNamed('Next →',()=>aiTour(i+1))]:['guide'])],'Guide · '+(i+1)+' of '+steps.length);
+}
+// Index only authored help, never the log, terminal, current table, imported file names or model metadata.
+function aiGuideIndex(){
+  const entries=[];
+  const add=(section,title,body,lead='')=>{
+    const clean=body.replace(/\s+/g,' ').trim();
+    if(clean.length>5) entries.push({section,title,body:clean,lead:lead.toLowerCase(),terms:new Set(aiWords(clean))});
+  };
+  for(const hint of document.querySelectorAll('.sidebar .hint[id^="hint-"]')){
+    const box=hint.closest('details'), title=box.querySelector('summary').textContent.trim();
+    const section=Object.keys(AI_SECTIONS).find(key=>hint.closest('#'+AI_SECTIONS[key][0]));
+    if(!section) continue;
+    for(const node of hint.querySelectorAll('li,p')){
+      if(node.parentElement.closest('li,p')) continue;
+      add(section,title,node.textContent,node.querySelector('b')?.textContent||'');
+    }
+  }
+  for(const li of document.querySelectorAll('#helpModal ol li')) add('guide','Quick guide',li.textContent,li.querySelector('b')?.textContent||'');
+  for(const id of ['pxnm','frametime','loadBtn','saveBtn','saveImgBtn','tableBtn','runBtn','stopBtn','genBtn']){
+    const el=$(id);
+    add(id==='pxnm'||id==='frametime'?'pixel':'guide','Controls',_btnTitles.get(el)?.own||el.title||el.closest('label').title,el.textContent);
+  }
+  for(const id of AI_NUMBERS){
+    const p=PARAMS[id], section=id==='mag'?'render':id.startsWith('drift')?'correction':'locate';
+    const note=$(id).closest('label')?.title || $(id).title;
+    add(section,'Parameter reference',p.label+' · '+p.min+' to '+p.max+', step '+p.step+', default '+p.default+'. '+(note||''),p.label);
+  }
+  add('locate','Localisation',$('liveUpdateRow').title,'real time live updates');
+  add('correction','Drift correction','AIM stands for adaptive intersection maximization. It estimates shifts between segments by maximizing the overlap of localized points. Choose a search radius that covers the drift between segments.','aim');
+  add('correction','Drift correction','Correct drift works on localizations. Choose the method in Drift correction & precision, click Correct drift and inspect Show drift. Each run starts from the original coordinates. AIM (adaptive intersection maximization) aligns groups of localizations. Only interpret motion as drift for stationary structures.','correct drift correction aim');
+  add('locate','Focus and detection','Check focus and detection compares relative sharpness on a sample of raw frames. Show the top-scoring frame and inspect the spots. To measure z, acquire a bead stack and use 3D calibration.','focus sharpness');
+  return entries;
+}
+function aiWords(text){
+  return text.toLowerCase().replace(/localis/g,'localiz').replace(/micro[- ]?manager/g,'micromanager')
+    .replace(/\b(segment|localiz|track|calibrat|render|simulat|detect|stream|drift|focus)\w*/g,'$1')
+    .match(/[a-z0-9σ]{2,}/g)?.filter(x=>!('how what when why which where who this that about your for and are the with from does there can you have use work works please using websmlm show open set tell help me to do an in is of my on it as'.split(' ').includes(x)))||[];
+}
+function aiSearch(question){
+  if(!aiDocs) aiDocs=aiGuideIndex();
+  const words=[...new Set(aiWords(question).filter(w=>!['mean','means','supported','find'].includes(w)))], matches=[];
+  if(/formats?|file types?|extensions?/.test(question.toLowerCase())) words.push('load','data');
+  if(words.includes('threshold') && !words.some(w=>['wavelet','dog','box','segment','foreground','frc','shape'].includes(w))){
+    const mode=paramValue('detFilter');
+    words.push(mode==='wave'?'wavelet':mode);
+  }
+  if(!words.length) return matches;
+  const weights=words.map(w=>Math.log(1+aiDocs.length/(1+aiDocs.filter(d=>d.terms.has(w)).length)));
+  for(const doc of aiDocs){
+    const lead=aiWords(doc.lead), title=aiWords(doc.title);
+    let score=0, hits=0;
+    words.forEach((word,i)=>{
+      if(doc.terms.has(word) || lead.includes(word)){
+        score+=weights[i]*(lead.includes(word)?2:1)+(title.includes(word)?1:0); hits++;
+      }
+    });
+    if(hits){
+      if(words.every(w=>lead.includes(w))) score*=lead.length===words.length?3:1.55;
+      if(doc.body.startsWith('AIM stands') && /what|mean|stands? for/i.test(question)) score*=1.5;
+      if(doc.section==='live' && !/live|stream|micro.?manager|gpu|memory|rotat/i.test(question)) score*=0.4;
+      matches.push({...doc,score:score*(1+hits/words.length)/Math.pow(1+doc.body.length/800,0.25)});
+    }
+  }
+  return matches.sort((a,b)=>b.score-a.score).slice(0,4);
+}
+function aiOffline(q,docs){
+  const text=q.toLowerCase().replace(/localis/g,'localiz');
+  if(/^(hello|hi|help|start|intro|introduction)[.!? ]*$|\btour\b|getting started|what is websmlm|walk me through/.test(text)) return aiTour();
+  if(/\b(stage|lens|laser|objective|move the camera|autofocus|defocus)\b/.test(text))
+    return aiSay('The bridge receives frames and source images. It has no stage, lens, laser or exposure controls. Monitor relative sharpness here and use Micro-Manager for physical adjustments.',['watch','live','calibrate']);
+  const topic=[
+    [/drift|\baim\b|comet|\bdme\b/,['correction','drift']],
+    [/segment|watershed|cell mask/,['segmentation','source','segment']],
+    [/live update|real.time update/,['locate']],
+    [/live|stream|micromanager|micro-manager/,['live','watch']],
+    [/calibrat|astigma|3d/,['calibrate','locate']],
+    [/focus|threshold|detect|psf/,['inspect','locate']],
+    [/localiz/,['locate','localize']],
+    [/frc|nena|precision/,['correction','quality']],
+    [/load|import|file format/,['load']], [/simulat|demo/,['simulation','demo']],
+    [/gain|offset/,['locate','estimate']], [/track/,['tracking']], [/render/,['render']],
+    [/\bauto\b|analy[sz]e/,['auto']], [/model settings|api key|chatgpt/,['settings']]
+  ].find(([re])=>re.test(text));
+  const actions=topic?.[1]||[];
+  if(/^(?:please )?(?:open|show me|take me to|go to)\b/.test(text) && Object.hasOwn(AI_SECTIONS,actions[0])) aiPoint(AI_SECTIONS[actions[0]][0]);
+  const change=text.match(/\b(?:set|change|adjust)\s+(?:the )?(threshold|k|fit radius|psf|magnification|drift segment|drift radius)\s*(?:to|=)?\s*(-?\d+(?:\.\d+)?)\s*(?:nm|px)?[.!]?$/);
+  if(change){
+    if(change[1]==='k' && paramValue('detFilter')==='box') return aiSay('The box filter uses an intensity cutoff. Choose Wavelet or DoG for k.',['locate']);
+    const id=({threshold:DET_THR[paramValue('detFilter')],k:DET_THR[paramValue('detFilter')],'fit radius':'winr',psf:'psf',magnification:'mag','drift segment':'driftSeg','drift radius':'driftRoi'})[change[1]];
+    return aiSuggestSetting(id,Number(change[2]));
+  }
+  if(/^(?:check|compare|choose|find|analyse|analyze|inspect|optimi[sz]e)\b/.test(text)){
+    if(actions.includes('inspect')) return aiPerform('inspect');
+    if(actions.includes('drift')) return aiPerform('drift');
+  }
+  if(!docs.length) return aiSay(actions.length?'Choose a local tool below.':'I couldn’t find that in the built-in guide. Try a control name, or select a model for a free-form question.',actions.length?actions:['tour','settings']);
+  const top=docs[0];
+  const buttons=[...new Set([top.section,...actions])].slice(0,4);
+  aiSay(top.body,buttons,'Built-in guide · '+top.title);
+}
+function aiRequired(id){
+  if($(id).disabled) throw Error($(id).title.split('\n')[0]);
+}
+function aiSetNumber(id,value){
+  const p=PARAMS[id];
+  if(!AI_NUMBERS.includes(id) || !Number.isFinite(value) || value<p.min||value>p.max||
+      Math.abs((value-p.min)/p.step-Math.round((value-p.min)/p.step))>1e-6) throw Error('Setting outside the allowed range or step.');
+  if(id.startsWith('detection_') && id!==DET_THR[paramValue('detFilter')]) throw Error('The active filter uses a different threshold.');
+  $(id).value=value;
+  $(id).dispatchEvent(new Event('input',{bubbles:true}));
+  $(id).dispatchEvent(new Event('change',{bubbles:true}));
+}
+function aiStamp(){
+  return JSON.stringify([_sessionEpoch,aiDetectionConfig(),paramValue('driftRoi'),paramValue('driftSeg'),paramValue('driftMethod'),paramValue('pxnm'),paramValue('mag'),lastResult?.locs.length,liveStreamState?.frameOffset]);
+}
+function aiReviewed(label,fn){
+  const stamp=aiStamp();
+  return aiNamed(label,async signal=>{
+    if(aiStamp()!==stamp || liveStreamState?.active) throw Error('The data or settings changed. Please run this check again.');
+    return fn(signal);
+  });
+}
+function aiActionForData(id){
+  const stamp=aiStamp();
+  const label=AI_ACTIONS[id]||'Show '+AI_SECTIONS[id][1];
+  return aiNamed(label,async()=>{
+    if(stamp!==aiStamp()){
+      aiSay('The data or settings changed. Ask again for a current suggestion.');
+      return;
+    }
+    return aiAction(id,aiJob.signal);
+  });
+}
+function aiSuggestSetting(id,value){
+  if(!AI_NUMBERS.includes(id) || !Number.isFinite(value)) return;
+  const p=PARAMS[id], prev=paramValue(id);
+  if(value<p.min||value>p.max||Math.abs((value-p.min)/p.step-Math.round((value-p.min)/p.step))>1e-6)
+    return aiSay(p.label+' accepts '+p.min+' to '+p.max+' in steps of '+p.step+'. Nothing changed.');
+  aiSay(p.label+' · '+prev+' → '+value,[aiReviewed('Apply '+value,()=>{
+    aiSetNumber(id,value);
+    aiSay(p.label+' is now '+paramValue(id)+'.',[aiReviewed('Undo',()=>{ aiSetNumber(id,prev); aiSay('Restored '+p.label+' to '+prev+'.'); })]);
+  })],'Review setting');
+}
+
+function aiToggle(open=$('assistant').hidden){
+  $('assistant').hidden=!open;
+  document.body.classList.toggle('ai-open',open);
+  $('assistantBtn').setAttribute('aria-expanded',String(open));
+  if(open){
+    if(isMobileViewport() && !document.body.classList.contains('side-hidden')) $('sideToggle').click();
+    ($('aiSettings').hidden?$('aiQuestion'):$('aiProvider')).focus({preventScroll:true});
+  }else $('assistantBtn').focus({preventScroll:true});
+}
+function aiWatch(on){
+  aiWatching=on; $('aiLive').hidden=!on || !$('aiSettings').hidden;
+  $('aiLiveTune').disabled=!!liveStreamState?.active && !!liveStreamState.chunkCount;
+  $('assistantBtn').lastChild.textContent=on?'AI · Watching':'AI assistant';
+  $('aiLiveTune').checked=false;
+  $('aiMetrics').textContent=liveStreamState?.active?'Waiting for the next chunk.':'Waiting for a stream.';
+  if(on) aiSay('Watching the central region of each newest chunk. Compare sharpness only across similar scenes. A smaller score can mean blur or changed content. Streaming already localizes incoming chunks. For live masks, choose a compatible model and Live segmentation.',['live','segmentation','segment']);
+  else aiSay('Monitoring stopped. The stream and its current detection settings are unchanged.',['watch']);
+}
+function aiClear(){
+  aiHistory=[]; aiMeasurement=null; $('aiLog').replaceChildren(); $('aiWelcome').hidden=false;
+  $('aiQuestion').value=''; $('aiThread').scrollTop=0;
+}
+function aiLock(job,description=''){
+  aiJob=job;
+  for(const id of ['aiSend','aiClear','aiHome','aiSetup','aiQuestion']) $(id).disabled=!!job;
+  $('aiCancel').hidden=!job || !job.cancel;
+  $('aiStatus').textContent=description||aiProviderLabel();
+  for(const b of $('aiThread').querySelectorAll('button')) b.disabled=!!job;
+}
+function aiCancel(){
+  aiJob?.abort();
+  if(aiJob?.pipeline) requestStop();
+  $('aiStatus').textContent='Stopping…';
+}
+async function aiLocalize(signal,automatic){
+  aiRequired('runBtn');
+  const st=stack;
+  aiJob.pipeline=true;
+  const r=await run();
+  aiJob.pipeline=false;
+  if(!r || st!==stack) throw Error('Localize did not finish. Check the Log and the required calibration.');
+  const msg=(r.stopped?'Stopped with ':'Found ')+r.count.toLocaleString()+' localizations.';
+  aiSay(msg,r.count?['table','drift','quality',...(groundTruthEvents?['truth']:[])]:['locate','inspect']);
+  if(automatic && !signal.aborted && !r.stopped && r.count){
+    $('aiStatus').textContent='Checking drift…';
+    await aiCompare(signal);
+  }
+}
+async function aiCompare(signal){
+  aiRequired('driftBtn');
+  if(lastResult.fromSmfretSOI) throw Error('Use frame localizations for a drift comparison.');
+  const result=await aiDriftStudy(signal), w=result.window, buttons=['correction'];
+  aiMeasurement={stamp:aiStamp(),text:result.report};
+  if(w) buttons.push(aiReviewed('Correct x/y · '+w+' frames',async ()=>{
+    aiRequired('driftBtn');
+    for(const [id,value] of [['driftMethod','aim'],['driftSeg',w],['samplePct',100],['driftZ',false]]){
+      if(id==='driftZ') $(id).checked=value; else $(id).value=value;
+      $(id).dispatchEvent(new Event('change',{bubbles:true}));
+    }
+    aiJob.pipeline=true;
+    const ok=await correctDrift();
+    aiSay(ok?'AIM corrected x/y from all original points. Review the drift plot and reconstruction before exporting.':'Correction stopped or failed. Check the Log.',['correction','table']);
+  }));
+  aiSay(result.report+(w?'\nCorrect x/y sets AIM, 100% sampling and z correction off. It replaces any previous correction.':''),buttons,'Drift comparison');
+}
+async function aiPreview(signal,automatic){
+  aiRequired('runBtn');
+  if(liveStreamOwnsRawPanel()) throw Error('Load a movie for a stack comparison. For a live stream, use Monitor live frames.');
+  const method=paramValue('method');
+  if(automatic && (method==='phasor3d'||paramValue('localize3D')) && ALGO_CALIB_METHOD[method] && !calMethods[ALGO_CALIB_METHOD[method]])
+    throw Error('Load or create the required 3D calibration before automatic localization.');
+  const {report,best,choice,cfg}=await aiInspect(signal);
+  aiMeasurement={stamp:aiStamp(),text:report};
+  const buttons=['locate'];
+  if(best) buttons.unshift(aiReviewed('Show frame '+(best.i+1),async()=>{
+    stopMovie(); await showFrame(best.i);
+    if(isMobileViewport()) aiToggle(false);
+  }));
+  aiSay(report,buttons,'Local check');
+  if(!choice) return;
+  const id=DET_THR[cfg.detFilter], before=cfg[id];
+  if(!automatic){
+    if(choice.k!==before) aiSuggestSetting(id,choice.k);
+    else aiSay('Your threshold already matches the recommendation.',['localize']);
+    return;
+  }
+  if(choice.k!==before) aiSetNumber(id,choice.k);
+  aiSay('Using k = '+choice.k+' (previously '+before+'). Starting Localize.');
+  $('aiStatus').textContent='Localizing…';
+  await aiLocalize(signal,true);
+}
+async function aiPerform(action){
+  if(aiJob) return;
+  if(typeof action==='string' && Object.hasOwn(AI_SECTIONS,action)){
+    aiPoint(AI_SECTIONS[action][0]); return;
+  }
+  if(action==='guide'||action==='table'){
+    const id=action==='guide'?'helpBtn':'tableBtn';
+    if($(id).disabled) return aiSay($(id).title.split('\n')[0],['load','localize']);
+    aiToggle(false); $(id).click(); return;
+  }
+  if(action==='settings'){ aiSettings(true); return; }
+  if(action==='tour'){ aiTour(); return; }
+  if(action==='watch'){ aiWatch(true); return; }
+  const task=new AbortController();
+  task.cancel=action==='inspect'||action==='drift'||action==='auto'||action==='localize'||typeof action==='function';
+  aiLock(task,'Working locally…');
+  try{
+    if(_busy.length || segPending) throw Error('Wait for the current operation to finish.');
+    if(typeof action==='function'){ await action(task.signal); return; }
+    await aiAction(action,task.signal);
+  }catch(e){ aiSay(task.signal.aborted?'Stopped.':e.message,liveStreamState?.active?['watch']:stack?['locate','segmentation']:['load','demo']); }
+  finally{ aiLock(null); }
+}
+async function aiAction(action,signal){
+  if(action==='load'||action==='source'){
+    const id=action==='load'?'loadBtn':'segSourceBtn';
+    aiRequired(id); $(id).click();
+    aiSay('Choose a local file. When it opens, check the preview and pixel size.',action==='load'?['inspect','auto','drift']:['segmentation','segment']);
+    return;
+  }
+  if(action==='segment'){
+    aiRequired('segApplyBtn');
+    if(liveStreamState?.active && !segSourceImage && !segLiveWanted() && !(segSelectedModel() && $('segLiveEnabled').checked))
+      throw Error('Choose a model and Live segmentation, or load a separate source image.');
+    if(segmentedImageLabels && !confirm('Replace the current mask with the selected segmentation method?')) return;
+    await applySegmentationNow();
+    aiSay(segLive.on?'Live segmentation enabled. Check the overlay and segmentation status.':segmentedImageLabels?'Mask ready. Check boundaries and excluded cells before tracking.':'No new mask confirmed. Check the Log.',['segmentation','tracking']);
+    return;
+  }
+  if(liveStreamState?.active) throw Error('Use Monitor live frames while streaming. Stop the stream before running other analysis here.');
+  if(action==='demo'){
+    aiRequired('genBtn');
+    if((stack||lastResult) && !confirm('Replace the current data and results with a simulated movie?')) return;
+    const prev=stack;
+    await runSimulation();
+    if(stack===prev) throw Error('Simulation did not finish. Check the Log.');
+    aiSay('Simulation ready · '+stack.n+' frames.',['inspect','auto','localize']); return;
+  }
+  if(action==='drift'){ await aiCompare(signal); return; }
+  if(action==='inspect'){ await aiPreview(signal,false); return; }
+  if(action==='auto'||action==='localize'){
+    aiRequired('runBtn');
+    if(liveStreamOwnsRawPanel()) throw Error('Load the movie again before starting a new analysis.');
+    const auto=action==='auto', replace=lastResult?.locs?.length;
+    if((auto||replace) && !confirm((auto?'Check raw frames, set a supported threshold, localize, then compare drift without correcting it. Stops if no threshold is supported. ':'')+
+      (replace?'This replaces existing localizations and derived results. Save them first if needed. ':'')+'Continue?')) return;
+    if(auto) await aiPreview(signal,true); else await aiLocalize(signal,false);
+    return;
+  }
+  if(action==='estimate'){
+    aiRequired('pcfoBtn');
+    if(!confirm('Estimate gain and offset from the loaded stack and fill both camera settings?')) return;
+    await estimateGainOffset();
+    aiSay('Current gain '+paramValue('gain')+' photons/ADU · offset '+paramValue('camoffset')+' ADU. Check the calibration plot and Log.',['calibrate','locate']); return;
+  }
+  if(action==='quality'||action==='truth'){
+    aiRequired(action==='quality'?'frcBtn':'truthBtn');
+    await (action==='quality'?computeFRC():computeTruthScore());
+    aiSay('See the plot and Log for the result or any warnings.',[action==='quality'?'correction':'validation']);
+  }
+}
+
+// Optional model transport. The local helper keeps OAuth credentials and cloud API keys outside the page.
+// The page has a short-lived capability only when launched from the helper's private loopback URL.
+const aiHelper=location.hostname==='127.0.0.1' && /^#assistant=[\w-]{43}$/.test(location.hash)?location.hash.slice(11):'';
+if(aiHelper) history.replaceState(null,'',location.pathname);
+let aiSignedIn=false, aiConfig=null, aiLoginChannel=null, aiListJob=null;
+function aiProviderLabel(){
+  return aiConfig?aiConfig.model+' · '+aiConfig.name:'Offline guide';
+}
+function aiSummary(){
+  const s=liveStreamState?.active?liveStreamState:stack;
+  const cfg=liveStreamState?.active?s.cfg:aiDetectionConfig();
+  const items=[s?s.w+' × '+s.h+' px, '+(s.n??s.frameOffset)+' frames':'No movie',
+    (lastResult?.locs.length||0)+' localizations',paramValue('pxnm')+' nm/px',cfg.method,
+    cfg.detFilter+' threshold '+cfg[DET_THR[cfg.detFilter]],lastDrift?'drift curve available':'no drift curve',
+    segmentedImageLabels?'mask available':'no mask'];
+  if(liveStreamState?.active){
+    const m=s.aiMeasurement;
+    if(aiWatching && m && m.frame===s.frameOffset) items.push('frame '+m.frame+', relative sharpness '+m.score.toFixed(3)+', '+m.spots+' candidates in central sample');
+  }else if(aiMeasurement?.stamp===aiStamp()) items.push(aiMeasurement.text);
+  return items.join(' · ');
+}
+function aiEndpoint(){
+  const provider=$('aiProvider').value;
+  if(provider==='local'||provider==='gateway'){
+    let u;
+    try{ u=new URL($('aiBase').value.trim()); }catch{ throw Error('Enter the complete API base URL, including /v1.'); }
+    const local=['127.0.0.1','localhost','[::1]'].includes(u.hostname);
+    if(u.username||u.password||u.search||u.hash||!['https:','http:'].includes(u.protocol)||
+       (provider==='local'?!local:u.protocol!=='https:')) throw Error('Use loopback for Local or HTTPS for a gateway. Remove credentials, query and fragment from the URL.');
+    if(['api.openai.com','api.anthropic.com'].includes(u.hostname)) throw Error('Choose the cloud provider in Answer with to keep its key outside the browser.');
+    return {base:u.href.replace(/\/+$/,''),name:u.host,provider,token:$('aiToken').value.trim()};
+  }
+  if(!aiHelper) throw Error('Start the local helper and use its private link for this provider.');
+  return {base:location.origin+'/assistant/'+provider,name:provider==='claude'?'Claude API':provider==='openai'?'OpenAI API':'ChatGPT plan',provider,helper:true};
+}
+function aiSettings(show){
+  for(const id of ['aiThread','aiComposer']) $(id).hidden=show;
+  $('aiLive').hidden=show||!aiWatching;
+  $('aiSettings').hidden=!show;
+  $('aiSetup').textContent=show?'Done':'Model settings';
+  $('aiSetup').setAttribute('aria-expanded',String(show));
+  $('aiSummary').textContent=aiSummary();
+  (show?$('aiProvider'):$('aiQuestion')).focus({preventScroll:true});
+}
+function aiChangeEndpoint(){
+  aiListJob?.abort();
+  $('aiToken').value=''; $('aiAllow').checked=false; $('aiContext').checked=false;
+  $('aiModel').value=''; $('aiModels').replaceChildren(); $('aiPlanModel').replaceChildren();
+  $('aiListStatus').textContent=''; $('aiError').textContent=''; $('aiEffort').value='';
+  try{ $('aiDestination').textContent=aiEndpoint().name; }
+  catch{ $('aiDestination').textContent='the configured service'; }
+}
+function aiProviderChanged(){
+  const p=$('aiProvider').value, manual=p==='local'||p==='gateway', plan=p==='chatgpt';
+  $('aiAddress').hidden=!manual; $('aiAuth').hidden=!plan||!aiHelper;
+  $('aiBase').value=p==='local'?'http://127.0.0.1:11434/v1':'';
+  $('aiModelFields').hidden=p==='guide'||(!manual&&!aiHelper);
+  $('aiPlanModel').hidden=!plan; $('aiModel').hidden=plan;
+  $('aiEffort').disabled=p==='claude';
+  $('aiEffortHint').textContent=p==='claude'?'The Claude adapter uses the model default.':'Only override if your model supports it.';
+  const notes={
+    guide:'Search the built-in guide and use local tools. No network access or AI subscription required.',
+    local:'Use a running local server such as Ollama or LM Studio. The server must allow this page’s origin.',
+    gateway:'Use a trusted service that supports /models and /chat/completions. Check its data policy.',
+    chatgpt:'Eligible plans only. Sign-in opens OpenAI in a new tab. List models after approving plan usage.',
+    openai:'Uses OPENAI_API_KEY from the local helper. API billing is separate from ChatGPT.',
+    claude:'Uses ANTHROPIC_API_KEY from the local helper. Claude subscriptions do not authorize this API.'
+  };
+  $('aiSetupNote').textContent=notes[p]+(!manual&&p!=='guide'&&!aiHelper?
+    ' From the project folder run node tools/assistant.mjs and open its private link. Cloud sign-in and keys require this optional helper.':'');
+  aiChangeEndpoint();
+  if(plan && aiHelper) aiLoadAccounts();
+}
+function aiConsent(){
+  const endpoint=aiEndpoint();
+  if(!$('aiAllow').checked || endpoint.name!==$('aiDestination').textContent) throw Error('Allow requests to this service first.');
+  if(endpoint.provider==='chatgpt'&&!aiSignedIn) throw Error('Sign in with ChatGPT first.');
+  return endpoint;
+}
+function aiDone(){
+  try{
+    let next=null;
+    if($('aiProvider').value!=='guide'){
+      const cfg=aiConsent(), model=$(cfg.provider==='chatgpt'?'aiPlanModel':'aiModel').value.trim();
+      if(!model || model.length>200 || /[\u0000-\u001f]/.test(model)) throw Error('Choose a model or enter its exact ID.');
+      next={...cfg,model,effort:$('aiEffort').value,context:$('aiContext').checked};
+    }
+    if(JSON.stringify(aiConfig)!==JSON.stringify(next)) aiHistory=[];
+    aiConfig=next;
+    $('aiWelcomeNote').textContent=next?'Messages go to the selected model. The tools below run locally.':'Search the built-in guide or work with your data. Analysis runs in this browser.';
+    $('aiQuestion').placeholder=next?'Ask '+next.model+' about webSMLM…':'How do I segment cells?';
+    $('aiStatus').textContent=aiProviderLabel();
+    $('aiUsage').hidden=next?.provider!=='chatgpt';
+    $('aiSend').textContent=next?'Send':'Ask';
+    $('aiPromptInfo').hidden=!next;
+    $('aiPromptInfo').textContent=next?'Sends text'+(next.context?' + current summary':'')+' to '+next.name+'. Tools stay local.':'';
+    $('aiError').textContent=''; aiSettings(false);
+  }catch(e){ $('aiError').textContent=e.message; }
+}
+function aiReset(){
+  $('aiProvider').value='guide'; aiProviderChanged(); aiDone();
+}
+async function aiRequest(cfg,path,body,signal){
+  const headers={};
+  if(cfg.helper) headers['X-WebSMLM-Session']=aiHelper;
+  else if(cfg.token) headers.Authorization='Bearer '+cfg.token;
+  if(body) headers['Content-Type']='application/json';
+  let response;
+  try{
+    response=await fetch(cfg.base+'/'+path,{method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,
+      signal,credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer'});
+  }catch{ throw Error('Could not reach the service. Check the URL, browser permissions, CORS and server status.'); }
+  if(!response.ok){
+    const reason={400:'Check the model and reasoning effort.',401:'Sign in again or check the API credentials.',403:'Check access to the model and the allowed origin.',
+      404:'Check the API base URL and model.',429:'Usage or rate limit reached. Check the provider’s usage settings.',503:'Start the helper with the required provider key.'};
+    throw Error('HTTP '+response.status+'. '+(reason[response.status]||'Model request failed.'));
+  }
+  try{ return await response.json(); }catch{ throw Error('The service did not return valid JSON.'); }
+}
+async function aiList(){
+  aiListJob?.abort();
+  const job=aiListJob=new AbortController(), timer=setTimeout(()=>job.abort(),20000);
+  const out=$('aiListStatus'); out.textContent='Listing…'; $('aiError').textContent='';
+  try{
+    const cfg=aiConsent(), result=await aiRequest(cfg,'models',null,job.signal);
+    if(job!==aiListJob||job.signal.aborted) return;
+    if(!Array.isArray(result.data)) throw Error('Expected a list of model IDs.');
+    const list=$(cfg.provider==='chatgpt'?'aiPlanModel':'aiModels');
+    list.replaceChildren();
+    for(const entry of result.data.slice(0,2000)){
+      if(typeof entry?.id!=='string'||!entry.id.trim()||entry.id.length>200) continue;
+      list.append(new Option(entry.name||entry.id,entry.id));
+    }
+    if(list.options.length===1 && !$('aiModel').value) $('aiModel').value=list.options[0].value;
+    out.textContent=list.options.length+' models available.';
+    if(cfg.provider!=='chatgpt') $('aiModel').focus();
+  }catch(e){ if(job===aiListJob) out.textContent=job.signal.aborted?'Listing cancelled.':e.message; }
+  finally{ clearTimeout(timer); if(job===aiListJob) aiListJob=null; }
+}
+function aiAccount(signedIn,description){
+  aiSignedIn=signedIn;
+  $('aiSignOut').hidden=!signedIn;
+  $('aiSignIn').hidden=signedIn;
+  $('aiProfiles').hidden=$('aiProfilesLabel').hidden=signedIn || $('aiProfiles').options.length<2;
+  $('aiAccount').textContent=description;
+  $('aiPlanModel').replaceChildren();
+  aiHistory=[];
+}
+async function aiLoadAccounts(){
+  try{
+    const data=await aiRequest(aiEndpoint(),'accounts',null,AbortSignal.timeout(6000));
+    if($('aiProvider').value!=='chatgpt') return;
+    $('aiProfiles').replaceChildren(...data.accounts.map(a=>new Option(a.label,a.client)),new Option('New account or workspace',''));
+    aiAccount(!!data.active,data.active?'Using ChatGPT plan · '+data.active:'');
+  }catch{ $('aiError').textContent='Local helper unavailable. Use the private link from the running helper.'; }
+}
+async function aiSignIn(){
+  const popup=window.open('about:blank','_blank');
+  if(!popup){ $('aiError').textContent='Allow pop-ups to sign in.'; return; }
+  popup.opener=null;
+  try{
+    const cfg=aiEndpoint(), {url,channel}=await aiRequest(cfg,'login',{client:$('aiProfiles').value},AbortSignal.timeout(15000));
+    if(new URL(url).origin!=='https://auth.openai.com') throw Error('Unexpected sign-in address.');
+    aiLoginChannel?.close();
+    aiLoginChannel=new BroadcastChannel(channel);
+    aiLoginChannel.onmessage=e=>{
+      aiLoginChannel.close(); aiLoginChannel=null;
+      aiAccount(e.data.ok,e.data.message);
+      if(e.data.ok) $('aiAllow').focus();
+    };
+    popup.location.replace(url);
+    $('aiAccount').textContent='Complete sign-in in the new tab.';
+  }catch(e){ popup.close(); $('aiError').textContent=e.message; }
+}
+async function aiSignOut(){
+  try{
+    const r=await aiRequest(aiEndpoint(),'logout',{},AbortSignal.timeout(20000));
+    aiAccount(false,r.message);
+    aiReset();
+    aiSay(r.message);
+  }catch(e){ $('aiError').textContent=e.message; }
+}
+function aiModelMessages(question,docs,cfg){
+  const instructions=[
+    'You help users operate webSMLM. Answer in their language. Ground factual claims in the numbered built-in guide excerpts and cite [1] etc. Say when evidence is missing. Never claim to see images, control a microscope, execute actions or guarantee optimal settings.',
+    'Return JSON only: {"answer":"...","actions":["inspect"]}. Suggest up to three relevant actions by ID. They require a separate user click. Never output code or ask for credentials.',
+    'Actions: '+JSON.stringify(AI_ACTIONS)+'. Open sections: '+JSON.stringify(Object.fromEntries(Object.entries(AI_SECTIONS).map(([k,v])=>[k,v[1]])))+'.',
+    'Only for an explicit parameter request you may include "setting":{"id":"psf","value":1.3}. Allowed numeric ids: '+AI_NUMBERS.join(', ')+'.',
+    cfg.context?'Current summary: '+aiSummary():'No current measurements supplied.',
+    ...docs.map((d,i)=>'['+(i+1)+'] '+d.title+' — '+d.body.slice(0,1300))
+  ].join('\n');
+  return [{role:'system',content:instructions},...aiHistory,{role:'user',content:question}];
+}
+function aiModelReply(raw,docs,cfg,question,stamp){
+  if(typeof raw!=='string'||!raw.trim()) throw Error('The selected model returned no text.');
+  let parsed;
+  try{ parsed=JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi,'')); }catch{}
+  const valid=typeof parsed?.answer==='string' && parsed.answer.trim();
+  const answer=(valid?parsed.answer:raw).slice(0,10000);
+  const choices=valid && Array.isArray(parsed.actions)?parsed.actions.filter(id=>typeof id==='string'&&(Object.hasOwn(AI_ACTIONS,id)||Object.hasOwn(AI_SECTIONS,id))):[];
+  const unchanged=aiStamp()===stamp;
+  const buttons=unchanged?[...new Set(choices)].slice(0,3).map(id=>
+    ['segment','localize','auto','inspect','estimate','drift','quality','truth','demo'].includes(id)?aiActionForData(id):id):[];
+  aiSay(answer+(unchanged?'':'\nData or settings changed while the model answered. Request an updated suggestion.'),buttons,cfg.model+' · suggestion');
+  if(docs.length){
+    const sources=docs.map((d,i)=>aiNamed('['+(i+1)+'] '+d.title,()=>aiSay(d.body,[d.section],'Built-in guide · '+d.title)));
+    aiSay('Excerpts provided to the model',sources,'Guide');
+  }
+  if(unchanged && valid && parsed.setting) aiSuggestSetting(parsed.setting.id,parsed.setting.value);
+  aiHistory=[...aiHistory,{role:'user',content:question},{role:'assistant',content:answer.slice(0,2400)}].slice(-6);
+}
+async function aiAsk(){
+  const question=$('aiQuestion').value.trim();
+  if(!question || aiJob) return;
+  const docs=aiSearch(question), cfg=aiConfig;
+  $('aiQuestion').value='';
+  aiSay(question,[],'You').className='ai-user';
+  if(!cfg) return aiOffline(question,docs);
+  const job=new AbortController(), stamp=aiStamp();
+  job.cancel=true;
+  const timer=setTimeout(()=>job.abort(),90000);
+  aiLock(job,'Waiting for '+cfg.model+'…');
+  try{
+    const body={model:cfg.model,messages:aiModelMessages(question,docs,cfg),stream:false};
+    if(cfg.effort) body.reasoning_effort=cfg.effort;
+    const r=await aiRequest(cfg,'chat/completions',body,job.signal);
+    if(!job.signal.aborted) aiModelReply(r.choices?.[0]?.message?.content,docs,cfg,question,stamp);
+  }catch(e){
+    $('aiQuestion').value=question;
+    aiSay(job.signal.aborted?'Request cancelled or timed out.':e.message,['settings']);
+  }finally{ clearTimeout(timer); aiLock(null); }
+}
+function wireAssistant(){
+  const on=(id,fn)=>$(id).addEventListener('click',fn);
+  on('assistantBtn',()=>aiToggle()); on('aiClose',()=>aiToggle(false));
+  on('aiSetup',()=>$('aiSettings').hidden?aiSettings(true):aiDone());
+  on('aiDone',aiDone); on('aiReset',aiReset); on('aiList',aiList);
+  on('aiSignIn',aiSignIn); on('aiSignOut',aiSignOut);
+  $('aiProvider').addEventListener('change',aiProviderChanged);
+  $('aiBase').addEventListener('input',aiChangeEndpoint);
+  $('aiContext').addEventListener('change',()=>{ aiHistory=[]; });
+  on('aiSend',aiAsk); on('aiClear',aiClear); on('aiCancel',aiCancel); on('aiWatchStop',()=>aiWatch(false));
+  on('aiHome',()=>{ $('aiWelcome').hidden=false; $('aiThread').scrollTop=0; });
+  on('assistant',e=>{ const b=e.target.closest('button[data-ai]'); if(b) aiPerform(b.dataset.ai); });
+  $('aiQuestion').addEventListener('keydown',e=>{
+    if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){ e.preventDefault(); aiAsk(); }
+  });
+  document.addEventListener('keydown',e=>{
+    if(e.key==='Escape'&&!$('assistant').hidden&&!document.querySelector('.modal-bg.open')) aiToggle(false);
+  });
+  aiProviderChanged();
+}
+
 // Final page-load wiring, called once at the bottom of the script.
-function initPage(){ _buttonsReady=true; syncButtons(); wireHelp(); wireInfoButtons(); wireHotkeys(); runAutorun(); }
+function initPage(){ _buttonsReady=true; syncButtons(); wireHelp(); wireInfoButtons(); wireHotkeys(); wireAssistant(); runAutorun(); }
 if(document.readyState==='loading') window.addEventListener('DOMContentLoaded',initPage); else initPage();
 
 </script>
@@ -32804,7 +33733,7 @@ if(document.readyState==='loading') window.addEventListener('DOMContentLoaded',i
   <div class="modal">
     <button class="close" id="helpClose" title="close">×</button>
     <h2>webSMLM — how it works</h2>
-    <p>A proof-of-concept single-molecule localization pipeline that runs entirely in your browser. Nothing is uploaded.</p>
+    <p>A proof-of-concept single-molecule localization pipeline that runs entirely in your browser. Images stay local. The optional AI assistant sends text to a model only with your permission.</p>
     <p>This is a deliberately short in-app guide. For the full reference — every button, control, parameter and module, plus the settings/calibration/CSV file formats and the headless API — see the <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">webSMLM documentation on Read the Docs</a>.</p>
 
     <h3>Guided workflow</h3>

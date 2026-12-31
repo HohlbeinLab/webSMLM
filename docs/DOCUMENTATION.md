@@ -38,9 +38,7 @@ itself: `sideToggle` (⇤, collapse/re-open the sidebar — floats as an
 overlay on re-open so toggling never resizes the canvases) and `sidePin`
 (📌, dock a floating sidebar back into the normal layout).
 
-The header (top-right, next to the title) holds two controls, neither a
-`PARAMS` entry nor part of Save/Load Settings — both are pure display/
-layout, not analysis parameters:
+The top right of the header holds three controls outside Save/Load Settings.
 
 - A **colour theme** switch — three small icon buttons
   (`themeLightBtn`/`themeDarkBtn`/`themeContrastBtn`, ☀/☾/◐), one click
@@ -56,10 +54,127 @@ layout, not analysis parameters:
   from the loaded stack's own aspect ratio. Hidden below the ~860px mobile
   breakpoint, where the panels are already forced to one column
   unconditionally — the toggle would have nothing left to switch there.
+- **AI assistant** opens a guide and local analysis tools. Model connections are optional.
 
 A second, unrelated `localStorage` key (`webSMLM_lastVersion`) tracks which
 release this browser last saw, independent of theme — see **Log window**
 below for what it does.
+
+### AI assistant (experimental) {#assistant}
+
+**AI assistant** opens beside the analysis panels. Press **Esc** to close
+it and **Tools** to return to its starting choices. The conversation stays
+in the current page until you click **Clear** or reload. The offline guide
+searches the built-in help, control descriptions and parameter reference.
+It can quote a related passage even when that passage only covers part of
+your question. Check the named section before applying a suggestion.
+
+Try **Walk me through webSMLM**, “Open segmentation”, “What does NeNA do?”
+or “Set threshold to 4.5”. **Show me** opens the corresponding control.
+Proposed numeric changes show the previous value and require **Apply**.
+**Undo** is available while the relevant settings and data are unchanged.
+Use **Load data** to choose a file yourself. The assistant can start the
+existing Localize, Apply segmentation, gain and offset, FRC and simulation
+actions. The ordinary prerequisites, progress log and Stop button still apply.
+
+#### Checking a movie
+
+1. Check pixel size, gain, offset, fit method and frame range. A 3D fit
+   needs a matching bead calibration. These values depend on the acquisition.
+2. **Check focus and detection** samples up to 17 evenly spaced raw frames
+   in the selected range. On a central crop up to 192 × 192 pixels, it
+   divides the summed squared two-pixel differences in x and y by four
+   times the summed squared deviations from the mean. It skips flat fields
+   and fields with little neighbouring-pixel correlation. Use **Show frame**
+   to inspect the highest score. Compare like scenes only. Noise, blinking,
+   sample motion and the chosen crop all affect the result. A sharpness
+   peak gives neither a z coordinate nor a direction to move a stage.
+3. For Wavelet or DoG, webSMLM counts candidate peaks on the crops and on
+   their reflections in intensity about the mean. It tries k from 3 to 6
+   by 0.5. The first level with at least five peaks total, at least as
+   many peaks as usable frames and at most 5% as many reflected peaks is
+   suggested. This heuristic assumes roughly symmetric background noise.
+   The reflected count can include filter artefacts and does not estimate
+   the true false-positive rate. Inspect the green boxes and accepted spots.
+   Box filtering, fixed beads and temporal median filtering need manual settings.
+4. **Auto analyse a movie** asks before changing k and replacing results.
+   Without a supported threshold it stops. Otherwise it runs Localize and
+   compares drift settings if enough localizations are available.
+
+**Compare drift settings** also works on imported frame localizations.
+It takes up to 24,000 regularly sampled original points, deterministically
+holding out about one third. AIM fits x/y on the remainder with the current
+search radius. The comparison needs at least 120 training and 50 held-out
+points, a frame span of 15 to 100,000 and a search radius up to 300 nm.
+It tries several segment lengths including the current one when it gives
+3–64 segments. The score is the cosine similarity of early and late held-out
+point counts in 30 nm bins, averaged over four grid offsets. A gain above
+0.02 over the uncorrected score offers **Correct x/y**. This rule is
+exploratory. A changing or moving specimen can score better after an
+incorrect correction. The button recalculates AIM from the full table
+with 100% sampling and z correction off, replacing any previous correction.
+Inspect the drift plot before exporting.
+
+#### Watching a live acquisition
+
+Choose **Monitor live frames**, then **Stream controls** and connect the
+existing Micro-Manager stream. The stream handles localization and optional
+live segmentation as usual. The monitor scores the newest frame of each
+chunk. Its time covers the central image check only. Acquisition, transfer,
+decoding, localization, segmentation and model requests have separate costs.
+For a fixed automatic threshold, tick **Set k once** before streaming starts.
+Only the first frame is tested. The chosen value stays in that session and
+the sidebar keeps its previous value. Insufficient evidence leaves the stream
+settings unchanged. **Stop watching** ends monitoring. **Stop** ends the stream.
+No language model is called in this loop. This interface cannot drive
+hardware, change exposure, adjust an astigmatic lens or perform autofocus.
+
+#### Optional language service
+
+- **Local model** accepts a loopback API base such as
+  `http://127.0.0.1:11434/v1` for an existing [Ollama server](https://docs.ollama.com/api/openai-compatibility).
+  **HTTPS gateway** accepts an OpenAI-compatible service you trust. Both
+  use `GET /models` and `POST /chat/completions` relative to the base.
+  A restricted endpoint token is kept in page memory. Browser access
+  requires the server to allow the page origin and any authorization
+  header. If opening a file directly fails, serve the page locally and
+  allow that specific origin. Avoid permissive cross-origin settings.
+- **ChatGPT plan**, **OpenAI API** and **Claude API** need a trusted local
+  process for the browser callback or cloud API keys. With Node 22 or
+  newer, run `node tools/assistant.mjs` from the repository. Open its
+  private link in a new tab before loading data. The helper listens on
+  127.0.0.1 only. Keep the link private. Reopen it after a reload.
+  The helper needs no npm install.
+- For an [eligible ChatGPT plan](https://developers.openai.com/siwc/quickstart),
+  select the account or a new workspace and **Continue with ChatGPT**.
+  Approve access in the OpenAI tab. **Manage usage** opens the plan settings.
+  **Sign out** attempts revocation and clears the local credentials. The
+  helper keeps tokens in process memory only. Registration IDs, a host
+  identifier, account labels and hashed account identifiers are saved
+  under `~/.websmlm/accounts.json` for subsequent sign-ins.
+- For API billing, set `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in the
+  helper process environment before launch. The keys stay outside the page.
+  A [Claude subscription](https://code.claude.com/docs/en/legal-and-compliance)
+  cannot be used for third-party sign-in here. Choose Claude API with a
+  Console key. Its adapter uses the default reasoning setting.
+- Check the destination and enable **Allow requests**. **List models**
+  contacts the service. Pick a model or type its exact ID for a compatible
+  API. For ChatGPT, choose from the signed-in account's list. **Reasoning
+  effort** is a request to the model. Leave it at the default unless the
+  model supports the requested value. A service may reject or ignore it.
+  **Done** returns to the composer. **Use offline guide** stops using the
+  connection. Sign out separately to end a ChatGPT session and stop the
+  helper with Ctrl+C.
+
+**Send** transmits your message, matching excerpts, fixed instructions,
+available action names and up to three recent question/answer pairs for
+that configuration. **Include analysis summary** adds selected settings,
+dimensions, counts and recent local measurements. No image, mask, file name,
+table, log or coordinate list is attached. Text you enter can itself be
+sensitive. Your service may store requests or forward them elsewhere,
+even when the API address is local. **Clear** clears the page conversation
+only. Model answers can be wrong. Suggested buttons are drawn from a fixed
+list and require a click. Model text never enters the command terminal.
 
 ### Sidebar — action buttons
 
@@ -2468,8 +2583,8 @@ field) is the file in
 [`models/segmentation`](https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation) of the repository. When
 webSMLM is opened from a web address (GitHub Pages or any web server that also serves that folder) a small
 **Download `<name>`** button under Load model offers it (`loadBundledSegModel()`). The click first shows a warning: the
-download is a network request to the site the page came from (GitHub Pages for the online version), about 4 MB, the only
-request webSMLM ever makes by itself, and nothing you loaded is uploaded. Only if you accept is the file requested, then
+download is a network request to the site the page came from (GitHub Pages for the online version), about 4 MB.
+The download sends no loaded data. Only if you accept is the file requested, then
 loaded and checked exactly like Load model; declining or closing the dialog requests nothing. The Segmentation method list
 never starts a download. The model is remembered (below), and the button is gone once it is loaded or remembered. A page
 opened from a file on your disk cannot fetch it and shows no button: download the file from the repository and use Load

@@ -12,11 +12,10 @@ paragraph here to the new current behaviour; don't append a "reported… fixed�
 
 webSMLM is a **single-file** browser tool for single-molecule localization microscopy (SMLM): the
 whole application — HTML, CSS, JavaScript and the two bundled decoders (pako, UTIF) — lives in
-`webSMLM.html` (about 31,000 lines). It loads a raw movie, detects/localizes emitters and renders a
-super-resolution image, **entirely client-side** (no upload, no server, no network calls at runtime; the one exception is
-the bundled segmentation model, downloaded from the site the page came from only after the user clicks its Download
-button and accepts a warning that this is a network request, see **segmodel**). Any new request the app would make
-by itself needs the same click and warning.
+`webSMLM.html`. It loads a raw movie, detects/localizes emitters and renders a
+super-resolution image **entirely client-side**. No network access is needed for analysis.
+The optional model download, live connection and assistant service each require an explicit
+user action. Any new outbound request needs a click and warning about what is sent and where.
 `index.html` only redirects to `webSMLM.html` for the bare Pages URL.
 
 `webSMLM.html` has **no build system, no package.json, no dependency install**. Running the app =
@@ -806,6 +805,15 @@ what makes GUI and command-line use interchangeable.
     constrained devices.
   - Open issue: a zoomed crop view sometimes reverts, cause unknown; `refitCanvases()` logs a temporary
     diagnostic naming the trigger when it discards a non-fit view. Remove once explained.
+
+- **assistant** — `wireAssistant()` connects a tab-local panel. Offline search indexes authored hints, the
+  Quick guide and parameter labels. `aiFrameSample()` runs on a bounded crop and `aiDriftStudy()` checks AIM
+  on held-out points without touching the result. Live monitoring is opt-in. The stream can choose one
+  threshold before its first runCore and retains that setting across chunks. Model requests require a selected
+  endpoint and explicit consent. Keep replies as text and actions in the allowlist. Never route a reply to the
+  terminal or include imported text, names, raw images or tables in a prompt. The optional `tools/assistant.mjs`
+  uses Node built-ins for a loopback callback and cloud credentials. Tests are `tests/io/test-assistant.mjs`
+  and `test-assistant-helper.mjs`. They use synthetic inputs and simulated providers.
 
 - **liveStreaming** (`window.webSMLM.liveStream`, experimental) — chunks from a Micro-Manager bridge
   (`tools/webSMLM-livestream-bridge.mjs` via `#liveStreamChunkInput`, or an opt-in outbound

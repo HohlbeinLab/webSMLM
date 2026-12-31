@@ -108,6 +108,8 @@ const ROSTER = [
   T('io', 'segmodel-format', 'test-segmodel-format.mjs'),
   T('io', 'live-mothermachine', 'test-live-mothermachine.mjs'),
   T('io', 'browser-fallbacks', 'test-browser-fallbacks.mjs'),
+  T('io', 'assistant', 'test-assistant.mjs'),
+  T('io', 'assistant-helper', 'test-assistant-helper.mjs'),
   T('livestream', 'segmodel', 'test-segmodel-livestream.mjs'),
   T('livestream', 'live-stream-segmentation', 'test-live-stream-segmentation.mjs'),
   T('livestream', 'sim-experiment', 'test-sim-experiment.mjs'),

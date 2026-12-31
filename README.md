@@ -2,8 +2,8 @@
 
 A browser-based tool for **single-molecule localization microscopy (SMLM)**. It loads a
 raw image stack, detects and localizes single emitters, and reconstructs a
-super-resolution image — entirely in the browser. Nothing is uploaded; all
-computation runs client-side.
+super-resolution image in the browser. Image analysis stays local. The optional
+assistant can send text to a model you choose.
 
 > Status: proof-of-concept. Not a validated replacement for established SMLM
 > packages, but a fast, zero-install way to try localization on your own data.
@@ -116,12 +116,40 @@ in-app **Memory & streaming** section's own "more info…" popup, or
 [the full reference](https://websmlm.readthedocs.io/en/latest/) §2/§8, for
 details.
 
+## AI assistant (experimental)
+
+Open **AI assistant** in the top right. Try **Walk me through webSMLM**,
+ask “What is FRC?” or load a movie and choose **Check focus and detection**.
+The offline guide and analysis tools run inside the HTML file. **Auto analyse**
+can set a detection threshold and localize after confirmation. It compares
+drift settings and leaves the decision to correct coordinates to you.
+**Monitor live frames** measures incoming images from the existing stream.
+The bridge has no controls for the microscope stage, lenses or illumination.
+
+For conversational answers, open **Model settings**.
+
+- **Local model** connects to an existing OpenAI-compatible server, for
+  example `http://127.0.0.1:11434/v1`. An **HTTPS gateway** can expose the
+  same API. Check the destination, allow requests, list models or enter an ID,
+  then choose **Done**. Leave reasoning at its default unless your model supports it.
+- **ChatGPT plan**, **OpenAI API** and **Claude API** use an optional local
+  helper. From the project folder run `node tools/assistant.mjs` with Node 22+
+  and open the private link printed in the terminal. No package install is needed.
+  Use **Continue with ChatGPT** for eligible accounts. For paid API access,
+  supply `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` to the helper through its
+  environment before launching it. Keep these keys out of the HTML file.
+
+See the [assistant guide](docs/DOCUMENTATION.md#assistant) for what each check
+measures, how to connect a model and how to end a session.
+
 ## Data & privacy
 
-The application is a single static HTML file. Your image data is read locally by
-the browser and never leaves your machine — there is no server and no upload. The only network request
-webSMLM can make is the optional download of the bundled segmentation model from the site the page came from,
-and only after you click its Download button and accept a warning.
+The static page makes no model requests on load. Images, tables and masks
+stay in the browser. Each optional connection has a separate control. You can
+download the bundled segmentation model after a warning, connect a live stream,
+or enable a language service. **Send** shares your text, guide excerpts and
+up to three recent exchanges with the selected service. A separate opt-in
+includes settings and summary measurements. Avoid identifiers in your questions.
 
 ## Advanced: scripting & headless analysis
 
