@@ -4468,12 +4468,12 @@ function resolveMtSeed(){
   const s=paramValue('simulation_mt_seed');
   return s===0 ? 1+Math.floor(Math.random()*2147483646) : s;
 }
-// The cell-field module aborts when a window needs more than its 2 GB of memory, and is unusable after that. What fits
+// The cell-field module aborts when a window needs more than its 2 GB of memory (it can be used again afterwards). What fits
 // depends on how many dyes are in the window: at the default settings 20x20 µm for any seed, 25–30 µm for most.
 const cellFieldOutOfMemory=err=>/abort|memory|bad window/i.test(String(err&&err.message||err));
-function cellFieldTooLarge(w,h,px,after=''){
+function cellFieldTooLarge(w,h,px){
   return new Error(`a microtubule field of ${(w*px/1000).toFixed(0)}×${(h*px/1000).toFixed(0)} µm (the field of view plus a 10% margin) needs more memory than the cell-field module can use — `+
-    `lower FOV (pixels), Simulated pixel size (nm) or Structure Z range (±nm); 20×20 µm works with any cell field seed, somewhat larger fields with some${after}.`);
+    `lower FOV (pixels), Simulated pixel size (nm) or Structure Z range (±nm); 20×20 µm works with any cell field seed, somewhat larger fields with some.`);
 }
 function buildMicrotubuleStructure(w,h){
   const px=paramValue('simulation_pxnm');
@@ -4485,7 +4485,7 @@ function buildMicrotubuleStructure(w,h){
     st=mtStartPosition(seed,w,h,opts);
     xUm=Math.round((st.x+paramValue('simulation_mt_x'))*1000)/1000; yUm=Math.round((st.y+paramValue('simulation_mt_y'))*1000)/1000;
     res=CellField.buildWindow(w,h,Object.assign({seed,xUm,yUm},opts));
-  }catch(err){ throw cellFieldOutOfMemory(err) ? cellFieldTooLarge(w,h,px,'. Reload the page before the next microtubule simulation') : err; }
+  }catch(err){ throw cellFieldOutOfMemory(err) ? cellFieldTooLarge(w,h,px) : err; }
   logMicrotubuleStructure(seed,st,xUm,yUm,w,h,px,res,res.sites.length);
   return res.sites;
 }
