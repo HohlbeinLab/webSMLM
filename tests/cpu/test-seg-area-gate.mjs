@@ -46,7 +46,7 @@ try {
   record('the imported mask has the six known areas; Max. cell area was set to the largest, Min. is the default 50',
     json(d.cells) === json(AREAS.map((a, i) => [i + 1, a])) && d.min === 50 && d.max === 2500 && d.title === 'Segmented image', json(d));
   record('default limits: the cells of 50, 51, 400 and 2500 px are shown, 10 and 49 px are hidden', json(await shownIds()) === '[3,4,5,6]', json(await shownIds()));
-  record('the raw panel says "4 cells tracked of 6 found"', (await info()) === '— 4 cells tracked of 6 found', await info());
+  record('the raw panel says "4 of 6 segmented cells kept"', (await info()) === '— 4 of 6 segmented cells kept', await info());
   const px0 = await Promise.all(RECTS.map((_, k) => rawPx(k)));
   const hidden = k => px0[k][0] === 0 && px0[k][1] === 0 && px0[k][2] === 0, coloured = k => px0[k][0] + px0[k][1] + px0[k][2] > 0;
   record('the Segmented image paints the shown cells in colour and the hidden ones black', [0, 1].every(hidden) && [2, 3, 4, 5].every(coloured), json(px0));
@@ -59,15 +59,15 @@ try {
   const cv1 = await page.evaluate(() => buildSegOverlayCanvas() !== window.__cv);
   const px1 = await Promise.all(RECTS.map((_, k) => rawPx(k)));
   record('the SR overlay canvas is cached for one gate and rebuilt when Min./Max. change', cv0 && cv1, json({ cv0, cv1 }));
-  record('Min. 0: every cell is shown and counted ("6 cells tracked of 6 found"); a cell that was shown keeps its colour',
-    json(await shownIds()) === '[1,2,3,4,5,6]' && (await info()) === '— 6 cells tracked of 6 found' && px1.every((p, k) => p[0] + p[1] + p[2] > 0)
+  record('Min. 0: every cell is shown and counted ("6 of 6 segmented cells kept"); a cell that was shown keeps its colour',
+    json(await shownIds()) === '[1,2,3,4,5,6]' && (await info()) === '— 6 of 6 segmented cells kept' && px1.every((p, k) => p[0] + p[1] + p[2] > 0)
     && [2, 3, 4, 5].every(k => json(px1[k]) === json(px0[k])), json({ info: await info(), px0, px1 }));
   await set(50, 399);
-  record('Max. 399: the 400 and 2500 px cells are hidden, 50 and 51 px stay ("2 cells tracked of 6 found")', json(await shownIds()) === '[3,4]' && (await info()) === '— 2 cells tracked of 6 found', await info());
+  record('Max. 399: the 400 and 2500 px cells are hidden, 50 and 51 px stay ("2 of 6 segmented cells kept")', json(await shownIds()) === '[3,4]' && (await info()) === '— 2 of 6 segmented cells kept', await info());
   await set(51, 51);
   record('limits are inclusive on both ends (Min. = Max. = 51 shows only the 51 px cell)', json(await shownIds()) === '[4]');
   await set(100, 50);
-  record('Min. above Max.: no cell is shown or tracked', json(await shownIds()) === '[]' && (await info()) === '— 0 cells tracked of 6 found', await info());
+  record('Min. above Max.: no cell is shown or tracked', json(await shownIds()) === '[]' && (await info()) === '— 0 of 6 segmented cells kept', await info());
   await set(0, '');
   record('a blank Max. means no upper limit', json(await shownIds()) === '[1,2,3,4,5,6]');
 
@@ -131,16 +131,16 @@ try {
   await load('b.tif', maskB);                                      // Max. stays 400: the 2000 px cell is hidden
   const bFirst = { info: await info(), max: await page.evaluate(() => paramValue('segAreaMax')) };
   const big = await page.evaluate(() => Array.from(rawFull.getContext('2d').getImageData(2, 40, 1, 1).data));   // a pixel of the 2000 px cell
-  record('mask A at limits 0–400: "2 cells tracked of 3 found"; mask B keeps the entered Max. of 400',
-    aInfo === '— 2 cells tracked of 3 found' && bFirst.max === 400 && bFirst.info === '— 2 cells tracked of 3 found', json({ aInfo, bFirst }));
-  record('mask B is painted at those limits: the 2000 px cell is black and the text says "2 cells tracked of 3 found" (no stale mask)',
-    big[0] === 0 && big[1] === 0 && big[2] === 0 && (await info()) === '— 2 cells tracked of 3 found' && json(await shownIds()) === '[1,2]', json({ big, info: await info(), shown: await shownIds() }));
+  record('mask A at limits 0–400: "2 of 3 segmented cells kept"; mask B keeps the entered Max. of 400',
+    aInfo === '— 2 of 3 segmented cells kept' && bFirst.max === 400 && bFirst.info === '— 2 of 3 segmented cells kept', json({ aInfo, bFirst }));
+  record('mask B is painted at those limits: the 2000 px cell is black and the text says "2 of 3 segmented cells kept" (no stale mask)',
+    big[0] === 0 && big[1] === 0 && big[2] === 0 && (await info()) === '— 2 of 3 segmented cells kept' && json(await shownIds()) === '[1,2]', json({ big, info: await info(), shown: await shownIds() }));
   await set(0, ''); await load('b.tif', maskB);
   const auto = { info: await info(), max: await page.evaluate(() => paramValue('segAreaMax')) };
   await load('mask.tif', maskBytes);
   auto.next = await page.evaluate(() => [paramValue('segAreaMax'), Math.max(...segmentedImageData.map(c => c.areaPx))]);
   record('an emptied Max. follows the largest cell of each new mask, so nothing is hidden',
-    auto.max === 2000 && auto.info === '— 3 cells tracked of 3 found' && auto.next[0] === auto.next[1], json(auto));
+    auto.max === 2000 && auto.info === '— 3 of 3 segmented cells kept' && auto.next[0] === auto.next[1], json(auto));
   await set(0, '');
 
   // ---- 5. Unticked Apply segmentation: the limits rows are hidden, a stray change event does nothing. ----
