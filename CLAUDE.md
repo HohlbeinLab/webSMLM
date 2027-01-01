@@ -824,22 +824,31 @@ what makes GUI and command-line use interchangeable.
   Quick guide and parameter labels. `aiFrameSample()` runs on a bounded crop and `aiDriftStudy()` checks AIM
   on held-out points without touching the result. Live monitoring is opt-in. The stream can choose one
   threshold before its first runCore and retains that setting across chunks. Model requests require a selected
-  endpoint and explicit consent. Send, Enter and Save & send dispatch the draft once. `aiIntent()` recognizes
+  endpoint and a user action. Send, Enter and Save & send dispatch the draft once. `aiIntent()` recognizes
   direct user commands before any model request. The device paths in `aiBridge()` are never in AI_OBSERVE.
   Render model Markdown and MathML with DOM nodes. Keep local previews and the transcript out of model
-  history. One OpenAI-compatible endpoint accepts loopback and HTTPS. Check the parsed URL
-  for every edit and reset credentials, context and consent on destination changes. Helper keys are bound
-  to fixed API hosts. Keep actions in the allowlist. Never route a reply to the
-  terminal or include imported text, names, raw images or tables in a prompt. The optional `tools/assistant.mjs`
-  uses Node built-ins for a loopback callback and cloud credentials. The Windows (`.cmd`), macOS
-  (`.command`) and Linux (`.desktop` or `.sh`) launchers use `node tools/assistant.mjs --open`
-  to open local settings without starting authorization. Each launch uses a unique URL and keeps the helper
-  session in the local history entry across reloads. Synapse uses a standalone loopback socket for
-  instrument requests if there is no stream. Never route a model response to `aiScopeIntent()`.
+  history. OpenAI-compatible endpoints accept HTTP on loopback or HTTPS. Check the parsed URL
+  for every edit and reset credentials and summary sharing on destination changes. Back discards
+  edits and preserves the committed destination. OpenRouter uses browser PKCE with a callback on
+  HTTPS or localhost and a one-time authorization code on file URLs. Keep its key
+  in memory, restrict it to OpenRouter, and forget it on Disconnect. Model listing during sign-in
+  never sends the draft. ChatGPT plan access uses the Micro-Manager
+  Streaming 0.4.0 listener at `/synapse/chatgpt` on the Live streaming host and port.
+  Keep this socket separate from frame broadcasts, acknowledgements and hardware control.
+  Require a matching approval number in Micro-Manager. The plugin owns the temporary
+  HTTP callback on 127.0.0.1, token exchange and model requests. Keep tokens in JVM
+  memory, registration metadata in Java Preferences and session ownership on one socket.
+  Keep actions in the allowlist. Never route a reply to the terminal or include imported text,
+  names, raw images or tables in a prompt. Start Micro-Manager and the streaming plugin separately.
+  Synapse uses a standalone loopback socket for instrument requests if there is no stream.
+  Never route a model response to `aiScopeIntent()`.
   The Java plugin reads device roles via MMOptics. Synapse owns bounded focus and exposure decisions,
   rechecks the device and verifies measurements before proceeding. Exercise the pure Java fake devices
-  with OperatorControlTest and SynapseTest. Browser tests are `tests/io/test-assistant.mjs`
-  and `test-assistant-helper.mjs`. They use synthetic inputs and simulated providers.
+  with OperatorControlTest and SynapseTest. Exercise the plugin connection with
+  ChatGptBridgeTest, ChatGptAuthTest and ChatGptApiTest. Exercise the browser paths with
+  `tests/io/test-assistant.mjs`, `tests/io/test-assistant-chatgpt.mjs` and
+  `tests/io/test-assistant-openrouter.mjs` using synthetic inputs and simulated providers.
+  `tests/io/test-assistant-plugin.mjs` tests the real download and a simulated installation folder.
 
 - **liveStreaming** (`window.webSMLM.liveStream`, experimental) — chunks from a Micro-Manager bridge
   (`tools/webSMLM-livestream-bridge.mjs` via `#liveStreamChunkInput`, or an opt-in outbound
@@ -1189,7 +1198,10 @@ mvn package -Dmm.install.dir="C:\path\to\your\Micro-Manager-install"
 (on macOS `ij.jar` sits in `ImageJ.app/Contents/Java/`: point `mm.install.dir` at a folder with links to it and to `plugins/`, then release with
 `--no-build`; requirements in the plugin's README: MM 2.0, JDK 11+, Maven 3.6+; without `mvn`, use `javac`/`jar`
 with the jars `pom.xml` lists). Confirm the jar contains the change (`jar tf`/`javap`). `target/` is
-gitignored; distribute jars via a GitHub Release asset (`npm --prefix tools run plugin:release`, see Branch & release workflow).
+gitignored. Place the reviewed JAR in the plugin's `dist/` folder, update the version, size
+and SHA-256 in `tools/setup-manifest.json` and run `node tools/sync_mm_plugin.mjs` to embed
+the same file in the standalone page. Verify it with `node tools/sync_mm_plugin.mjs --check`.
+When publishing a GitHub Release asset, use the same reviewed JAR in `target/` and `--no-build`.
 
 ## Branch & release workflow
 

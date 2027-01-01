@@ -47,6 +47,11 @@ public class StreamingWebSocketServer extends WebSocketServer {
 
     private final Set<WebSocket> clients = new CopyOnWriteArraySet<>();
     private final Set<WebSocket> localClients = new CopyOnWriteArraySet<>();
+    private final ChatGptBridge chat;
+
+    void stopChat() {
+        chat.stop();
+    }
     private volatile OperatorControl control;
 
     void setControl(OperatorControl next) {
@@ -62,7 +67,13 @@ public class StreamingWebSocketServer extends WebSocketServer {
 
     public StreamingWebSocketServer(InetSocketAddress address, Consumer<String> logger,
                                      Consumer<Integer> onClientCountChanged) {
+        this(address, logger, onClientCountChanged, new ChatGptBridge());
+    }
+
+    StreamingWebSocketServer(InetSocketAddress address, Consumer<String> logger,
+                             Consumer<Integer> onClientCountChanged, ChatGptBridge chat) {
         super(address);
+        this.chat = chat;
         this.logger = logger;
         this.onClientCountChanged = onClientCountChanged;
         setReuseAddr(true);
@@ -70,17 +81,31 @@ public class StreamingWebSocketServer extends WebSocketServer {
 
     @Override
     public void onOpen(WebSocket conn, ClientHandshake handshake) {
+        boolean local = getAddress().getAddress() != null && getAddress().getAddress().isLoopbackAddress()
+                && conn.getRemoteSocketAddress() != null && conn.getRemoteSocketAddress().getAddress().isLoopbackAddress();
+        String origin = handshake.getFieldValue("Origin");
+        String path = handshake.getResourceDescriptor();
+        // Same server and port, but never subscribe a chat tab to frames, ACKs or instrument control.
+        if (path.startsWith("/synapse/")) {
+            if (local && ChatGptBridge.PATH.equals(path) && ChatGptBridge.allowedOrigin(origin)) {
+                chat.open(conn, origin);
+            } else {
+                conn.close(1008, "Chat unavailable");
+            }
+            return;
+        }
         clients.add(conn);
-        if (getAddress().getAddress() != null && getAddress().getAddress().isLoopbackAddress()
-                && conn.getRemoteSocketAddress() != null && conn.getRemoteSocketAddress().getAddress().isLoopbackAddress()
-                && OperatorControl.localOrigin(handshake.getFieldValue("Origin"))) localClients.add(conn);
+        if (local && OperatorControl.localOrigin(origin)) localClients.add(conn);
         log("webSMLM client connected: " + conn.getRemoteSocketAddress());
         onClientCountChanged.accept(clients.size());
     }
 
     @Override
     public void onClose(WebSocket conn, int code, String reason, boolean remote) {
-        clients.remove(conn);
+        if (!clients.remove(conn)) {
+            chat.closed(conn);
+            return;
+        }
         localClients.remove(conn);
         lastFramesReceived.remove(conn);
         log("webSMLM client disconnected: " + conn.getRemoteSocketAddress());
@@ -89,6 +114,10 @@ public class StreamingWebSocketServer extends WebSocketServer {
 
     @Override
     public void onMessage(WebSocket conn, String message) {
+        if (!clients.contains(conn)) {
+            chat.receive(conn, message);
+            return;
+        }
         if (message.startsWith("control ") || message.startsWith("cancel ")) {
             if (message.length() > 200 || !localClients.contains(conn)) return;
             OperatorControl operator = control;

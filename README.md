@@ -126,38 +126,35 @@ enlarge it or expand a step to inspect its inputs and log.
 
 “Open live view” connects to the configured local stream. The optional
 [Micro-Manager plugin](tools/micromanager_plugin/webSMLM_Streaming/README.md)
-version 0.3.0 adds **Synapse · microscope**. Choose **Read microscope** to
+version 0.4.0 supports **Synapse · microscope**. Choose **Read microscope** to
 see the current camera, stages, calibration and presets. Try “Optimize
 microscope image” to compare exposure and focus using fresh frames. XYZ,
 camera settings, Live and supported optical presets need local operator
 approval. The plugin starts with control off. No language service is
 needed for device commands or image comparisons.
 
-The offline guide is the default. **For private AI answers we recommend a
-local model.** Start your server, open **Model settings → Connect a local
-model** and pick Ollama, LM Studio, Unsloth Studio, llama.cpp or vLLM. Check
-that your server uses a downloaded model and keeps requests on this computer.
+**Offline guide** is the default. To connect a model, open **Model settings**.
+None of the connections requires Node.js or a separate assistant program.
 
-- **OpenAI-compatible** handles both local models and HTTPS gateways. Choose a
-  server preset or enter the API base URL, then check the destination. Enable
-  **Allow model lists and messages**, list models or enter an ID and choose **Done**. This path
-  works from the HTML file if the server allows the browser connection.
-- **ChatGPT plan** connects through an optional local helper. It needs Node.js
-  22+ and no npm packages. Save your work first. The new tab starts empty.
-  Double-click the launcher for your system in the project folder.
-  - **Windows** — `Start webSMLM AI.cmd`
-  - **macOS** — `Start webSMLM AI.command`
-  - **Linux** — `Start webSMLM AI.desktop` where supported, or choose **Run in Terminal** for `Start webSMLM AI.sh`.
+- **OpenAI-compatible** connects to a running local model server or HTTPS
+  gateway. For private answers, choose a local preset and check that the
+  server keeps requests on this computer. Most local servers leave the API
+  key blank. Choose **List models** or enter a model ID.
+- **ChatGPT plan** uses **webSMLM Streaming 0.4.0** in Micro-Manager
+  on this computer. Close Micro-Manager, then choose **Download plugin (.jar)**
+  in Model settings. Copy the [packaged JAR](tools/micromanager_plugin/webSMLM_Streaming/dist/webSMLM_Streaming.jar)
+  into the installation's `mmplugins` folder, replacing any previous version.
+  Reopen Micro-Manager, choose **Plugins → webSMLM Streaming → Start** and
+  leave the camera off if you only need chat. Choose **Sign in with ChatGPT**,
+  match the number, authorize an eligible plan on OpenAI's page and choose a model.
+- **OpenRouter** uses separate credits. Choose **Sign in & list models**
+  and approve access in the OpenRouter tab. A hosted page connects automatically.
+  For an HTML file opened from disk, enter the one-time code shown by OpenRouter.
+  **Disconnect** forgets the key in this tab. You can also
+  [revoke the key at OpenRouter](https://openrouter.ai/keys).
 
-  On any system you can also run `node tools/assistant.mjs --open` from the
-  project folder. Keep the terminal open. If the browser stays closed, use
-  the private link printed there. Do not share it.
-  Choose **Continue with ChatGPT**, approve access with an eligible account,
-  enable **Allow model lists and messages**, then **List models**, select a model and choose **Done**.
-- **OpenRouter, OpenAI, Claude, Gemini, Groq and DeepSeek** use the same optional
-  helper for API access. Set the selected provider’s environment variable
-  before launch. **Model settings** shows the name and checks that a key is
-  configured locally. Keep cloud keys out of the HTML file.
+Choose **Done** to apply settings. With a draft, **Save & send** sends it.
+**Back** or **Esc** returns to chat without applying edits or sending the draft.
 
 See the [assistant guide](docs/DOCUMENTATION.md#assistant) for what each check
 measures, how to connect a model and how to end a session.
@@ -174,8 +171,10 @@ models contact the selected service. Check the recipient in the composer.
 Once enabled, **Send**, **Enter** or **Save & send** sends model questions
 immediately. Recognized local commands stay in the tab.
 The model request includes your question, instructions, guide excerpts and up to three
-recent exchanges. Settings and summary measurements require a separate opt-in.
-A local server can forward requests. OpenRouter routes prompts to a model
+recent exchanges. **Share current analysis with each question** is off by default.
+Preview the extra text first. Turn it on for advice about your current dataset.
+A local server can forward requests. **ChatGPT plan** sends prompts through
+Micro-Manager to OpenAI and uses your plan limits. OpenRouter routes prompts to a model
 provider with its own data policy. Leave out confidential details and identifiers.
 
 ## Advanced: scripting & headless analysis

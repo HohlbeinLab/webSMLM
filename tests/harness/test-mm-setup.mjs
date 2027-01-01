@@ -12,6 +12,7 @@ import { SetupError, TRUST, applySetup, assertAllowed, checkJar, exitCodeFor, fi
 import http from 'node:http';
 import { startDashboardServer } from '../dashboard-server.mjs';
 import { parseArgs, pluginBlock, pomVersion, release, shellUnsafe, writeManifestPlugin } from '../../tools/plugin-release.mjs';
+import { PLUGIN_DIR, REPO, findInstall, pluginJar } from '../lib/mm-real.mjs';
 
 let passed = 0, failed = 0;
 const check = async (name, fn) => { try { await fn(); passed++; console.log(`  ok   ${name}`); } catch (e) { failed++; console.log(`  FAIL ${name}\n       ${String(e.stack || e.message).split('\n').slice(0, 6).join('\n       ')}`); } };
@@ -104,11 +105,18 @@ await check('the jar check: the plugin jar passes; a missing package, a path tha
 });
 
 console.log('The manifest');
-await check('the real manifest loads: pinned python installers (https, python.org, 64-hex sha256, sizes), the plugin is a pinned release asset, no movie anywhere', () => {
+await check('the real manifest loads: pinned Python installers and packaged or published plugin, no movie anywhere', () => {
   const m = loadManifest(MANIFEST_PATH);
   for (const arch of ['x64', 'arm64']) { const e = m.python.installers[arch]; assert.match(e.sha256, /^[0-9a-f]{64}$/); assert.ok(e.bytes > 1e6); assert.equal(new URL(e.url).hostname, 'www.python.org'); }
-  assert.equal(m.plugin.available, true); assert.match(m.plugin.sha256, /^[0-9a-f]{64}$/); assert.ok(m.plugin.bytes > 1e5);
-  assert.equal(m.plugin.url, `https://github.com/HohlbeinLab/webSMLM/releases/download/${m.plugin.tag}/webSMLM_Streaming.jar`);
+  assert.match(m.plugin.sha256, /^[0-9a-f]{64}$/); assert.ok(m.plugin.bytes > 1e5);
+  if (m.plugin.bundled) {
+    const bytes = readFileSync(join(REPO, PLUGIN_DIR, 'dist', 'webSMLM_Streaming.jar'));
+    assert.equal(bytes.length, m.plugin.bytes);
+    assert.equal(sha(bytes), m.plugin.sha256);
+  } else {
+    assert.equal(m.plugin.available, true);
+    assert.equal(m.plugin.url, `https://github.com/HohlbeinLab/webSMLM/releases/download/${m.plugin.tag}/webSMLM_Streaming.jar`);
+  }
   for (const u of JSON.stringify(m).match(/"url":\s*"[^"]+"/g)) assert.doesNotMatch(u, /timelapse|\.tif|movie|sample/i, u);
 });
 await check('a manifest that is not safe is refused: http address, another host, a bad sha256, a missing size, an unknown schema, a plugin without a hash', () => {
@@ -119,6 +127,7 @@ await check('a manifest that is not safe is refused: http address, another host,
   assert.throws(tryManifest(m => { m.python.installers.x64.sha256 = 'abc'; }), /needs sha256 and bytes/);
   assert.throws(tryManifest(m => { delete m.python.installers.arm64.bytes; }), /needs sha256 and bytes/);
   assert.throws(tryManifest(m => { m.schema = 2; }), /unknown schema/);
+  assert.throws(tryManifest(m => { m.plugin = { bundled: true, version: '../bad', bytes: 42, sha256: 'a'.repeat(64) }; }), /bundled plugin needs/);
   assert.throws(tryManifest(m => { m.plugin = { available: true, url: 'https://github.com/x/y.jar', bytes: 5, sha256: 'z', hosts: ['github.com'] }; }), /needs sha256 and bytes/);
 });
 await check('who is trusted is in the code, not the manifest: a manifest that lists its own hosts or signer widens nothing; the plugin must be a release asset of this repository; file names are plain', () => {
@@ -149,7 +158,7 @@ function machine(opts = {}) {
   put(join(repo, 'tools', 'segmodel', 'datasets.toml'), TOML);
   const manifestObj = structuredClone(JSON.parse(readFileSync(MANIFEST_PATH, 'utf8')));
   manifestObj.python.installers.x64 = { url: 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe', bytes: payload.length, sha256: PSHA };
-  manifestObj.plugin = { available: false };   // the real one is published; a machine gets only what its test asks for
+  manifestObj.plugin = opts.plugin || { available: false };   // a machine gets only what its test asks for
   if (opts.release) manifestObj.plugin = { available: true, version: '0.2.0', tag: 'v0.2.0', url: 'https://github.com/HohlbeinLab/webSMLM/releases/download/v0.2.0/webSMLM_Streaming.jar', bytes: opts.release.length, sha256: sha(opts.release) };
   const manifestPath = put(join(home, 'manifest.json'), JSON.stringify(manifestObj));
   if (opts.mm !== false) { put(join(mm, 'ImageJ.exe')); mkdirSync(join(mm, 'plugins', 'Micro-Manager'), { recursive: true }); mkdirSync(join(mm, 'mmplugins'), { recursive: true }); }
@@ -356,6 +365,35 @@ await check('a server that goes quiet is stopped and its partial file removed', 
 });
 
 console.log('The plugin step');
+await check('the verified package wins over a stale local build, installs after approval and stays current across commits', async () => {
+  const file = 'webSMLM_Streaming.jar', bytes = readFileSync(join(REPO, PLUGIN_DIR, 'dist', file));
+  const plugin = { bundled: true, version: '0.4.0', bytes: bytes.length, sha256: sha(bytes) };
+  const m = machine({ plugin, localJar: goodJar, oldJar: true });
+  const deps = { ...m.d, run: async () => ({ status: 0, stdout: '2099-01-01T00:00:00Z' }) };
+  put(join(m.mm, 'mmplugins', file), goodJar);
+  const previous = await pluginJar(deps, findInstall(deps));
+  assert.equal(previous.legacy, true);
+  assert.equal(previous.current, false);
+  const path = put(join(m.repo, PLUGIN_DIR, 'dist', file), bytes);
+  const options = { ids: ['plugin'] }, plan = await planSetup(m.d, options);
+  assert.match(formatPlan(plan), /0\.4\.0 with ChatGPT support/);
+  assert.equal(plan.steps[0].download, null);
+  await applySetup(m.d, { ...options, confirm: never });
+  assert.deepEqual(m.calls.ensureJar, []);
+  await applySetup(m.d, { ...options, confirm: always, digest: plan.digest });
+  assert.deepEqual(m.calls.ensureJar, [path]);
+  assert.equal((await planSetup(m.d, options)).steps.length, 0);
+  const info = await pluginJar(deps, findInstall(deps));
+  assert.equal(info.verified, plugin.version);
+  assert.equal(info.current, true);
+  put(path, goodJar);
+  await assert.rejects(applySetup(m.d, { ...options, confirm: always }), /failed verification/);
+  assert.deepEqual(m.calls.ensureJar, [path]);
+  rmSync(path);
+  await assert.rejects(planSetup(m.d, options), /lacks ChatGPT support/);
+  put(join(m.repo, PLUGIN_DIR, 'target', plugin.version, file), bytes);
+  assert.equal((await planSetup(m.d, options)).steps.length, 0);
+});
 await check('Micro-Manager open, or not answerable: the plugin is not touched and the message says what to do', async () => {
   const open = machine({ localJar: goodJar, python312: true, listMm: async () => [{ pid: 1 }] });
   await assert.rejects(applySetup(open.d, { ids: ['plugin'], confirm: always }), /Micro-Manager is open: close it/);

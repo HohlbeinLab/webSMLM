@@ -36,6 +36,10 @@ retained in the head comment of webSMLM.html:
   - Interactive-H-Watershed — Max Planck Institute of Molecular Cell Biology
              and Genetics, Dresden, Germany
              BSD-3-Clause — https://github.com/mpicbg-scicomp/Interactive-H-Watershed
+  - Java-WebSocket 1.5.6 (inside the optional Micro-Manager plugin)
+             Copyright (c) 2010-2020 Nathan Rajlich
+             MIT — https://github.com/TooTallNate/Java-WebSocket
+             The JAR includes the full notice in META-INF/LICENSE.txt.
 ------------------------------------------------------------------------
 
 ------------------------------------------------------------------------

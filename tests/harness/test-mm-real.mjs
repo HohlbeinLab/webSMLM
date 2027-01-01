@@ -128,7 +128,7 @@ if (process.platform === 'win32') {
   m = byId(await mmChecks(machine({ files: installed(), procs: [RUNNING] })));
   assert.deepEqual([m['mm-install'].ok, m['mm-running'].ok, m['mm-plugin'].ok, m['mm-plugin-server'].ok], [true, true, false, false]);
   assert.match(m['mm-install'].detail, /Program Files.*2\.0\.3/); assert.match(m['mm-running'].detail, /pid 41428, since 11:00/);
-  assert.match(m['mm-plugin'].detail, /not in C:\\Program Files\\Micro-Manager-2\.0\\mmplugins.*JDK and Maven.*restart Micro-Manager/);
+  assert.match(m['mm-plugin'].detail, /not in C:\\Program Files\\Micro-Manager-2\.0\\mmplugins.*Set up.*restart Micro-Manager/);
   ok('what this PC looks like today (installed, running, no jar, no server): the plugin item names the folder and what to do');
   const mute = machine({ files: installed(), procs: [RUNNING] }), run0 = mute.run;                       // Windows does not answer the process question
   mute.run = async (c, a, o) => (c === 'powershell' ? { status: -2, stdout: '' } : run0(c, a, o));

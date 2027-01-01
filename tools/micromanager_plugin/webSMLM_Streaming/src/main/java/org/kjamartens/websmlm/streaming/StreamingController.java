@@ -160,6 +160,7 @@ public class StreamingController {
         final StreamingWebSocketServer s = server;
         if (s != null) {
             s.setControl(null);
+            s.stopChat();
             s.sendStop();
             final int sentThisSession = framesSent;
             // Give connected webSMLM clients a moment to reply with their own

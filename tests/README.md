@@ -118,11 +118,11 @@ never downloaded, they are made on your computer.** **Set up** does the missing 
 What it can do: Python 3.12.10 from python.org for your user only (no administrator rights, PATH and file associations are not
 changed; into `%LOCALAPPDATA%\webSMLM\python312`); the kit's environment (`setup --torch cpu`, the kit downloads its packages from
 PyPI); the inSiliScope module (`download --only insiliscope-viewer-module`; saying yes accepts its licence, which the plan shows);
-the sample movie (computed here, about 20 minutes and 2.4 GB); the plugin jar (a build of yours in `target/`, or the release asset
-pinned in `tools/setup-manifest.json`), copied into Micro-Manager's `mmplugins` folder while Micro-Manager is closed.
+the sample movie (computed here, about 20 minutes and 2.4 GB); the plugin JAR (the verified package in `dist/`, with a
+local build as fallback), copied into Micro-Manager's `mmplugins` folder while Micro-Manager is closed.
 
-What it checks: the two files Set up downloads itself, the Python installer and the plugin release asset, are pinned in
-`tools/setup-manifest.json` (address, size, sha256), so in the commit you cloned and not on a release page. Who may serve them
+The Python installer and plugin package are pinned in `tools/setup-manifest.json` by size and SHA-256.
+Release downloads also pin the address. Who may serve them
 (python.org; github.com for this repository's releases) and who must have signed the installer ("Python Software Foundation") are
 fixed in the code (`TRUST` in `tests/lib/mm-setup.mjs`), so the manifest cannot widen them. Only https, every redirect included; a
 download that does not match, or that stalls, is removed. The installer's Windows code signature must be valid and name the signer,

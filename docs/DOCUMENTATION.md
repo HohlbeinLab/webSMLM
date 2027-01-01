@@ -167,7 +167,7 @@ Neither switches off the camera. No language model runs in this loop.
 #### Synapse and Micro-Manager
 
 Open **AI assistant → Synapse · microscope**. For this build, copy the
-local **webSMLM Streaming 0.3.0** JAR into Micro-Manager’s `mmplugins`
+local **webSMLM Streaming 0.4.0** JAR into Micro-Manager’s `mmplugins`
 folder while Micro-Manager is closed. Keep just one version in that folder.
 Restart Micro-Manager, select the microscope’s usual hardware configuration
 and open **Plugins → webSMLM Streaming**. Keep the listener on localhost,
@@ -175,12 +175,8 @@ select **Review local Synapse requests**, then press **Start**. The box
 starts off each session. Streaming alone works with the box off.
 Use only trusted local pages.
 
-“Open Micro-Manager” can request a launch once per helper session on a
-standard Windows installation. For another installation, set
-`WEBSMLM_MM_EXE` to the absolute path of the ImageJ or Micro-Manager
-executable before starting the helper. Start the plugin inside Micro-Manager.
-The other commands work directly from the HTML file without a language
-model, Node.js or another service.
+Start Micro-Manager on the microscope computer. Synapse connects to
+the running plugin directly, without Node.js or a language model.
 
 Use **Read microscope** first. The plugin reads the currently loaded devices
 and their assigned roles at runtime. The operator reviews each request in
@@ -256,8 +252,8 @@ If you select another option, check who will receive your message before
 sharing it. Leave out identifying details, credentials and confidential data.
 
 **Local models and gateways.** For privacy, we recommend a model running on
-your computer. Start your server and choose **Connect a local model** or
-**OpenAI-compatible**. Both open the same settings. The presets fill in
+your computer. Start your server and choose **HTTP · local or gateway** or
+**OpenAI-compatible · HTTP**. Both open the same settings. The presets fill in
 editable addresses. No server starts and no model is downloaded by webSMLM.
 
 | Server | Suggested API base |
@@ -272,9 +268,14 @@ Use the address shown by your server. To use a different service, choose
 **Custom server or HTTPS gateway**. Enter the base path only. webSMLM appends
 `/models` for discovery and `/chat/completions` for messages. If listing is
 unsupported, enter the exact model ID. Plain HTTP is limited to loopback.
-Only use a restricted endpoint token on a trusted server. It stays in tab
-memory. Switching servers clears the token, model selection, permissions
-and conversation context used for future messages.
+Leave **Server API key** blank unless your server or gateway asks for a key.
+Use a restricted key issued by that server. webSMLM sends it as a bearer token
+only to the address shown. Keep cloud provider keys and account passwords
+out of this field. Changing the server clears the key, model and sharing choice.
+**Back** or **Esc** discards unsaved edits and returns to chat with the
+previous model, context and draft. **Done** applies changes. If you have
+a draft, **Save & send** also sends it. Disconnecting or signing out takes
+effect immediately.
 
 Check that the server runs your selected model locally with external
 forwarding disabled. A loopback address identifies the first destination
@@ -284,73 +285,74 @@ Browser access requires the server to allow the page origin and any
 authorization header. If opening a file directly fails, serve the page
 locally and allow that specific origin. Avoid permissive cross-origin settings.
 
-**ChatGPT plan and hosted APIs.** These options use a local helper.
+**ChatGPT plan.** Use an eligible account with **webSMLM Streaming 0.4.0**
+on the same computer. Update older plugins first. No Node.js or separate
+assistant program is required. Messages go to OpenAI and use your plan limits.
 
-- Direct **ChatGPT plan** sign-in requires a [local callback listener](https://developers.openai.com/siwc/token-sharing-open-source/sign-in).
-  An HTML file cannot accept that incoming HTTP connection. The optional helper
-  uses only Node.js 22+ built-ins. It listens on `127.0.0.1` on your computer.
-  No npm packages or hosted relay are needed. Save your work first because the
-  new tab starts empty. Keep the terminal open and the private link secret.
-  Each launch has a fresh URL. Reloading the same tab keeps its local helper
-  connection. After a restart use the new printed link.
-  - **Windows** — double-click `Start webSMLM AI.cmd` in the project folder.
-  - **macOS** — double-click `Start webSMLM AI.command` in Finder.
-  - **Linux** — double-click `Start webSMLM AI.desktop` if your file manager
-    supports desktop launchers. You can also choose **Run in Terminal** for
-    `Start webSMLM AI.sh` or run `sh "Start webSMLM AI.sh"` in the project folder.
+1. In **Model settings → ChatGPT plan**, install webSMLM Streaming 0.4.0
+   once. Close Micro-Manager first. Choose **Download plugin (.jar)** and copy
+   `webSMLM_Streaming.jar` into `mmplugins` inside the Micro-Manager folder.
+   Keep only one version. **Where do I put the file?** shows Windows, macOS
+   and Linux instructions. No build is required.
+   If **Install in folder** is available, choose the installation or its
+   `mmplugins` folder. This checks the existing JAR and backs it up before
+   an approved replacement. Use the download if the browser blocks writes.
+2. Reopen Micro-Manager, open **Plugins → webSMLM Streaming** and press **Start**
+   on localhost. Leave **Review local Synapse requests** off for chat alone.
+   The plugin address must match **Live streaming → WebSocket URL**
+   (default `ws://localhost:8765`). You can keep the camera off.
+3. Use a trusted local file, localhost or the
+   [webSMLM site](https://hohlbeinlab.github.io/webSMLM/webSMLM.html).
+   Choose **Model settings → ChatGPT plan → Sign in with ChatGPT**.
+   Your browser may ask to connect to this computer.
+   If the connection fails, keep Micro-Manager running and check that
+   **Different address?** matches the plugin. Retry after it starts.
+4. Compare the number in webSMLM with the number in Micro-Manager. Approve
+   only if they match and you initiated the request. The plugin opens OpenAI
+   in your browser. Select your account and approve plan access.
+5. Return to webSMLM. The models load automatically. Choose a model and
+   select **Done** or **Save & send**.
 
-  Each launcher opens **ChatGPT plan** settings. Sign-in starts only when
-  you choose **Continue with ChatGPT**. If your system opens an editor,
-  blocks the launcher or loses execute permissions after extracting a ZIP,
-  run `node tools/assistant.mjs --open` in a terminal in the project folder.
-  If the browser stays closed, open the printed private link. To open the
-  page manually without selecting a provider, omit `--open`. Press **Ctrl+C**
-  in the terminal to stop the helper.
-- For an [eligible ChatGPT plan](https://developers.openai.com/siwc/quickstart),
-  select the account or a new workspace and **Continue with ChatGPT**.
-  Approve access in the OpenAI tab. **Manage usage** opens the plan settings.
-  **Sign out** attempts revocation and clears the local credentials. The
-  helper keeps tokens in process memory only. Registration IDs, a host
-  identifier, account labels and hashed account identifiers are saved
-  under `~/.websmlm/accounts.json` for subsequent sign-ins.
-- For API billing, set the relevant environment variable below before
-  launching the helper. Selecting a provider checks locally for its key.
-  The key stays outside the page. Listing models contacts the provider.
-  A [Claude subscription](https://code.claude.com/docs/en/legal-and-compliance)
-  cannot be used for third-party sign-in here. Choose Claude API with a
-  Console key. Its adapter uses the default reasoning setting.
+The plugin handles [OpenAI’s temporary local callback](https://developers.openai.com/siwc/token-sharing-open-source/sign-in).
+It keeps tokens in Java memory and saves registration metadata in Java
+Preferences. The chat connection carries no microscope frames or device
+commands. Closing the connection ends the local session. **Sign out** also
+requests revocation from OpenAI.
 
-| Hosted API | Helper environment variable |
-|---|---|
-| [OpenRouter](https://openrouter.ai/docs/quickstart) | `OPENROUTER_API_KEY` |
-| OpenAI | `OPENAI_API_KEY` |
-| Anthropic (Claude) | `ANTHROPIC_API_KEY` |
-| [Google Gemini](https://ai.google.dev/gemini-api/docs/openai) | `GEMINI_API_KEY` |
-| [Groq](https://console.groq.com/docs/openai) | `GROQ_API_KEY` |
-| [DeepSeek](https://api-docs.deepseek.com/) | `DEEPSEEK_API_KEY` |
+**OpenRouter.** Sign in from HTTPS, localhost or a trusted local HTML file.
+No Micro-Manager installation is required.
 
-OpenRouter forwards messages to a model provider. Check the
-[provider data policies](https://openrouter.ai/docs/guides/privacy/provider-logging)
-before sharing anything.
+1. Choose **OpenRouter** and **Sign in & list models**. The new tab uses
+   [OpenRouter's PKCE sign-in](https://openrouter.ai/docs/guides/overview/auth/oauth).
+   Review the requested access, credit limit and expiry. webSMLM suggests
+   one hour. You can change the expiry before approving. OpenRouter uses
+   separate credits from a ChatGPT subscription.
+2. Approval happens in the OpenRouter tab. If a browser blocks that tab,
+   use **Open OpenRouter**. Hosted pages return automatically. For a local
+   file, paste the one-time code shown by OpenRouter into webSMLM within
+   ten minutes. Keep your API key private. After connecting, choose a
+   model or enter its ID. OpenRouter routes prompts to a model
+   provider. Check the provider's [data policy](https://openrouter.ai/docs/guides/privacy/data-collection)
+   before sharing sensitive information.
+3. webSMLM keeps the key in memory in the current tab. **Disconnect**
+   forgets it. To revoke access at the provider, remove the key from
+   [OpenRouter keys](https://openrouter.ai/keys).
 
-**Choosing a model.** Verify the destination and enable **Allow model lists and messages**.
-**List models** contacts the service. Pick a model or enter an ID. For
-ChatGPT, choose from the signed-in account's list. The assistant uses
-[OpenRouter](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens)
-and [DeepSeek](https://api-docs.deepseek.com/api/list-models) model metadata
-to narrow **Reasoning effort** when available. Leave the default unless your
-model supports the requested value. A service may reject or ignore it.
-**Done** returns to the composer. With a draft, **Save & send** runs it
-immediately. **Use offline guide** stops using the
-connection. Sign out separately to end a ChatGPT session and stop the
-helper with Ctrl+C.
+**Choosing a model.** Check the destination. For an OpenAI-compatible
+server, choose **List models**
+or enter the model ID. Leave **Reasoning effort** at its default unless
+your model supports another value. Choose **Done** to apply your settings.
+With a draft, **Save & send** also sends it immediately. **Use offline guide**
+returns to local tools.
 
 **Send** and **Enter** send a question to the enabled service immediately
 when it is not a recognized local task. The composer shows the destination.
 The service receives the selected model and reasoning preference, your
 question, instructions, matching guide excerpts, allowed action names and
-up to three recent model exchanges for the same configuration. **Include
-analysis summary** is off by default. It adds selected settings, counts,
+up to three recent model exchanges for the same configuration. **Share
+current analysis with each question** is off by default. Leave it off for
+general questions. For dataset-specific advice, choose **Preview the extra
+text** to inspect what enabling it will share. It adds selected settings, counts,
 dimensions and recent numeric measurements. No image, mask, file name,
 coordinate list, table or log is attached. Text you enter can itself be
 sensitive. A service may store or forward it, even with a local API address.
@@ -3485,6 +3487,13 @@ above with their current live values, and pointing at what to try next if analys
 lower **Total memory budget** further, narrow the analysed frame range (**First frame**/**Last
 frame**), lower **Magnification**, or use a smaller/cropped file. A button on the pop-up itself
 (**Open Memory, rotation, GPU & streaming**) scrolls to and expands that sidebar section directly.
+
+**Requirements.** The browser includes a WebSocket client. A separate
+bridge supplies the images. With Micro-Manager 2.0, use the webSMLM Streaming
+plugin, which includes Java-WebSocket. This stream needs no Node.js.
+The optional Python demo uses Python, NumPy, tifffile and websockets.
+The separate headless browser bridge uses Node.js and Playwright.
+Streaming alone does not grant microscope control.
 
 **Enable live streaming** (`liveStreamEnabled`, a plain UI-reveal checkbox, not a `PARAMS` entry —
 same "pure display/layout" carve-out as UI theme/sidebar collapse state) shows/hides **WebSocket

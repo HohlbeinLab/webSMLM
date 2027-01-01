@@ -103,7 +103,12 @@ export async function listMmProcesses(d) {
   return r.stdout.split(/\r?\n/).filter(l => /^\d+\|/.test(l)).map(l => { const [pid, name, since, ...c] = l.split('|'); return { pid: +pid, name, since, cmd: c.join('|') }; })
     .filter(p => /^ImageJ\.exe$/i.test(p.name) || /ij\.ImageJ|MMStudio|Micro-Manager/i.test(p.cmd));
 }
-// -> {path, sha12, builtAt (Date), current (true | false | null when git cannot say), sourceChanged (Date | null), classes (bool)} or null.
+export function hasPlanBridge(entries) {
+  const names = new Set(entries.map(e => e.name));
+  return ['Api', 'Auth', 'Bridge', 'Http', 'Json'].every(c => names.has('org/kjamartens/websmlm/streaming/ChatGpt' + c + '.class'));
+}
+// A release build naturally predates the commit containing it. Match the complete
+// package hash first and keep the source date check for developer builds.
 export async function pluginJar(d, install) {
   let name;
   try { name = d.readdir(install.mmplugins).find(n => /^webSMLM[_-]?Streaming.*\.jar$/i.test(n)); } catch { return null; }
@@ -116,8 +121,14 @@ export async function pluginJar(d, install) {
   let sourceChanged = null;
   const g = await d.run('git', ['log', '-1', '--format=%cI', '--', `${PLUGIN_DIR}/src`, `${PLUGIN_DIR}/pom.xml`], { cwd: REPO });
   if (g.status === 0 && g.stdout.trim()) sourceChanged = new Date(g.stdout.trim());
-  return { path, name, sha12: createHash('sha256').update(buf).digest('hex').slice(0, 12), builtAt, classes: cls.length >= 4, sourceChanged,
-    current: sourceChanged ? builtAt >= sourceChanged : null };
+  const sha = createHash('sha256').update(buf).digest('hex');
+  let pin;
+  try { pin = JSON.parse(d.read(d.manifestPath || join(d.repo || REPO, 'tools', 'setup-manifest.json')).toString('utf8')).plugin; }
+  catch { /* a source-only checkout can still compare build dates */ }
+  const legacy = !!pin?.bundled && !hasPlanBridge(ents);
+  const verified = !legacy && pin?.bytes === buf.length && pin?.sha256 === sha ? pin.version : null;
+  return { path, name, sha12: sha.slice(0, 12), builtAt, classes: cls.length >= 4, sourceChanged, legacy, verified,
+    current: legacy ? false : verified ? true : sourceChanged ? builtAt >= sourceChanged : null };
 }
 const p2 = n => String(n).padStart(2, '0');   // local time, like the Micro-Manager start time
 const day = x => `${x.getFullYear()}-${p2(x.getMonth() + 1)}-${p2(x.getDate())}`, hhmm = x => `${p2(x.getHours())}:${p2(x.getMinutes())}`;
@@ -161,8 +172,10 @@ export async function mmChecks(over = {}) {
       ? item('mm-running', 'Micro-Manager running', true, `running (pid ${procs[0].pid}, since ${procs[0].since.slice(11, 16)})`, { pid: procs[0].pid })
       : item('mm-running', 'Micro-Manager running', false, `not running — please open Micro-Manager${install ? ` (${install.exe})` : ''} before starting the simulated live experiment`),
     !install ? item('mm-plugin', 'webSMLM streaming plugin', false, 'needs the Micro-Manager install first')
-      : !jar ? item('mm-plugin', 'webSMLM streaming plugin', false, `the webSMLM_Streaming plugin is not in ${install.mmplugins} — build it (needs a JDK and Maven, see its README), copy webSMLM_Streaming.jar there and restart Micro-Manager`)
-        : !jar.classes ? item('mm-plugin', 'webSMLM streaming plugin', false, `${jar.path} is not a webSMLM_Streaming plugin jar (its plugin classes are missing) — rebuild it with mvn package`, { jar })
+      : !jar ? item('mm-plugin', 'webSMLM streaming plugin', false, `the webSMLM_Streaming plugin is not in ${install.mmplugins}. Close Micro-Manager, choose Set up and restart Micro-Manager.`)
+        : !jar.classes ? item('mm-plugin', 'webSMLM streaming plugin', false, `${jar.path} is missing the plugin classes. Close Micro-Manager and choose Set up.`, { jar })
+        : jar.legacy ? item('mm-plugin', 'webSMLM streaming plugin', false, 'This plugin lacks ChatGPT support. Close Micro-Manager, choose Set up and restart Micro-Manager.', { jar })
+        : jar.verified ? item('mm-plugin', 'webSMLM streaming plugin', true, `${jar.name} ${jar.verified} matches the verified package (sha256 ${jar.sha12}).`, { jar })
           : item('mm-plugin', 'webSMLM streaming plugin', jar.current !== false,
             `${jar.name} (sha256 ${jar.sha12}, built ${day(jar.builtAt)} ${hhmm(jar.builtAt)}) ${jar.current === null ? '— cannot tell whether it matches the current source (git not available)'
               : jar.current ? `— built after the last change to the plugin source (${day(jar.sourceChanged)})`

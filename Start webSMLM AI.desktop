@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Start webSMLM AI
-Comment=Open Synapse settings in your browser
-Icon=applications-science
-Terminal=true
-# Some file managers omit the desktop file location. Never run a script from an unknown working directory.
-Exec=/bin/sh -c "case \\$1 in /*) exec /bin/sh \\"\\$(dirname -- \\"\\$1\\")/Start webSMLM AI.sh\\";; esac; echo 'Choose Run in Terminal for Start webSMLM AI.sh in the project folder. Press Enter to close.'; read -r answer" webSMLM %k

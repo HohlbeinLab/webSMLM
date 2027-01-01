@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
-import { REPO, findInstall, listMmProcesses, realDeps, zipEntries } from './mm-real.mjs';
+import { REPO, PLUGIN_DIR, findInstall, hasPlanBridge, listMmProcesses, realDeps, zipEntries } from './mm-real.mjs';
 
 export const MANIFEST_PATH = join(REPO, 'tools', 'setup-manifest.json');
 export class SetupError extends Error {}
@@ -66,6 +66,11 @@ export function loadManifest(path = MANIFEST_PATH) {
     safeFileName(e.url, `${path}: ${what}`, ext);
   };
   for (const [arch, e] of Object.entries((m.python || {}).installers || {})) entry(`python ${arch}`, e, TRUST.pythonHosts, '.exe');
+  if (m.plugin?.bundled) {
+    const p = m.plugin;
+    if (p.available || p.url || !/^\d+\.\d+\.\d+$/.test(p.version) || !HEX64.test(p.sha256) || !Number.isSafeInteger(p.bytes) || p.bytes <= 0)
+      throw new SetupError(`${path}: the bundled plugin needs a version, sha256 and bytes, without a release URL`);
+  }
   if (m.plugin && m.plugin.available) {
     entry('plugin', m.plugin, TRUST.pluginHosts, '.jar');
     if (!String(m.plugin.url).startsWith(TRUST.pluginUrlPrefix)) throw new SetupError(`${path}: plugin: the address must be a release asset of ${RELEASE_REPO} (${TRUST.pluginUrlPrefix}...)`);
@@ -172,12 +177,13 @@ export async function verifySignature(d, file, signer) {
   return { ok: status === 'Valid' && parseDn(subject).some(([t, v]) => t === 'O' && v === signer), status, subject };   // the organisation field itself, not a name that merely contains it
 }
 // A jar is a zip that holds the plugin's classes and nothing that would write outside its own folder. -> {ok, reason}
-export function checkJar(buf) {
+export function checkJar(buf, { requirePlan = false } = {}) {
   let ents;
   try { ents = zipEntries(buf); } catch (e) { return { ok: false, reason: `not a readable zip (${e.message})` }; }
   if (!ents || !ents.length) return { ok: false, reason: 'the archive is empty' };
   for (const { name } of ents) if (name.includes('\\') || name.startsWith('/') || /^[A-Za-z]:/.test(name) || name.split('/').includes('..')) return { ok: false, reason: `an entry would write outside the archive: ${name}` };
   for (const p of ['org/kjamartens/websmlm/streaming/', 'org/kjamartens/websmlm/sim/']) if (!ents.some(e => e.name.startsWith(p) && e.name.endsWith('.class'))) return { ok: false, reason: `the plugin classes ${p}... are missing: this is not the webSMLM streaming plugin` };
+  if (requirePlan && !hasPlanBridge(ents)) return { ok: false, reason: 'the plugin lacks ChatGPT support' };
   return { ok: true };
 }
 
@@ -222,8 +228,27 @@ const venvDir = d => d.env.WEBSMLM_SEGMODEL_VENV || join(dirname(dirname(d.state
 const venvPython = d => join(venvDir(d), exeDir(d), exeName(d));
 const kitCli = d => join(d.repo, 'tools', 'segmodel', 'segmodel.py');
 const vendorModule = d => join(d.repo, 'temp', 'segmodel', 'vendor', 'insiliscope_module.js');
-const localJar = d => join(d.repo, 'tools', 'micromanager_plugin', 'webSMLM_Streaming', 'target', 'webSMLM_Streaming.jar');
 const sha256Sync = p => createHash('sha256').update(readFileSync(p)).digest('hex');
+// The simulator and Set up must select the same JAR. A leftover target/ build must
+// never silently replace the checked package just installed by the dashboard.
+export function localPlugin(d = setupDeps(), plugin = loadManifest(d.manifestPath).plugin) {
+  const dir = join(d.repo, PLUGIN_DIR), name = 'webSMLM_Streaming.jar';
+  const packaged = join(dir, 'dist', name);
+  if (plugin?.bundled && d.exists(packaged)) {
+    const { bytes, sha256: sha } = plugin;
+    if (statSync(packaged).size !== bytes || sha256Sync(packaged) !== sha)
+      throw new SetupError(`The packaged plugin failed verification: ${packaged}. Restore the matching webSMLM package and try again.`);
+    return { kind: 'bundled', path: packaged, sha, bytes };
+  }
+  const versioned = plugin?.bundled && join(dir, 'target', plugin.version, name);
+  const path = versioned && d.exists(versioned) ? versioned : join(dir, 'target', name);
+  if (!d.exists(path)) return null;
+  if (plugin?.bundled) {
+    const check = checkJar(readFileSync(path), { requirePlan: true });
+    if (!check.ok) throw new SetupError(`The local build failed verification: ${check.reason}. Restore the packaged plugin or rebuild it from current source.`);
+  }
+  return { kind: 'local', path, sha: sha256Sync(path), bytes: statSync(path).size };
+}
 const kitEnv = d => ({ ...d.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' });
 // The kit's own record of a source (datasets.toml): url, size, sha256, licence.
 export function kitSource(tomlText, name) {
@@ -365,8 +390,9 @@ const STEPS = [
       const d = ctx.d, install = findInstall(d);
       if (!install) return { needed: true, blocked: true, reason: 'Micro-Manager 2.x was not found: install it from micro-manager.org (or set WEBSMLM_MM_DIR to its folder), then set up again' };
       ctx.install = install;
-      const lj = localJar(d), rel = ctx.manifest.plugin && ctx.manifest.plugin.available ? ctx.manifest.plugin : null;
-      const cand = d.exists(lj) ? { kind: 'local', path: lj, sha: sha256Sync(lj), bytes: statSync(lj).size } : rel ? { kind: 'release', sha: rel.sha256, bytes: rel.bytes } : null;
+      const rel = ctx.manifest.plugin;
+      const cand = localPlugin(d, rel) || (rel?.available ? { kind: 'release', sha: rel.sha256, bytes: rel.bytes } : null);
+      if (!cand && rel?.bundled) return { needed: true, blocked: true, reason: 'Missing webSMLM Streaming ' + rel.version + '. Restore the plugin from the project’s dist folder.' };
       if (!cand) return { needed: true, blocked: true, reason: 'there is no plugin to install yet: no release asset is published and none is built here (build it with a JDK 11+ and Maven, see the plugin README, or wait for a release)' };
       ctx.cand = cand;
       ctx.dst = join(install.mmplugins, 'webSMLM_Streaming.jar');
@@ -377,9 +403,11 @@ const STEPS = [
       const c = ctx.cand, rel = ctx.manifest.plugin, replaces = ctx.d.exists(ctx.dst);
       return {
         lines: [
-          c.kind === 'local'
-            ? `Copy the plugin you built (${c.path}, ${c.bytes} bytes, sha256 ${c.sha}) into Micro-Manager's plugin folder ${ctx.install.mmplugins}. It is a file of your own build, so nothing pins it: check that you built it.`
-            : `Download ${rel.url} ${rel.version || ''} (${mb(rel.bytes)}); required sha256 ${rel.sha256}; its contents are checked (the plugin classes are there); then copy it into ${ctx.install.mmplugins}.`,
+          c.kind === 'bundled'
+            ? `Install webSMLM Streaming ${rel.version} with ChatGPT support from ${c.path} (${c.bytes} bytes, verified sha256 ${c.sha}) in ${ctx.install.mmplugins}. No download or build required.`
+            : c.kind === 'local'
+              ? `Copy the plugin you built (${c.path}, ${c.bytes} bytes, sha256 ${c.sha}) into Micro-Manager's plugin folder ${ctx.install.mmplugins}. It is a file of your own build, so nothing pins it: check that you built it.`
+              : `Download ${rel.url} ${rel.version || ''} (${mb(rel.bytes)}); required sha256 ${rel.sha256}; its contents are checked (the plugin classes are there); then copy it into ${ctx.install.mmplugins}.`,
           replaces ? 'It replaces the plugin jar there now; the first time, a copy of that one is kept and undo puts it back.' : 'There is no plugin jar there now.',
           "When the simulation starts it also adds the webSMLM-simulation profile to Micro-Manager's user profiles (a copy of Index.json is kept first); the same undo takes it back.",
           'Micro-Manager must be closed (I never close it). It takes effect the next time Micro-Manager starts. If Windows refuses to write to that folder, I say so and change nothing.',
@@ -393,15 +421,15 @@ const STEPS = [
     async apply(ctx, log) {
       const d = ctx.d;
       await mmClosed(d);
-      let jar = ctx.cand.kind === 'local' ? ctx.cand.path : null;
+      let jar = ctx.cand.path;
       if (!jar) {
         const rel = ctx.manifest.plugin;
         jar = join(downloadsDir(d), safeFileName(rel.url, 'the plugin', '.jar'));
         await secureDownload({ url: rel.url, bytes: rel.bytes, sha256: rel.sha256, dest: jar, hosts: TRUST.pluginHosts, fetchImpl: d.fetchImpl, log });
       }
       const buf = readFileSync(jar);
-      if (ctx.cand.kind === 'local' && createHash('sha256').update(buf).digest('hex') !== ctx.cand.sha) throw new SetupError('the jar you built changed after the plan was made: look at the plan again');
-      const chk = checkJar(buf);
+      if (createHash('sha256').update(buf).digest('hex') !== ctx.cand.sha) throw new SetupError('the jar changed after the plan was made: look at the plan again');
+      const chk = checkJar(buf, { requirePlan: ctx.manifest.plugin?.bundled });
       if (!chk.ok) throw new SetupError(`the plugin jar failed its check and was not installed: ${chk.reason}`);
       log('  the jar passed its check');
       const ensure = d.ensureJar || (async (install, p) => { const sim = await lazy(d, '_sim', () => import('./sim-microscope-run.mjs')), ch = await lazy(d, '_chain', () => import('./sim-mm-chain.mjs')); return sim.ensureJar(install, p, undefined, ch.MICROSCOPE_ROOT); });

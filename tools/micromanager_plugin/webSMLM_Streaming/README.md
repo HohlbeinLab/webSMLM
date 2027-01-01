@@ -6,8 +6,8 @@ WebSocket, so localizations render in real time as frames come off the camera. I
 acquisition source" counterpart to [`tools/test_livestream_demo.py`](../../tools/test_livestream_demo.py),
 which is a synthetic Python stand-in for testing the same wire protocol without a microscope.
 
-**Status**: builds cleanly against a real MM 2.0.3 install (`mvn package`, verified below) and its
-TIFF chunk format has been independently verified byte-correct via `tifffile`. User-tested against
+**Streaming tests.** Earlier builds were tested against MM 2.0.3. The
+TIFF chunk format was independently verified byte-correct via `tifffile`. User-tested against
 a live MM session: **Live, Snap, and MDA all confirmed working** (Snap/MDA were initially broken,
 then fixed — see *Corrections* below). **Album was confirmed broken** on that same test round and
 has now been fixed too (see *Corrections* below) — re-test Album specifically in a live session is
@@ -25,13 +25,37 @@ the next step, see *Known limitations*.
    event-driven), **plus** the Album feature's own datastore, polled the same way but separately
    (Album doesn't go through a display window's own DataProvider the way Live/Snap/MDA do — see
    *Corrections* below). Frames are batched into groups of *Frames per chunk*; each full batch is
-   encoded as an ImageJ-style TIFF and broadcast as one WebSocket binary message to any connected
+   encoded as an ImageJ-style TIFF and broadcast as one WebSocket binary message to each streaming
    client.
 4. In webSMLM, open the **Live streaming** panel, set the WebSocket URL to `ws://<host>:<port>`
    (e.g. the default `ws://localhost:8765`), and click **Connect** — chunks start rendering as
    soon as MM produces frames.
-5. **Stop** sends `{"cmd":"stop"}` to every connected client (ending their session without
-   dropping the connection) and shuts the server down.
+5. **Stop** sends `{"cmd":"stop"}` to each streaming client, ends any ChatGPT session
+   and shuts the server down.
+
+## Optional ChatGPT plan access in 0.4.0
+
+Start this plugin on localhost and open **Model settings → ChatGPT plan →
+Sign in with ChatGPT** in webSMLM on the same computer. Check the numbers
+match in both windows before approving in Micro-Manager. The plugin opens
+OpenAI in the default browser. Authorize an eligible account, then choose
+a model in webSMLM. Messages use your ChatGPT plan.
+Keep **Review local Synapse requests** off if you only want chat.
+
+The browser uses `/synapse/chatgpt` on the **Live streaming → WebSocket URL**
+host and port. The plugin accepts loopback connections from a trusted local
+file, a loopback web page or `https://hohlbeinlab.github.io`. Confirm the
+request yourself since a file origin alone cannot identify your page.
+This dedicated socket receives no TIFF broadcasts or device commands.
+
+The plugin temporarily listens on `127.0.0.1` for
+[OpenAI’s HTTP callback](https://developers.openai.com/siwc/token-sharing-open-source/sign-in).
+It keeps registration metadata in Java Preferences and tokens in memory
+only. Closing the socket ends the session. **Sign out** also requests
+revocation. No Node.js or additional helper is needed.
+
+Use `ChatGptBridgeTest`, `ChatGptAuthTest` and `ChatGptApiTest` to exercise
+the connection with simulated services.
 
 ## Wire protocol
 
@@ -51,7 +75,7 @@ Identical to what `tools/test_livestream_demo.py` implements and `webSMLM.html`'
 - The browser acknowledges chunks with `ack` and the final count with `stopAck`.
   These report received frames and do not implement backpressure.
 
-### Synapse controls in 0.3.0
+### Synapse microscope controls
 
 Install a local build of this version to use Synapse. Use a trusted
 local page, keep the listener on localhost and enable **Review local
@@ -98,35 +122,34 @@ or 2) — RGB/32-bit frames are rejected with a logged error rather than silentl
 
 ## Download
 
-The earlier streaming-only `webSMLM_Streaming.jar` is attached to the
-[v0.14.0 release](https://github.com/HohlbeinLab/webSMLM/releases/tag/v0.14.0) (built against Micro-Manager 2.0.3-20260828).
-Copy it into Micro-Manager's `mmplugins/` folder and restart Micro-Manager.
+Choose **Model settings → ChatGPT plan → Download plugin (.jar)**.
+The standalone HTML includes the same [0.4.0 JAR](dist/webSMLM_Streaming.jar)
+as this folder. Close Micro-Manager before copying the file into `mmplugins/`.
+Replace any older version. The browser's **Install in folder** action can
+verify, back up and replace the file if the installation is writable.
+Windows Program Files and macOS Applications may require a manual copy.
+Reopen Micro-Manager and select **Plugins → webSMLM Streaming → Start**.
 
 ## Building
 
-Requires a local Micro-Manager 2.0 installation (for `MMJ_.jar`, `MMCoreJ.jar`, `ij.jar`, and
-`scijava-common-*.jar`, none of which are published to Maven Central), a JDK (11+; built and
-tested with Temurin 17), and Maven 3.6+.
+Use a local Micro-Manager 2.0 installation with `MMJ_.jar`, `MMCoreJ.jar`,
+`ij.jar`, `scijava-common-*.jar` and `gson-*.jar`, a JDK (11+) and Maven 3.6+.
 
 ```sh
 mvn package -Dmm.install.dir="C:\path\to\your\Micro-Manager-install"
 ```
 
-(`mm.install.dir` in `pom.xml` currently defaults to the install this was built and tested
-against: `C:\Users\koen-\AppData\Local\pymmcore-plus\pymmcore-plus\mm\Micro-Manager_2.0.3_20260225`
-— override it for any other machine.) This produces a shaded jar at `target/webSMLM_Streaming.jar`
-containing the plugin classes plus the bundled `Java-WebSocket` library; the Micro-Manager/ImageJ/
-Guava/slf4j-api jars themselves stay `system`/`provided`-scoped and are **not** bundled, since
-they're already supplied by whichever MM instance loads the plugin.
-
-Verified: `mvn clean package` succeeds end-to-end against a real MM 2.0.3 install (`BUILD
-SUCCESS`, jar contains all 4 plugin classes at their expected `org/kjamartens/websmlm/streaming/`
-paths).
+The defaults are `C:\Program Files\Micro-Manager-2.0`, SciJava 2.83.3 and
+Gson 2.2.4. Match the JAR names in `plugins/Micro-Manager/` with
+`-Dscijava.version=2.77.0` or `-Dgson.version=2.2.4` as appropriate.
+The output `target/webSMLM_Streaming.jar` includes Java-WebSocket. The plugin
+uses the Micro-Manager installation’s copies of ImageJ, SciJava, Gson,
+Guava and slf4j-api.
 
 ## Installing
 
 The easy way: **Set up** (the dashboard's Diagnostics tab, or `npm --prefix tools run setup:mm -- apply`) copies the jar into
-`mmplugins/` for you after you accept, from a build of yours or from the release asset pinned in `tools/setup-manifest.json`, and
+`mmplugins/` for you after you accept, using the package verified against `tools/setup-manifest.json`, and
 `npm --prefix tools run live:microscope:uninstall` takes it back; see `tests/README.md`. By hand:
 Copy `target/webSMLM_Streaming.jar` into your Micro-Manager installation's `mmplugins/` folder
 (create it next to `plugins/` if it doesn't already exist) and restart Micro-Manager. The plugin

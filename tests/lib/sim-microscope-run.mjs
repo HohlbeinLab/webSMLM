@@ -17,7 +17,7 @@ import { Microscope, loadSample, startMicroscopeServer } from './sim-microscope.
 import { MICROSCOPE_ROOT, MmControl, PROFILE_NAME, SIM_PORT, installProfile, launchMicroManager, removeProfile, writeChainFiles } from './sim-mm-chain.mjs';
 import { SimSkip, ensureMovie } from './sim-movie.mjs';
 import { onStopRequest } from './stop-request.mjs';
-import { offerSetup, setupDeps } from './mm-setup.mjs';
+import { localPlugin, offerSetup, setupDeps } from './mm-setup.mjs';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // The sample every scored and watched run uses unless --movie says otherwise: the kit's growing-cell movie with the electrons before the camera (--flux), a field of 1280 px
@@ -25,7 +25,6 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 export const SAMPLE_OPTS = { frames: 150, dtMin: 1, doublingMin: 30, extraArgs: ['--founders', '24', '--flux', '--set', 'synth.size_px=1280'] };
 export const ensureSample = ({ seed = 424242, workers = 8, log = () => {}, frames } = {}) => ensureMovie({ seed, workers, log, ...SAMPLE_OPTS, frames: frames ?? SAMPLE_OPTS.frames });
 export const SAMPLE_REMEDY = 'python tools/segmodel/segmodel.py timelapse --seed 424242 --frames 150 --dt-min 1 --doubling-min 30 --founders 24 --flux --set synth.size_px=1280   (about 20 minutes, 3 GB under temp/; the scripts make it themselves from their seed)';
-export const JAR = join(repoRoot, 'tools', 'micromanager_plugin', 'webSMLM_Streaming', 'target', 'webSMLM_Streaming.jar');
 const sha = f => createHash('sha256').update(readFileSync(f)).digest('hex');
 
 // The newest complete flux movie under temp/segmodel/data/timelapse (or `dir`): -> its folder, or null.
@@ -55,9 +54,9 @@ const writeRecord = (root, rec) => { mkdirSync(root, { recursive: true }); write
 // A copy that fails THROWS with the error text and what to do (EPERM under Program Files, EBUSY while Micro-Manager holds the jar): going on with an old or missing jar
 // would only show up minutes later as "the start-up script did not run". With `root`, the jar's hash is recorded in root/installed.json, with a copy of the jar that was
 // there before (the first time only: it is not recorded as ours), which is what uninstallChain() goes by.
-export function ensureJar(install, jar = JAR, copy = copyFileSync, root = null) {
+export function ensureJar(install, jar = localPlugin()?.path, copy = copyFileSync, root = null) {
   const dst = join(install.mmplugins, 'webSMLM_Streaming.jar');
-  if (!existsSync(jar)) return 'not built';
+  if (!jar || !existsSync(jar)) return 'not built';
   if (existsSync(dst) && sha(dst) === sha(jar)) return 'same';
   try {
     const rec = root ? readRecord(root) : null;
@@ -138,8 +137,8 @@ export async function startMicroscope({ sampleDir, root = MICROSCOPE_ROOT, speed
       ask('');
     }
     if (!procs.length) {
-      const jar = ensureJar(install, JAR, copyFileSync, root);
-      if (jar === 'not built') throw new SimSkip(`the plugin jar is not built (${JAR}) — cd tools/micromanager_plugin/webSMLM_Streaming && mvn package -Dmm.install.dir="${install.dir}"`);
+      const jar = ensureJar(install, undefined, copyFileSync, root);
+      if (jar === 'not built') throw new SimSkip('Restore the packaged webSMLM Streaming plugin and run Set up again.');
       if (jar === 'updated') log(`the plugin jar in ${install.mmplugins} is now the current build`);
       const profilesDir = profilesDirOf(deps), r = installProfile({ profilesDir, cfgPath: files.cfgPath, startupScript: files.startupScript });
       log(`profile "${PROFILE_NAME}" ${r.added ? 'added to' : 'already in'} ${profilesDir} (a copy of Index.json is ${r.indexBackup})`);
@@ -179,7 +178,9 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     if (!/^\d+$/.test(seedText) || !Number.isSafeInteger(seed)) throw new Error(`--seed needs a whole number, got "${seedText}"`);
     // What the run needs and is missing (Python, the kit, the sample, the plugin) is offered here with its plan, before anything starts (tests/lib/mm-setup.mjs). This file's own
     // functions are handed over: a lazy import of the entry file from inside its own top-level await would wait for itself.
-    if (!get('--sample')) await offerSetup(setupDeps({ _sim: { findSample, ensureSample, ensureJar, uninstallChain } }), { ids: ['sample', 'plugin'], yes: a.includes('--yes'), log: console.log });
+    const setup = await offerSetup(setupDeps({ _sim: { findSample, ensureSample, ensureJar, uninstallChain } }),
+      { ids: get('--sample') ? ['plugin'] : ['sample', 'plugin'], yes: a.includes('--yes'), log: console.log });
+    if (setup.missing && !setup.applied) throw new SimSkip('Set up was not completed. No simulation was started.');
     let sampleDir = get('--sample');
     if (!sampleDir) { console.log(`sample for seed ${seed} (made now when it is not there yet: about 20 minutes the first time):`); sampleDir = await ensureSample({ seed, log: console.log }); }
     const m = await startMicroscope({ sampleDir, speed: Number(get('--speed') || 1), launch: !a.includes('--no-launch'), log: console.log, ask: t => t && console.log(`\nPLEASE: ${t}\n`) });
