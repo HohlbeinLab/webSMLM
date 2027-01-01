@@ -84,27 +84,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2851  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3910  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4141  synthetic stack generator ("Simulate movie")
-    validation       7101  ground-truth scoring for simulated data ("Compare to GT")
-    detect           8039  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8296  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           8985  super-resolution accumulation, view, colour maps, plots
-    workers         11982  frame-parallel detect/fit worker pool
-    gpu             12757  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
-    export          15394  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15997  astigmatic width-vs-z bead calibration
-    drift           16424  AIM and cross-correlation drift correction
-    locprecision    18377  NeNA and FRC
-    sSMLM           19567  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          20231  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22387  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23583  single-particle tracking and diffusion coefficients
-    pipeline        26351  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   27309  Micro-Manager/pycromanager bridge (experimental)
-    table           30883  localizations table, filters, histograms, clustering
-    headless API    31537  window.webSMLM.analyze()/analyzeBatch()
+    params           2852  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3911  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4142  synthetic stack generator ("Simulate movie")
+    validation       7102  ground-truth scoring for simulated data ("Compare to GT")
+    detect           8040  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8297  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           8986  super-resolution accumulation, view, colour maps, plots
+    workers         11983  frame-parallel detect/fit worker pool
+    gpu             12758  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
+    export          15395  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15998  astigmatic width-vs-z bead calibration
+    drift           16425  AIM and cross-correlation drift correction
+    locprecision    18378  NeNA and FRC
+    sSMLM           19568  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          20232  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22388  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23584  single-particle tracking and diffusion coefficients
+    pipeline        26352  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   27310  Micro-Manager/pycromanager bridge (experimental)
+    table           30884  localizations table, filters, histograms, clustering
+    headless API    31538  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1481,7 +1481,7 @@ X.B(E,Y);return E}return J}())
      they read as editable. 68px + the 38px stepper pair = 106px, the width of
      select.sel; label.row right-aligns both. */
   input.num{width:68px;background:var(--bg);color:var(--fg);border:1px solid var(--line);
-    border-radius:6px;padding:4px 9px;font-size:12px;text-align:left;
+    border-radius:6px;padding:0 9px;height:24px;font-size:12px;text-align:left;
     -moz-appearance:textfield;appearance:textfield}
   input.num::-webkit-inner-spin-button,
   input.num::-webkit-outer-spin-button{-webkit-appearance:none;appearance:none;margin:0}
@@ -1540,7 +1540,7 @@ X.B(E,Y);return E}return J}())
      rather than as an action. */
   details.sim>summary{display:flex;align-items:center;gap:8px;
     cursor:pointer;list-style:none;user-select:none;color:var(--fg);font-size:12px;line-height:1;
-    background:transparent;border:1px solid transparent;border-radius:6px;padding:2px 10px;margin:1px 0}
+    background:transparent;border:1px solid transparent;border-radius:6px;padding:0 10px;height:24px;margin:1px 0}
   details.sim[open]{padding-bottom:8px}   /* space between the end of an open section and the next header */
   details.sim>summary::-webkit-details-marker{display:none}
   details.sim>summary:hover{border-color:var(--accent)}
@@ -1587,13 +1587,13 @@ X.B(E,Y);return E}return J}())
   #infoModalBody code{background:var(--bg);border:1px solid var(--bg);border-radius:4px;padding:1px 5px;font-size:12px}
   /* select.sel: 106px, as wide as a number box with its steppers, so all values share both edges. The arrow is our own
      (two gradients, theme colour): the browser's takes 20px more, which left no room for the text. An option text has
-     80px (tests/cpu/test-menu-widths.mjs); a longer one, such as a model's name, ends in "…". Explicit height:25px to
-     match input.num (padding alone left a <select> taller). */
-  select.sel{flex:0 0 106px;min-width:0;appearance:none;-webkit-appearance:none;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:2px 15px 2px 9px;height:25px;font-size:12px;text-overflow:ellipsis;
+     80px (tests/cpu/test-menu-widths.mjs); a longer one, such as a model's name, ends in "…". Number boxes, menus,
+     text fields and section headers are all 24px high (explicitly: padding alone leaves a <select> taller). */
+  select.sel{flex:0 0 106px;min-width:0;appearance:none;-webkit-appearance:none;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:2px 15px 2px 9px;height:24px;font-size:12px;text-overflow:ellipsis;
     background:linear-gradient(45deg,transparent 50%,var(--muted) 50%) right 9px center/4px 4px no-repeat,
       linear-gradient(135deg,var(--muted) 50%,transparent 50%) right 5px center/4px 4px no-repeat,var(--bg)}
   /* input.txt: a free-text value box (Custom Zernike), sized and styled like select.sel */
-  input.txt{flex:0 0 106px;min-width:0;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:2px 9px;height:25px;font-size:12px}
+  input.txt{flex:0 0 106px;min-width:0;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:2px 9px;height:24px;font-size:12px}
   /* A disabled select must dim explicitly (color:var(--fg) defeats the
      browser's own dimming). */
   select.sel:disabled{opacity:.45;cursor:not-allowed}
@@ -1733,8 +1733,9 @@ X.B(E,Y);return E}return J}())
        the terminal too); labels stay 12px. */
     input.num,input.txt,select.sel,.numflat,#logTerminal{font-size:16px}
     select.sel,input.txt{flex-basis:132px}
+    input.num,select.sel,input.txt{height:30px}
     .numstep input.num{width:94px}
-    details.sim>summary{padding:3px 10px;margin:4px 0}   /* room for a finger */
+    details.sim>summary{height:26px;margin:4px 0}   /* room for a finger */
     /* At 16px long commands wrap more, so cap the terminal lower on mobile. */
     #logTerminal{max-height:120px}
     /* On-screen ↑/↓ buttons (no arrow keys on a touch keyboard). */
@@ -1775,7 +1776,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.7-dev · build 2027-01-01b</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.7-dev · build 2027-01-01c</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2717,14 +2718,14 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
             <span class="scrublabel" style="color:var(--muted);font-size:12px">Frame</span>
             <input type="range" id="scrub" class="scrubslider" min="0" max="0" step="1" value="0" style="flex:1">
             <span class="val" style="min-width:78px;text-align:right;font-size:12px;white-space:nowrap">
-              <input type="number" id="scrubNum" class="num" min="1" max="1" value="1" style="width:64px;padding:2px 4px" title="Type a frame number and press Enter to jump to it"><span id="scrubTotal" style="vertical-align:middle"> / 1</span>
+              <input type="number" id="scrubNum" class="num" min="1" max="1" value="1" style="width:64px;padding:2px 4px;height:auto" title="Type a frame number and press Enter to jump to it"><span id="scrubTotal" style="vertical-align:middle"> / 1</span>
             </span>
           </div>
           <div id="liveStreamScrubRow" style="display:none;margin-top:8px;align-items:center;gap:6px">
             <span class="scrublabel" style="color:var(--muted);font-size:12px">Frame</span>
             <input type="range" id="liveStreamScrub" class="scrubslider" min="0" max="0" step="1" value="0" style="flex:1">
             <span class="val" style="min-width:78px;text-align:right;font-size:12px;white-space:nowrap">
-              <input type="number" id="liveStreamScrubNum" class="num" min="1" max="1" value="1" style="width:64px;padding:2px 4px" title="Type a frame number and press Enter to jump to it"><span id="liveStreamScrubTotal" style="vertical-align:middle"> / 1</span>
+              <input type="number" id="liveStreamScrubNum" class="num" min="1" max="1" value="1" style="width:64px;padding:2px 4px;height:auto" title="Type a frame number and press Enter to jump to it"><span id="liveStreamScrubTotal" style="vertical-align:middle"> / 1</span>
             </span>
           </div>
           <div id="liveStreamScrubNote" style="display:none;margin-top:4px;color:var(--muted);font-size:11px"></div>
@@ -2732,14 +2733,14 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
             <span class="scrublabel" style="color:var(--muted);font-size:12px">PSF z-plane</span>
             <input type="range" id="psfScrub" class="scrubslider" min="0" max="0" step="1" value="0" style="flex:1">
             <span class="val" style="min-width:150px;text-align:right;font-size:12px;white-space:nowrap">
-              <input type="number" id="psfScrubNum" class="num" min="1" max="1" value="1" style="width:64px;padding:2px 4px" title="Type a z-plane number and press Enter to jump to it"><span id="psfScrubTotal" style="vertical-align:middle"> / 1</span>
+              <input type="number" id="psfScrubNum" class="num" min="1" max="1" value="1" style="width:64px;padding:2px 4px;height:auto" title="Type a z-plane number and press Enter to jump to it"><span id="psfScrubTotal" style="vertical-align:middle"> / 1</span>
             </span>
           </div>
           <div id="smfretTraceScrubRow" style="display:none;margin-top:8px;align-items:center;gap:6px">
             <span class="scrublabel" style="color:var(--muted);font-size:12px">Site</span>
             <input type="range" id="smfretTraceScrub" class="scrubslider" min="0" max="0" step="1" value="0" style="flex:1">
             <span class="val" style="min-width:78px;text-align:right;font-size:12px;white-space:nowrap">
-              <input type="number" id="smfretTraceScrubNum" class="num" min="1" max="1" value="1" style="width:64px;padding:2px 4px" title="Type a site number and press Enter to jump to it"><span id="smfretTraceScrubTotal" style="vertical-align:middle"> / 1</span>
+              <input type="number" id="smfretTraceScrubNum" class="num" min="1" max="1" value="1" style="width:64px;padding:2px 4px;height:auto" title="Type a site number and press Enter to jump to it"><span id="smfretTraceScrubTotal" style="vertical-align:middle"> / 1</span>
             </span>
           </div>
           <div id="rawContrastRow" style="display:none;flex-wrap:wrap;margin-top:6px;align-items:center;gap:6px" title="Fixed brightness/contrast range applied to every frame — set once, stays put while scrubbing">
@@ -2778,7 +2779,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
             <span style="font-size:12px">Frame</span>
             <input type="range" class="scrubslider" min="0" max="0" step="1" value="0" style="flex:1">
             <span class="val" style="min-width:78px;text-align:right;font-size:12px;white-space:nowrap">
-              <input type="number" class="num" min="1" max="1" value="1" style="width:64px;padding:2px 4px">
+              <input type="number" class="num" min="1" max="1" value="1" style="width:64px;padding:2px 4px;height:auto">
             </span>
           </div>
           <div id="srContrastRow" style="display:none;flex-wrap:wrap;margin-top:6px;align-items:center;gap:6px" title="Fixed brightness/contrast range applied to this composite">
@@ -30770,7 +30771,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.7-dev · build 2027-01-01b — the section headers in the sidebar are closer together (not on a phone). In v0.14.6: Get estimate (gain, offset) no longer fails on dim movies with a few bright regions; the gain was also up to 4 % too high otherwise, so press it again, then Localize. Track makes fewer wrong links in crowded data, and D is right for tracks with gaps. Correct drift now also moves what table filters and merged repeats show and save. Primary angle (pairing) counts counter-clockwise as labelled: slanted angles in saved settings need the opposite sign. Some sections and menu texts have new, shorter names; settings files and commands are unchanged. Details: CHANGELOG.md.`);
+log(`webSMLM v0.14.7-dev · build 2027-01-01c — the section headers in the sidebar are closer together (not on a phone), and number boxes, menus, text fields and headers have the same height. In v0.14.6: Get estimate (gain, offset) no longer fails on dim movies with a few bright regions; the gain was also up to 4 % too high otherwise, so press it again, then Localize. Track makes fewer wrong links in crowded data, and D is right for tracks with gaps. Correct drift now also moves what table filters and merged repeats show and save. Primary angle (pairing) counts counter-clockwise as labelled: slanted angles in saved settings need the opposite sign. Some sections and menu texts have new, shorter names; settings files and commands are unchanged. Details: CHANGELOG.md.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));

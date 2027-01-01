@@ -61,7 +61,7 @@
   keeping a real border, since an editable box needs its own visible edge
   to read as clickable at a glance), the numstep group's own combined
   focus-highlight glow, the select's own fixed width + explicit
-  25px height (matching input.num's own height — a bare `<select>`
+  24px height (the same as input.num and the section headers — a bare `<select>`
   otherwise renders visibly taller even with identical padding), `text-size-adjust:100%` +
   `font-family:inherit` (both real, reported cross-browser/mobile
   rendering-consistency fixes), and the sidebar-collapsed page-margin
@@ -370,7 +370,7 @@
   /* width:68px: with the 38px stepper pair 106px, the width of select.sel. The border stays visible
      (var(--line)), unlike a button's: an editable box needs an edge to read as editable. */
   input.num{width:68px;background:var(--bg);color:var(--fg);border:1px solid var(--line);
-    border-radius:6px;padding:4px 9px;font-size:12px;text-align:left;
+    border-radius:6px;padding:0 9px;height:24px;font-size:12px;text-align:left;
     -moz-appearance:textfield;appearance:textfield}
   input.num::-webkit-inner-spin-button,
   input.num::-webkit-outer-spin-button{-webkit-appearance:none;appearance:none;margin:0}
@@ -413,7 +413,7 @@
      just matches that) — hover/open still get a real accent border. */
   details.sim>summary{display:flex;align-items:center;gap:8px;
     cursor:pointer;list-style:none;user-select:none;color:var(--fg);font-size:12px;line-height:1;
-    background:transparent;border:1px solid transparent;border-radius:6px;padding:2px 10px;margin:1px 0}
+    background:transparent;border:1px solid transparent;border-radius:6px;padding:0 10px;height:24px;margin:1px 0}
   details.sim[open]{padding-bottom:8px}   /* space between the end of an open section and the next header */
   details.sim>summary::-webkit-details-marker{display:none}
   details.sim>summary:hover{border-color:var(--accent)}
@@ -466,9 +466,9 @@
   #infoModalBody code{background:var(--bg);border:1px solid var(--bg);border-radius:4px;padding:1px 5px;font-size:12px}
   /* select.sel: 106px, as wide as a number box with its steppers, so all values share both edges. The arrow is our own
      (two gradients, theme colour): the browser's takes 20px more, which left no room for the text. An option text has
-     80px; a longer one ends in "…". Explicit height:25px to
-     match input.num (padding alone left a <select> taller). */
-  select.sel{flex:0 0 106px;min-width:0;appearance:none;-webkit-appearance:none;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:2px 15px 2px 9px;height:25px;font-size:12px;text-overflow:ellipsis;
+     80px; a longer one ends in "…". Number boxes, menus
+     and section headers are all 24px high (explicitly: padding alone leaves a <select> taller). */
+  select.sel{flex:0 0 106px;min-width:0;appearance:none;-webkit-appearance:none;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:2px 15px 2px 9px;height:24px;font-size:12px;text-overflow:ellipsis;
     background:linear-gradient(45deg,transparent 50%,var(--muted) 50%) right 9px center/4px 4px no-repeat,
       linear-gradient(135deg,var(--muted) 50%,transparent 50%) right 5px center/4px 4px no-repeat,var(--bg)}
   /* Same opacity/cursor convention button:disabled uses — without this, a
@@ -596,8 +596,9 @@
        pinch-zoom elsewhere. */
     input.num,select.sel,.numflat{font-size:16px}
     select.sel{flex-basis:132px}
+    input.num,select.sel{height:30px}
     .numstep input.num{width:94px}
-    details.sim>summary{padding:3px 10px;margin:4px 0}   /* room for a finger */
+    details.sim>summary{height:26px;margin:4px 0}   /* room for a finger */
     body.side-hidden #scrim{pointer-events:none}   /* drawer closed → clicks pass through to the canvases */
     .canvases{grid-template-columns:1fr}
     .main{padding:14px 14px}

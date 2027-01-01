@@ -1026,7 +1026,8 @@ settings-JSON code).
   sidebar column is 310 px to leave the labels their room. A menu text has 80 px, so a new option needs a short name, with the full one in the
   "more info…" text; the arrow is drawn with gradients (so a rule that changes a menu's colour sets `background-color`). Test:
   `tests/cpu/test-menu-widths.mjs`.
-- `select.sel` has an explicit `height:25px` (matches `input.num`); `html{text-size-adjust:100%}`
+- Number boxes, menus, text fields and section headers of the sidebar are all 24 px high, set with `height` (phone: 30 px, headers
+  26 px; same test). The frame number boxes under the panels keep `height:auto`. `html{text-size-adjust:100%}`
   stops mobile text autosizing. Below 860 px, inputs are 16px (no iOS zoom) while labels stay 12px.
 - Checkboxes are CSS toggle switches on the real input; the knob's `::before` needs its own
   `box-sizing:border-box` (the `*` reset doesn't reach pseudo-elements).
