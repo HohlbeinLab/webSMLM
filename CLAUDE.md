@@ -998,6 +998,11 @@ draw on `$('raw')`, set `_replotRaw`, call `syncSaveImg()`. SR-panel plots (cali
 (`drawRawView`/`drawView`) must clear plot-only overlay state. A change that redraws a panel must
 replot a plot rather than blank it (e.g. the Pixel size handler).
 
+A panel with nothing to show is drawn by `drawEmptyPanel()` (plot background and one line of text, `emptyPanelText()`; no text
+during a long action), never cleared or left black: call `drawRawView()`/`drawView()` after dropping the content;
+`refreshEmptyPanels()` runs on `busyEnd()`, a theme change and a resize. It is screen content only: `rawFull`/`srFull` stay null.
+Loaded images keep their black background. Test: `tests/cpu/test-empty-panels.mjs`.
+
 ## Live preview (real-time detect/fit on the scrubbed frame)
 
 `showFrame()` re-detects/re-fits the scrubbed frame. **Real-time update** checked: live UI values,

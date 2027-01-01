@@ -125,6 +125,7 @@ const ROSTER = [
   T('cpu', 'frc', 'test-frc.mjs'),
   T('cpu', 'plot-svg', 'test-plot-svg.mjs'),
   T('cpu', 'histogram-bins', 'test-histogram-bins.mjs'),
+  T('cpu', 'empty-panels', 'test-empty-panels.mjs'),
   T('cpu', 'detect-wasm', 'test-detect-wasm.mjs'),
   T('harness', 'report', 'test-report-generation.mjs'),
   T('harness', 'dashboard-inputs', 'test-dashboard-inputs.mjs'),

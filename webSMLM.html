@@ -91,20 +91,20 @@
     detect           8031  band-pass (wavelet/DoG/box) + local-maxima detection
     fit              8288  phasor, LSQ and Poisson-MLE fitters; aperture photometry
     render           8977  super-resolution accumulation, view, colour maps, plots
-    workers         11948  frame-parallel detect/fit worker pool
-    gpu             12723  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
-    export          15360  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15963  astigmatic width-vs-z bead calibration
-    drift           16390  AIM and cross-correlation drift correction
-    locprecision    18343  NeNA and FRC
-    sSMLM           19524  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          20188  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22344  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23540  single-particle tracking and diffusion coefficients
-    pipeline        26308  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   27266  Micro-Manager/pycromanager bridge (experimental)
-    table           30839  localizations table, filters, histograms, clustering
-    headless API    31493  window.webSMLM.analyze()/analyzeBatch()
+    workers         11974  frame-parallel detect/fit worker pool
+    gpu             12749  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
+    export          15386  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15989  astigmatic width-vs-z bead calibration
+    drift           16416  AIM and cross-correlation drift correction
+    locprecision    18369  NeNA and FRC
+    sSMLM           19550  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          20214  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22370  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23566  single-particle tracking and diffusion coefficients
+    pipeline        26334  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   27292  Micro-Manager/pycromanager bridge (experimental)
+    table           30866  localizations table, filters, histograms, clustering
+    headless API    31520  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1624,7 +1624,7 @@ X.B(E,Y);return E}return J}())
      (--panel-max-h, updatePanelMaxHeight()) keeps a tall frame from growing the panel
      past the visible viewer: the width stays 100%, so the box is panel-wide and capped,
      and the image is fitted inside it (centred, black bars) by the view code. */
-  canvas#sr,canvas#raw{touch-action:none;cursor:grab;aspect-ratio:var(--frame-ar,1);height:auto;min-width:0;min-height:320px;max-height:var(--panel-max-h,none)}
+  canvas#sr,canvas#raw{background:var(--panel);touch-action:none;cursor:grab;aspect-ratio:var(--frame-ar,1);height:auto;min-width:0;min-height:320px;max-height:var(--panel-max-h,none)}
   canvas#raw.plot-tall{min-height:480px}   /* the smFRET time trace: three stacked plots */
   canvas#sr:active,canvas#raw:active{cursor:grabbing}
   /* One shared progress bar below the action buttons (setProg()). */
@@ -1768,7 +1768,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.6-dev · build 2027-01-01j</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.6-dev · build 2027-01-01k</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -3852,7 +3852,7 @@ function busyStart(label, {stop=false, load=false}={}){
   _busy.push(t); syncButtons();
   return t;
 }
-function busyEnd(t){ _busy=_busy.filter(b=>b!==t); syncButtons(); }
+function busyEnd(t){ _busy=_busy.filter(b=>b!==t); syncButtons(); refreshEmptyPanels(); }
 // Why the buttons are locked ('' when idle); id: that button's own exception.
 function busyReason(id){
   const b=_busy[_busy.length-1];
@@ -10820,6 +10820,31 @@ function drawAxisScaleLabel(ctx, scale, x, y, align){
   ctx.font=expFont; ctx.fillText(expStr, expX, y-RAISE);
   ctx.font=baseFont; ctx.textAlign=prevAlign;
 }
+// An image panel with nothing to show: the plots' background and a line of text instead of a black box. Only screen
+// content: the panel stays empty for Save plot/image and every rule that asks for rawFull/srFull.
+let _emptyPanelNote='';   // replaces both texts (autorun)
+function emptyPanelText(which){
+  if(_emptyPanelNote) return _emptyPanelNote;
+  if(_busy.length) return '';   // a result is on its way
+  if(which==='raw') return lastResult ? 'No movie loaded, only localisations.' : 'Load data, or press Simulate movie.';
+  return stack ? 'Press Localize.' : 'No reconstruction yet.';
+}
+function drawEmptyPanel(which){
+  const {ctx,W,H}=setupPlot($(which)), C=plotColors();
+  ctx.fillStyle=C.bg; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle=C.text; ctx.font='12px '+PLOT_FONT; ctx.textAlign='center'; ctx.textBaseline='middle';
+  const lines=[''];
+  for(const w of emptyPanelText(which).split(' ')){
+    const t=(lines.at(-1)+' '+w).trim();
+    if(ctx.measureText(t).width>W-40) lines.push(w); else lines[lines.length-1]=t;
+  }
+  lines.forEach((l,i)=>ctx.fillText(l,W/2,H/2+(i-(lines.length-1)/2)*18));
+}
+// Draws the empty panels again (theme, size, end of an action).
+function refreshEmptyPanels(which=['raw','sr']){
+  if(which.includes('raw') && !rawFull && !rawIsPlot) drawEmptyPanel('raw');
+  if(which.includes('sr') && !srFull && !srIsPlot) drawEmptyPanel('sr');
+}
 // Plot palette: live from the theme's CSS variables on screen; a fixed light
 // palette while _plotExportMode is set (one redraw inside exportPanel()).
 let _plotExportMode=false;
@@ -10974,7 +10999,7 @@ function drawView(){
   syncSrSegOverlayBtn();
   $('segAlignmentNote').textContent=alignment;
   $('segAlignmentNote').style.display=alignment?'block':'none';
-  if(!srFull) return;
+  if(!srFull){ drawEmptyPanel('sr'); return; }
   ctx.imageSmoothingEnabled=false;
   const sw=DW/view.zoom, sh=DH/view.zoom, sx=view.cx-sw/2, sy=view.cy-sh/2;
   // Segmentation overlay (srSegOverlayBtn): start with the ordinary
@@ -11791,6 +11816,7 @@ function drawRawView(){
     drawRawOverlays(ctx,DW,DH);
     registerPlotHover('raw',{mL:0,mT:0,pw:DW,ph:DH,xA:sx,xB:sx+sw,yTop:sy,yBot:sy+sh,fmt:fmtRawPixel});
   }
+  else drawEmptyPanel('raw');
   syncSaveImg();
 }
 // ROI boxes (green) and fitted crosshairs (magenta) in display coords (fixed
@@ -27593,13 +27619,12 @@ $('liveStreamScrubNum').addEventListener('change', e=>{ if(!liveStreamState) ret
    =========================================================================== */
 // SR canvas fixed backing resolution; CSS scales it to the column width
 // Both canvases start square. Without an explicit size the raw canvas would
-// fall back to the 300x150 HTML default and render as a wide black box next to
+// fall back to the 300x150 HTML default and render as a wide box next to
 // the square reconstruction. drawRaw() resizes it to the real frame dimensions
 // once data is loaded (so non-square stacks still display correctly).
 (function initCanvases(){
   for(const id of ['sr','raw']){
     const d=$(id); d.width=640; d.height=640;
-    const ctx=d.getContext('2d'); ctx.fillStyle='#000'; ctx.fillRect(0,0,640,640);
   }
 })();
 
@@ -28741,7 +28766,7 @@ function closePsfPreview(){
   if(!rawPsfView) return;
   leavePsfPreviewMode();
   if(stack) showFrame(+$('scrub').value);
-  else { rawFull=null; rawPixelData=null; $('rawTitle').textContent='Raw frame'; const d=$('raw'); d.getContext('2d').clearRect(0,0,d.width,d.height); syncSaveImg(); }
+  else { rawFull=null; rawPixelData=null; $('rawTitle').textContent='Raw frame'; drawRawView(); }
 }
 $('psfPreviewBtn').addEventListener('click',previewPsf);
 // While the preview is up it follows the PSF settings: a change rebuilds the kernel and shows it at the same z, with
@@ -29027,7 +29052,7 @@ function dropMovie(){
   stack=originalStack=unrotatedStack=rotatedStack=null; rawFull=null; rawPixelData=null; rawShownFrame=null; rawSpots=null; rawLocs=null;
   rawCropMode=false; rawCropPt0=null; $('rawCropBtn').classList.remove('on');
   setRawPlot(false);
-  const c=$('raw'); c.getContext('2d').clearRect(0,0,c.width,c.height);
+  drawRawView();
 }
 // Load data (CSV from Save data, or ThunderSTORM) -> a full working
 // lastResult. Uses only the CSV (nm/photon values) plus current Pixel
@@ -30724,10 +30749,11 @@ function applyTheme(name){
   // Replot canvas plots so they pick up the new theme colours.
   if(rawIsPlot && _replotRaw) _replotRaw();
   if(srIsPlot && _replotSr) _replotSr();
+  refreshEmptyPanels();
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.6-dev · build 2027-01-01j — Correct drift with table filters or merged repeats (tempClustering) on: image and saved file now use the corrected positions. Track: fewer wrong links where particles are close to each other (a track left without a link now counts as search range²), so D comes out lower in crowded data. Three sections have new names: Simulation 2D-3D SMLM, Segmentation - Bacteria and Pairing of localisations, the last with clearer names (Pair distance min/max, Field of view shape), and Preview pairs says when the peak in the distances is missing or weak. For tracks with gaps (Memory above 0) D is no longer too low. D follows a Pixel size changed after Track, table filters on D follow D, and Track is much faster with thousands of particles per frame. Load source image and the other Load buttons start in the folder of the loaded data (Chrome, Edge). The cell area histogram has a legend, and the cell counts read N of M segmented cells kept. Before that: pairing and time traces — Primary angle counts counter-clockwise as labelled (90° = up; slanted angles had the opposite sign).`);
+log(`webSMLM v0.14.6-dev · build 2027-01-01k — Correct drift with table filters or merged repeats (tempClustering) on: image and saved file now use the corrected positions. Track: fewer wrong links where particles are close to each other (a track left without a link now counts as search range²), so D comes out lower in crowded data. Three sections have new names: Simulation 2D-3D SMLM, Segmentation - Bacteria and Pairing of localisations, the last with clearer names (Pair distance min/max, Field of view shape), and Preview pairs says when the peak in the distances is missing or weak. For tracks with gaps (Memory above 0) D is no longer too low. D follows a Pixel size changed after Track, table filters on D follow D, and Track is much faster with thousands of particles per frame. Load source image and the other Load buttons start in the folder of the loaded data (Chrome, Edge). Empty image panels are grey and say what to do next. The cell area histogram has a legend, and the cell counts read N of M segmented cells kept. Before that: pairing and time traces — Primary angle counts counter-clockwise as labelled (90° = up; slanted angles had the opposite sign).`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -30819,6 +30845,7 @@ const refitCanvases=(which=['raw','sr'])=>{ for(const w of which) _refitWhich.ad
         `canvas ${cv.clientWidth}×${cv.clientHeight}px, discarding zoom ${view.zoom.toFixed(4)} `+
         `(fitZoom() would be ${fitZoom().toFixed(4)})`);
   }
+  refreshEmptyPanels([...(doRaw?['raw']:[]), ...(doSr?['sr']:[])]);
   if(doRaw){ if(rawIsPlot && _replotRaw) _replotRaw();
     else if(rawFull){ fitRawView(); clampRawView(); drawRawView(); } }
   if(doSr){ if(srIsPlot && _replotSr) _replotSr();
@@ -31984,18 +32011,8 @@ window.webSMLM.liveStream = { pushChunk: liveStreamPushChunk, pushSourceImage: l
 
 // autorun doesn't draw: fill both panels with a grey placeholder note.
 function showAutorunPlaceholder(){
-  const msg='autorun mode — no image output here; see the Log below / window.webSMLM.lastAutorunResult';
-  for(const id of ['raw','sr']){
-    const d=$(id); if(!d) continue;
-    const ctx=d.getContext('2d'), W=d.width, H=d.height;
-    ctx.fillStyle='#3a3a3a'; ctx.fillRect(0,0,W,H);
-    ctx.fillStyle='#c9c9c9'; ctx.font='14px '+PLOT_FONT; ctx.textAlign='center'; ctx.textBaseline='middle';
-    const words=msg.split(' '), lines=[]; let line='';
-    for(const w of words){ const t=line?line+' '+w:w; if(ctx.measureText(t).width>W-40 && line){ lines.push(line); line=w; } else line=t; }
-    if(line) lines.push(line);
-    const lh=20, y0=H/2-(lines.length-1)*lh/2;
-    lines.forEach((l,i)=>ctx.fillText(l, W/2, y0+i*lh));
-  }
+  _emptyPanelNote='autorun mode — no image output here; see the Log below / window.webSMLM.lastAutorunResult';
+  refreshEmptyPanels();
 }
 // ?autorun=1 runs analyze() on load with the rest of the query string as the
 // config; the input must be a fetchable ?fileUrl= (a URL can't name a local

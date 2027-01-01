@@ -81,6 +81,8 @@ loaded last: a movie, a localization file or smFRET time traces, opened with **L
 calibration, a mask or a model does not change it, nor does a simulated movie. **Load settings**, **Load calibration…** and
 **Load model…** return to the folder each of them used last, if any. Before any data is loaded, the browser chooses the folder.
 
+**Empty image panels** are grey and say what to do next, for example *Load data, or press Simulate movie.*
+
 **Greyed-out buttons**: a button can be clicked only when it has what it needs. Hover over a greyed-out one and its
 tooltip starts with the reason, for example *Needs localizations: run Localize*. While something is being calculated,
 all action buttons are locked except **Stop** (where the step can be stopped), **Save settings** and **Save plot/image**. While
