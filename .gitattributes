@@ -1,1 +1,5 @@
 *.safetensors binary
+"/Start webSMLM AI.cmd" text eol=crlf
+"/Start webSMLM AI.command" text eol=lf
+"/Start webSMLM AI.desktop" text eol=lf
+"/Start webSMLM AI.sh" text eol=lf

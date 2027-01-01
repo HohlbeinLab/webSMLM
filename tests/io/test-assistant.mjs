@@ -284,7 +284,9 @@ try{
   for(const [provider,party] of Object.entries({openai:'OpenAI',claude:'Anthropic',openrouter:'OpenRouter',gemini:'Google',deepseek:'DeepSeek',groq:'Groq',chatgpt:'OpenAI'})){
     await page.selectOption('#aiProvider',provider);
     assert(await page.isHidden('#aiDone') && await page.isHidden('#aiSetup'));
-    assert.match(await page.innerText('#aiHelperGuide'),/Start webSMLM AI\.cmd/);
+    const guide=await page.innerText('#aiHelperGuide');
+    for(const extension of ['cmd','command','desktop'])assert(guide.includes('Start webSMLM AI.'+extension));
+    assert(guide.includes('node tools/assistant.mjs --open'));
     assert((await page.innerText('#aiPrivacy')).includes(party));
     if(provider==='openrouter') assert.match(await page.innerText('#aiPrivacyBody'),/forwards messages to a model provider/);
     assert(await page.isHidden('#aiToken'));

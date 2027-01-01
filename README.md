@@ -142,13 +142,18 @@ that your server uses a downloaded model and keeps requests on this computer.
   server preset or enter the API base URL, then check the destination. Enable
   **Allow model lists and messages**, list models or enter an ID and choose **Done**. This path
   works from the HTML file if the server allows the browser connection.
-- **ChatGPT plan** connects directly through a small local helper. On Windows,
-  double-click `Start webSMLM AI.cmd` in the project folder. On any platform,
-  run `node tools/assistant.mjs`, open the private link and select **ChatGPT plan**.
-  Both paths use Node.js 22+ with no npm packages. Keep the terminal open.
+- **ChatGPT plan** connects through an optional local helper. It needs Node.js
+  22+ and no npm packages. Save your work first. The new tab starts empty.
+  Double-click the launcher for your system in the project folder.
+  - **Windows** — `Start webSMLM AI.cmd`
+  - **macOS** — `Start webSMLM AI.command`
+  - **Linux** — `Start webSMLM AI.desktop` where supported, or choose **Run in Terminal** for `Start webSMLM AI.sh`.
+
+  On any system you can also run `node tools/assistant.mjs --open` from the
+  project folder. Keep the terminal open. If the browser stays closed, use
+  the private link printed there. Do not share it.
   Choose **Continue with ChatGPT**, approve access with an eligible account,
   enable **Allow model lists and messages**, then **List models**, select a model and choose **Done**.
-  The new tab starts empty. Save any work in the old tab before switching.
 - **OpenRouter, OpenAI, Claude, Gemini, Groq and DeepSeek** use the same optional
   helper for API access. Set the selected provider’s environment variable
   before launch. **Model settings** shows the name and checks that a key is

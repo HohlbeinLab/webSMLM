@@ -293,11 +293,19 @@ locally and allow that specific origin. Avoid permissive cross-origin settings.
   new tab starts empty. Keep the terminal open and the private link secret.
   Each launch has a fresh URL. Reloading the same tab keeps its local helper
   connection. After a restart use the new printed link.
-  - On Windows, double-click `Start webSMLM AI.cmd` in the project folder.
-    This opens webSMLM at **ChatGPT plan**. If the browser does not open,
-    use the private link in the terminal.
-  - On any platform, run `node tools/assistant.mjs` from the project folder.
-    Open the printed link and choose **AI assistant → Model settings → ChatGPT plan**.
+  - **Windows** — double-click `Start webSMLM AI.cmd` in the project folder.
+  - **macOS** — double-click `Start webSMLM AI.command` in Finder.
+  - **Linux** — double-click `Start webSMLM AI.desktop` if your file manager
+    supports desktop launchers. You can also choose **Run in Terminal** for
+    `Start webSMLM AI.sh` or run `sh "Start webSMLM AI.sh"` in the project folder.
+
+  Each launcher opens **ChatGPT plan** settings. Sign-in starts only when
+  you choose **Continue with ChatGPT**. If your system opens an editor,
+  blocks the launcher or loses execute permissions after extracting a ZIP,
+  run `node tools/assistant.mjs --open` in a terminal in the project folder.
+  If the browser stays closed, open the printed private link. To open the
+  page manually without selecting a provider, omit `--open`. Press **Ctrl+C**
+  in the terminal to stop the helper.
 - For an [eligible ChatGPT plan](https://developers.openai.com/siwc/quickstart),
   select the account or a new workspace and **Continue with ChatGPT**.
   Approve access in the OpenAI tab. **Manage usage** opens the plan settings.

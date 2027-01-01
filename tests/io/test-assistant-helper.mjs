@@ -1,11 +1,45 @@
 // Local-only provider integration. No developer credentials, sign-in or provider network requests.
 import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
 import {generateKeyPairSync,sign,createHash} from 'node:crypto';
 import {mkdtempSync,readFileSync,rmSync,rmdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {startAssistant} from '../../tools/assistant.mjs';
+import {openAssistantPage,startAssistant} from '../../tools/assistant.mjs';
 import {launchPage} from '../lib/launch.mjs';
+
+// Exercise the browser handoff on every test host without launching a real browser with a secret.
+{
+  const url='http://127.0.0.1:12345/webSMLM.html?launch=test#assistant=private&setup=chatgpt';
+  const system={SystemRoot:'C:\\Windows',DISPLAY:':0',PATH:'test'};
+  const env={...system,OPENAI_API_KEY:'fake',ANTHROPIC_API_KEY:'fake',OPENROUTER_API_KEY:'fake',
+    GEMINI_API_KEY:'fake',GROQ_API_KEY:'fake',deepseek_api_key:'fake'};
+  for(const [platform,exe] of [['win32','C:\\Windows\\explorer.exe'],['darwin','/usr/bin/open'],['linux','xdg-open']]){
+    const calls=[];
+    function launch(program,args,options){
+      const child=new EventEmitter();
+      child.unref=()=>{};
+      calls.push({program,args,options,child});
+      return child;
+    }
+    openAssistantPage(url,{platform,env,launch});
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].program,exe);
+    assert.deepEqual(calls[0].args,[url]);
+    assert.deepEqual(calls[0].options.env,system);
+    assert(!calls[0].options.shell);
+    if(platform==='linux'){
+      calls[0].child.emit('error',new Error('no xdg-open'));
+      assert.equal(calls[1].program,'gio');
+      assert.deepEqual(calls[1].args,['open',url]);
+      assert.deepEqual(calls[1].options.env,system);
+    }
+    calls.at(-1).child.emit('exit',platform==='win32'?1:0);
+    assert.equal(calls.length,platform==='linux'?2:1);
+  }
+  assert.equal(env.OPENAI_API_KEY,'fake');
+  console.log('Windows, macOS and Linux browser arguments, fallback and provider key isolation passed.');
+}
 
 const folder=mkdtempSync(join(tmpdir(),'websmlm-assistant-'));
 const {publicKey,privateKey}=generateKeyPairSync('rsa',{modulusLength:2048});

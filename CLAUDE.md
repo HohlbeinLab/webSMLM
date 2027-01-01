@@ -831,8 +831,9 @@ what makes GUI and command-line use interchangeable.
   for every edit and reset credentials, context and consent on destination changes. Helper keys are bound
   to fixed API hosts. Keep actions in the allowlist. Never route a reply to the
   terminal or include imported text, names, raw images or tables in a prompt. The optional `tools/assistant.mjs`
-  uses Node built-ins for a loopback callback and cloud credentials. `Start webSMLM AI.cmd` opens local
-  account settings without starting authorization. Each launch uses a unique URL and keeps the helper
+  uses Node built-ins for a loopback callback and cloud credentials. The Windows (`.cmd`), macOS
+  (`.command`) and Linux (`.desktop` or `.sh`) launchers use `node tools/assistant.mjs --open`
+  to open local settings without starting authorization. Each launch uses a unique URL and keeps the helper
   session in the local history entry across reloads. Synapse uses a standalone loopback socket for
   instrument requests if there is no stream. Never route a model response to `aiScopeIntent()`.
   The Java plugin reads device roles via MMOptics. Synapse owns bounded focus and exposure decisions,

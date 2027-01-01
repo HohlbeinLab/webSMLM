@@ -5,9 +5,9 @@
 import {createServer} from 'node:http';
 import {spawn} from 'node:child_process';
 import {createHash, createPublicKey, randomBytes, randomUUID, verify} from 'node:crypto';
-import {readFileSync, writeFileSync, renameSync, mkdirSync} from 'node:fs';
+import {readFileSync, writeFileSync, renameSync, mkdirSync, realpathSync, existsSync} from 'node:fs';
 import {homedir} from 'node:os';
-import {basename, dirname, isAbsolute, join, resolve} from 'node:path';
+import {basename, dirname, isAbsolute, join, win32} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const issuer='https://auth.openai.com', resource='https://api.openai.com/v1';
@@ -295,15 +295,38 @@ export async function startAssistant({send=fetch,env=process.env,folder=join(hom
   host='127.0.0.1:'+server.address().port; origin='http://'+host;
   return {server,link:origin+pagePath+'#assistant='+session};
 }
-if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+// Pass the entire private URL as one argument. Never parse its fragment in a shell.
+export function openAssistantPage(url,{platform=process.platform,env=process.env,launch=spawn}={}){
+  const keys=new Set(Object.values(services).map(service=>service.key));
+  const clean=Object.fromEntries(Object.entries(env).filter(([name])=>!keys.has(name.toUpperCase())));
+  const commands=platform==='win32'?[[win32.join(env.SystemRoot||'C:\\Windows','explorer.exe')]]:
+    platform==='darwin'?[['/usr/bin/open']]:[['xdg-open'],['gio','open']];
+  function attempt(){
+    if(!commands.length){
+      console.error('Open the private link above in your browser.');
+      return;
+    }
+    const [exe,...args]=commands.shift();
+    try{
+      const child=launch(exe,[...args,url],{env:clean,windowsHide:true,stdio:'ignore'});
+      child.once('error',attempt);
+      // Explorer can report a nonzero status after handing off to an existing window.
+      child.once('exit',code=>{ if(code!==0 && platform!=='win32')attempt(); });
+      child.unref();
+    }catch{ attempt(); }
+  }
+  attempt();
+}
+
+// Earlier Node 22 releases lack import.meta.main. Compare physical paths there.
+if(import.meta.main ?? (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1])===fileURLToPath(import.meta.url))){
   const {link}=await startAssistant();
-  const launch=process.platform==='win32' && process.argv.includes('--open');
+  const launch=process.argv.includes('--open');
   const url=launch?link+'&setup=chatgpt':link;
   console.log('Keep this window open while using the assistant. Ctrl+C stops the helper.');
   console.log('Private link for this session only. Do not share it.\n'+url);
   if(launch){
     console.log('Opening webSMLM. If the browser does not open, use the private link above.');
-    spawn(join(process.env.SystemRoot,'explorer.exe'),[url],{windowsHide:true,stdio:'ignore'})
-      .on('error',()=>console.error('Open the private link above in your browser.')).unref();
+    openAssistantPage(url);
   }
 }

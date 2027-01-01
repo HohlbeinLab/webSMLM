@@ -102,28 +102,28 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           3130  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           4189  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4420  synthetic stack generator ("Simulate movie")
-    validation       7391  ground-truth scoring for simulated data ("Compare to GT")
-    detect           8329  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8586  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           9275  super-resolution accumulation, view, colour maps, plots
-    workers         12272  frame-parallel detect/fit worker pool
-    gpu             13078  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
-    export          15970  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  16573  astigmatic width-vs-z bead calibration
-    drift           17000  AIM and cross-correlation drift correction
-    locprecision    18954  NeNA and FRC
-    sSMLM           20144  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          20808  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22964  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             24594  single-particle tracking and diffusion coefficients
-    pipeline        27382  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   28341  Micro-Manager/pycromanager bridge (experimental)
-    table           31930  localizations table, filters, histograms, clustering
-    headless API    32584  window.webSMLM.analyze()/analyzeBatch()
-    assistant       33154  offline guide, local commands, chat previews and optional model requests
+    params           3133  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           4192  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4423  synthetic stack generator ("Simulate movie")
+    validation       7394  ground-truth scoring for simulated data ("Compare to GT")
+    detect           8332  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8589  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           9278  super-resolution accumulation, view, colour maps, plots
+    workers         12275  frame-parallel detect/fit worker pool
+    gpu             13081  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
+    export          15973  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  16576  astigmatic width-vs-z bead calibration
+    drift           17003  AIM and cross-correlation drift correction
+    locprecision    18957  NeNA and FRC
+    sSMLM           20147  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          20811  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22967  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             24597  single-particle tracking and diffusion coefficients
+    pipeline        27385  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   28344  Micro-Manager/pycromanager bridge (experimental)
+    table           31933  localizations table, filters, histograms, clustering
+    headless API    32587  window.webSMLM.analyze()/analyzeBatch()
+    assistant       33157  offline guide, local commands, chat previews and optional model requests
   ============================================================================
 -->
 <html lang="en">
@@ -1909,7 +1909,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.7-dev · build 2027-01-01n</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.7-dev · build 2027-01-01o</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -1978,8 +1978,11 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
     <div class="ai-help" id="aiHelperGuide" hidden>
       <strong>Start the local helper</strong>
       <p id="aiHelperWhy"></p>
-      <p>On Windows, double-click <b>Start webSMLM AI.cmd</b> in the project folder. It opens a new webSMLM tab.</p>
-      <p>Or run <code>node tools/assistant.mjs</code> from that folder on any platform and open the private link it prints.</p>
+      <p>Double-click the launcher in the project folder.<br>
+        Windows · <b>Start webSMLM AI.cmd</b><br>
+        macOS · <b>Start webSMLM AI.command</b><br>
+        Linux · <b>Start webSMLM AI.desktop</b></p>
+      <p>Or run <code>node tools/assistant.mjs --open</code> there. If the browser stays closed, use the printed private link.</p>
       <p id="aiHelperNext"></p>
       <small>Requires Node.js 22+. No npm install. Keep the terminal open and the link private. The new tab starts empty. Save your work before switching.</small>
     </div>
@@ -31817,7 +31820,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.7-dev · build 2027-01-01n — Includes v0.14.6 gain, drift, tracking and pairing fixes. Synapse reads local microscope capabilities and checks focus and exposure with operator approval. Model messages go directly to the enabled service on Send.`);
+log(`webSMLM v0.14.7-dev · build 2027-01-01o — Includes v0.14.6 gain, drift, tracking and pairing fixes. Start webSMLM AI opens Synapse settings on Windows, macOS and Linux. Model messages go directly to the enabled service on Send.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -33732,7 +33735,7 @@ function aiGuideIndex(){
   add('correction','Drift correction','AIM stands for adaptive intersection maximization. It estimates shifts between segments by maximizing the overlap of localized points. Choose a search radius that covers the drift between segments.','aim');
   add('correction','Drift correction','Correct drift works on localizations. Choose the method in Drift correction & precision, click Correct drift and inspect Show drift. Each run starts from the original coordinates. AIM (adaptive intersection maximization) aligns groups of localizations. Only interpret motion as drift for stationary structures.','correct drift correction aim');
   add('locate','Focus and detection','Check focus and detection compares relative sharpness on a sample of raw frames. Show the top-scoring frame and inspect the spots. To measure z, acquire a bead stack and use 3D calibration.','focus sharpness');
-  add('settings','ChatGPT plan','For direct sign-in, double-click Start webSMLM AI.cmd on Windows or run node tools/assistant.mjs and open its private link. The helper uses Node.js 22+ with no npm packages. Choose ChatGPT plan and Continue with ChatGPT, then allow requests, list models and pick one.','chatgpt plan sign in subscription helper node npm');
+  add('settings','ChatGPT plan','Double-click Start webSMLM AI.cmd on Windows, Start webSMLM AI.command on macOS or Start webSMLM AI.desktop on Linux. Or run node tools/assistant.mjs --open in the project folder. The helper uses Node.js 22+ with no npm packages. Choose ChatGPT plan and Continue with ChatGPT, then allow requests, list models and pick one.','chatgpt plan sign in subscription helper node npm');
   add('settings','Local models','Choose OpenAI-compatible in Model settings. Pick Ollama, LM Studio, Unsloth Studio, llama.cpp or vLLM, or enter your server or HTTPS gateway URL. Run a downloaded model with forwarding disabled to keep requests on this computer. Verify the destination, allow requests, list models and pick one.','local model ollama lm studio unsloth llama vllm openai compatible gateway');
   add('settings','Hosted APIs','OpenRouter, OpenAI API, Claude API, Google Gemini, Groq and DeepSeek use the local helper. Model settings shows the environment variable for each API key. OpenRouter routes messages to a model provider. Check the service’s data policy before sending.','openrouter groq gemini deepseek claude api key');
   add('live','Local Micro-Manager controls','Ask “Microscope status” to discover devices. “Optimize microscope image” checks exposure and focus. For status, XYZ, focus, camera exposure, presets and display zoom, enable Review local Synapse requests in plugin 0.3.0. Approve each change inside Micro-Manager.','micromanager live bridge camera stage');
@@ -34113,7 +34116,7 @@ async function aiConnect(tune,signal){
 async function aiBridge(action,options,signal){
   if(action==='openMM'){
     aiPoint('memBox');
-    if(!aiHelper)throw Error('Open Micro-Manager manually or use Start webSMLM AI.cmd to launch it from chat.');
+    if(!aiHelper)throw Error('Open Micro-Manager manually or start the local helper with node tools/assistant.mjs --open to launch it from chat.');
     try{
       await aiRequest({helper:true,base:location.origin+'/assistant/micromanager'},'open',{action:'open'},signal);
     }catch(e){
@@ -34545,7 +34548,7 @@ function aiProviderChanged(){
   $('aiSetupNote').textContent=notes[p] || (aiHelper?'Checking the local helper…':'Uses '+key+' in the local helper. API billing is separate from subscriptions.');
   $('aiHelperGuide').hidden=!!aiHelper||endpoint||p==='guide';
   $('aiHelperWhy').textContent=plan?'OpenAI returns the sign-in result to a listener on this computer. A standalone HTML file cannot start one.':'Set '+key+' in the helper’s environment before starting it. The key stays outside the page.';
-  $('aiHelperNext').textContent=plan?'In the new tab, select ChatGPT plan and choose Continue with ChatGPT. No API key needed.':'Select '+option.text+' in the new tab.';
+  $('aiHelperNext').textContent=plan?'In the new tab, choose Continue with ChatGPT. No API key needed.':'Select '+option.text+' in the new tab.';
   if(endpoint) aiApplyPreset();
   else{ $('aiBase').value=''; aiChangeEndpoint(); }
   $('aiSettings').scrollTop=0;
