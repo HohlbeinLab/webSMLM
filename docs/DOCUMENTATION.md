@@ -3825,7 +3825,8 @@ Rieger, <a href="https://arxiv.org/abs/1611.05654" target="_blank" rel="noopener
 no separate calibration acquisition needed. Tiles a sample of frames, measures mean signal vs.
 high-spatial-frequency (noise-only) variance per tile, and fits gain/offset by linear regression, and
 draws a diagnostic signal-vs-noise-variance scatter + fitted line (R²) on the raw panel so the underlying
-linearity assumption can be checked visually rather than trusted blindly. <b>Estimate</b> also
+linearity assumption can be checked visually rather than trusted blindly. Tiles far from the line (hot
+pixels, saturation) are left out of the fit and drawn in grey. <b>Estimate</b> also
 fills in <b>Gain</b> and <b>Camera offset</b> under Localisation; <b>Get estimate</b>, underneath those
 two fields, does exactly the same. The replaced values are written to the log. For an EMCCD, set
 <b>Excess noise F²</b> under Localisation (to 2) first: the movie alone gives the gain divided by F², and
@@ -3865,12 +3866,15 @@ acceleration</b> or sample fewer frames (50 can give the same gain on clean data
 </ul>
 <!-- /HINT:calibration -->
 
-Implementation detail of the gain and offset estimate beyond the popup above: tiles are pooled and robustly
-outlier-clipped (Tukey fences on `noisevar`, `pcfoClipPoints()` — a single
-dead/saturated/masked tile can otherwise dominate an ordinary least-squares
-fit) before a plain OLS linear regression (`pcfoRegress()`): the slope gives
-gain, the intercept (combined with `pcfoRnstd`) gives offset. A leave-one-out
-jackknife over the pooled points gives a rough ± uncertainty on both. The
+Implementation detail of the gain and offset estimate beyond the popup above: tiles are pooled and
+fitted by plain least squares without the tiles that don't belong to the line
+(`pcfoRegress()`): starting from the median slope of random pairs of tiles,
+tiles further than 5 robust standard deviations from the line, relative to the
+noise expected at their signal, are dropped and the line is fitted again until
+nothing changes. A tile is never dropped for being brighter than the others: in a
+dim field of view the few bright tiles determine the slope. The slope gives
+gain, the intercept (combined with `pcfoRnstd`) gives offset; R² and the
+± (standard error, leave-one-out jackknife) refer to the tiles used. The
 diagnostic scatter (`drawPcfoPlot()`, the same left-panel-plot pattern as
 calibration/FRC/NeNA curves) logs a low-linearity warning when R² < 0.3 (too
 low a photon count is the most common cause; saturation, non-uniform

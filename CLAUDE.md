@@ -291,6 +291,8 @@ what makes GUI and command-line use interchangeable.
     fallback; `addFitZ()` is the one z step), and the GPU result loop does (`makeGpuFitAccumulator()`; its seeds are packed
     with the already-divided gain). **A new fit dispatch path uses these two functions.** PCFO's slope gives gain (photons/ADU) ÷ F²;
     `pcfoCore()` multiplies the F² setting back in (`fit.gain` stays the raw slope).
+    `pcfoRegress()` leaves out tiles by their distance from the line, **never by their noise variance alone**: in a dim field the
+    few bright tiles carry the slope. A tile's noise is scaled by the counted `pcfoNoiseFraction()`, not the area 1 − πk²/4 (4 % off).
   - PSF-model fitting (`psfmle`) and `detection_mergeRadius` live on the `psf_fitting` branch.
 
 - **render** — accumulates locs into `srFull` (dense, O(W·H)); `view` is zoom/pan (zoom = CSS px

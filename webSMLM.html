@@ -84,27 +84,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2848  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3907  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4138  synthetic stack generator ("Simulate movie")
-    validation       7098  ground-truth scoring for simulated data ("Compare to GT")
-    detect           8036  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8293  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           8982  super-resolution accumulation, view, colour maps, plots
-    workers         11979  frame-parallel detect/fit worker pool
-    gpu             12754  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
-    export          15391  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15994  astigmatic width-vs-z bead calibration
-    drift           16421  AIM and cross-correlation drift correction
-    locprecision    18374  NeNA and FRC
-    sSMLM           19555  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          20219  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22375  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23571  single-particle tracking and diffusion coefficients
-    pipeline        26339  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   27297  Micro-Manager/pycromanager bridge (experimental)
-    table           30871  localizations table, filters, histograms, clustering
-    headless API    31525  window.webSMLM.analyze()/analyzeBatch()
+    params           2849  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3908  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4139  synthetic stack generator ("Simulate movie")
+    validation       7099  ground-truth scoring for simulated data ("Compare to GT")
+    detect           8037  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8294  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           8983  super-resolution accumulation, view, colour maps, plots
+    workers         11980  frame-parallel detect/fit worker pool
+    gpu             12755  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
+    export          15392  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15995  astigmatic width-vs-z bead calibration
+    drift           16422  AIM and cross-correlation drift correction
+    locprecision    18375  NeNA and FRC
+    sSMLM           19565  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          20229  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22385  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23581  single-particle tracking and diffusion coefficients
+    pipeline        26349  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   27307  Micro-Manager/pycromanager bridge (experimental)
+    table           30881  localizations table, filters, histograms, clustering
+    headless API    31535  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1773,7 +1773,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.6-dev · build 2027-01-01l</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.6-dev · build 2027-01-01m</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2131,7 +2131,8 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           no separate calibration acquisition needed. Tiles a sample of frames, measures mean signal vs.
           high-spatial-frequency (noise-only) variance per tile, and fits gain/offset by linear regression, and
           draws a diagnostic signal-vs-noise-variance scatter + fitted line (R²) on the raw panel so the underlying
-          linearity assumption can be checked visually rather than trusted blindly. <b>Estimate</b> also
+          linearity assumption can be checked visually rather than trusted blindly. Tiles far from the line (hot
+          pixels, saturation) are left out of the fit and drawn in grey. <b>Estimate</b> also
           fills in <b>Gain</b> and <b>Camera offset</b> under Localisation; <b>Get estimate</b>, underneath those
           two fields, does exactly the same. The replaced values are written to the log. For an EMCCD, set
           <b>Excess noise F²</b> under Localisation (to 2) first: the movie alone gives the gain divided by F², and
@@ -2973,7 +2974,7 @@ const PARAMS = {
   // pcfoFrames: seeded random frames sampled (capped at the stack length).
   pcfoFrames: { type:'number', id:'pcfoFrames', label:'PCFO: frames sampled', min:1, max:5000, step:10, default:200, int:true },
   // pcfoK: frequency cutoff (fraction of Nyquist) above which content is taken
-  // as noise. Max 1: filfac = 1 − πk²/4 is only valid while k ≤ 1.
+  // as noise (pcfoNoiseFraction()).
   pcfoK: { type:'number', id:'pcfoK', label:'PCFO: k_thresh (spatial freq.)', min:0.1, max:1, step:0.05, default:0.9, int:false },
   // pcfoRnstd: total white, frame-invariant noise σ (photon equivalents),
   // including fixed-pattern offset noise (one frame can't separate it from
@@ -19097,6 +19098,15 @@ function pickSeededFrames(n,count,seed){
   }
   return picked;
 }
+// Share of a white noise's power above kThresh in the N×N FFT of a mirror-doubled tile. Counted over the
+// frequencies, not the area 1 − πk²/4: the mirroring doubles the power on the kx = 0 and ky = 0 axes and leaves
+// none at Nyquist, so the area is 4 % too large at 64-px tiles (and the gain comes out 4 % too high).
+function pcfoNoiseFraction(N,kThresh){
+  const weight=i=>i===0?2:i===N/2?0:1; let sum=0;
+  for(let y=0;y<N;y++){ const ky=(y<N/2?y:y-N)/(N/2);
+    for(let x=0;x<N;x++){ const kx=(x<N/2?x:x-N)/(N/2); if(Math.sqrt(kx*kx+ky*ky)>kThresh) sum+=weight(x)*weight(y); } }
+  return sum/(N*N);
+}
 // mirror-double an S×S block to N=2S (square, power-of-2) and FFT it.
 function pcfoTileStats(img,w,x0,y0,S,kThresh,filfac){
   const N=2*S;
@@ -19136,8 +19146,7 @@ function pcfoTileSize(w,h){
 // tile the WHOLE frame contiguously at size S×S (partial tiles at the right/bottom
 // edge dropped) — every pixel is used by exactly one tile's imsig/noisevar, unlike
 // a sparse per-cell corner-sample.
-function pcfoFrameTilePoints(img,w,h,S,kThresh){
-  const filfac=1-Math.PI*kThresh*kThresh/4;
+function pcfoFrameTilePoints(img,w,h,S,kThresh,filfac=pcfoNoiseFraction(2*S,kThresh)){
   const tilesX=Math.max(1,Math.floor(w/S)), tilesY=Math.max(1,Math.floor(h/S));
   const pts=[];
   for(let jty=0;jty<tilesY;jty++){
@@ -19149,75 +19158,73 @@ function pcfoFrameTilePoints(img,w,h,S,kThresh){
   }
   return pts;
 }
-// Tukey-fence outlier clip ([Q1−3·IQR, Q3+3·IQR]) on noisevar before the fit:
-// one bad tile (dead/hot/saturated pixels) can otherwise flip the gain.
-function pcfoClipPoints(pts){
-  const sorted=pts.map(p=>p.noisevar).sort((a,b)=>a-b), n=sorted.length;
-  const q1=sorted[Math.floor(n*0.25)], q3=sorted[Math.floor(n*0.75)], iqr=Math.max(1e-9,q3-q1);
-  const lo=Math.max(1e-9,q1-3*iqr), hi=q3+3*iqr;
-  return pts.map(p=>({imsig:p.imsig, noisevar:Math.min(hi,Math.max(lo,p.noisevar))}));
-}
-// OLS of noisevar vs imsig over the clipped points. Returns slope (gain in
-// ADU/photon, inverted by the caller into webSMLM's photons/ADU) and
-// intercept, plus the offset (Rieger–Heintzmann convention). Unweighted on
-// purpose: weighting by the observed noisevar correlates weight with noise
-// and biases the offset low (Jensen).
-function pcfoRegress(rawPts,rnstd){
-  if(rawPts.length<2) return null;
-  const pts=pcfoClipPoints(rawPts);
+// Plain least squares of noisevar vs imsig: {gain, c} (slope, intercept) or null. Unweighted on purpose:
+// weighting by the observed noisevar correlates weight with noise and biases the offset low (Jensen).
+function pcfoLine(pts){
   let sX=0,sY=0,sXX=0,sXY=0;
   for(const p of pts){ sX+=p.imsig; sY+=p.noisevar; sXX+=p.imsig*p.imsig; sXY+=p.imsig*p.noisevar; }
   const n=pts.length, det=n*sXX-sX*sX;
-  if(!isFinite(det)||Math.abs(det)<1e-12) return null;
+  if(n<2||!isFinite(det)||Math.abs(det)<1e-12) return null;
   const gain=(n*sXY-sX*sY)/det, c=(sXX*sY-sX*sXY)/det;
-  if(!isFinite(gain)||gain===0) return null;
-  const offset=-c/gain+gain*rnstd*rnstd;
-  return {gain,c,offset};
+  return isFinite(gain)&&gain!==0 ? {gain,c} : null;
 }
-// R² of the fit: PCFO assumes noise variance linear in signal; a low R² means
-// the gain/offset shouldn't be trusted (saturation, uneven illumination,
-// fixed-pattern noise).
-function pcfoRSquared(rawPts,gainSlope,c){
-  const pts=pcfoClipPoints(rawPts);
+// Regression of noisevar on imsig without the tiles that don't belong to the line: one tile with a hot, dead or
+// saturated pixel can otherwise flip the gain. Returns slope (ADU/photon, inverted by the caller into webSMLM's
+// photons/ADU), intercept, offset (Rieger–Heintzmann convention) and the tiles used (`kept`).
+// A tile is judged by its distance from the LINE, relative to the noise expected there, never by its noise alone:
+// in a dim field of view the few bright tiles are far above the rest and carry most of the information on the slope.
+// Starts from the median slope of random pairs of tiles (Theil–Sen), then drops and refits until nothing changes.
+const PCFO_OUTLIER_SIGMAS=5;
+function pcfoRegress(pts,rnstd){
+  const median=a=>Float64Array.from(a).sort()[a.length>>1];
+  let fit=pcfoLine(pts), kept=pts;
+  if(!fit) return null;
+  if(pts.length>=10){
+    const rnd=mulberry32(5), pick=()=>pts[Math.floor(rnd()*pts.length)], slopes=[];
+    for(let k=0;k<20000;k++){ const a=pick(), b=pick(); if(a.imsig!==b.imsig) slopes.push((a.noisevar-b.noisevar)/(a.imsig-b.imsig)); }
+    const slope=median(slopes); let line={gain:slope, c:median(pts.map(p=>p.noisevar-slope*p.imsig))};
+    const floor=Math.max(1e-9,0.1*median(pts.map(p=>p.noisevar)));
+    for(let it=0;it<20;it++){
+      const dev=pts.map(p=>{ const v=Math.max(floor,line.gain*p.imsig+line.c); return (p.noisevar-v)/v; });
+      const mid=median(dev), sigma=Math.max(1e-3,1.4826*median(dev.map(d=>Math.abs(d-mid))));
+      const use=pts.filter((_,i)=>Math.abs(dev[i]-mid)<=PCFO_OUTLIER_SIGMAS*sigma), next=pcfoLine(use);
+      if(!next) break;
+      const done=Math.abs(next.gain/line.gain-1)<1e-6; fit=line=next; kept=use;
+      if(done) break;
+    }
+  }
+  return {gain:fit.gain, c:fit.c, offset:-fit.c/fit.gain+fit.gain*rnstd*rnstd, kept};
+}
+// R² of the fit over the tiles it used: PCFO assumes noise variance linear in signal; a low R² means
+// the gain/offset shouldn't be trusted (saturation, uneven illumination, fixed-pattern noise).
+function pcfoRSquared(pts,gainSlope,c){
   let sumY=0; for(const p of pts) sumY+=p.noisevar; const meanY=sumY/pts.length;
   let ssRes=0,ssTot=0;
   for(const p of pts){ const pred=gainSlope*p.imsig+c, d=p.noisevar-pred, dt=p.noisevar-meanY; ssRes+=d*d; ssTot+=dt*dt; }
   return ssTot>0 ? 1-ssRes/ssTot : NaN;
 }
-// Leave-one-out jackknife of pcfoRegress() over every point, exact and
-// O(n log n) instead of n full regressions: removing point i moves the
-// quartile ranks by at most one position of the noisevar-sorted list, and the
-// clipped sums over any [lo,hi] come from prefix sums over that list (ΣX and
-// ΣX² don't depend on the clipping). Returns the per-removal gains
-// (photons/ADU) and offsets. Test: tests/gpu/test-pcfo.mjs.
+// Leave-one-out jackknife of pcfoLine() over the tiles the fit used, from the sums. Returns the per-removal
+// gains (photons/ADU) and offsets. Test: tests/gpu/test-pcfo.mjs.
 function pcfoJackknife(pts,rnstd){
-  const n=pts.length, gains=[], offsets=[];
-  if(n<3) return {gains,offsets};
-  const ord=Array.from({length:n},(_,i)=>i).sort((a,b)=>pts[a].noisevar-pts[b].noisevar);
-  const sv=new Float64Array(n), rank=new Int32Array(n);
-  const PX=new Float64Array(n+1), PY=new Float64Array(n+1), PXY=new Float64Array(n+1);
-  let SX=0,SXX=0;
-  for(let k=0;k<n;k++){ const p=pts[ord[k]]; sv[k]=p.noisevar; rank[ord[k]]=k;
-    PX[k+1]=PX[k]+p.imsig; PY[k+1]=PY[k]+p.noisevar; PXY[k+1]=PXY[k]+p.imsig*p.noisevar;
-    SX+=p.imsig; SXX+=p.imsig*p.imsig; }
-  const countBelow=v=>{ let a=0,b=n; while(a<b){ const m=(a+b)>>1; if(sv[m]<v) a=m+1; else b=m; } return a; };
-  const countAtMost=v=>{ let a=0,b=n; while(a<b){ const m=(a+b)>>1; if(sv[m]<=v) a=m+1; else b=m; } return a; };
-  const m=n-1, i1=Math.floor(m*0.25), i3=Math.floor(m*0.75);
-  for(let i=0;i<n;i++){
-    const r=rank[i], at=q=>sv[q<r?q:q+1];                 // q-th value without point i
-    const q1=at(i1), q3=at(i3), iqr=Math.max(1e-9,q3-q1);   // as pcfoClipPoints()
-    const lo=Math.max(1e-9,q1-3*iqr), hi=q3+3*iqr;
-    const a=countBelow(lo), b=countAtMost(hi);
-    const p=pts[i], yi=Math.min(hi,Math.max(lo,p.noisevar));
-    const sY=lo*a+(PY[b]-PY[a])+hi*(n-b)-yi;
-    const sXY=lo*PX[a]+(PXY[b]-PXY[a])+hi*(PX[n]-PX[b])-p.imsig*yi;
-    const sX=SX-p.imsig, sXX=SXX-p.imsig*p.imsig, det=m*sXX-sX*sX;
-    if(!isFinite(det)||Math.abs(det)<1e-12) continue;
-    const g=(m*sXY-sX*sY)/det, c=(sXX*sY-sX*sXY)/det;
-    if(!isFinite(g)||g===0) continue;
+  const m=pts.length-1, gains=[], offsets=[];
+  if(m<2) return {gains,offsets};
+  let SX=0,SY=0; for(const p of pts){ SX+=p.imsig; SY+=p.noisevar; }
+  const mx=SX/pts.length, my=SY/pts.length; let SXX=0,SXY=0;   // centred: the differences stay exact
+  for(const p of pts){ const x=p.imsig-mx; SXX+=x*x; SXY+=x*(p.noisevar-my); }
+  for(const p of pts){
+    const x=p.imsig-mx, y=p.noisevar-my;   // without this tile the centred sums of x and y are −x and −y
+    const det=m*(SXX-x*x)-x*x; if(!(det>1e-12)) continue;
+    const g=(m*(SXY-x*y)-x*y)/det; if(!isFinite(g)||g===0) continue;
+    const c=my-y/m-g*(mx-x/m);
     gains.push(1/g); offsets.push(-c/g+g*rnstd*rnstd);
   }
   return {gains,offsets};
+}
+// Standard error from leave-one-out values: √((n−1)/n · Σ(v − mean)²); their plain spread is √(n−1) times smaller.
+function jackknifeError(v){
+  const n=v.length; if(n<2) return NaN;
+  const mean=v.reduce((s,x)=>s+x,0)/n;
+  return Math.sqrt((n-1)/n*v.reduce((s,x)=>s+(x-mean)**2,0));
 }
 // GPU tile statistics (PCFO stage 'pcfo'): the same mirror-doubled N=2S FFT
 // and high-frequency power sum as pcfoTileStats(), batched over tiles. The
@@ -19313,7 +19320,7 @@ async function pcfoTilePointsGpu(engine,stack,idx,S,kThresh,onProgress){
     const maxBytes=Math.min(lim.maxStorageBufferBindingSize, lim.maxBufferSize, 128*1048576);
     const TB=Math.max(1,Math.min(8*nTiles, Math.floor(maxBytes/(NN*8)), Math.floor(maxWG/N), maxWG));
     if(NN*8>maxBytes) throw new Error(`a ${N}² tile needs ${fmtBytes(NN*8)}, over this GPU's buffer limit`);
-    const filfac=1-Math.PI*kThresh*kThresh/4, norm=1/(filfac*NN)/NN;
+    const norm=1/(pcfoNoiseFraction(N,kThresh)*NN)/NN;
     const device=engine.device, U=GPUBufferUsage, created=[];
     const mk=(size,usage,label)=>{ const b=engine.mkBuf(size,usage,label); created.push(b); return b; };
     try{
@@ -19383,12 +19390,12 @@ async function pcfoTilePointsGpu(engine,stack,idx,S,kThresh,onProgress){
 }
 // CPU tile points for the same frames (pcfoFrameTilePoints() per frame).
 async function pcfoTilePointsCpu(stack,idx,S,kThresh,onProgress){
-  const pts=[]; pts.timing={readMs:0,deviceMs:0};
+  const pts=[], filfac=pcfoNoiseFraction(2*S,kThresh); pts.timing={readMs:0,deviceMs:0};
   for(let i=0;i<idx.length;i++){
     let tm=performance.now();
     const img=(await stack.getFrames(idx[i],idx[i]+1))[0];
     pts.timing.readMs+=performance.now()-tm; tm=performance.now();
-    for(const pt of pcfoFrameTilePoints(img,stack.w,stack.h,S,kThresh)) pts.push(pt);
+    for(const pt of pcfoFrameTilePoints(img,stack.w,stack.h,S,kThresh,filfac)) pts.push(pt);
     pts.timing.deviceMs+=performance.now()-tm;
     onProgress(100*(i+1)/idx.length);
     await tick();
@@ -19401,7 +19408,7 @@ let pcfoLastPts=null, pcfoLastFit=null, pcfoLastR2=NaN;
 // visually confirm the tiles fall on a line before trusting the fitted gain/offset.
 function drawPcfoPlot(){
   if(!pcfoLastPts||!pcfoLastFit) return;
-  const pts=pcfoLastPts, fit=pcfoLastFit;
+  const pts=pcfoLastPts, fit=pcfoLastFit, kept=fit.kept, keptSet=new Set(kept), left=pts.filter(p=>!keptSet.has(p));
   const cv=_plotTarget||$('raw'); const {ctx,W,H}=setupPlot(cv,true);
   rawFull=null; setRawPlot(true); rawPlotName='pcfo';
   hideOtherRawToggleBtns();   // this plot owns no toggle of its own, so clear every
@@ -19413,8 +19420,12 @@ function drawPcfoPlot(){
   // intercept can be far from (0,0) (that's the whole point of the offset fit),
   // so anchoring axes at 0 would squeeze the actual data into a corner.
   let xmin=Infinity,xmax=-Infinity,ymin=Infinity,ymax=-Infinity;
-  for(const p of pts){ if(p.imsig<xmin)xmin=p.imsig; if(p.imsig>xmax)xmax=p.imsig; if(p.noisevar<ymin)ymin=p.noisevar; if(p.noisevar>ymax)ymax=p.noisevar; }
-  const yAtXmin=fit.gain*xmin+fit.c, yAtXmax=fit.gain*xmax+fit.c;   // keep the drawn line segment fully on-plot
+  const grow=(p,y0,y1)=>{ xmin=Math.min(xmin,p.imsig); xmax=Math.max(xmax,p.imsig); ymin=Math.min(ymin,Math.max(y0,p.noisevar)); ymax=Math.max(ymax,Math.min(y1,p.noisevar)); };
+  for(const p of kept) grow(p,-Infinity,Infinity);
+  // Tiles left out of the fit widen the axis by at most the height of the others; those beyond sit on the edge.
+  const yLow=ymin-(ymax-ymin), yHigh=ymax+(ymax-ymin);
+  for(const p of left) grow(p,yLow,yHigh);
+  const x0=xmin, x1=xmax, yAtXmin=fit.gain*x0+fit.c, yAtXmax=fit.gain*x1+fit.c;   // keep the drawn line segment fully on-plot
   ymin=Math.min(ymin,yAtXmin,yAtXmax); ymax=Math.max(ymax,yAtXmin,yAtXmax);
   const xpad=Math.max(1,(xmax-xmin)*0.08), ypad=Math.max(1,(ymax-ymin)*0.10);
   xmin-=xpad; xmax+=xpad; ymin-=ypad; ymax+=ypad;
@@ -19433,10 +19444,10 @@ function drawPcfoPlot(){
     ctx.strokeStyle=C.text; ctx.beginPath(); ctx.moveTo(x,mT+ph); ctx.lineTo(x,mT+ph+5); ctx.stroke(); ctx.strokeStyle=C.grid;   // major tick, outward
     ctx.fillText((v/xScale.scale).toFixed(xScale.decimals),x,mT+ph+9); }
   ctx.save(); ctx.beginPath(); ctx.rect(mL,mT,pw,ph); ctx.clip();
-  ctx.fillStyle='rgba(66,133,244,0.45)';
-  for(const p of pts){ ctx.beginPath(); ctx.arc(X(p.imsig),Y(p.noisevar),2.2,0,2*Math.PI); ctx.fill(); }
+  const dots=(list,colour)=>{ ctx.fillStyle=colour; for(const p of list){ ctx.beginPath(); ctx.arc(X(p.imsig),Y(Math.min(yHigh,Math.max(yLow,p.noisevar))),2.2,0,2*Math.PI); ctx.fill(); } };
+  dots(kept,'rgba(66,133,244,0.45)'); dots(left,'#8b949e');
   ctx.strokeStyle='#d1242f'; ctx.lineWidth=1.6; ctx.beginPath();
-  ctx.moveTo(X(xmin),Y(yAtXmin)); ctx.lineTo(X(xmax),Y(yAtXmax)); ctx.stroke();
+  ctx.moveTo(X(x0),Y(yAtXmin)); ctx.lineTo(X(x1),Y(yAtXmax)); ctx.stroke();
   ctx.restore();
   ctx.strokeStyle=C.text; ctx.beginPath(); ctx.moveTo(mL,mT); ctx.lineTo(mL,mT+ph); ctx.lineTo(mL+pw,mT+ph); ctx.stroke();
   ctx.fillStyle=C.axis; ctx.font='12px '+PLOT_FONT; ctx.textAlign='center'; ctx.textBaseline='top';
@@ -19445,6 +19456,7 @@ function drawPcfoPlot(){
   if(yScale.label){ ctx.textAlign='right'; ctx.textBaseline='alphabetic'; ctx.font='12px '+PLOT_FONT; ctx.fillStyle=C.text; drawAxisScaleLabel(ctx, yScale, mL, mT-8, 'right'); }
   ctx.textAlign='right'; ctx.textBaseline='alphabetic'; ctx.font='12px '+PLOT_FONT;
   ctx.fillStyle=C.axis; ctx.fillText(`gain = ${((fit.f2||1)/fit.gain).toFixed(3)} photons/ADU · offset = ${fit.offset.toFixed(1)} ADU · R² = ${pcfoLastR2.toFixed(4)}`, mL+pw, mT-4);
+  if(left.length) ctx.fillText(`${left.length} of ${pts.length} tiles left out (grey)`, mL+pw, mT-20);
   $('rawInfo').textContent='— PCFO: image signal vs. noise variance per tile · slope→gain, intercept→offset · scrub a frame to return';
   registerPlotHover('raw',{mL,mT,pw,ph,xA:xmin,xB:xmax,yTop:ymax,yBot:ymin, fmt:(vx,vy)=>`${vx.toFixed(0)} ADU · ${vy.toFixed(0)} ADU²`});
   _replotRaw=drawPcfoPlot;
@@ -19500,16 +19512,14 @@ async function pcfoCore(config, stack, hooks={}){
   // camera calibration convention); webSMLM's Camera gain field is photons/ADU, so invert.
   fit.f2=f2;   // for the plot's label
   const gain=f2/fit.gain;
-  // Leave-one-out jackknife over the pooled points for a rough uncertainty
-  // (tends to read tighter than per-frame variation).
-  const {gains:jGains, offsets:jOffsets}=pcfoJackknife(pts,RNSTD);
-  const mean=a=>a.reduce((s,v)=>s+v,0)/a.length;
-  const std=a=>{ const m=mean(a); return Math.sqrt(a.reduce((s,v)=>s+(v-m)**2,0)/a.length); };
-  const gainStd=jGains.length>1?f2*std(jGains):NaN, offsetStd=jOffsets.length>1?std(jOffsets):NaN;
-  const r2=pcfoRSquared(pts,fit.gain,fit.c);
+  // Uncertainty from leaving out one tile at a time (the same region in many frames counts as independent tiles).
+  const {gains:jGains, offsets:jOffsets}=pcfoJackknife(fit.kept,RNSTD);
+  const gainStd=f2*jackknifeError(jGains), offsetStd=jackknifeError(jOffsets);
+  const r2=pcfoRSquared(fit.kept,fit.gain,fit.c), nLeft=pts.length-fit.kept.length;
   onLog(`gain = ${gain.toFixed(3)}${isFinite(gainStd)?' ± '+gainStd.toFixed(3):''} photons/ADU, offset = ${fit.offset.toFixed(2)}${isFinite(offsetStd)?' ± '+offsetStd.toFixed(2):''} ADU  (from ${idx.length} frame(s), ${pts.length} point(s)).`);
-  onLog(`linearity check: R² = ${r2.toFixed(4)} (signal vs. noise-variance across ${pts.length} tiles)`
+  onLog(`linearity check: R² = ${r2.toFixed(4)} (signal vs. noise-variance across ${fit.kept.length} tiles)`
     + `${r2<0.3?' — LOW: tiles do not sit on a line; most likely too low a photon count — or, less commonly, saturation, non-uniform illumination, or non-Poissonian noise. Check the plot before trusting this result.':'.'}`);
+  if(nLeft) onLog(`${nLeft} of ${pts.length} tiles left out of the fit (grey in the plot): their noise is far from the line, for example because of hot pixels or saturation.`);
   // exportPcfoTiles: stream the points via onRecord (keeps them out of the
   // return value).
   if(config.exportPcfoTiles && onRecord){
@@ -30758,7 +30768,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.6-dev · build 2027-01-01l — Correct drift with table filters or merged repeats (tempClustering) on: image and saved file now use the corrected positions. Track: fewer wrong links where particles are close to each other (a track left without a link now counts as search range²), so D comes out lower in crowded data. Three sections have new names: Simulation 2D-3D SMLM, Segmentation - Bacteria and Pairing of localisations, the last with clearer names (Pair distance min/max, Field of view shape), and Preview pairs says when the peak in the distances is missing or weak. For tracks with gaps (Memory above 0) D is no longer too low. D follows a Pixel size changed after Track, table filters on D follow D, and Track is much faster with thousands of particles per frame. Load source image and the other Load buttons start in the folder of the loaded data (Chrome, Edge). Menus and number boxes have the same width, with shorter texts in the menus. Empty image panels are grey and say what to do next. The cell area histogram has a legend, and the cell counts read N of M segmented cells kept. Before that: pairing and time traces — Primary angle counts counter-clockwise as labelled (90° = up; slanted angles had the opposite sign).`);
+log(`webSMLM v0.14.6-dev · build 2027-01-01m — Correct drift with table filters or merged repeats (tempClustering) on: image and saved file now use the corrected positions. Track: fewer wrong links where particles are close to each other (a track left without a link now counts as search range²), so D comes out lower in crowded data. Three sections have new names: Simulation 2D-3D SMLM, Segmentation - Bacteria and Pairing of localisations, the last with clearer names (Pair distance min/max, Field of view shape), and Preview pairs says when the peak in the distances is missing or weak. For tracks with gaps (Memory above 0) D is no longer too low. D follows a Pixel size changed after Track, table filters on D follow D, and Track is much faster with thousands of particles per frame. Load source image and the other Load buttons start in the folder of the loaded data (Chrome, Edge). Get estimate: dim movies with a few bright regions, and hot pixels, no longer make the gain far too high; the gain was also about 4 % too high with 64-pixel tiles (press it again, then Localize); its ± was far too small. Menus and number boxes have the same width, with shorter texts in the menus. Empty image panels are grey and say what to do next. The cell area histogram has a legend, and the cell counts read N of M segmented cells kept. Before that: pairing and time traces — Primary angle counts counter-clockwise as labelled (90° = up; slanted angles had the opposite sign).`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
