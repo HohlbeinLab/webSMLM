@@ -20,7 +20,7 @@ const local=createServer(async (req,res)=>{
   if(req.url==='/v1/models') return res.end(JSON.stringify({data:[{id:'test-model'}]}));
   if(req.url!=='/v1/chat/completions'){ res.writeHead(404); return res.end(); }
   if(body.messages.at(-1).content==='Unavailable'){ res.writeHead(429); return res.end('limited-token'); }
-  const reply=JSON.stringify({answer:'<img src=x onerror=alert(1)>',actions:['eval','__proto__','segmentation','stage','localize'],setting:{id:'psf',value:1.6}});
+  const reply=JSON.stringify({answer:'<img src=x onerror=alert(1)>',actions:['eval','__proto__','segmentation','stage','localize','scope','mmLive','openMM'],setting:{id:'psf',value:1.6}});
   res.end(JSON.stringify({choices:[{message:{content:reply}}]}));
 });
 page.setDefaultTimeout(8000);
@@ -153,7 +153,12 @@ try{
         if(!s.startsWith('control ')&&!s.startsWith('cancel '))return;
         window.deviceCommands.push(s);
         const [,id,op]=s.split(' ');
-        const reply=op==='on'?'on':op==='left'?'delta -0.5 0':op==='right'?'refused':null;
+        const scope={info:'ok Camera Demo\nZ 10 µm\n\nFilter · Red → Green',z:'ok Z readback 9.5 µm.',zoom:'ok Display 2x',camera:'ok Binning 2',
+          preset:'ok Filter green',exposure:'ok Exposure readback 12 ms',optimize:'ok Improved sampled sharpness.'};
+        if(op==='optimize')for(let k=0;k<8;k++){
+          this.dispatchEvent(new MessageEvent('message',{data:'sample '+id+' 2 2 10 12 0.4 0.8 '+btoa(String.fromCharCode(10,100,50,k))}));
+        }
+        const reply=scope[op]||(op==='on'?'on':op==='left'?'delta -0.5 0':op==='right'?'refused':null);
         this.dispatchEvent(new MessageEvent('message',{data:'result wrong-id on'}));
         if(reply)setTimeout(()=>this.dispatchEvent(new MessageEvent('message',{data:'result '+id+' '+reply})),25);
       }
@@ -179,6 +184,34 @@ try{
   assert.equal(commands[4],'cancel '+commands[3].split(' ')[1]);
   assert.match(await log(),/Check Micro-Manager for the device state/);
   await page.click('#aiWatchStop');await page.click('#stopBtn');
+  // A Synapse-only connection must not replace the movie, begin streaming or send images to a model.
+  await page.evaluate(()=>{window.deviceCommands.length=0;});
+  await ask('Microscope status');
+  assert.match(await log(),/Camera Demo/);
+  assert(await page.evaluate(()=>!liveStreamState.active&&!liveStreamWs&&stack.n===2));
+  await ask('Move Z -0.5 µm');assert.match(await log(),/Z readback 9.5/);
+  await ask('Move X +1 µm');assert.match(await log(),/refused/);
+  await ask('Move Z by 0 µm');
+  await ask('Move Z -0.1 µm then move X +1 µm');
+  await ask('Do not move Z -0.1 µm');
+  assert.equal(await page.evaluate(()=>deviceCommands.length),3);
+  await ask('Set exposure to 12 ms');
+  await ask('Zoom in');
+  await ask('Set camera Binning to 2');
+  await ask('Use preset Filter = Green');
+  await ask('Optimize microscope image');
+  assert.match(await log(),/Improved sampled sharpness/);
+  const scopeCommands=await page.evaluate(()=>deviceCommands.map(x=>x.slice(33)));
+  assert.deepEqual(scopeCommands,['info 0','z -0.5','right 1','exposure 12','zoom in','camera binning=2','preset filter=green','optimize 0.1']);
+  const montage=await page.locator('#aiLog figure canvas').last().evaluate(c=>[c.width,c.height]);
+  assert.deepEqual(montage,[1200,584]);
+  await page.getByText('Frame measurements · 8',{exact:true}).click();
+  assert.equal(await page.locator('#aiLog details table tr').count(),9);
+  assert.equal(await page.locator('#aiLog details table td').last().textContent(),'80');
+  await page.click('#aiLog figure:last-of-type button');
+  assert(await page.isVisible('#aiImageDialog canvas'));
+  await page.click('#aiImageClose');
+  console.log('Synapse status, signed XYZ routing, explicit actions, isolation and capture montage passed.');
   await page.evaluate(()=>{restoreSocket();});
   await page.click('#aiClear');
   await page.evaluate(async()=>{
@@ -282,7 +315,7 @@ try{
   assert.equal(calls[1].body.reasoning_effort,'low');
   assert.equal(calls[1].body.model,'test-model');
   assert.doesNotMatch(JSON.stringify(calls[1].body),/private-sample|limited-token|Current summary|localizations ·/);
-  assert.equal(await page.locator('#aiLog img, #aiLog [data-ai="eval"], #aiLog [data-ai="stage"]').count(),0);
+  assert.equal(await page.locator('#aiLog img, #aiLog [data-ai="eval"], #aiLog [data-ai="stage"], #aiLog [data-ai="scope"]').count(),0);
   assert.match(await log(),/<img src=/); assert.equal(await page.inputValue('#psf'),'1.3');
   await button('Apply 1.6'); assert.equal(await page.inputValue('#psf'),'1.6');
   assert.equal(await page.locator('#aiLog [data-ai="localize"]').count(),0);

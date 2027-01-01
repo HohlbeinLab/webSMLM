@@ -164,26 +164,90 @@ the sidebar alone and keeps the configured value if evidence is weak.
 **Stop watching** ends monitoring. **Stop** ends the browser stream.
 Neither switches off the camera. No language model runs in this loop.
 
-For Micro-Manager, install the local **webSMLM Streaming 0.2.0** build and
-restart Micro-Manager. Select **Plugins → webSMLM Streaming**, use localhost
-and press **Start**. Earlier versions support streaming only. “Open
-Micro-Manager” can request a launch once per helper session on a standard
-Windows installation. For another installation, set `WEBSMLM_MM_EXE` to
-the absolute path of the ImageJ or Micro-Manager executable before starting
-the helper. Start the plugin inside Micro-Manager.
+#### Synapse and Micro-Manager
 
-For optional device requests, enable **Review local Live and XY requests**
-in the plugin before **Start**. Use only a trusted local page and keep the
-server bound to loopback. Type “Start camera live”, “Stop camera live” or
-“Move stage left 0.5 µm” as a separate request. XY accepts a single step
-from 0.001 to 10 µm. Left and down mean negative X and Y respectively.
-Verify clearance, axes, illumination and the instrument configuration
-before allowing any change. Camera Live may operate a shutter. The
-operator must approve each change in Micro-Manager. A request expires
-after 20 seconds in the dialog. Check the physical state after any
-interruption. Cancelling cannot reverse a command already issued.
-There is no remote model control, automatic stage motion, exposure
-adjustment, lens control or hardware autofocus.
+Open **AI assistant → Synapse · microscope**. For this build, copy the
+local **webSMLM Streaming 0.3.0** JAR into Micro-Manager’s `mmplugins`
+folder while Micro-Manager is closed. Keep just one version in that folder.
+Restart Micro-Manager, select the microscope’s usual hardware configuration
+and open **Plugins → webSMLM Streaming**. Keep the listener on localhost,
+select **Review local Synapse requests**, then press **Start**. The box
+starts off each session. Streaming alone works with the box off.
+Use only trusted local pages.
+
+“Open Micro-Manager” can request a launch once per helper session on a
+standard Windows installation. For another installation, set
+`WEBSMLM_MM_EXE` to the absolute path of the ImageJ or Micro-Manager
+executable before starting the helper. Start the plugin inside Micro-Manager.
+The other commands work directly from the HTML file without a language
+model, Node.js or another service.
+
+Use **Read microscope** first. The plugin reads the currently loaded devices
+and their assigned roles at runtime. The operator reviews each request in
+Micro-Manager. Status, camera previews and measured values return to the
+requesting local tab. Opening a device connection for a single command
+does not replace the current movie. Replies from a language service cannot
+issue hardware commands.
+
+| Example request | Action |
+|---|---|
+| Microscope status | Shows assigned camera, exposure, XY and Z, reported limits, direction and pixel calibration. Expand **Devices and presets** for details. |
+| Inspect camera / Inspect Z / Inspect device Filter | Lists property names, access, reported ranges and choices. Selected controls also include the current value. |
+| Open live view | Connects the webSMLM frame receiver. |
+| Start camera live / Stop camera live | Requests a change to the Micro-Manager camera Live state. Stopping the browser stream leaves the camera alone. |
+| Move X +1 µm / Move Y -1 µm / Move Z +0.1 µm | Requests a relative change in drive coordinates. X/Y accept 0.001–10 µm per axis request, Z accepts signed steps from 0.001 µm. Steps over 1 µm require a finite reported range consistent with the position readback. |
+| Zoom in / Zoom out / Zoom to 2x | Changes the Snap/Live display. An optical magnification change requires a supported motorized device and a configured preset. |
+| Use preset Filter = Green | Uses a named preset containing only supported state selectors or magnifiers. Replace the example with names from the status report. |
+| Set camera Binning to 2 / Set camera Gain to 5 | Checks the assigned camera, writable property and enumerated choices or numeric limits. Pixel type, readout mode, rate, speed and pixel clock are also recognized when advertised. |
+| Set exposure to 12 ms / Snap a frame | Sets and reads back exposure or takes one fresh image with a preview. |
+| Optimize exposure / Improve focus | Runs one of the checks below. |
+| Optimize microscope image | Checks exposure and focus under one approval, with at most eight snaps. |
+
+Send one device command at a time. Stop acquisitions and camera Live
+before requesting fresh images, Z motion or optical and camera changes.
+Stop the browser stream before changing camera properties or presets
+after acquiring frames. Verify the pixel size, gain, calibration and
+orientation again after changing optics or binning.
+
+**Focus and exposure goals.** Use a single 8–16 bit grayscale camera and
+a stationary field with measurable structure. The exposure check uses
+the central crop’s 99.9th intensity percentile. It tries to bring this near
+70% of the reported range with one trial between half and twice the
+initial exposure and at most 1000 ms, within reported driver limits.
+An unsuccessful trial restores the starting value when the device state
+can still be verified. This heuristic does not determine an optimal dose
+or compensate for bleaching, camera offset or changes in illumination.
+
+“Improve focus” samples five Z planes in 0.1 µm steps centered on the current
+coordinate. “Improve focus with 0.05 µm steps” selects another increment
+from 0.001 to 0.25 µm. The score uses two-pixel differences normalized by
+contrast on a central crop up to 256 × 256 pixels. A new plane must be
+an interior peak with usable structure, exceed the baseline by 5% and
+both neighbors by 2%, and pass a fresh verification snap. Flat fields,
+clipping, edge peaks or weak improvements leave the original Z selected
+when the scan completes normally. The inline previews show acquisition
+order. Expand **Frame measurements** to compare Z, exposure, sharpness and
+intensity across frames. Scores measure relative sharpness on this field only.
+
+**Instrument checks.** Z direction can be unknown. Positive means an
+increasing coordinate on the assigned drive. Check the proposed range
+and objective clearance before approving. A missing driver limit says
+nothing about mechanical clearance. The plugin checks targets against available
+position bounds. Where Z limits are absent or cannot be verified it
+restricts each requested Z step to at most 1 µm. Snaps and Live can activate a shutter
+or illumination. Continuous focus must be released in Micro-Manager
+before a Z scan. The bridge checks for changes between steps and avoids
+further motion on cancellation or loss of state. Check the actual position
+and exposure after an interruption. **Stop** cannot undo an issued command.
+Use the instrument’s stop control for immediate intervention.
+
+See the [Micro-Manager configuration guide](https://micro-manager.org/Micro-Manager_Configuration_Guide),
+[MMCore reference](https://micro-manager.org/apidoc/MMCore/latest/class_c_m_m_core.html),
+[Snap/Live API](https://micro-manager.org/apidoc/mmstudio/2.0/org/micromanager/SnapLiveManager.html),
+[display API](https://micro-manager.org/apidoc/mmstudio/2.0/org/micromanager/display/DisplayWindow.html)
+and [autofocus manual](https://micro-manager.org/Autofocus_manual) for
+the underlying roles and operations. Synapse implements its own bounded
+image comparison. It does not invoke an arbitrary autofocus plugin.
 
 #### Optional language service
 

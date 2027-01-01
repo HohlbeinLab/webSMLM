@@ -126,9 +126,12 @@ enlarge it or expand a step to inspect its inputs and log.
 
 “Open live view” connects to the configured local stream. The optional
 [Micro-Manager plugin](tools/micromanager_plugin/webSMLM_Streaming/README.md)
-can also ask the operator to authorize camera Live and individual XY steps.
-These controls start disabled. Live quality checks and first-frame threshold
-selection run locally without a language service.
+version 0.3.0 adds **Synapse · microscope**. Choose **Read microscope** to
+see the current camera, stages, calibration and presets. Try “Optimize
+microscope image” to compare exposure and focus using fresh frames. XYZ,
+camera settings, Live and supported optical presets need local operator
+approval. The plugin starts with control off. No language service is
+needed for device commands or image comparisons.
 
 The offline guide is the default. **For private AI answers we recommend a
 local model.** Start your server, open **Model settings → Connect a local

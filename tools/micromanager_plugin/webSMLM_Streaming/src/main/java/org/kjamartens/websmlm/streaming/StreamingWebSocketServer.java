@@ -90,7 +90,7 @@ public class StreamingWebSocketServer extends WebSocketServer {
     @Override
     public void onMessage(WebSocket conn, String message) {
         if (message.startsWith("control ") || message.startsWith("cancel ")) {
-            if (message.length() > 80 || !localClients.contains(conn)) return;
+            if (message.length() > 200 || !localClients.contains(conn)) return;
             OperatorControl operator = control;
             if (operator != null) operator.accept(conn, message);
             else if (message.matches("control [a-f0-9]{24} .*")) conn.send("result " + message.split(" ")[1] + " disabled");

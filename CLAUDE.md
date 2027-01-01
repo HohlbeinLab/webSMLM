@@ -819,7 +819,11 @@ what makes GUI and command-line use interchangeable.
   terminal or include imported text, names, raw images or tables in a prompt. The optional `tools/assistant.mjs`
   uses Node built-ins for a loopback callback and cloud credentials. `Start webSMLM AI.cmd` opens local
   account settings without starting authorization. Each launch uses a unique URL and keeps the helper
-  session in the local history entry across reloads. Tests are `tests/io/test-assistant.mjs`
+  session in the local history entry across reloads. Synapse uses a standalone loopback socket for
+  instrument requests if there is no stream. Never route a model response to `aiScopeIntent()`.
+  The Java plugin reads device roles via MMOptics. Synapse owns bounded focus and exposure decisions,
+  rechecks the device and verifies measurements before proceeding. Exercise the pure Java fake devices
+  with OperatorControlTest and SynapseTest. Browser tests are `tests/io/test-assistant.mjs`
   and `test-assistant-helper.mjs`. They use synthetic inputs and simulated providers.
 
 - **liveStreaming** (`window.webSMLM.liveStream`, experimental) — chunks from a Micro-Manager bridge

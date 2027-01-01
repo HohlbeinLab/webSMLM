@@ -14,6 +14,9 @@ import java.util.regex.Pattern;
 final class OperatorControl {
     private static final Pattern REQUEST = Pattern.compile(
         "control ([a-f0-9]{24}) (on|off|left|right|up|down) (\\d{1,2}(?:\\.\\d{1,3})?)");
+    private static final Pattern SCOPE = Pattern.compile(
+        "control ([a-f0-9]{24}) (info|inspect|focus|exposure|tune|snap|z|zoom|preset|camera|optimize) ([^\\p{Cntrl}]{1,140})");
+    private final Studio studio;
     private volatile WebSocket pending;
     private String pendingId;
     private volatile boolean cancelled;
@@ -33,6 +36,7 @@ final class OperatorControl {
     }
 
     OperatorControl(Studio studio, Consumer<String> log) {
+        this.studio = studio;
         this.log = log;
         this.device = new Device() {
             public boolean acquiring() { return studio.acquisitions().isAcquisitionRunning(); }
@@ -114,22 +118,30 @@ final class OperatorControl {
             if (client == pending && message.substring(7).equals(pendingId)) cancelled = true;
             return;
         }
-        Matcher m = REQUEST.matcher(message);
+        boolean scope = SCOPE.matcher(message).matches();
+        Matcher m = (scope ? SCOPE : REQUEST).matcher(message);
         if (!m.matches()) return;
         String id = m.group(1);
         if (pending != null) { client.send("result " + id + " busy"); return; }
         pending = client;
         pendingId = id;
         cancelled = false;
-        long deadline = System.nanoTime() + 21000000000L;
+        long deadline = System.nanoTime() + (scope ? 75000000000L : 21000000000L);
         java.util.concurrent.CompletableFuture.runAsync(() -> {
             BooleanSupplier valid = () -> active && !cancelled && client.isOpen() && System.nanoTime() < deadline;
             String result;
             try {
-                result = run(message, device, valid, text -> ask(text, valid));
+                if (scope) {
+                    Synapse transaction = new Synapse(new MMOptics(studio), valid, text -> ask(text, valid),
+                        sample -> { if(valid.getAsBoolean()) client.send("sample " + id + " " + sample); });
+                    result = transaction.run(m.group(2),m.group(3));
+                    if(result.length()>60000)result=result.substring(0,60000)+"\n… Use Inspect device for a shorter list.";
+                } else {
+                    result = run(message, device, valid, text -> ask(text, valid));
+                }
             } catch (Exception ex) { result = "unconfirmed"; }
             finally { pending = null; }
-            log.accept("Device request " + m.group(2) + " · " + result);
+            log.accept("Device request " + m.group(2) + " · " + result.split("\\n",2)[0]);
             if (client.isOpen()) client.send("result " + id + " " + result);
         });
     }

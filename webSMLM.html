@@ -102,28 +102,28 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           3120  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           4179  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4410  synthetic stack generator ("Simulate movie")
-    validation       7381  ground-truth scoring for simulated data ("Compare to GT")
-    detect           8319  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8576  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           9265  super-resolution accumulation, view, colour maps, plots
-    workers         12236  frame-parallel detect/fit worker pool
-    gpu             13042  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
-    export          15934  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  16529  astigmatic width-vs-z bead calibration
-    drift           16956  AIM and cross-correlation drift correction
-    locprecision    18906  NeNA and FRC
-    sSMLM           20087  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          20734  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22821  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             24451  single-particle tracking and diffusion coefficients
-    pipeline        27187  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   28146  Micro-Manager/pycromanager bridge (experimental)
-    table           31730  localizations table, filters, histograms, clustering
-    headless API    32377  window.webSMLM.analyze()/analyzeBatch()
-    assistant       32957  offline guide, local commands, chat previews and optional model requests
+    params           3124  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           4183  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4414  synthetic stack generator ("Simulate movie")
+    validation       7385  ground-truth scoring for simulated data ("Compare to GT")
+    detect           8323  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8580  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           9269  super-resolution accumulation, view, colour maps, plots
+    workers         12240  frame-parallel detect/fit worker pool
+    gpu             13046  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
+    export          15938  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  16533  astigmatic width-vs-z bead calibration
+    drift           16960  AIM and cross-correlation drift correction
+    locprecision    18910  NeNA and FRC
+    sSMLM           20091  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          20738  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22825  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             24455  single-particle tracking and diffusion coefficients
+    pipeline        27191  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   28150  Micro-Manager/pycromanager bridge (experimental)
+    table           31734  localizations table, filters, histograms, clustering
+    headless API    32381  window.webSMLM.analyze()/analyzeBatch()
+    assistant       32961  offline guide, local commands, chat previews and optional model requests
   ============================================================================
 -->
 <html lang="en">
@@ -1840,6 +1840,9 @@ X.B(E,Y);return E}return J}())
   #aiLog table{width:100%;font-size:12px;line-height:1.45;border-collapse:collapse;font-variant-numeric:tabular-nums}
   #aiLog :is(td,th){border:1px solid var(--line);text-align:left;padding:6px 8px;white-space:normal;min-width:60px}
   #aiLog th{background:var(--surface);font-weight:600}
+  #aiLog .ai-instrument{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:9px 0}
+  #aiLog .ai-instrument button{text-align:left;padding:7px 9px;border:1px solid var(--line);border-radius:8px;font-size:12px}
+  #aiLog .ai-instrument button:hover{border-color:var(--accent)}
   #aiLog figure{margin:9px 0;display:grid;gap:5px}
   #aiLog figure button{display:grid;place-items:center;padding:0;background:#080d14;border:1px solid var(--line);border-radius:10px;overflow:hidden;cursor:zoom-in}
   #aiLog figure canvas{display:block;max-height:238px;max-width:100%;object-fit:contain}
@@ -1901,7 +1904,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.6-dev · build 2027-01-01d</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.6-dev · build 2027-01-01e</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2028,6 +2031,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         <button data-ai="load">Load data…</button>
         <button data-ai="auto">Auto analyse</button>
         <button data-ai="segmentation">Segmentation</button>
+        <button data-ai="microscope">Synapse · microscope</button>
         <button data-ai="tour">Take a tour</button>
       </div>
     </div>
@@ -31618,7 +31622,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.6-dev · build 2027-01-01d — Assistant tasks run locally with inline results. Model messages go directly to the enabled service on Send.`);
+log(`webSMLM v0.14.6-dev · build 2027-01-01e — Synapse reads local microscope capabilities and checks focus and exposure with operator approval. Model messages go directly to the enabled service on Send.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -33128,7 +33132,8 @@ const AI_ACTIONS={
   mask:'Segmentation mask',tracks:'Show tracks',track:'Track particles',histogram:'Track statistics',
   precision:'NeNA precision',noise:'Estimate temporal noise',correct:'Correct drift',logs:'Recent log',
   soi:'Localize sites',pair:'Pair DD + DA',traces:'Extract time traces',spectralPair:'Pair spectra',
-  connect:'Connect live view',unwatch:'Stop monitoring',openMM:'Open Micro-Manager',mmLive:'Micro-Manager live mode',stage:'Move XY stage'
+  connect:'Connect live view',unwatch:'Stop monitoring',openMM:'Open Micro-Manager',mmLive:'Micro-Manager live mode',stage:'Move XY stage',
+  scope:'Synapse',microscope:'Microscope controls'
 };
 const AI_NUMBERS=['detection_wavelet_thr','detection_DoG_thr','detection_box_thr','winr','psf','mag','driftSeg','driftRoi'];
 let aiWatching=false, aiJob=null, aiHistory=[], aiPointed=null, aiDocs=null, aiMeasurement=null;
@@ -33537,7 +33542,7 @@ function aiGuideIndex(){
   add('settings','ChatGPT plan','For direct sign-in, double-click Start webSMLM AI.cmd on Windows or run node tools/assistant.mjs and open its private link. The helper uses Node.js 22+ with no npm packages. Choose ChatGPT plan and Continue with ChatGPT, then allow requests, list models and pick one.','chatgpt plan sign in subscription helper node npm');
   add('settings','Local models','Choose OpenAI-compatible in Model settings. Pick Ollama, LM Studio, Unsloth Studio, llama.cpp or vLLM, or enter your server or HTTPS gateway URL. Run a downloaded model with forwarding disabled to keep requests on this computer. Verify the destination, allow requests, list models and pick one.','local model ollama lm studio unsloth llama vllm openai compatible gateway');
   add('settings','Hosted APIs','OpenRouter, OpenAI API, Claude API, Google Gemini, Groq and DeepSeek use the local helper. Model settings shows the environment variable for each API key. OpenRouter routes messages to a model provider. Check the service’s data policy before sending.','openrouter groq gemini deepseek claude api key');
-  add('live','Local Micro-Manager controls','Start webSMLM Streaming on localhost, then ask “Open live view”. For camera Live and XY steps, enable Review local Live and XY requests in plugin 0.2.0. Approve each change inside Micro-Manager.','micromanager live bridge camera stage');
+  add('live','Local Micro-Manager controls','Ask “Microscope status” to discover devices. “Optimize microscope image” checks exposure and focus. For status, XYZ, focus, camera exposure, presets and display zoom, enable Review local Synapse requests in plugin 0.3.0. Approve each change inside Micro-Manager.','micromanager live bridge camera stage');
   add('settings','Assistant privacy','The offline guide and image analysis stay in your browser. Connected models receive your question, instructions, guide excerpts and up to three recent model exchanges when you press Send, Enter or Save & send. Sharing a summary is optional. Even a local server may store or forward your text.','privacy private assistant sharing data leave browser upload');
   return entries;
 }
@@ -33577,7 +33582,7 @@ function aiOffline(q,docs){
   const text=q.toLowerCase().replace(/localis/g,'localiz');
   if(/^(hello|hi|help|start|intro|introduction)[.!? ]*$|\btour\b|getting started|what is websmlm|walk me through/.test(text)) return aiTour();
   if(/\b(stage|lens|laser|objective|move the camera|autofocus|defocus)\b/.test(text))
-    return aiSay('Use “Open live view”, “Start camera live” or “Move stage left 1 µm”. The local plugin requires approval for device changes. Adjust focus, lens, laser and exposure in Micro-Manager.',['watch','live','calibrate']);
+    return aiSay('Use “Microscope status”, “Move Z +0.1 µm” or “Improve focus”. The local plugin requires approval for device changes. Optical controls depend on configured presets.',['microscope','live','calibrate']);
   const topic=[
     [/drift|\baim\b|comet|\bdme\b/,['correction','drift']],
     [/segment|watershed|cell mask/,['segmentation','source','segment']],
@@ -33772,7 +33777,112 @@ async function aiPreview(signal,automatic){
   aiProgress('Localizing…'); aiHighlight('runBtn');
   await aiLocalize(signal,true);
 }
-// Only a directly typed command can request a device action. Never forward provider output here.
+// Only a directly typed command can request a device change. Never forward provider output here.
+// Synapse never consumes model output. Each command comes from the operator in this tab.
+function aiMicroscope(){
+  aiSay('Start webSMLM Streaming 0.3 in Micro-Manager. Enable “Review local Synapse requests”. Each change shows its plan there before it runs.',
+    [aiNamed('Read microscope',signal=>aiStep('scope',signal,{op:'info',arg:'0',label:'Microscope status'})),'live'],'Synapse');
+  const menu=aiDetail('Commands · select to edit','');
+  menu.open=true;
+  const grid=document.createElement('div');grid.className='ai-instrument';menu.append(grid);
+  for(const text of ['Optimize microscope image','Inspect camera','Snap a frame','Move X +1 µm','Move Y -1 µm',
+    'Move Z +0.1 µm','Improve focus','Optimize exposure','Set exposure to 20 ms','Zoom to 2x','Use preset Group = Name','Set camera Binning to 2']){
+    const b=document.createElement('button');b.textContent=text;
+    b.addEventListener('click',()=>{$('aiQuestion').value=text;$('aiQuestion').focus();});
+    grid.append(b);
+  }
+  aiScroll();
+}
+function aiScopeIntent(s){
+  const task=(op,label,arg='0')=>({id:'scope',op,arg,label});
+  if(/^(?:synapse|microscope controls|show microscope commands)$/.test(s))return {id:'microscope'};
+  if(/^(?:(?:get|read|show|check|inspect|discover|list|what is|what are) )?(?:the |my )?(?:microscope|micro[- ]?manager|synapse)(?: status| configuration| devices| capabilities| settings| presets)?$/.test(s) ||
+     /^(?:where is the stage|what can (?:my |the )?microscope do|list devices|list presets|show stage position)$/.test(s))
+    return task('info','Microscope status');
+  if(/(?:\b(?:if|except|unless|never|not|then|and|without|avoid)\b|don.t|[;\r\n])/.test(s))return null;
+  if(/^(?:optimi[sz]e|improve|find|give me|get) (?:the |my )?(?:best )?(?:microscope|camera|live) (?:image|view|output|quality)$/.test(s))
+    return task('optimize','Optimize exposure and focus','0.1');
+  const role=s.match(/^(?:inspect|describe|show) (?:the )?(camera|xy|z)(?: drive| stage)?(?: settings| properties)?$/);
+  if(role&&(!s.startsWith('show ')||/settings|properties/.test(s)))return task('inspect','Inspect '+role[1],'@'+role[1]);
+  let m=s.match(/^(?:set|change) (?:the )?camera (binning|gain|pixel[ _-]?type|readout[ _-]?(?:mode|rate|speed)|pixel[ _-]?clock) (?:to|=) ([^=]{1,80})$/);
+  if(m)return task('camera','Camera setting',m[1]+'='+m[2]);
+  m=s.match(/^(?:inspect|describe|show) device (.{1,120})$/);
+  if(m)return task('inspect','Inspect '+m[1],m[1]);
+  m=s.match(/^(?:use|apply|set) (?:microscope )?preset ([^=]{1,60})\s*=\s*([^=]{1,60})$/);
+  if(m)return task('preset','Apply preset',m[1].trim()+'='+m[2].trim());
+  m=s.match(/^(?:move|jog) (?:the )?(?:stage )?([xyz])(?: stage| axis)? (?:by )?([+-]?\d+(?:\.\d+)?)\s*(?:µm|μm|um|microns?|micrometers?)$/);
+  if(m){
+    const value=Number(m[2]);
+    if(m[1]==='z')return task('z','Move Z',m[2]);
+    return {id:'stage',distance:Math.abs(value),direction:m[1]==='x'?(value<0?'left':'right'):(value<0?'down':'up')};
+  }
+  if(/^(?:snap(?: (?:a |one )?(?:frame|image|photo))?|(?:capture|take) (?:a |one )?(?:snapshot|frame|image|photo))$/.test(s))
+    return task('snap','Capture frame');
+  m=s.match(/^(?:improve (?:the )?focus|make (?:the )?focus better|focus better|auto[- ]?focus|optimi[sz]e (?:the )?focus|find (?:the )?best focus|focus (?:the )?microscope)(?: (?:with |in )?(\d+(?:\.\d+)?)\s*(?:µm|μm|um)(?: steps?)?)?$/);
+  if(m)return task('focus','Optimize focus',m[1]||'0.1');
+  if(/^(?:improve|optimi[sz]e|adjust|auto) (?:the )?(?:camera )?exposure$/.test(s))return task('tune','Optimize exposure');
+  m=s.match(/^(?:set|change) (?:the )?(?:camera )?exposure(?: time)? (?:to )?(\d+(?:\.\d+)?)\s*(?:ms|milliseconds?)$/);
+  if(m)return task('exposure','Set camera exposure',m[1]);
+  m=s.match(/^(?:set )?(?:display )?zoom (?:to )?(in|out|\d+(?:\.\d+)?)\s*[x×]?$/);
+  if(m)return task('zoom','Snap/Live display zoom',m[1]);
+  return null;
+}
+async function aiScopeSocket(signal){
+  const url=$('liveStreamWsUrl').value.trim();
+  aiLocalBridge(url);
+  const ws=new WebSocket(url);
+  // A device-only connection leaves the open dataset untouched and never imports incoming TIFFs.
+  return new Promise((resolve,reject)=>{
+    const done=ok=>{
+      clearTimeout(timer);
+      signal.removeEventListener('abort',fail);
+      ws.removeEventListener('open',open);ws.removeEventListener('close',fail);ws.removeEventListener('error',fail);
+      if(ok)return resolve(ws);
+      ws.close();
+      reject(Error('Start the local Micro-Manager bridge and check the WebSocket URL.'));
+    };
+    const open=()=>done(true),fail=()=>done(false),timer=setTimeout(fail,6000);
+    ws.addEventListener('open',open);ws.addEventListener('close',fail);ws.addEventListener('error',fail);
+    signal.addEventListener('abort',fail);
+  });
+}
+function aiScopeSample(raw,rows){
+  if(raw.length>78000||rows.length>=8)return;
+  const [width,height,z,exposure,score,high,encoded]=raw.split(' '), w=Number(width), h=Number(height);
+  if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||w>240||h>240||(z!=='-'&&!Number.isFinite(Number(z)))||
+    !Number.isFinite(Number(exposure)+Number(score)+Number(high))||!encoded||!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded))return;
+  let pixels;
+  try{pixels=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));}catch{return;}
+  if(pixels.length!==w*h)return;
+  const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+  const ctx=canvas.getContext('2d'), image=ctx.createImageData(w,h);
+  for(let i=0;i<pixels.length;i++){
+    image.data.fill(pixels[i],i*4,i*4+3);image.data[4*i+3]=255;
+  }
+  ctx.putImageData(image,0,0);
+  const label=(z==='-'?'':('Z '+z+' µm · '))+exposure+' ms';
+  rows.push({canvas,label,score,high,z,exposure});
+  aiProgress('Captured '+rows.length+' · '+label+' · sharpness '+score);
+}
+function aiScopeResults(rows){
+  if(!rows.length)return;
+  const cols=rows.length===1?1:rows.length>4?Math.ceil(rows.length/2):2, c=document.createElement('canvas');
+  c.width=cols*300; c.height=Math.ceil(rows.length/cols)*292;
+  const ctx=c.getContext('2d');
+  ctx.fillStyle='#0c1521';ctx.fillRect(0,0,c.width,c.height);
+  rows.forEach(({canvas,label,score,high},i)=>{
+    const x=i%cols*300,y=Math.floor(i/cols)*292;
+    ctx.fillStyle='#e6edfa';ctx.font='600 17px system-ui';ctx.fillText((i+1)+' · '+label,x+14,y+23);
+    ctx.drawImage(canvas,x+(300-canvas.width)/2,y+26+(240-canvas.height)/2);
+    ctx.fillStyle='#a5d6ff';ctx.font='15px system-ui';
+    ctx.fillText('Sharpness '+score+' · P99.9 '+Number((Number(high)*100).toFixed(2))+'%',x+14,y+282);
+  });
+  aiFigure(c,'Synapse · capture order · fixed display range · local previews');
+  const data=aiDetail('Frame measurements · '+rows.length,'');
+  const cells=rows.map(({z,exposure,score,high},i)=>'| '+[i+1,z==='-'?'—':Number(z),Number(exposure),Number(score),Number((Number(high)*100).toFixed(2))].join(' | ')+' |');
+  aiMarkdown(data,'| # | Z (µm) | ms | Sharpness | P99.9 (%) |\n|---|---|---|---|---|\n'+cells.join('\n'));
+  data.append(document.createTextNode('P99.9 is the intensity percentile in the central crop. A sharpness score of zero means the frame was unsuitable.'));
+}
 function aiLocalBridge(url){
   const u=new URL(url);
   if(!['ws:','wss:'].includes(u.protocol)||!['127.0.0.1','localhost','[::1]'].includes(u.hostname)||
@@ -33821,41 +33931,69 @@ async function aiBridge(action,options,signal){
     return aiSay('Launch requested. Start webSMLM Streaming in Micro-Manager, then ask for live view.');
   }
   if(action==='connect')return aiConnect(options.tune,signal);
-  const stage=action==='stage',step=stage?options.distance:0,op=stage?options.direction:(options.on?'on':'off');
-  if(stage&&(!(step>0&&step<=10)||Number(step.toFixed(3))!==step))
+  const scope=action==='scope',stage=action==='stage';
+  const arg=scope?options.arg:stage?options.distance:0;
+  const op=scope?options.op:stage?options.direction:(options.on?'on':'off');
+  if(stage&&(!(arg>0&&arg<=10)||Number(arg.toFixed(3))!==arg))
     throw Error('Specify a single XY step from 0.001 to 10 µm, with at most three decimal places.');
-  if(!stage&&options.on&&!liveStreamState?.active)await aiConnect(false,signal);
-  const ws=liveStreamWs;
-  if(!ws||ws.readyState!==WebSocket.OPEN||!liveStreamState?.active)throw Error('Open live view on the local Micro-Manager bridge first.');
-  aiLocalBridge(ws.url);
+  if(scope){
+    if(['camera','preset'].includes(op)&&liveStreamState?.active&&liveStreamState.frameOffset)
+      throw Error('Stop the webSMLM stream first to keep different calibrations in separate datasets.');
+    const bounds={z:[.001,9999.999],focus:[.001,.25],exposure:[.001,1000],zoom:[.1,8]};
+    if(Object.hasOwn(bounds,op)&&!(op==='zoom'&&['in','out'].includes(arg))){
+      const [min,max]=bounds[op],value=op==='z'?Math.abs(Number(arg)):Number(arg);
+      if(!/^[+-]?\d{1,4}(?:\.\d{1,3})?$/.test(arg)||!(value>=min&&value<=max))
+        throw Error(op==='z'?'Specify a nonzero signed Z distance in µm with up to three decimals. The bridge checks travel.':'Use '+min+' to '+max+(op==='exposure'?' ms':op==='zoom'?'×':' µm')+' with at most three decimal places.');
+    }
+  }
+  if(action==='mmLive'&&options.on&&!liveStreamState?.active)await aiConnect(false,signal);
   if(signal.aborted)return;
-  const id=Array.from(crypto.getRandomValues(new Uint8Array(12)),v=>v.toString(16).padStart(2,'0')).join('');
-  const prefix='result '+id+' ';
-  aiSay((stage?'Move '+op+' '+step+' µm':'Camera Live '+op)+' requested. Check Micro-Manager for approval.');
-  aiProgress('Waiting for Micro-Manager…');
-  const reply=await new Promise((resolve,reject)=>{
-    const finish=value=>{
-      clearTimeout(timer);ws.removeEventListener('message',message);ws.removeEventListener('close',stop);
-      signal.removeEventListener('abort',stop);
-      if(value)return resolve(value);
-      if(ws.readyState===WebSocket.OPEN){
-        try{ws.send('cancel '+id);}catch{} // Socket closed between the state check and send.
-      }
-      reject(Error('No confirmation. Check the instrument. The request will not be retried.'));
-    };
-    const stop=()=>finish(''),timer=setTimeout(stop,24000);
-    const message=e=>{if(typeof e.data==='string'&&e.data.startsWith(prefix))finish(e.data.slice(prefix.length));};
-    ws.addEventListener('message',message);ws.addEventListener('close',stop);
-    signal.addEventListener('abort',stop);
-    try{ws.send('control '+id+' '+op+' '+step);}catch{stop();}
-  });
-  if(!stage&&reply===op)return aiSay('Camera Live is '+reply+'.');
-  const [type,x,y]=reply.split(' ');
-  if(stage&&type==='delta'&&x&&y&&Number.isFinite(Number(x)+Number(y)))
-    return aiSay('Stage readback · ΔX '+Number(Number(x).toFixed(4))+' µm · ΔY '+Number(Number(y).toFixed(4))+' µm.');
-  if(reply==='disabled')throw Error('Local controls are off. Enable review in the streaming plugin before starting it.');
-  if(reply==='busy'||reply==='refused')throw Error('Micro-Manager reported “'+reply+'”. No command issued.');
-  throw Error('Device state unconfirmed. Check Micro-Manager before continuing.');
+  const temporary=!liveStreamWs;
+  const ws=liveStreamWs||await aiScopeSocket(signal);
+  try{
+    if(ws.readyState!==WebSocket.OPEN)throw Error('Wait for a local Micro-Manager connection.');
+    aiLocalBridge(ws.url);
+    if(signal.aborted)return;
+    const id=Array.from(crypto.getRandomValues(new Uint8Array(12)),v=>v.toString(16).padStart(2,'0')).join('');
+    const prefix='result '+id+' ', sample='sample '+id+' ', rows=[];
+    aiSay((scope?options.label:stage?'Move '+op+' '+arg+' µm':'Camera Live '+op)+' requested. Check Micro-Manager for approval.');
+    aiProgress('Waiting for Micro-Manager…');
+    const reply=await new Promise((resolve,reject)=>{
+      const finish=value=>{
+        clearTimeout(timer);ws.removeEventListener('message',message);ws.removeEventListener('close',stop);
+        signal.removeEventListener('abort',stop);
+        if(value)return resolve(value);
+        if(ws.readyState===WebSocket.OPEN){
+          try{ws.send('cancel '+id);}catch{}
+        }
+        reject(Error('No confirmation. Check the instrument and bridge version. No retry.'));
+      };
+      const stop=()=>finish(''),timer=setTimeout(stop,scope?78000:24000);
+      const message=e=>{
+        if(typeof e.data!=='string')return;
+        if(e.data.startsWith(prefix))finish(e.data.slice(prefix.length));
+        else if(scope&&e.data.startsWith(sample))aiScopeSample(e.data.slice(sample.length),rows);
+      };
+      ws.addEventListener('message',message);ws.addEventListener('close',stop);
+      signal.addEventListener('abort',stop);
+      try{ws.send('control '+id+' '+op+' '+arg);}catch{stop();}
+    }).finally(()=>aiScopeResults(rows));
+    if(scope&&reply.startsWith('error '))throw Error(reply.slice(6));
+    if(scope&&reply.startsWith('ok ')){
+      const [summary,...more]=reply.slice(3).split('\n\n');
+      aiSay(summary,[],'Synapse · local instrument');
+      if(more.length)aiDetail(op==='inspect'?'Device properties':'Devices and presets',more.join('\n\n'));
+      aiScroll();
+      return;
+    }
+    if(action==='mmLive'&&reply===op)return aiSay('Camera Live is '+reply+'.');
+    const [type,x,y]=reply.split(' ');
+    if(stage&&type==='delta'&&x&&y&&Number.isFinite(Number(x)+Number(y)))
+      return aiSay('Stage readback · ΔX '+Number(Number(x).toFixed(4))+' µm · ΔY '+Number(Number(y).toFixed(4))+' µm.');
+    if(reply==='disabled')throw Error('Local controls are off. Enable review in the streaming plugin before starting it.');
+    if(reply==='busy'||reply==='refused')throw Error('Micro-Manager reported “'+reply+'”. No command issued.');
+    throw Error('Device state unconfirmed. Check Micro-Manager before continuing.');
+  }finally{if(temporary)ws.close();}
 }
 const AI_BUTTONS={
   summary:'srProjToggleBtn',projection:'srProjToggleBtn',raw:'scrubNum',mask:'segShowModeBtn',tracks:'sptShowTracksBtn',
@@ -33887,8 +34025,8 @@ async function aiStep(id,signal,options={}){
     aiPoint(AI_SECTIONS[id][0]); aiSay('Opened '+AI_SECTIONS[id][1]+'.');return;
   }
   if(!Object.hasOwn(AI_ACTIONS,id)) throw Error('Unsupported action.');
-  const label=AI_ACTIONS[id], start=performance.now(), idx=logHistory.length, s=liveStreamState?.active?liveStreamState:stack;
-  const info=[s?s.w+' × '+s.h+' px · '+(s.n??s.frameOffset)+' frames':'',lastResult?.locs?.length?lastResult.locs.length+' localizations':'',
+  const label=options.label||AI_ACTIONS[id], start=performance.now(), idx=logHistory.length, s=liveStreamState?.active?liveStreamState:stack;
+  const info=id==='scope'?'Local Micro-Manager · '+options.label+(options.arg==='0'?'':' · '+options.arg):[s?s.w+' × '+s.h+' px · '+(s.n??s.frameOffset)+' frames':'',lastResult?.locs?.length?lastResult.locs.length+' localizations':'',
     ['localize','auto','inspect','summary'].includes(id)?paramValue('method')+' · '+paramValue('detFilter')+' · '+paramValue('pxnm')+' nm/px':'',
     id==='track'?'Range '+paramValue('sptSearchRange')+' · memory '+paramValue('sptMemory'):'',
     id==='segment'?paramValue('segMethod'):'',id==='demo'?paramValue('frames')+' frames · '+paramValue('simulation_cameraType'):'',
@@ -33922,6 +34060,7 @@ async function aiPerform(action,options={}){
     aiSay('Opened '+AI_ACTIONS[action]+'.');aiToggle(false); $(id).click(); return;
   }
   if(action==='settings'){ aiSettings(true); return; }
+  if(action==='microscope'){ aiMicroscope();return; }
   if(action==='tour'){ aiTour(); return; }
   const task=new AbortController();
   aiLock(task,'Working locally…');
@@ -33929,7 +34068,7 @@ async function aiPerform(action,options={}){
     if((_busy.length||segPending)&&!['watch','live','raw','panels','logs','mmLive'].includes(action)) throw Error('Wait for the current operation to finish.');
     if(typeof action==='function'){ await action(task.signal); return; }
     await aiStep(action,task.signal,options);
-  }catch(e){aiSay(task.signal.aborted?(['openMM','mmLive','stage'].includes(action)?'Stopped waiting. Check Micro-Manager for the device state.':'Stopped.'):e.message,[],task.signal.aborted?'Cancelled':'Could not finish');}
+  }catch(e){aiSay(task.signal.aborted?(['openMM','mmLive','stage','scope'].includes(action)?'Stopped waiting. Check Micro-Manager for the device state.':'Stopped.'):e.message,[],task.signal.aborted?'Cancelled':'Could not finish');}
   finally{ aiLock(null); }
 }
 async function aiAction(action,signal,options={}){
@@ -33941,7 +34080,7 @@ async function aiAction(action,signal,options={}){
   }
   if(action==='watch'){aiWatch(true);return;}
   if(action==='unwatch'){aiWatch(false);return;}
-  if(['openMM','connect','mmLive','stage'].includes(action))return aiBridge(action,options,signal);
+  if(['openMM','connect','mmLive','stage','scope'].includes(action))return aiBridge(action,options,signal);
   if(action==='noise')return aiNoise(signal);
   if(action==='load'||action==='source'){
     const id=action==='load'?'loadBtn':'segSourceBtn';
@@ -34416,6 +34555,8 @@ function aiSimulation(text){
 }
 function aiIntent(q){
   const s=q.toLowerCase().trim().replace(/^(?:(?:please|can you|could you|would you|go ahead and)\s+)+/,'').replace(/[.!?]+$/,'');
+  const scope=aiScopeIntent(s.replace(/^synapse[ ,]+/,''));
+  if(scope)return scope;
   if(/\b(?:never|don.t|do not|avoid|without|instead of|explain|why|what|how|should|would|example|if)\b/.test(s)) return null;
   let m=s.match(/^(?:set|change|adjust)\s+(?:the )?(.+?)\s*(?:=| to )\s*(.+?)(?:\s*(?:nm|px))?$/i);
   if(!m)m=s.match(/^(?:set|change|adjust)\s+(?:the )?(.+?)\s+(-?\d+(?:\.\d+)?)(?:\s*(?:nm|px))?$/);
@@ -34536,13 +34677,18 @@ async function aiAsk(){
     }
     return [aiIntent(part)];
   });
+  if(plan.some(p=>['scope','stage','mmLive','openMM'].includes(p?.id))&&plan.length>1)
+    return aiSay('Make one device request at a time. Nothing sent.');
   if(plan.length>8 && plan.every(Boolean))return aiSay('Choose up to eight steps at a time.');
   if(plan.every(Boolean)){
     const first=plan[0];
     if(plan.length===1 && !['edit','read'].includes(first.id)&&!first.edits?.length)return aiPerform(first.id,first);
-    if(plan.some(p=>['stage','mmLive','openMM','connect','load','source','guide','table','settings'].includes(p.id)))
+    if(plan.some(p=>['stage','mmLive','openMM','connect','scope','microscope','load','source','guide','table','settings'].includes(p.id)))
       return aiSay('Request that device, file or window action separately.');
     return aiPerform(signal=>aiRunPlan(plan,signal));
+  }
+  if(/^(?:(?:please|can you|could you|synapse)\s+)*(?:(?:move|jog)\b|(?:set|apply|use) (?:microscope )?(?:preset|exposure)\b|inspect device\b|zoom\b|auto[- ]?focus\b)/i.test(question)){
+    return aiSay('Use an axis and distance, such as “Move Z +0.1 µm”. Micro-Manager requires approval for device changes. Nothing sent.',['microscope']);
   }
   const docs=aiSearch(question),cfg=aiConfig;
   if(!cfg)return aiOffline(question,docs);

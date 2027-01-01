@@ -33,7 +33,7 @@ public class StreamingConfigDialog extends JDialog {
     private final JLabel statusLabel = new JLabel("Not running.");
     private final JLabel frameProgressLabel = new JLabel(" ");
     private final JTextArea logArea = new JTextArea(8, 40);
-    private final JCheckBox allowRequests = new JCheckBox("Review local Live and XY requests");
+    private final JCheckBox allowRequests = new JCheckBox("Review local Synapse requests");
 
     public StreamingConfigDialog(Frame owner, Studio studio) {
         super(owner, "webSMLM Streaming", false);
@@ -73,7 +73,7 @@ public class StreamingConfigDialog extends JDialog {
         form.add(frameProgressLabel, c);
         c.gridy = 6;
         form.add(allowRequests, c);
-        allowRequests.setToolTipText("Loopback only. Each camera or XY command requires approval here. Stop resets this option.");
+        allowRequests.setToolTipText("Local tab only. Review device status, XYZ, imaging, focus, display zoom and preset requests here. Stop resets this option.");
         allowRequests.addActionListener(e -> controller.reviewRequests(allowRequests.isSelected()));
 
         startStopButton.addActionListener(e -> onStartStopClicked());

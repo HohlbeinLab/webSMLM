@@ -51,38 +51,54 @@ Identical to what `tools/test_livestream_demo.py` implements and `webSMLM.html`'
 - The browser acknowledges chunks with `ack` and the final count with `stopAck`.
   These report received frames and do not implement backpressure.
 
-### Optional operator controls in 0.2.0
+### Synapse controls in 0.3.0
 
-Install a local build of this version to use controls. Earlier releases
-support streaming only. Keep the server on localhost and use a trusted
-local page. Before **Start**, enable **Review local Live and XY requests**
-for this session. In the webSMLM assistant, type “Open live view”, then
-“Start camera live”, “Stop camera live” or “Move stage left 1 µm”.
-Each device change requires **Allow once** in Micro-Manager. Verify stage
-clearance, axis directions, calibration and shutter settings first. Live
-can activate illumination. After a disconnect or timeout check the
-instrument. Cancelling a pending request cannot undo motion.
+Install a local build of this version to use Synapse. Use a trusted
+local page, keep the listener on localhost and enable **Review local
+Synapse requests** before **Start**. Stop resets the option. Select
+**Read microscope** in the assistant. The current configuration supplies
+the device roles, property metadata, calibration and preset names.
+See the [assistant guide](../../../docs/DOCUMENTATION.md#assistant) for
+commands, scan behavior and interpretation.
 
-The plugin accepts requests only on a loopback listener from a loopback
-peer with a local or file-style origin. Origin is an extra filter, not
-identity verification. The operator is the authority for each request.
-Text messages use `control <id> <operation> <µm>` and `cancel <id>`.
-The ID is 24 lowercase hex characters. The operations are on/off with
-zero distance or left/right/up/down with a step of 0.001–10 µm. Left means
-negative X and up means positive Y. A reply is `result <id> <status>`.
-Successful responses report the Live state or measured `delta <dx> <dy>`.
-Other statuses are disabled, busy, refused and unconfirmed. Stop disables
-this mode. There is no automatic retry or arbitrary device command.
+Each request requires **Allow once** inside Micro-Manager. Verify stage
+clearance, axis directions, calibration and illumination before allowing
+a change. Live or a fresh snap can activate a shutter. The driver might
+report neither a limit nor Z direction. A stopped request cannot undo
+motion. Check the instrument after an interruption. Only one request
+can be pending at a time. Both a loopback listener and loopback peer are
+required. A local or file-style Origin is an extra filter. It cannot
+establish the identity of the requesting page.
 
-The standalone `OperatorControlTest` exercises the decision logic with a
-fake device. Physical control requires separate bench verification.
+The text protocol uses `control <id> <operation> <argument>` and
+`cancel <id>`. The ID is 24 lowercase hex characters. The result is
+`result <id> <status>`. Existing on/off requests take zero distance.
+Left/right/up/down take a positive XY step of 0.001–10 µm. Left means
+negative X and up means positive Y. Replies include on, off, measured
+`delta <dx> <dy>`, disabled, busy, refused or unconfirmed.
+
+Synapse adds info, inspect, z, zoom, snap, exposure, camera, preset,
+focus, tune and optimize. Requests with no argument use 0. Configuration
+requests name a group or camera setting and value separated by =.
+Successful replies start with `ok` and failures with `error`. For an image
+the requesting socket also receives
+`sample <id> <width> <height> <z-or-dash> <ms> <sharpness> <P99.9> <base64>`.
+The payload is grayscale at the camera's full-scale range, reduced to
+eight bits and at most 240 pixels on the long side. These previews are
+separate from the broadcast TIFF stream. They never enter the loaded
+dataset. There is no automatic retry or arbitrary device command.
+
+The standalone `OperatorControlTest` and `SynapseTest` exercises use fake
+devices. The MMCore DemoCamera adapter was also used for local integration
+checks with simulated approval and a Snap/Live test adapter. Physical
+control requires separate bench verification.
 
 Currently only 8-bit and 16-bit grayscale cameras are supported (`Image.getBytesPerPixel()` of 1
 or 2) — RGB/32-bit frames are rejected with a logged error rather than silently mis-encoded.
 
 ## Download
 
-A ready-built `webSMLM_Streaming.jar` is attached to the
+The earlier streaming-only `webSMLM_Streaming.jar` is attached to the
 [v0.14.0 release](https://github.com/HohlbeinLab/webSMLM/releases/tag/v0.14.0) (built against Micro-Manager 2.0.3-20260828).
 Copy it into Micro-Manager's `mmplugins/` folder and restart Micro-Manager.
 
