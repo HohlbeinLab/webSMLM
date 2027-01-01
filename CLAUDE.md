@@ -512,7 +512,7 @@ what makes GUI and command-line use interchangeable.
     within 20° of z, shell = all directions (FSC). The lateral value stays the 2D one. `zClamped` locs are left out;
     axial is NaN above a third of the z range. The plot then has a log frequency axis.
 
-- **sSMLM** ("(Advanced) Pairing for sSMLM or FRET") — pairs 0th/1st-order grating images (Martens et
+- **sSMLM** ("(Advanced) Pairing of localisations") — pairs 0th/1st-order grating images (Martens et
   al., Nano Lett. 2022; port of HohlbeinLab/sSMLMAnalyzer). Roles by **direction**, not brightness:
   `sSmlmAngleCenter` is a signed bearing, counter-clockwise as seen (image y points down, so `atan2(-dy,dx)`), like `pairAngle`,
   the polar plot and the rotated fit's `angle`; smFRET's internal `bearing` is `atan2(dy,dx)`; a 0th-order candidate has an outgoing match on that bearing
