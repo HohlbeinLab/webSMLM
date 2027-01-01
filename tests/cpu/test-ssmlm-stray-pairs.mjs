@@ -28,7 +28,7 @@ try {
     lastResult = { locs, w: W, h: W, px, nFrames: F }; $('pxnm').value = px;
     for (const [k, v] of Object.entries({ ...cfg, sSmlmMinNeighbours: 3, sSmlmNeighbourDist: 200 })) $(k).value = v;
     await runSSmlmPair(); const gui = lastResult.locs.length;
-    sSmlmPairContext = 'smfret'; await refreshSmfretPairingLive(); const smfret = lastResult.locs.length;
+    sSmlmPairContext = 'smfret'; lastResult.smfretPairMethodUsed = 'distAngle'; await refreshSmfretPairingLive(); const smfret = lastResult.locs.length;
     sSmlmPairContext = 'sSmlm'; unpairSSmlm(); $('sSmlmMinNeighbours').value = 1000; $('sSmlmNeighbourDist').value = 10;
     const l0 = logHistory.length; await runSSmlmPair(); const said = logHistory.slice(l0).map(l => l.text || '').join('\n');
     return { off: [off.n, off.real, off.chance], zero: zero.n, table, on: { real: on.real, chance: on.chance, stray: on.stray, log: on.log }, none: [none.n, none.stray], same, gui, smfret, kept: lastResult.locs.length === locs.length, said };

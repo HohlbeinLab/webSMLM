@@ -177,7 +177,7 @@ try {
   record('Load model selects the flow model; a source image runs it and commits a model mask', loaded.key && loaded.sel === loaded.key && run.cells > 0, json({ loaded, run }));
   record('segModelMapCache holds the four native-grid maps; the mask = segPostFlowTracking on them at the model\'s values', run.cache && await matches(0, 0, nat.pxnm), json(run));
   record('placeholders show the flow model\'s fg_threshold and h_min; status line 2 says "cell splitting"',
-    json(run.ph) === json(['0.39', '0.20']) && /^Last run: \d+ cells tracked of \d+ found · (CPU workers|main thread) \d+ ms · cell splitting \d+ ms$/.test(run.line2), json(run));
+    json(run.ph) === json(['0.39', '0.20']) && /^Last run: \d+ of \d+ segmented cells kept · (CPU workers|main thread) \d+ ms · cell splitting \d+ ms$/.test(run.line2), json(run));
   record('the page logs the flow-tracking run line', added.some(s => /; flow-tracking \(foreground ≥ 0\.39, seed dynamics 0\.20\) \d+ ms\.$/.test(s)), json(added));
   const t1 = await postOnly('segModelFgThreshold', '0.6');
   const differs = await page.evaluate(() => { const c = segModelMapCache, pp = segSelectedModel().desc.postprocess.params;

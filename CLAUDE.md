@@ -171,7 +171,7 @@ what makes GUI and command-line use interchangeable.
     and stays in raw ADU space (`ftmValue()`); a NaN pixel sorts as +Infinity and gives `camoffset`. `ftmSeriesGlobal()`
     updates one sorted window in place per step. Test: `tests/cpu/test-ftm-median.mjs` (= brute force, workers = main thread).
 
-- **simulation** ("(Advanced) Simulation") — "Simulate movie" and "Calib. 3D stack": synthetic movies with a known answer.
+- **simulation** ("(Advanced) Simulation 2D-3D SMLM") — "Simulate movie" and "Calib. 3D stack": synthetic movies with a known answer.
   Big enough for its own section: see **Simulation** below.
 
 - **validation** — "Compare to GT" (`computeTruthScore()` → `scoreTruthCore()`, DOM-free, also
@@ -290,6 +290,8 @@ what makes GUI and command-line use interchangeable.
     fallback; `addFitZ()` is the one z step), and the GPU result loop does (`makeGpuFitAccumulator()`; its seeds are packed
     with the already-divided gain). **A new fit dispatch path uses these two functions.** PCFO's slope gives gain (photons/ADU) ÷ F²;
     `pcfoCore()` multiplies the F² setting back in (`fit.gain` stays the raw slope).
+    `pcfoRegress()` leaves out tiles by their distance from the line, **never by their noise variance alone**: in a dim field the
+    few bright tiles carry the slope. A tile's noise is scaled by the counted `pcfoNoiseFraction()`, not the area 1 − πk²/4 (4 % off).
   - PSF-model fitting (`psfmle`) and `detection_mergeRadius` live on the `psf_fitting` branch.
 
 - **render** — accumulates locs into `srFull` (dense, O(W·H)); `view` is zoom/pan (zoom = CSS px
@@ -436,8 +438,9 @@ what makes GUI and command-line use interchangeable.
   picker where it exists, else `downloadBlob()` (Firefox/Safari); a file type is
   therefore always asked in the page, one click = one file (**Save plot/image**: `saveImageClicked()`, `#saveImgModal`, a row per
   window, `exportPanel(which, 'png'|'svg')`); one hint, `logNoPickerHint()`. Test: `tests/io/test-browser-fallbacks.mjs`.
-  Save dialogs go through `saveFileDialog()`, which starts in the folder of `dataFile` (the data loaded last). A page learns that
-  folder only from a file handle, so **a Load button calls `openFileDialog(inputId)`**, never `input.click()`, and a drop keeps its
+  Load and save dialogs (`openFileDialog()`, `saveFileDialog()`) start in the folder of `dataFile` (the data loaded last); Load settings, calibration
+  and model return to their own last folder (`ownFolder`). A page learns a folder only
+  from a file handle, so **a Load button calls `openFileDialog(inputId)`**, never `input.click()`, and a drop keeps its
   handle too (`fileHandles`). Test: `tests/io/test-file-dialogs.mjs`. Optional columns appear only when a loc carries the field (`sigma_x/y`, `angle`, `x2/y2/
   pairAngle`, `sx0th…`, `sx_AA/sy_AA`, `channel_id`, `cell_id/cell_area`, `track_id/D_coeff`, `llr`). `analyze()` returns
   `csvParts` always and `csvText` only below `CSV_TEXT_MAX_CHARS`; `config.exportCsvRows` streams
@@ -454,7 +457,8 @@ what makes GUI and command-line use interchangeable.
 
 - **drift** — AIM (point-based, 2D + z) or cross correlation (image-based, raw movie, no Localize
   needed), `driftMethod`; `driftCore()` restores raw coordinates (`x0/y0/z0`) before every estimate
-  and applies corrections in place. Both support Stop (partial curve previewed, never applied).
+  and applies corrections in place. Both support Stop (partial curve previewed, never applied). Afterwards filters and merged
+  repeats are applied again and D is computed from the new positions (`sptDAfterMove()`). Test: `tests/cpu/test-drift-known-answer.mjs`.
   - AIM round 2 is **leave-one-out** (`subFrom`/`addTo`), with `bestShift()`'s `best ≤ 0 → no shift` guard; segments are relative to `frame0`
     (the first frame present). The reference histogram is a dense grid (Map fallback, bit-identical).
     The z pass (`aimDriftZ()`) counts in x/y/z voxels with the x/y drift removed: **never a histogram of z alone**,
@@ -511,17 +515,19 @@ what makes GUI and command-line use interchangeable.
     within 20° of z, shell = all directions (FSC). The lateral value stays the 2D one. `zClamped` locs are left out;
     axial is NaN above a third of the z range. The plot then has a log frequency axis.
 
-- **sSMLM** ("(Advanced) Pairing for sSMLM or FRET") — pairs 0th/1st-order grating images (Martens et
+- **sSMLM** ("(Advanced) Pairing of localisations") — pairs 0th/1st-order grating images (Martens et
   al., Nano Lett. 2022; port of HohlbeinLab/sSMLMAnalyzer). Roles by **direction**, not brightness:
-  `sSmlmAngleCenter` is a signed bearing; a 0th-order candidate has an outgoing match on that bearing
+  `sSmlmAngleCenter` is a signed bearing, counter-clockwise as seen (image y points down, so `atan2(-dy,dx)`), like `pairAngle`,
+  the polar plot and the rotated fit's `angle`; smFRET's internal `bearing` is `atan2(dy,dx)`; a 0th-order candidate has an outgoing match on that bearing
   and none on the opposite one. Position = the 0th order's own; distance in `dist` (colour-by-
-  distance). 2-point pairs only. `pairNeighbourFilter()` (`sSmlmMinNeighbours`, 0 = off; within `sSmlmNeighbourDist`)
+  distance). 2-point pairs only. A pair carries `x0/y0` and `x20/y20`
+  (raw positions of both spots), which `driftCore()` starts from and moves together. `pairNeighbourFilter()` (`sSmlmMinNeighbours`, 0 = off; within `sSmlmNeighbourDist`)
   drops stray pairs at the end of `pairCore()`; smFRET's configs leave it out (single sites have no neighbours). Test:
   `tests/cpu/test-ssmlm-stray-pairs.mjs`.
-  - **Preview pairs** scans wide (0 to max(6000 nm, Distance max), angle 0±90°) and auto-fits:
+  - **Preview pairs** scans wide (0 to max(6000 nm, Pair distance max), angle 0±90°) and auto-fits:
     distance first (background PDF of random points in the locs' bounding box — rectangle, Philip
     2007 TRITA-MAT-07-MA-10 §4, often mis-cited as 1991; or disk, Solomon 1978 — plus a Gaussian,
-    LM), then angle within that window (half-max width × 2). Distance min/max are capped at 10 µm
+    LM), then angle within that window (half-max width × 2). Pair distance min/max are capped at 10 µm
     (larger separations are channel matching's job).
   - The Angles view is a polar plot (0° right, CCW); distance markers and the angle diameters are
     draggable (the far end of a tolerance line folds to the near side, mod 180°).
@@ -534,15 +540,19 @@ what makes GUI and command-line use interchangeable.
   traces (`getSmfretTimeTraces()`), optional pairing and E(S).
   - **Analyse FRET** unticked disables only Pair DD + DA. **ALEX** (`alexEnabled`/`alexFirstFrame`)
     fixes frame parity; AA is read at the acceptor position once paired, else at the site.
-  - Pairing methods: **Via distances and angles** (`getSmfretPairingFromDonor()`, sSMLM Preview +
+  - Pairing methods: **Dist. + angle** (`getSmfretPairingFromDonor()`, sSMLM Preview +
     Pair on the donor-excitation composite, reading that section's Distance/Angle fields — the note
     `smfretDistAngleNote` under Pairing method links there, `openSSmlmSection()`; **Position donor**
     (`applySmfretDonorAngle()`, needs no ALEX) picks which of the two bearings points D→A; every such re-pairing ends in
     `smfretFinishDistAnglePairing()`, since AA widths and PSF estimate belong to the pairs; test
-    `tests/cpu/test-smfret-position-donor.mjs`) and **Via channel matching** (`alignSmfretChannels()`: x-gap split, displacement search,
-    affine ICP; its matches are the pairing; shows a green/magenta alignment overlay). Paired sites are
+    `tests/cpu/test-smfret-position-donor.mjs`) and **Channels** (`alignSmfretChannels()`: x-gap split, displacement search
+    scored by closeness, affine ICP; its one-to-one matches within the tolerance are the pairing; shows a green/magenta alignment overlay). Paired sites are
     marked (never hidden) dark orange, AA-sourced matches gold. `smfretEnrichPairedWithAA()` adds
     AA widths (`sxAA/syAA`).
+  - **Sites, pairs and traces belong together**: whatever replaces the pairs calls `smfretPairsReplaced()` (drops traces of other pairs),
+    no pairs found → `smfretPairsGone()`, ALEX settings → `alexSettingChanged()` (Localize SOI again). Only Position donor measures
+    again by itself. Traces carry their own `alex`, `donorParity`, `gain`, `method` and, from a file, `filePx`: never read those
+    from the controls. Tests: `tests/cpu/test-pairing-rules.mjs`, `tests/cpu/test-smfret-trace-rules.mjs`.
   - Extraction per frame: with Analyse FRET ticked the fit is automatic — distAngle pairing → rotated
     elliptical MLE with axes pinned to each site's D→A bearing; otherwise spherical MLE. Unticked →
     sidebar Fit method (spherical, LS, rotated elliptical) or aperture photometry. PSF from pairing
@@ -553,11 +563,12 @@ what makes GUI and command-line use interchangeable.
     photon spikes of a free-background fit. Rejected fits report 0 (NaN only for an edge gap). Width
     gate 2× σ; aperture cross-check `SMFRET_AP_SANITY_MULT`/`NSIGMA`. Tests:
     `tests/cpu/test-smfret-anchored-bg.mjs`, `test-smfret-bearing-width.mjs`.
-  - GPU batching (`smfretExtractTracesGpu()`, ≥ 500 candidates, not for LS/aperture) checks for
+  - GPU batching (`smfretExtractTracesGpu()`, ≥ 500 candidates, not for LS/aperture; at most `GPU_SMFRET_KEEP_BYTES` of frames
+    wait for a batch) checks for
     device loss around every dispatch and logs the accepted count.
   - **Apply drift correction**: runs the configured drift method (AIM: a silent Localize pass,
-    channels estimated separately under ALEX and merged per segment by point count; AIM output
-    re-anchored to frame 0). Extraction reads `(x − fdx[f], y − fdy[f])`.
+    channels estimated separately under ALEX and merged per segment by point count), counted from the mean
+    of the composite's frames (`smfretDriftFromSites()`). Extraction reads `(x − fdx[f], y − fdy[f])`.
   - E(S): E = DA/(DD+DA), S = (DD+DA)/(AA+DD+DA); DD and DA each > 0 for fits (0 = rejected),
     only DD+DA > 0 for unfloored aperture photometry (`smfretDexValid()`, `signedIntensities`;
     E/S then shown on −0.5…1.5); AA paired with the adjacent
@@ -665,15 +676,18 @@ what makes GUI and command-line use interchangeable.
     busy panel: `segBusyStart()` shows `#segBusy` (fixed, bottom of the window) only for a run still going after
     `SEG_BUSY_DELAY_MS` (700), one-shot and live demand runs, never prefetch or headless. WebGPU offers one adapter, so
     "best GPU" is `powerPreference:'high-performance'` and nothing more. Test: `tests/cpu/test-segmodel-cpu.mjs` §19.
-  - The Foreground threshold / Seed dynamics (distance) placeholders are the bare model value (`0.50`): the 58 px field has ~39 px
+  - The Foreground threshold / Seed dynamics (distance) placeholders are the bare model value (`0.50`): the 68 px field has ~49 px
     of text room and any prefix is cut off. `tests/cpu/test-segmodel-ui.mjs` measures that the text fits.
 
 - **spt** ("(Advanced) Single-particle tracking") — trackpy-inspired linking (`linkTracks()`:
   per-frame bipartite components via union-find, Hungarian assignment, greedy above
-  `HUNGARIAN_MAX`=120), D per track `= MSD/(4·frametime) − locError²/frametime` from 1-step
+  `HUNGARIAN_MAX`=120; a track left without a link costs search range², as in Crocker & Grier and trackpy: without that cost
+  a crowded field gets many wrong links; candidates come from a hashed grid one search range wide), D per track `= MSD/(4·frametime) − e·locError²/frametime` (e = mean of 1/frames per step, < 1 with gaps) from 1-step
   displacements (as the authors' sptPALM-Python pipeline), MSD cached so frametime/locError rescale
   without re-linking; ensemble MSD-vs-lag plot. `D_coeff` always belongs to the last Track: `withTrackD()` clears it
-  where a loc's track has none. Test: `tests/cpu/test-track-again.mjs`.
+  where a loc's track has none. `applySptD()` (`recomputeSptD()` for a changed setting) rescales D and brings table, filters, track table
+  and overlay along; Pixel size changed after Track: `followPixelSizeAfterTrack()`. A tracking plot without data draws `drawSptNoData()`, never
+  nothing. Tests: `tests/cpu/test-track-again.mjs`, `tests/cpu/test-track-known-answer.mjs`, `tests/cpu/test-track-follows.mjs`.
   - `lastResult.tracking` (`trackingInfo()`) says how the present tracks were linked, never the current settings; it is restored from an `.hdf5` and cleared by
     `clearTrackState()`. `tracksPerCell()` reads it. Track over the whole field while a mask is there logs a `!!!` with `tracksAcrossCells()`.
   - **Colour tracks/graphs by mean D** (`sptTracksColorByD`) and **Colour map (tracking)** (`sptLut`): `sptDColors()` is the one D
@@ -702,7 +716,7 @@ what makes GUI and command-line use interchangeable.
     mask overrides the watershed until a watershed control changes; `clearSegmentationForNewData()`
     drops source and mask on new data, except that a movie or localization-file load first carries a loaded source image, the
     mask made from it or an imported mask (same pixel size) over to the new data (`segLoadCarry()`/`segLoadRestore()`).
-  - **Sidebar**: its own section, **(Advanced) Segmentation** (`segBox`, above `sptBox`; the code stays in MODULE: spt):
+  - **Sidebar**: its own section, **(Advanced) Segmentation - Bacteria** (`segBox`, above `sptBox`; the code stays in MODULE: spt):
     the load buttons first, the method menu, **Remember loaded models** (shown only with a loaded or remembered model), then the
     method's own rows indented (padding-left:40px), then what every method has: Invert intensity, Min./Max. cell area, Exclude cells at the border.
     The **Apply segmentation** button (`applySegmentationNow()`, greyed out with nothing to segment, `segApplyPossible()`)
@@ -983,7 +997,7 @@ detail: Basic/Realistic/Full), `simulation_densityPreset` and `validation_preset
 ordinary controls; an edit that differs flips them to `custom`, so `paramValue()`/settings JSON/
 `analyze()` never need to know presets exist.
 
-**Structures.** Filaments + ring: one sine drives y and z (a z error looks like a y error), and 1-D
+**Structures.** Filaments (and a ring): one sine drives y and z (a z error looks like a y error), and 1-D
 crowding inflates lateral spread ~50% — quote accuracy from `uniform3D`. NPC
 (`buildNupAttachmentPoints()`/`displaceByLinker()`/`buildNupLocalPoints()`/`buildNupStructure()`):
 Nup96-SNAP (Thevathasan et al. 2019; parametrised as in CIR4MICS, Wanninger et al. 2023): 8 corners
@@ -1063,6 +1077,11 @@ draw on `$('raw')`, set `_replotRaw`, call `syncSaveImg()`. SR-panel plots (cali
 (`drawRawView`/`drawView`) must clear plot-only overlay state. A change that redraws a panel must
 replot a plot rather than blank it (e.g. the Pixel size handler).
 
+A panel with nothing to show is drawn by `drawEmptyPanel()` (plot background and one line of text, `emptyPanelText()`; no text
+during a long action), never cleared or left black: call `drawRawView()`/`drawView()` after dropping the content;
+`refreshEmptyPanels()` runs on `busyEnd()`, a theme change and a resize. It is screen content only: `rawFull`/`srFull` stay null.
+Loaded images keep their black background. Test: `tests/cpu/test-empty-panels.mjs`.
+
 ## Live preview (real-time detect/fit on the scrubbed frame)
 
 `showFrame()` re-detects/re-fits the scrubbed frame. **Real-time update** checked: live UI values,
@@ -1080,6 +1099,10 @@ settings-JSON code).
   (`details.sim>*:not(summary)` gives the 14px indent), with `padding-left:40px` for the extra step.
   No right padding is needed: value controls and buttons share one right edge.
 - Form controls need `font-family:inherit` (browsers default them to e.g. Arial).
+- **Menus and number boxes have one width** (106 px; 132 px on a phone): `select.sel` = `.numstep` (68 px field + 38 px steppers), and the
+  sidebar column is 310 px to leave the labels their room. A menu text has 80 px, so a new option needs a short name, with the full one in the
+  "more info…" text; the arrow is drawn with gradients (so a rule that changes a menu's colour sets `background-color`). Test:
+  `tests/cpu/test-menu-widths.mjs`.
 - `select.sel` has an explicit `height:25px` (matches `input.num`); `html{text-size-adjust:100%}`
   stops mobile text autosizing. Below 860 px, inputs are 16px (no iOS zoom) while labels stay 12px.
 - Checkboxes are CSS toggle switches on the real input; the knob's `::before` needs its own

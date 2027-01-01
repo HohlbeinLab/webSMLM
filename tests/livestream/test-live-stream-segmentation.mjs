@@ -36,7 +36,7 @@ function frameAt(f) {                                   // fixture A's native in
 const FRAMES = Array.from({ length: NF }, (_, f) => frameAt(f));
 const tiff = idx => Buffer.from(encodeMultiFrameTiff16(idx.map(i => FRAMES[i]), W, H));
 const LIVE_LINE = /^Segmentation: live — the newest streamed frame is segmented with Tiny A 1\.0\.0 as the chunks arrive \(a frame that a newer one overtakes is skipped; cache up to \d+ MB\)\.$/;
-const STATUS = /^Live \(stream\): frame (\d+)\/(\d+) · (\d+) cells tracked of (\d+) found · (CPU workers|main thread) \d+ ms · cell splitting \d+ ms · cached (\d+) frames \(\d+\.\d MB\)/;
+const STATUS = /^Live \(stream\): frame (\d+)\/(\d+) · (\d+) of (\d+) segmented cells kept · (CPU workers|main thread) \d+ ms · cell splitting \d+ ms · cached (\d+) frames \(\d+\.\d MB\)/;
 const SRC_LINE = 'Segmentation: live per-frame segmentation is off (a source image was loaded; the model segments it once).';
 
 const pageErrors = [];

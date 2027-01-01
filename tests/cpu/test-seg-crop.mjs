@@ -86,7 +86,7 @@ try {
     return out;
   });
   record('after a crop the Min./Max. gate hides the smallest cell (transparent on the overlay, counted) and Show segm. is available',
-    gate.alpha === 0 && gate.shown < gate.n && /tracked of/.test(gate.info1) && st1.btn === '', json(gate));
+    gate.alpha === 0 && gate.shown < gate.n && /segmented cells kept/.test(gate.info1) && st1.btn === '', json(gate));
   await page.evaluate(() => { __coreSizes.length = 0; });
   const c2 = await after(() => uncrop());
   await committed('model', N);

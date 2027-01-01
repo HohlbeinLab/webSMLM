@@ -53,9 +53,9 @@ the dyes, a bead movie seen in all channels, one sample per dye alone (it gives 
   browser on the same numbers.
 
 - **Ground-truth scoring findings** (v0.12.0-dev, build 2026-09-04e) — measured with **Compare to GT**:
-  - **Filaments + ring** overstates the lateral error by roughly 50%: its emitters lie along 1-D curves, so 15% of them
+  - **Filaments** overstates the lateral error by roughly 50%: its emitters lie along 1-D curves, so 15% of them
     (against ~7% in the scattered structures) sit within 500 nm of another active emitter, and overlapping PSFs go through a
-    single-emitter fitter. Quote accuracy from **Uniform 3D volume** (statistics) or **Tilted plane** (diagnostics).
+    single-emitter fitter. Quote accuracy from **Uniform 3D** (statistics) or **Tilted plane** (diagnostics).
     Not measured for the present default, **Microtubules**, which are 1-D curves too.
   - **Sub-plane z placement**: an emitter takes the nearest kernel plane (±½ z step). Blending two planes is no
     improvement, because a mixture of two widths is broader than the width halfway; only a width-aware interpolation (or a
@@ -206,7 +206,7 @@ the dyes, a bead movie seen in all channels, one sample per dye alone (it gives 
     thumbnails. If built: opt-in (default off) and base64 binary, since a w×h float image as JSON numbers is 10+ MB against
     ~150 KB for the traces.
   - **Molecules that are not immobilised** (tethered or freely diffusing) could use `linkTracks()` instead of a fixed position.
-  - **Two pixel channels.** **Via channel matching** pairs sites in one dual-view movie. Open is a split of the frames themselves
+  - **Two pixel channels.** **Channels** pairs sites in one dual-view movie. Open is a split of the frames themselves
     into two synchronised stacks (like `makeCroppedStack()`, twice), so that Localize can run on either half, and loading two
     movies of a two-camera setup. Multicolour's split-view case needs the same.
 

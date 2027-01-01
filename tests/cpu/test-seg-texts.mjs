@@ -47,7 +47,7 @@ try {
   record('model + one-frame data: "Segmenting: the loaded image (frame 1 of 1)"', (await info()) === 'Segmenting: the loaded image (frame 1 of 1)', await info());
   const run1 = await page.evaluate(() => ({ text: segModelInfoText().split('\n')[1], title: $('segMethod').closest('label').title, lastRun: segSelectedModel().lastRun }));
   record('the model\'s status line says "cell splitting N ms", not "watershed N ms", and its tooltip says what that is',
-    /^Last run: \d+ cells tracked of \d+ found · (CPU workers|main thread) \d+ ms · cell splitting \d+ ms$/.test(run1.text) && !/watershed/i.test(run1.text) && run1.lastRun === run1.text
+    /^Last run: \d+ of \d+ segmented cells kept · (CPU workers|main thread) \d+ ms · cell splitting \d+ ms$/.test(run1.text) && !/watershed/i.test(run1.text) && run1.lastRun === run1.text
     && /cell splitting cuts touching cells apart from the model's two maps/.test(run1.title) && /not the Watershed method/.test(run1.title), json(run1));
   // The status lines are LOG lines, once per change, not panel text.
   const logN = () => page.evaluate(() => { const t = logHistory.filter(e => e.type === 'log').map(e => e.text);
@@ -74,7 +74,7 @@ try {
   await page.waitForFunction(() => segLiveInfo().live && segLive.shown && !segLiveInfo().pending, null, { timeout: 60000 });
   record('model + three frames: "Segmenting: the frame shown, live (movie of 3 frames)"', (await info()) === 'Segmenting: the frame shown, live (movie of 3 frames)', await info());
   const live = await page.evaluate(() => ({ text: segModelInfoText().split('\n')[1] }));
-  record('the live status line says "cell splitting N ms"', /^Live: frame 1\/3 · \d+ cells tracked of \d+ found · (CPU workers|main thread) \d+ ms · cell splitting \d+ ms · cached \d+ frames/.test(live.text) && !/watershed/i.test(live.text), json(live));
+  record('the live status line says "cell splitting N ms"', /^Live: frame 1\/3 · \d+ of \d+ segmented cells kept · (CPU workers|main thread) \d+ ms · cell splitting \d+ ms · cached \d+ frames/.test(live.text) && !/watershed/i.test(live.text), json(live));
   const L3 = await page.evaluate(() => { const t = logHistory.filter(e => e.type === 'log').map(e => e.text); return { model: t.filter(x => x.startsWith('Model: ')).length, live: t.filter(x => /^Live: frame /.test(x)).length }; });
   record('choosing the model again logs "Model: ..." once; live mode logs its frame line, not one line per mask', L3.model === 1 && L3.live >= 1 && L3.live <= 2, json(L3));
   // A crop adds its region; an uncrop takes it away.

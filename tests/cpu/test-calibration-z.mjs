@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // z from a simulated bead calibration, against the true z of a simulated movie with the same (non-Gaussian) PSF:
 //   1. Calibrate measures the widths with the MLE fit the 3D methods use, with free and with fixed bead positions;
-//   2. the systematic z error of Gauss MLE elliptical, Gauss MLE rotated elliptical and Phasor 3D stays small over ±400 nm;
+//   2. the systematic z error of MLE elliptical, MLE rotated and Phasor 3D stays small over ±400 nm;
 //   3. a saved calibration gives the same model when loaded; an older file (least-squares widths) still loads, with a warning.
 import { launchPage } from '../lib/launch.mjs';
 import { simulateInPage } from '../lib/simulate.mjs';

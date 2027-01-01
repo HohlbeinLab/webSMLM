@@ -45,7 +45,7 @@ try {
     __set('segFilterTracks', true); await runSptTrack(); o.tracked = [...new Set(lastResult.locs.filter(l => l.track_id >= 0).map(l => l.cell_id))].sort(); o.said = logHistory.some(e => /without the cells at the border/.test(e.text || ''));
     drawSegAreaHist(); o.hist = [histData.nKept, histData.kept.reduce((x, y) => x + y, 0), histData.n]; return o;
   });
-  record('mask: the three cells at the border are not shown, counted or numbered; one pixel off the border stays', json(a.on.shown) === '[4,5,6]' && json(a.on.cells) === '[-1,4,5,6]' && a.on.info.includes('3 cells tracked of 6 found') && json([a.on.raw, a.on.sr]) === '[[false,true],[false,true]]', json(a.on));
+  record('mask: the three cells at the border are not shown, counted or numbered; one pixel off the border stays', json(a.on.shown) === '[4,5,6]' && json(a.on.cells) === '[-1,4,5,6]' && a.on.info.includes('3 of 6 segmented cells kept') && json([a.on.raw, a.on.sr]) === '[[false,true],[false,true]]', json(a.on));
   record('the log says how many are left out', a.log.length === 1 && a.log[0].includes('3 at the border left out'), json(a.log));
   record('switched off: all six, the mask untouched', json(a.off.shown) === '[1,2,3,4,5,6]' && json(a.off.cells) === '[-1,1,2,3,4,5,6]' && json([a.off.raw, a.off.sr]) === '[[true,true],[true,true]]' && a.sameMask, json(a.off));
   record('Track links only the others, and says so; the area histogram dims the three', json(a.tracked) === '[4,5,6]' && a.said && json(a.hist) === '[3,3,6]', json([a.tracked, a.said, a.hist]));

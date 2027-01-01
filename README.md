@@ -34,7 +34,7 @@ in-app, plus acknowledgements and licence.
 1. **Get data.** Click **Load data** for a real `.tif`/`.tiff` stack (or
    a native Nikon `.nd2` or camera-generated `.fits` file — the same button
    also accepts a CSV previously written by **Save data**), or **Simulate
-   movie** for a test dataset with a known answer (open **Simulation** to
+   movie** for a test dataset with a known answer (open **Simulation 2D-3D SMLM** to
    choose the structure, density and physics; **Compare to GT** then grades
    your analysis against it).
 2. **Set detection & fit.** Pick a **Fit method** first — the relevant
@@ -57,7 +57,7 @@ in-app, plus acknowledgements and licence.
    real camera photon units and fits an astigmatic width-vs-z
    curve for 3D localization; **Drift correction & precision** removes
    sample drift (AIM or cross correlation) and reports NeNA/FRC; **Pairing
-   for sSMLM or FRET** pairs 0th/1st-order localizations from a diffraction
+   of localisations** pairs 0th/1st-order localizations from a diffraction
    grating (or a prism-split donor/acceptor pair); **Time traces and FRET**
    finds sites of interest, pairs donor/acceptor channels and reads out
    DD/DA/AA intensity-vs-time traces; **Single-particle tracking** links

@@ -367,9 +367,12 @@ text cannot operate the microscope, open files or run terminal commands.
 | **View data/filtering** | `tableBtn` | Opens the sortable, filterable localizations table — see [§5](#5-table--filter-grammar). Disabled until there are localizations; during **Live streaming** this enables as soon as any localization has arrived, same as **Correct drift**/NeNA/FRC — see [§2](#table)'s "Available during Live streaming" note for what's restricted (committing a new filter) vs. not (browsing/sorting/histograms). Loading a CSV back in (via **Load data** above) works exactly as after a Run — table, reconstruction, NeNA/FRC/drift/re-export all function on it, using only what's in the CSV plus the *current* Pixel size / Magnification controls; there's no raw frame data, so `stack` is left untouched and re-detection/live preview stay unavailable for CSV-loaded data — see [§6](#6-csv-export-format). |
 | **Quick guide** | `helpBtn` | Opens the in-app quick-reference modal (guided workflow, acknowledgements, licence). Shares its row with **View data/filtering**. |
 
-**Where files are saved** (Chrome and Edge): every save dialog opens in the folder of the data loaded last: a movie, a
-localization file or smFRET time traces, opened with **Load data** or dropped on it. Loading settings, a calibration, a mask
-or a model does not change it, nor does a simulated movie. Before any data is loaded, the browser chooses the folder.
+**Which folder the file dialogs start in** (Chrome and Edge): every load and save dialog opens in the folder of the data
+loaded last: a movie, a localization file or smFRET time traces, opened with **Load data** or dropped on it. Loading settings, a
+calibration, a mask or a model does not change it, nor does a simulated movie. **Load settings**, **Load calibration…** and
+**Load model…** return to the folder each of them used last, if any. Before any data is loaded, the browser chooses the folder.
+
+**Empty image panels** are grey and say what to do next, for example *Load data, or press Simulate movie.*
 
 **Greyed-out buttons**: a button can be clicked only when it has what it needs. Hover over a greyed-out one and its
 tooltip starts with the reason, for example *Needs localizations: run Localize*. While something is being calculated,
@@ -458,13 +461,13 @@ says.
   and offset from the loaded recording; the lower ones, **Calibrate** and
   **Save calib.** need a bead z-stack. See
   [§3](#pcfo-params)/[§2](#fit)/[§2](#3d-calibration)/[§7](#7-calibration-json-format).
-- **(Advanced) Simulation** (`simBox`) — only relevant when using **Simulate
+- **(Advanced) Simulation 2D-3D SMLM** (`simBox`) — only relevant when using **Simulate
   movie**: structure, blinking, background, camera and a physical (vectorial Zernike) PSF, plus
   **Compare to GT**. It sits right below **Gain, offset & 3D calibration**, which simulations use often (Calib. 3D
   stack → Calibrate), so that module isn't buried under the Simulation sub-groups. "(Advanced)": a model
   with real assumptions, so its results hold for the simulated physics, not automatically for real data. Start with the [Simulation guide](#simulation-guide); reference in
   [§2](#simulation) and [§3](#simulation-params).
-- **(Advanced) Pairing for sSMLM or FRET** (`sSmlmBox`) — pairs 0th/1st-order
+- **(Advanced) Pairing of localisations** (`sSmlmBox`) — pairs 0th/1st-order
   localizations from a diffraction grating (or a prism-split donor/acceptor
   pair, for smFRET); enabled as soon as there are localizations (Run or
   **Load data**), not gated on a specific fit method. The sidebar label's
@@ -481,16 +484,16 @@ says.
   leaving everything else (plain intensity-vs-time traces, with
   **Alternating-laser excitation** on and no pairing, DD and AA both)
   fully usable — see [§2](#smfret) for the full explanation. Same
-  "(Advanced)" reasoning as **Pairing for sSMLM or FRET** above. See
+  "(Advanced)" reasoning as **Pairing of localisations** above. See
   [§3](#smfret-params)/[§2](#smfret).
-- **(Advanced) Segmentation** (`segBox`) — makes a labelled cell mask with
+- **(Advanced) Segmentation - Bacteria** (`segBox`) — makes a labelled cell mask with
   Watershed or a learned model, from the loaded image/movie or a separately
   loaded image (or a stack, averaged into its projection) aligned to the
   localization field; tracking uses it when **Apply segmentation to filter tracks** is ticked.
 - **(Advanced) Single-particle tracking** (`sptBox`) — links localizations into
   trajectories and computes a per-track diffusion coefficient; its first row,
   **Apply segmentation to filter tracks**, makes Track work per cell; enabled as soon as there are localizations, same gating as
-  Pairing for sSMLM or FRET.
+  Pairing of localisations.
   See [§3](#spt-params)/[§2](#spt).
 
 ### Main data panels
@@ -788,12 +791,12 @@ A representative sample (module order matches [§2](#2-module-reference)):
 | Segmentation method | `selectSegMethod(value)` | `'watershed'` or `'model:<key>'` of a loaded model (the key is in the option's tooltip and the `Model:` log line); re-runs the segmentation once **Apply segmentation** has switched it on |
 | Segmentation source (removed: automatic) | `selectSegSource(value)` | does nothing but log one line saying so; what is segmented follows the rule of [§2](#spt) (a loaded source image, else one-frame data once, else for a model on a movie the frame shown, live). The read-only `segLiveInfo()` returns the live state (frame, cache, pending run, shown mask) and `segLiveStop()` ends live mode |
 | Localize SOI (smFRET) | `locateSmfretSOI()` | |
-| Pair DD + DA (smFRET) | `pairSmfretSites()` | no args — dispatches to `getSmfretPairingFromDonor()` (Via distances and angles) or `alignSmfretChannels()` (Via channel matching), whichever Pairing method selects |
+| Pair DD + DA (smFRET) | `pairSmfretSites()` | no args — dispatches to `getSmfretPairingFromDonor()` (Dist. + angle) or `alignSmfretChannels()` (Channels), whichever Pairing method selects |
 | Get traces (smFRET) | `getSmfretTimeTraces()` | `getSmfretTimeTraces(true)` (the settings-toggle listeners' own call) keeps showing the current site/zoom instead of resetting to site 1; no standalone "E(S) histogram" button any more — a fresh run shows it automatically once a real DD+DA pairing exists (`showSmfretEHist()` itself still exists, terminal-callable, for re-showing it without recomputing traces) |
 | Plot traces (smFRET) | `plotSmfretTraces()` | no args — re-shows the existing traces (and the E(S) histogram when paired) without re-extracting; needs Get traces or a loaded traces file first |
 | Load data with a saved traces `.json` | `loadSmfretTraces(file)` (or `loadFiles([file])`) | reconstructs a saved trace session (including the pooled E(S) histogram thresholds, if the file has them) from a previously-exported JSON file — see `config.file`'s own paragraph above for how the terminal resolves a bare filename string back to a real File |
 | Save traces (smFRET) | `exportSmfretTraces()` | no args — needs Get traces to have produced a result first |
-| Show alignment/SOI composite (smFRET) | `toggleSmfretAlignOverlay()` | no args — only enabled once a "Via channel matching" **Pair DD + DA** run has built the alignment overlay |
+| Show alignment/SOI composite (smFRET) | `toggleSmfretAlignOverlay()` | no args — only enabled once a "Channels" **Pair DD + DA** run has built the alignment overlay |
 | Fix SOI x,y (unchecked) | `clearSmfretFixSOI()` | |
 | Show raw frame/time trace (smFRET) | `toggleSmfretTraceMode()` | |
 | Committing a table filter | `commitFilter()` / `resetFilters()` | reads `#tableFilter`'s current text |
@@ -937,7 +940,7 @@ so cropping first then enabling FTM correctly runs the temporal median
 over the smaller frames too) since nothing else in the codebase assumes a
 particular frame size.
 
-### Simulation (`simulation`) {#simulation}
+### Simulation 2D-3D SMLM (`simulation`) {#simulation}
 
 The built-in synthetic stack generator ("Simulate
 movie"). Demo/validation/teaching data, not a core analysis path. Emitters
@@ -952,15 +955,15 @@ events (`groundTruthEvents`), which **Compare to GT**
 ([§2](#validation)) compares the localizations against.
 
 **Structure type** (`simulation_structureType`) picks the object emitters
-attach to. *Microtubules (cells)* is the default. 
+attach to. *Microtubules* (in cells) is the default.
 
 | Structure | Geometry | What it measures |
 |---|---|---|
 | Tilted plane | z ramps linearly with x across the frame | bias, axial compression and the fold-back point, in one picture |
-| Uniform 3D volume | x, y and z all uniform | unbiased accuracy-versus-depth statistics |
-| Spherical shell | hollow sphere, radius `simulation_structureSize` | axial scale errors, visually — a sphere reconstructing flat (see the depth-mismatch scenario in [§2](#validation)) |
+| Uniform 3D | x, y and z all uniform | unbiased accuracy-versus-depth statistics |
+| Sphere shell | hollow sphere, radius `simulation_structureSize` | axial scale errors, visually — a sphere reconstructing flat (see the depth-mismatch scenario in [§2](#validation)) |
 
-For accuracy figures, prefer **Uniform 3D volume**; for diagnosis, **Tilted plane**.
+For accuracy figures, prefer **Uniform 3D**; for diagnosis, **Tilted plane**.
 
 **3D** (`simulation_3d`) means exactly one thing: whether z varies. It is on
 by default and has no sidebar control; a settings file or `paramOverrides`
@@ -988,7 +991,7 @@ PSF, both being axisymmetric.
 
 This is the hands-on companion to the reference above: what **Simulate movie** builds, in what
 order, which fields matter for which question, and worked recipes for the tests it was made for.
-Every field named here is in the sidebar's **Simulation** section; exact ranges and defaults are in
+Every field named here is in the sidebar's **Simulation 2D-3D SMLM** section; exact ranges and defaults are in
 [§3](#simulation-params).
 
 #### What one Simulate movie does
@@ -1034,14 +1037,14 @@ precisions come out on the wrong scale (positions are unaffected).
 
 #### Quick start: your first scored movie
 
-1. Open **Simulation**. The defaults give a realistic 2000-frame movie of microtubules in cells
+1. Open **Simulation 2D-3D SMLM**. The defaults give a realistic 2000-frame movie of microtubules in cells
    (Realistic physics, high density, astigmatic Zernike PSF). For a first try set **Frames to simulate** to 300,
    and under Sample set **Movie seed** to any non-zero number (e.g. 7) so the run can be
    repeated exactly.
 2. Click **Simulate movie**. The log reports the PSF kernel, how long rendering took and where (GPU
    or CPU workers), and "Stack ready".
 3. In **Localisation**, set **Gain** to 0.34 and **Camera offset** to 100, and pick a 3D method
-   (e.g. *Gauss MLE elliptical* with a calibration — see recipe B) or a 2D one.
+   (e.g. *MLE elliptical* with a calibration — see recipe B) or a 2D one.
 4. Click **Localize**.
 5. Click **Compare to GT** (Simulation). The log gives recall, precision, Jaccard, the lateral (and
    axial) error as median and percentiles, a per-molecule summary and the photon level at which
@@ -1072,12 +1075,12 @@ precisions come out on the wrong scale (positions are unaffected).
 
 | Structure | Use it for | Notes |
 |---|---|---|
-| Microtubules (cells) — default | Realistic dense cellular data | insiliscope cell field; every dye on the 13-protofilament lattice is a site; optical section at **Focus height** ± **Structure Z range** |
-| Nuclear pore complex | Resolution and labelling tests on a known geometry | Nup96-SNAP standard: 8-fold ring, 53.5 nm radius, two rings 50 nm apart, 32 copies per ring; **Number of NPCs** |
-| Filaments + ring | A familiar demo; drift and rendering checks | z follows the same sine as y (a z error looks like a y error); 1-D crowding inflates the lateral spread |
-| Uniform 3D volume | **Accuracy figures** | x, y, z independent and uniform — the fair object for numbers you quote |
+| Microtubules (in cells) — default | Realistic dense cellular data | insiliscope cell field; every dye on the 13-protofilament lattice is a site; optical section at **Focus height** ± **Structure Z range** |
+| Nuclear pores | Resolution and labelling tests on a known geometry | Nup96-SNAP standard: 8-fold ring, 53.5 nm radius, two rings 50 nm apart, 32 copies per ring; **Number of NPCs** |
+| Filaments (and a ring) | A familiar demo; drift and rendering checks | z follows the same sine as y (a z error looks like a y error); 1-D crowding inflates the lateral spread |
+| Uniform 3D | **Accuracy figures** | x, y, z independent and uniform — the fair object for numbers you quote |
 | Tilted plane | **Diagnosing 3D**: bias, axial compression, fold-back | z ramps linearly across x — errors show as a bent line |
-| Spherical shell | Seeing an axial scale error | radius = **Structure size**; a flattened sphere means a wrong z scale |
+| Sphere shell | Seeing an axial scale error | radius = **Structure size**; a flattened sphere means a wrong z scale |
 
 **Microtubules.** **Move view** (Sample, below Focus height) pans the window across the sample by
 the chosen step (1, 5 or 10 µm; ↑ is towards the top of the image); the dyes are fixed in the world,
@@ -1112,7 +1115,7 @@ simulation (all z = 0, one PSF plane) is `paramOverrides.simulation_3d = false`.
 
 #### The PSF
 
-1. **PSF model**: keep **Zernike-aberrated** unless you want the fastest possible flat movie; the
+1. **PSF model**: keep **Zernike** unless you want the fastest possible flat movie; the
    Gaussian model has no depth dependence.
 2. **Optics**: **NA** and **Wavelength** here; refractive indices, **Emitter depth into sample**
    (spherical aberration from imaging into a lower-index sample; the focal shift is compensated so
@@ -1123,10 +1126,10 @@ simulation (all z = 0, one PSF plane) is `paramOverrides.simulation_3d = false`.
 
    | preset | z-CRLB at focus | single-valued z range | lateral CRLB at focus |
    |---|---|---|---|
-   | Astigmatism (moderate) | 10.1 nm | ±500 nm | 2.6 nm |
+   | Astig. mod. (moderate astigmatism) | 10.1 nm | ±500 nm | 2.6 nm |
    | Saddle point | 12.6 nm | ±700 nm | 5.8 nm |
-   | Extended depth (±1 µm) | 23.6 nm | ±1000 nm | 6.3 nm |
-   | Extended depth (±1.3 µm) | 23.9 nm | ±1300 nm | 10.3 nm |
+   | Depth ±1 µm | 23.6 nm | ±1000 nm | 6.3 nm |
+   | Depth ±1.3 (µm) | 23.9 nm | ±1300 nm | 10.3 nm |
 
    (3000 photons, 5 background photons/px, 100 nm pixels.) **Custom Zernike** (Point spread function)
    takes 15 or 28 comma-separated coefficients in milliwaves, OSA order, and overrides the preset.
@@ -1135,7 +1138,7 @@ simulation (all z = 0, one PSF plane) is `paramOverrides.simulation_3d = false`.
    plenty), **kernel width** (6 µm, wide enough for a defocused PSF). Finer or wider costs build time
    once; the kernel is cached until an optical field changes.
 5. **Placement**: **PSF placement interpolation** = Cubic (default). Nearest and Linear are faster
-   and slightly rougher; FFT phase-shift is a slow reference.
+   and slightly rougher; FFT (slow), an exact phase shift, is a reference.
 6. Click **Preview PSF**. The raw panel shows the kernel with a z-plane slider in place of the frame
    slider; the log reports the single-valued z range and the **Cramér-Rao bound** on x, y and z at
    the current photon and background settings — the precision no fitter can beat. While it is
@@ -1184,7 +1187,7 @@ through shot noise; out-of-focus emitters cost both.
 
 #### Camera
 
-- **Camera type**: **sCMOS / CCD** (default) or **EMCCD**. Here too: **FOV (pixels)**, **Simulated
+- **Camera type**: **sCMOS/CCD** (default) or **EMCCD**. Here too: **FOV (pixels)**, **Simulated
   pixel size**, **Read noise σ**, and for EMCCD **Quantum efficiency** and **EM gain**; simulated
   gain, offset, offset std, clock-induced charge and bit depth are under Camera.
 - The EMCCD gain register doubles the variance (the √2 excess noise of a real EMCCD); EM gain decides
@@ -1236,7 +1239,7 @@ under **Ground-truth comparison**.
     reported CRLB (dotted; only for methods that report one — not phasor) and the **theoretical CRLB**
     of the true emitters (dash-dot); lateral pink, axial blue. The log gives the pair-weighted mean
     ratios measured/reported and measured/theoretical. Check (in-focus Gaussian PSF, no read noise,
-    matched gain, Gauss MLE spherical): measured/reported 1.13, photometry 0.98.
+    matched gain, MLE spherical): measured/reported 1.13, photometry 0.98.
   - **Theoretical CRLB** — the best precision any unbiased localiser could reach on those emitters,
     from the Fisher information of the simulator's own image model: the true PSF (the Zernike kernel
     plane at the emitter's true z, binned to camera pixels, or the Gaussian), the true photons and
@@ -1250,29 +1253,29 @@ under **Ground-truth comparison**.
     own reported CRLB to 1–2 %, and on sparse emitters Gauss MLE reaches 1.11× of it (phasor on the
     astigmatic Zernike PSF 1.40×). A reported CRLB *below* the theoretical line means the fit claims
     precision no estimator could have (e.g. a Gaussian fit on an aberrated PSF at low photon counts).
-- **Convention** = **Challenge 2016** reproduces that challenge's rules (3D cylinder 250 nm ×
+- **Convention** = **SMLM 2016** reproduces the SMLM Challenge 2016's rules (3D cylinder 250 nm ×
   ±500 nm, dimmest 25% not counted, border cut from both sides); **Custom…** shows the rules.
 
 #### Recipes
 
-**A. Benchmark a 2D fit method.** Structure *Uniform 3D volume*, **Structure Z range** 0, fixed
+**A. Benchmark a 2D fit method.** Structure *Uniform 3D*, **Structure Z range** 0, fixed
 seed, Realistic physics, density Medium. Simulate once; then per **Fit method**: Localize, Compare to
 GT, note recall, lateral median and the 50%-detection photons. Repeat at density High for crowding.
 
 **B. Astigmatic 3D, end to end, with a simulated calibration.**
-1. Point spread function: Zernike, *Astigmatism (moderate)*; Point spread function → Performance: PSF z range ±1000, step 10.
+1. Point spread function: Zernike, *Astig. mod.* (moderate astigmatism); Point spread function → Performance: PSF z range ±1000, step 10.
 2. Click **Calib. 3D stack**: a bead z-stack from the same kernel, with 3D calibration's **z-step** and
    **z = 0 reference frame** filled in (the true focus is the centre frame).
 3. **3D calibration → Calibrate.**
-4. Structure *Uniform 3D volume* (or *Tilted plane* to diagnose), Structure Z range ±400. Simulate
+4. Structure *Uniform 3D* (or *Tilted plane* to diagnose), Structure Z range ±400. Simulate
    movie.
-5. Fit method *Gauss MLE elliptical*, Localize, Compare to GT. Read the axial median, the effective z
+5. Fit method *MLE elliptical*, Localize, Compare to GT. Read the axial median, the effective z
    range and the *fitted vs true* plot; compare with the z-CRLB from Preview PSF.
 
 **C. The calibration/sample depth mismatch.** Calibrate at **Emitter depth into sample** = 0 (recipe
 B, steps 1–3), then set the depth to 2000 nm and simulate a movie without recalibrating. The axial
 scale drops to ~0.65 while detection barely changes — the failure that silently corrupts real 3D
-data. With *Spherical shell* it shows as a flattened sphere. (Numbers in [§2](#validation).)
+data. With *Sphere shell* it shows as a flattened sphere. (Numbers in [§2](#validation).)
 
 **D. EMCCD data.** Camera type *EMCCD*; set Localisation **Gain**/**Camera offset** to the simulated
 values and **Excess noise F²** to 2; compare lateral error and CRLB coverage with an sCMOS run of the
@@ -1379,7 +1382,7 @@ returns `lpsx`/`lpsy` (fit precision of the σx/σy widths), consumed by
 `zFromWidths()` to estimate `lpz` — an approximate z-precision via error
 propagation through the calibration curve's local slope (not a true joint
 CRLB, since z isn't a parameter of the pixel-level fit). A fifth method,
-**Gauss MLE rotated elliptical** (`gaussmleEll`, `gaussianMLEellipticangled()`),
+**MLE rotated** (rotated elliptical Gaussian; `gaussmleEll`, `gaussianMLEellipticangled()`),
 fits an independent σx/σy at either a FREE or a FIXED rotation angle,
 chosen by the **3D localisation** checkbox (`localize3D`, shown for this
 method and `mle3d`, default checked — see
@@ -1391,12 +1394,9 @@ data) plus z from a loaded `gaussian_width` calibration, exactly like
 calibrated dispersion bearing (`sSmlmAngleCenter`,
 [§3/sSMLM](#ssmlm-params)),
 no z — the original sSMLM-only path, for a spectrally-elongated 1st-order
-PSF. Renamed from "Gaussian MLE Elliptical (sSMLM)"; `mle3d`'s own UI
-label is now **Gauss MLE elliptical** (`gaussianMLEelliptic()`, axis-
-aligned) and `gaussmle`'s is **Gauss MLE spherical**
-(`gaussianMLEspheric()`) — matching Picasso's own SPHERICAL/ELLIPTIC/
-ROTATED naming, no change to the underlying fit math from the rename
-itself. `mle3d` also respects `localize3D`: unchecked, it runs the same
+PSF. The menu's **MLE elliptical** is `mle3d` (`gaussianMLEelliptic()`, axis-
+aligned) and **MLE spherical** is `gaussmle` (`gaussianMLEspheric()`), named
+as Picasso's SPHERICAL/ELLIPTIC/ROTATED. `mle3d` also respects `localize3D`: unchecked, it runs the same
 axis-aligned elliptical fit with no calibration requirement and no z —
 just a 2D elliptical fit reporting σx/σy directly (see the CSV
 `sigma_x`/`sigma_y [nm]` columns, [§6](#6-csv-export-format)). Either
@@ -1531,13 +1531,12 @@ that keeps it at about one million cells) with the localizations sorted by
 cell, so a view reads only the cells it overlaps plus a splat's reach. Each
 screen pixel holds the density per reconstruction pixel, so at one screen
 pixel per reconstruction pixel the point cloud equals the bitmap
-(*Localization precision*: the same pixel-integrated Gaussian, its σ capped
+(*Precision*: the same pixel-integrated Gaussian, its σ capped
 at 6 reconstruction pixels of the current Magnification; *Fixed blur*:
 binned at the screen pixel and blurred with the same σ in nm, without the
 bitmap's mirrored image edges). Zoomed in, a localization stays a smooth
 Gaussian instead of growing blocks; zoomed out, a screen pixel shows the mean
-density under it. *Precision (fast/dithered)* is drawn as *Localization
-precision* (its grain only exists to make the bitmap cheap). Colours use the
+density under it. *Dithered* is drawn as *Precision* (its grain only exists to make the bitmap cheap). Colours use the
 bitmap's display maximum, taken over the whole image, so the brightness does
 not change while you zoom. With **Use GPU acceleration** the index lives on
 the GPU and every pan or zoom step is redrawn there; without it the render
@@ -1643,7 +1642,7 @@ same structure; z values outside the calibrated range are left out. A segment
 with fewer than a quarter of the median number of localizations (frames before
 the laser came on, a gap) is pooled with its neighbours, in x/y and in z.
 
-**Cross correlation** (`correlationDrift2D()`), image-based — works
+**Cross correlation** (**Cross-corr.** in the menu; `correlationDrift2D()`), image-based — works
 directly off the raw movie, no Localize needed to ESTIMATE the drift
 (applying a correction still needs existing localizations, same as AIM).
 Averages `driftSeg` raw frames into one representative image per segment
@@ -1665,7 +1664,8 @@ construction, so frame 0's own drift is always exactly zero, a real,
 absolute anchor rather than an arbitrary one; this is what makes it usable
 as a genuine "where does a fixed reference position sit right now"
 lookup, e.g. by **Time traces and FRET**'s own **Apply drift correction**
-(see [§2](#smfret)).
+(see [§2](#smfret)), which then counts the drift from the mean of the frames
+the sites of interest were found in.
 
 **COMET** (`cometDrift()`, **experimental**; start from: Max drift ≈ 1.5× the total drift, Frames per window 20, Min
 localizations per window 1000, Smoothing 11–25, Final length scale auto), point-based like AIM, after Reinkensmeier et al. (bioRxiv 2026,
@@ -1703,7 +1703,7 @@ closer than 3 kernel widths (`u` = drift-corrected position / kernel width; the 
 precision), a bound on the entropy of the corrected localizations. **Temporal model** (`driftDmeMode`): **Fixed bins** (default) is the
 classic DME: a Catmull-Rom spline with one knot per **Frames per bin** (`driftDmeFpb`; empty = about 20 000 localizations per
 bin), started from AIM and from zero drift (the start with the higher score at the coarsest kernel is continued), kernel 4 → 2 → 1
-× the precision with 4/2/1× coarser knots, L-BFGS at each level. **Learned temporal prior** adds, on top, per-segment
+× the precision with 4/2/1× coarser knots, L-BFGS at each level. **Learned prior** adds, on top, per-segment
 Newton measurements of the drift (gradient and 2×2 curvature of the score for shifting one segment) that a small 1D
 convolutional network (42.5 k parameters, stored as int8, trained on simulated measurement sequences; weights in the generated *DME smoother
 weights* block, `tools/dme/export_smoother_weights.py`) turns into a drift curve, in 5 passes at kernel 4, 2, 1, 1, 1×. As in the
@@ -1723,7 +1723,7 @@ per-cell sort that makes the order deterministic), from localizations uploaded o
 DME runtime in Chrome (`tests/gpu/bench-dme-drift.mjs`, simulated, 10 000 frames; RTX 4060 laptop GPU / Radeon 780M
 integrated GPU):
 
-| localizations | Fixed bins | Learned temporal prior |
+| localizations | Fixed bins | Learned prior |
 |---|---|---|
 | 100 k | 0.7 / 0.7 s | 4.9 / 5.6 s |
 | 300 k | 1.4 / 1.7 s | 7.7 / 8.8 s |
@@ -1796,7 +1796,7 @@ to ±460 nm (the figure `buildPsfKernelStack()` reports). Between those two numb
 still found, but two depths share one width pair, so their z can fold to the wrong side. Read the
 effective range together with that one.
 
-**Two conventions.** **Convention** = `Challenge 2016` writes four ordinary settings
+**Two conventions.** **Convention** = `SMLM 2016` writes four ordinary settings
 that together reproduce the rules the challenge's own assessment code uses (Sage et al.,
 *Nat. Methods* 16, 387, 2019), so webSMLM's Jaccard and RMSE can be laid beside published numbers:
 candidates sorted by 3D distance inside a 250 nm × ±500 nm cylinder instead of laterally; the
@@ -1870,7 +1870,7 @@ The z scale is 35% wrong while detection looks nearly unaffected — nothing in
 an ordinary analysis would flag it. Note the measured 0.65 is well below the
 paraxial `ns/ni` = 0.88: the Gibson-Lanni model's focal shift is not simply
 that ratio, and the added aberration degrades the width→z mapping on top of
-the scale error. Run the same scenario with **Spherical shell** to see it
+the scale error. Run the same scenario with **Sphere shell** to see it
 rather than read it: the sphere reconstructs as a flattened ellipsoid.
 
 ### Localization precision (NeNA & FRC) (`locprecision`) {#locprecision}
@@ -1930,7 +1930,7 @@ slightly out of the plane already mixes in the poorer axial precision. An axial
 resolution coarser than a third of the z range is reported as not measurable.
 The plot shows the three curves on a logarithmic frequency axis.
 
-### Pairing for sSMLM or FRET (`sSMLM`) {#ssmlm}
+### Pairing of localisations (`sSMLM`) {#ssmlm}
 
 Spectrally resolved SMLM: a diffraction grating in the
 emission path splits each emitter into a 0th (undispersed) and a 1st-order
@@ -1961,7 +1961,9 @@ ruled out, since the "wrong-side" population's intensity-*ratio* profile
 turned out statistically indistinguishable from the real side, which a
 genuinely weaker physical order shouldn't produce). `sSmlmAngleCenter` is
 therefore a genuine SIGNED bearing (full ±180°) — the 1st order's fixed
-direction from its 0th order, the same for every emitter in the image —
+direction from its 0th order, the same for every emitter in the image,
+counted counter-clockwise as the image is seen (0° = right, 90° = up; the
+polar plot and the rotated elliptical fit count the same way) —
 rather than an undirected line. `pairCore(locs, px, config, hooks)`
 classifies each candidate by comparing its `rawAngle` to `angleCenter`:
 whichever point is upstream on that bearing is the 0th-order candidate,
@@ -2124,7 +2126,7 @@ diffraction-grating 0th/1st-order pairs (real data motivating this: a prism
 that is NOT a 0th/1st order in sSMLM's sense) and a different purpose from
 3D calibration's own bead-position fixing — even though **Localize SOI**
 reuses the exact same underlying mechanism, and pairing itself reuses
-**Pairing for sSMLM or FRET**'s own directional distance+bearing-angle
+**Pairing of localisations**' own directional distance+bearing-angle
 matching directly (see below).
 
 **Analyse FRET** (`smfretFretEnabled`, default checked, right below **Average of frames**) makes explicit that this module is also a plain time-traces
@@ -2176,7 +2178,7 @@ box, same visual style as the **single particle tracking** module's own
 track numbers (dark backing box, white text, size scaling with zoom) —
 this numbering appears only on the SOI composite, not on 3D calibration's
 own bead composite even though both share the same `drawSpotOverlays()`
-call. Once a **Pair DD + DA** (or **Pairing for sSMLM or FRET**'s own
+call. Once a **Pair DD + DA** (or **Pairing of localisations**' own
 **Preview pairs**/**Pair & plot sSMLM**) has actually committed a pairing,
 every SOI entry that became part of a pair has its own ROI box/crosshair
 recoloured dark orange instead — see the **Pairing** paragraph below for
@@ -2188,7 +2190,7 @@ writes `smfretSOI` into `lastResult` (`{locs:smfretSOI, w, h, px, mag,
 det:null, fromSmfretSOI:true}`, the same minimal shape a loaded CSV uses
 for locs with no real per-frame Run behind them), enabling **View
 data/filtering**, **Save data**, and — the actual point — **Pairing
-for sSMLM or FRET**'s own **Preview pairs**/**Pair & plot sSMLM** (or the
+of localisations**' own **Preview pairs**/**Pair & plot sSMLM** (or the
 **Pair DD + DA** shortcut below, which drives exactly those two
 functions): sSMLM's directional distance+bearing-angle matching (built for
 a diffraction grating's 0th/1st order) works just as well for a
@@ -2320,7 +2322,7 @@ back to the trace returns to whichever site was showing before.
 
 Before any pairing exists, only **DD** (at the SOI's own position) can be
 sampled at all — there's no independently known acceptor position yet.
-Once a site IS paired (**Pair DD + DA** below, or **Pairing for sSMLM or FRET**'s own **Preview pairs**/**Pair & plot sSMLM**), its real acceptor
+Once a site IS paired (**Pair DD + DA** below, or **Pairing of localisations**' own **Preview pairs**/**Pair & plot sSMLM**), its real acceptor
 position is already known from the pairing itself, so **DD** splits into
 **DD** (at the donor position) and **DA** (at the paired acceptor
 position, both read during donor-excitation frames — DA needs no ALEX at
@@ -2383,8 +2385,8 @@ equivalent yet.
 bookkeeping" prerequisite `docs/REFACTOR_PLAN.md`'s own smFRET/ALEX sketch
 calls out as needed before any DD/DA/AA/AD sorting can happen: just which
 frames get direct donor- vs. direct acceptor-excitation, nothing more yet. **Alternating
-laser excitation?** (default unchecked) reveals **First frame** — Direct
-donor excitation or Direct acceptor excitation, i.e. which physical laser
+laser excitation?** (default unchecked) reveals **First frame** — **Donor exc.**
+or **Acceptor exc.** (direct excitation of the donor or the acceptor), i.e. which physical laser
 the loaded movie's own first frame corresponds to. It affects TWO views in
 the reconstruction panel, which share one toggle/state since they're
 mutually-exclusive views of the same parity-restricted averaging: the
@@ -2422,7 +2424,7 @@ losing anything already computed — a real, explicit **Localize SOI**
 click is the only thing that genuinely starts over.
 
 **Pairing a donor candidate to its acceptor partner** reuses **Pairing
-for sSMLM or FRET**'s own directional distance+bearing-angle matching
+of localisations**' own directional distance+bearing-angle matching
 directly — `pairCore()`'s translation-dominated dual-view/polychroic case
 is exactly the same math as sSMLM's own diffraction-grating case, just a
 different physical origin for the offset — with zero pairing-specific code
@@ -2430,7 +2432,7 @@ of its own. **Pair DD + DA** (`getSmfretPairingFromDonor()`) is a
 smFRET-side shortcut over that module's **Preview pairs** +
 **Pair & plot sSMLM**, run directly against the current sites of interest:
 it fits the distance/angle window (the SAME auto-fit **Preview pairs**
-itself runs — see **Pairing for sSMLM or FRET** above), redraws the raw
+itself runs — see **Pairing of localisations** above), redraws the raw
 (left) panel with the resulting Distances/Angles histogram, and commits
 the pairing (writing each site's paired acceptor position/distance into
 `lastResult.locs`) — but skips that module's own RECONSTRUCTION-panel side
@@ -2438,8 +2440,8 @@ effects entirely (no colour-map switch, no z-range change, no re-render),
 so it never disturbs whichever composite or time trace the reconstruction
 (right) panel currently shows. With ALEX ticked, it always pairs the
 **direct donor excitation** channel's own sites, refusing with a log
-message if the SOI composite currently showing is the acceptor-excitation
-one instead. The window it pairs with is always read AFTER its own
+message if the sites of interest were found on the acceptor-excitation
+composite instead; the same holds for **Channels**. The window it pairs with is always read AFTER its own
 internal fit has actually run, not before — an earlier version captured it
 first, so a first click always paired against a stale/default window and a
 second click (now benefiting from the first click's own fit) produced far
@@ -2453,7 +2455,7 @@ its usual colour, since orange marks "this is the acceptor half of a
 confirmed pair," not "this site paired at all." Every site stays visible
 regardless, so it's easy to see how many (and which) actually paired,
 rather than the unpaired majority disappearing. This method's own pairs
-always draw orange, never the gold "via channel matching" uses for an
+always draw orange, never the gold channel matching uses for an
 AA-sourced match (below) — every acceptor position here comes from the
 SAME donor-excitation composite that's on screen, so there's no
 cross-image ambiguity to flag. Once it succeeds, **Get
@@ -2463,11 +2465,11 @@ DD/DA, exactly as if **Pair & plot sSMLM** had been clicked in the other
 module.
 
 **Position donor** (`smfretDonorAngle`, shown while **Pairing method** is
-**Via distances and angles**, with or without ALEX) answers what the
+**Dist. + angle**, with or without ALEX) answers what the
 doubled-bearing pairing data can't answer on its own: which of the two
 candidate bearings — always exactly 180° apart — points from donor toward
-acceptor (role assignment in `pairCore()` is directional, see **Pairing for
-sSMLM or FRET** above). Greyed out until an angle fit has run (**Preview
+acceptor (role assignment in `pairCore()` is directional, see **Pairing of
+localisations** above). Greyed out until an angle fit has run (**Preview
 pairs** or **Pair DD + DA**) and again when the pairs are dropped; its two
 options are frozen at that fit (`refreshSmfretDonorAngleOptions()`).
 Picking one (`applySmfretDonorAngle()`) sets **Primary angle** in that
@@ -2498,8 +2500,8 @@ sites via **Get traces**); a genuine period/pattern control for
 >2-frame ALEX cycles (today's is a fixed 1st-frame + period-2 alternation
 only); a "Donor vs acceptor" control exposing `pairCore()`'s own
 directional 0th/1st-order role classification under smFRET's own
-donor/acceptor terminology for the **Via distances and angles** pairing
-method (**Via channel matching** already has its own separate **Position
+donor/acceptor terminology for the **Dist. + angle** pairing
+method (**Channels** already has its own separate **Position
 donor?** disambiguation); and a headless/NDJSON equivalent for **Get FRET
 data** itself (`config.smfretLocateSOI` alone doesn't cover it).
 The core donor/acceptor pairing pipeline described above, by contrast, is
@@ -2521,11 +2523,15 @@ call, and `diff_coeffs_from_tracks_fast.py`'s `diff_coeffs_per_track()`
 for D. Each frame's track↔candidate bipartite graph (edges within
 **SPT search range**, gated by **SPT memory** for gap-bridging) is split
 into small connected clusters ("subnetworks" — trackpy's own term) and
-each solved via the Hungarian/Kuhn–Munkres algorithm for the
-minimum-total-squared-displacement assignment, which keeps crossing
-trajectories from swapping identity in the common case — NOT trackpy's
-own recursive exact-subnetwork solver for arbitrarily large ambiguous
-clusters; a pathologically dense frame falls back to a faster
+each solved via the Hungarian/Kuhn–Munkres algorithm for the assignment
+with the smallest sum of squared displacements, in which a track that is
+left without a link counts as search range² (Crocker & Grier, *J. Colloid
+Interface Sci.* 179, 298, 1996; trackpy uses the same rule, and on
+simulated diffusion both make the same links). This keeps crossing
+trajectories from swapping identity in the common case, and a particle
+that appears or disappears next to others from pulling their links onto
+the wrong neighbours. Solving is exact for clusters of up to 120
+localizations; a pathologically dense frame falls back to a faster
 nearest-neighbor assignment instead (logged once), a real, documented
 scope limit real single-molecule SPT data isn't expected to hit. Every
 localization gets a `track_id` (even length-1 tracks); track-length
@@ -2536,9 +2542,13 @@ original-vs-tracked state to manage the way sSMLM's Pair/Unpair needs.
 One D (µm²/s) is computed per track with at least **SPT min track
 length** localizations, from the gap-corrected mean of ALL of that
 track's own single-frame squared displacements — an average, not a
-linear MSD-vs-lag-time fit, matching the reference pipeline's own
-`diff_coeffs_per_track()` exactly — corrected for **SPT localization
-error**: D = MSD/(4·frame time) − error²/frame time. Unlike the reference
+linear MSD-vs-lag-time fit, as in the reference pipeline's own
+`diff_coeffs_per_track()` — corrected for **SPT localization
+error**: D = MSD/(4·frame time) − e·error²/frame time. Here e is 1 for a
+track without gaps. With **Memory** a step over a gap is divided by the
+number of frames it spans, and with it the localization error it contains,
+so e is the mean of 1/(frames per step) over the track's steps; without it,
+an immobile molecule with gaps would get a negative D. Unlike the reference
 pipeline there is no max-track-length truncation: an earlier webSMLM
 version capped each track's MSD to its first N localizations for equal
 per-track weighting in a length-resolved histogram, but that view isn't
@@ -2561,8 +2571,10 @@ the same way non-positive D is, but the logged mean/median D always cover
 every qualifying track. Editing **Frame time** (the pinned sidebar field
 next to **Pixel size (nm)**, not inside this section — see [§1](#sidebar-pxnm-frametime))
 or **Localization error** after **Track** has run rescales every already-computed D (D is exactly
-linear in 1/frame time once the underlying per-track MSD is fixed) —
-including the D shown in the table/CSV and the D histogram if it's
+linear in 1/frame time once the underlying per-track MSD is fixed), and so does **Pixel size (nm)**
+(D goes with its square; not for a CSV, whose positions are in nm). **Search range** was then applied
+at the old pixel size, so the log asks for a new **Track**. All of this happens —
+including the D shown in the table/CSV, table filters on it and the D histogram if it's
 currently open — without needing to click **Track** again; only
 **Search range**/**Memory**/**Min track length** actually change which
 tracks or steps exist, so only those still require a fresh **Track**.
@@ -2639,9 +2651,9 @@ per-track summary — see below for the filter grammar. No
 length-RESOLVED D histogram (D binned by track length — distinct from the
 plain track-length histogram above) yet — see `docs/REFACTOR_PLAN.md`.
 
-### Segmentation (`spt`) {#segmentation}
+### Segmentation - Bacteria (`spt`) {#segmentation}
 
-The sidebar's **(Advanced) Segmentation** section, from top to bottom: **Load source
+The sidebar's **(Advanced) Segmentation - Bacteria** section, from top to bottom: **Load source
 image** and **Load segm. image**, **Segmentation method** (with **Load model…** as its
 last entry), **Remember loaded models** (only once a model is loaded or remembered), the
 selected method's own settings (indented; for a model including **Live segmentation
@@ -2724,17 +2736,18 @@ bounds; blank Max. means no upper limit). One rule serves two things: a cell is
 **tracked** only when its area is inside the limits, and a cell is **drawn**
 (the Segmented image on the raw panel, the reconstruction overlay **Show
 segm.**, the live mask) only when it is inside them too, so what you see is what
-**Track** tracks. The counts read "N cells tracked of M found". **Exclude cells at the border** (default on)
+**Track** tracks. The counts read "N of M segmented cells kept": both numbers are regions
+of the segmentation, M all of them and N those that pass this rule. Cells the segmentation missed are in neither. **Exclude cells at the border** (default on)
 belongs to the same rule: a cell with a pixel on the outermost line of the image is cut
 off, so its length, area and tracks are biased, and it is neither shown nor tracked; the log says how
 many were left out. This also holds after a crop and for a loaded mask. Untick it when cells are
 larger than the image. Changing a limit
 repaints and recounts at once, without running the network or the watershed
 again; press **Track** again to re-track with the new limits. The area
-histogram dims the cells outside the limits, marks Min. and Max. as dashed lines, reads
-"n = N of M within limits" and follows a limit change at once. Its axis ends a
+histogram shows the kept cells in the full colour and those left out (outside the limits or at the border) dimmed,
+with a legend that counts both, marks Min. and Max. as dashed lines and follows a limit change at once. Its axis ends a
 little above (20%) a Max. you entered; before that, a region far larger than the
-cells (a watershed's background) is left off the axis. The label counts what is
+cells (a watershed's background) is left off the axis. The legend counts what is
 left off ("1 larger not shown"). The
 default Min. of 50 px hides slivers under 50 px on screen as well as in
 tracking. Until you enter a value, Max. cell area follows the largest cell of
@@ -2826,7 +2839,7 @@ each once per change: `Segmenting: <what is segmented>` (the loaded image, the D
 projection, a source image, with the crop's region), `Model: <name>
 <version> · <min>–<max> nm/px · <n> M parameters · <key>` when a model is chosen
 again after another method (loading one has its own "loaded" line) and, after a run,
-`Last run: <n> cells tracked of <m> found · GPU (<vendor architecture>) | CPU
+`Last run: <n> of <m> segmented cells kept · GPU (<vendor architecture>) | CPU
 workers | main thread <ms> ms · cell splitting <ms> ms`, with `· resampled ×<f>`
 when the image was resampled (also when **Min. cell area** / **Max. cell area**
 changes the count). Type `segModelInfoText()` or `segSourceText()` in the log
@@ -2919,8 +2932,8 @@ polarity's maps are cached under their own key, so flipping back is instant too)
 The four frames on each side of the one shown are computed in the background
 when the browser is idle. A frame being computed (after the slider has rested
 for 80 ms) shows the nearest cached mask, up to 10 frames away, until its own
-arrives; the log gets `Live: frame <i>/<n> · <k> cells tracked of
-<m> found · GPU (<adapter>) | CPU workers | main thread <ms> ms · cell splitting
+arrives; the log gets `Live: frame <i>/<n> · <k> of <m>
+segmented cells kept · GPU (<adapter>) | CPU workers | main thread <ms> ms · cell splitting
 <ms> ms · cached <c> frames (<MB> MB)` at most once every 10 s (never one line per
 mask), with `· showing frame <j>'s mask` and `· out of range — see log` when they
 apply; `segModelInfoText()` shows the current one, with `· computing…`. A frame's labels
@@ -3081,7 +3094,7 @@ during it are not followed, and `cell_id` says nothing about generations.
 
 ### Segmentation model file (contract 1) {#segmodel}
 
-*Module:* **segmodel** — loaded and run from the Segmentation section ([§2](#segmentation)); the
+*Module:* **segmodel** — loaded and run from the Segmentation - Bacteria section ([§2](#segmentation)); the
 design is `docs/design/live-segmentation.md`. webSMLM ships no model. A model
 file is one self-contained, checksummed `.safetensors` file written by
 `tools/segmodel`; the app validates it completely at load, runs it with its own
@@ -3506,7 +3519,7 @@ elapsed time instead.
 <p><b>Correct drift</b>/<b>NeNA</b>/<b>FRC</b> become available as soon as any localizations have been accumulated, and can be run at any point — including while the session is still active — the same as after a normal Localize. Re-running <b>Correct drift</b> mid-stream always re-estimates from scratch across everything accumulated so far, so it stays safe to re-run as more chunks arrive, but localizations that arrive <i>after</i> a click won't retroactively pick up that correction until it's run again. Temporal median filtering (FTM), by contrast, genuinely isn't available in streaming mode (no cross-chunk context, see above) — for that, run a full accurate Localize on the complete saved acquisition file afterwards (e.g. via <code>tools/webSMLM-cli.mjs</code>).</p>
 <!-- /HINT:memory -->
 
-### Simulation (`simulation`) {#simulation-params}
+### Simulation 2D-3D SMLM (`simulation`) {#simulation-params}
 
 *Module:* **simulation** — see [§2](#simulation).
 
@@ -3624,7 +3637,7 @@ the optical section: only dyes within ±this of <b>Focus height</b> (nm above th
 the cells lie on) are imaged. The default ±750 nm reaches past the ±500 nm or so over which an
 astigmatic PSF encodes depth one-to-one; beyond that a width-based 3D fit can put an emitter on the
 wrong side of focus.</p>
-<p><b>Microtubules (cells)</b> is a window onto an effectively infinite, seed-addressed sample of cells
+<p><b>Microtubules</b> is a window onto an effectively infinite, seed-addressed sample of cells
 with nuclei, each carrying a microtubule network (the
 <a href="https://github.com/kjamartens/insiliscope" target="_blank" rel="noopener">insiliscope</a> world model, compiled to WebAssembly).
 Every microtubule is a 25 nm cylinder with the 13-protofilament lattice, and each lattice site carries
@@ -3636,7 +3649,7 @@ set them from a settings file or the log terminal (<code>paramOverrides.simulati
 <p><b>Drift (px, total)</b> — total sample drift over the movie, in a random direction and linear in
 time; 0 = none. The true drift is kept for scoring drift correction. The <b>Movie seed</b> that makes
 placement, blinking, drift direction and camera noise reproducible is further down in Sample.</p>
-<p><b>Nuclear pore complex (NPC)</b> (Structure type). Models the endogenously SNAP-tagged Nup96 nuclear pore complex (NPC) reference standard from
+<p><b>Nuclear pores</b> (Structure type; nuclear pore complex, NPC). Models the endogenously SNAP-tagged Nup96 nuclear pore complex (NPC) reference standard from
 Thevathasan <i>et al.</i>, "Nuclear pores as versatile reference standards for quantitative
 superresolution microscopy", <i>Nat. Methods</i> 16, 1045–1053 (2019),
 <a href="https://doi.org/10.1038/s41592-019-0574-9" target="_blank" rel="noopener">doi:10.1038/s41592-019-0574-9</a>:
@@ -3694,7 +3707,7 @@ for light from far above and below the focal plane) is set further down (<b>Out-
 background bleach down to a 30% floor over the movie, which is what a temporal-median (FTM) correction
 exists for. <b>Out-of-focus emitters</b> goes further: a second, blinking population on the same
 structure, 0.3–2 µm out of focus (<b>Out-of-focus depth</b>), rendered with the real defocused PSF — so
-it needs the Zernike-aberrated PSF model, and it is the one setting here with a real cost, roughly
+it needs the Zernike PSF model, and it is the one setting here with a real cost, roughly
 tripling the simulation time at a ratio of 1. Those emitters are in the movie but never in the score.
 A smooth background costs the <i>detector</i> almost nothing — the band-pass removes it before
 thresholding — but it costs <i>precision</i>, through the extra shot noise.</p>
@@ -3716,7 +3729,7 @@ offset</b>/<b>Excess noise F²</b>/<b>Readout noise σ</b> fields, which stay in
 self-consistency test with <b>Gain/offset estimation</b>'s readout-noise field, combine read noise and
 offset std in quadrature (√(read_noise²+offset_std²), offset std converted to photons via this
 panel's gain) — a static per-pixel offset pattern looks identical to read noise in a single frame.</p>
-<p><b>Camera type</b> picks the sensor model. <code>sCMOS / CCD</code> is the path above.
+<p><b>Camera type</b> picks the sensor model. <code>sCMOS/CCD</code> is the path above.
 <code>EMCCD</code> sends photoelectrons (<b>Quantum efficiency</b>, plus <b>Clock-induced
 charge</b>) through an electron-multiplying register, modelled as a Gamma draw: compounded with the
 Poisson draw that gives the pixel variance <i>twice</i> its mean, which is the √2 excess noise a real
@@ -3788,13 +3801,13 @@ factor of 2.4.
 **Point spread function** (`hint-simulation-psf`):
 
 <!-- HINT:simulation-psf -->
-<p><b>PSF model</b> — <code>Zernike-aberrated</code> (default) is a Gibson-Lanni + Zernike-pupil
+<p><b>PSF model</b> — <code>Zernike</code> (default) is a Gibson-Lanni + Zernike-pupil
 optical model; every emitter is rendered from its kernel at the emitter's own depth.
 <code>Gaussian</code> is a fixed σ = 1.3 px spot: fast, but it carries no depth information.</p>
 <p><b>Aberration preset</b> (at the top of the panel) sets the objective's aberrations —
-<b>None (2D, unaberrated)</b> for plain 2D data — astigmatism (the standard way to encode
+<b>None</b> (no aberrations) for plain 2D data — astigmatism (the standard way to encode
 depth), coma, spherical, trefoil or a realistic mix, at a few strengths — order-of-magnitude values,
-not calibrated ones. <b>Saddle point</b> and <b>Extended depth</b> stack astigmatism at higher orders
+not calibrated ones. <b>Saddle point</b> and <b>Depth ±1 µm</b>/<b>Depth ±1.3</b> stack astigmatism at higher orders
 to lengthen the depth range over which z is readable, at the cost of precision at focus.
 <b>NA</b> and <b>Wavelength</b> set the objective and the dye. The pupil is turned into an image with
 a chirp-Z transform, which matches an ideal Airy disk out to the edge of the kernel. The refractive
@@ -3832,7 +3845,7 @@ exact but slow FFT phase shift kept for comparison.</p>
 physically modelled blinking, a vectorial PSF, background and a camera noise model — for validating
 and teaching the rest of the pipeline against known-correct answers.</p>
 <p>The top of the panel holds the everyday choices: <b>Structure type</b>, <b>Frames to simulate</b>, <b>Aberration
-preset</b> (Zernike PSF model; <b>None (2D, unaberrated)</b> for 2D data, an astigmatism or extended-depth
+preset</b> (Zernike PSF model; <b>None</b> for 2D data, an astigmatism or extended-depth
 preset for 3D localization — details under Point spread function), <b>Emitter density</b> (a preset; the exact value is under
 Sample) and <b>Physics detail</b>. <b>Frames to simulate</b> has no upper limit: the movie takes 4 bytes per
 pixel per frame in memory (a 5000-frame, 128×128 movie ~330 MB) plus roughly 0.4 kB per blink, so Simulate movie refuses a movie over the memory
@@ -3911,7 +3924,7 @@ the register also makes read noise negligible), and the CRLB's coverage of that 
 0.66 at F² = 1 to 0.93 at F² = 2. Leaving F² at 1 on EMCCD data does not change where the
 molecules land; it makes the reported precision claim about 30% better than the truth.
 `simulation_pxnm` is this panel's own pixel size (kept separate from the
-shared `pxnm` render/load control so **Simulation** is
+shared `pxnm` render/load control so **Simulation 2D-3D SMLM** is
 self-contained); the shared `pxnm` control is synced to it automatically
 after a stack is generated, so the scale bar / a re-run config stay
 consistent. Ground-truth emitter events (`x,y,tStart,tEnd,photonsTotal`) are
@@ -3988,7 +4001,7 @@ single control group in the sidebar.
 
 | id | Label | Type | Min | Max | Step | Default |
 |---|---|---|---|---|---|---|
-| `method` | Fit method | enum | — | — | — | `gaussmle` (options: `phasor`, `phasor3d`, `gaussls`, `gaussmle`, `mle3d`, `gaussmleEll` — UI labels "Phasor 2D", "Phasor 3D", "Gaussian LS 2D", "Gauss MLE spherical", "Gauss MLE elliptical", "Gauss MLE rotated elliptical") |
+| `method` | Fit method | enum | — | — | — | `gaussmle` (options: `phasor`, `phasor3d`, `gaussls`, `gaussmle`, `mle3d`, `gaussmleEll` — UI labels "Phasor 2D", "Phasor 3D", "LSQ 2D", "MLE spherical", "MLE elliptical", "MLE rotated") |
 | `localize3D` | 3D localisation | bool | — | — | — | true (only shown/meaningful for `mle3d`/`gaussmleEll` — see §2/fit) |
 | `fitFirstFrame` | First frame (1-based, inclusive) | number (int) | 1 | — | 1 | 1 |
 | `fitLastFrame` | Last frame (1-based, inclusive) | number (int) | 1 | — | 1 | `Infinity` (blank field — see below) |
@@ -4011,20 +4024,20 @@ here, then run the script, never edit the `.hint` div directly):
 </ul>
 <p><b>Fit method</b> — σ_noise below is the spread of the filtered image, not the PSF width.</p>
 <ul>
-  <li><b>Phasor 2D/3D</b> — closed form, no iteration: the fastest fit (about 2–3× faster per candidate than Gauss MLE spherical on the CPU), though a whole Localize takes about as long, because detection and reading the movie then set the time. No per-localization uncertainty; 3D needs a phasor-magnitude calibration.</li>
-  <li><b>Gaussian LS 2D</b> — ordinary least-squares; slightly better precision than phasor at nearly its speed.</li>
-  <li><b>Gauss MLE spherical</b> (default) — Poisson-optimal, one symmetric σ, reports a real CRLB uncertainty; cost ≈ LS.</li>
-  <li><b>Gauss MLE elliptical</b> / <b>Gauss MLE rotated elliptical</b> — independent σx/σy (axis-aligned, or at a rotation angle) instead of one symmetric σ; see <b>3D localisation</b> below.</li>
+  <li><b>Phasor 2D/3D</b> — closed form, no iteration: the fastest fit (about 2–3× faster per candidate than MLE spherical on the CPU), though a whole Localize takes about as long, because detection and reading the movie then set the time. No per-localization uncertainty; 3D needs a phasor-magnitude calibration.</li>
+  <li><b>LSQ 2D</b> — a Gaussian fitted by ordinary least squares; slightly better precision than phasor at nearly its speed.</li>
+  <li><b>MLE spherical</b> (default) — a Gaussian fitted by maximum likelihood (MLE): Poisson-optimal, one symmetric σ, reports a real CRLB uncertainty; cost ≈ LS.</li>
+  <li><b>MLE elliptical</b> / <b>MLE rotated</b> — the same with independent σx/σy (axis-aligned, or at a rotation angle) instead of one symmetric σ; see <b>3D localisation</b> below.</li>
 </ul>
-<p><b>3D localisation</b> (only shown for the two elliptical methods above) — <b>checked</b> (default): a free rotation angle recovered per emitter, plus z from a loaded calibration, same as <b>Gauss MLE elliptical</b>. <b>Unchecked</b>: a calibration-free fit with no z — for <b>Gauss MLE elliptical</b> this is a plain 2D elliptical fit; for the rotated method the angle is instead fixed to the sSMLM pairing step's own dispersion bearing (Pairing for sSMLM or FRET → Primary angle).</p>
+<p><b>3D localisation</b> (only shown for the two elliptical methods above) — <b>checked</b> (default): a free rotation angle recovered per emitter, plus z from a loaded calibration, same as <b>MLE elliptical</b>. <b>Unchecked</b>: a calibration-free fit with no z — for <b>MLE elliptical</b> this is a plain 2D elliptical fit; for the rotated method the angle is instead fixed to the sSMLM pairing step's own dispersion bearing (Pairing of localisations → Primary angle).</p>
 <p><b>Fit radius 2D</b>/<b>Fit radius 3D</b> set the fit window half-width used for a 2D vs. a genuinely 3D fit respectively — whichever one is relevant switches in automatically as you change method/<b>3D localisation</b>, so there's no separate "current Fit radius" field to keep in sync by hand.</p>
 <p><b>Shape test</b> (MLE methods only, on by default) drops a fit whose shape does not match the Gaussian model: the mean log-likelihood ratio per pixel over the fit window (Smith et al. 2010, Stirling form) must be at least <b>Min. log-lik. ratio</b>. A correct single-emitter fit scores about −0.5 whatever its photons or background, so the default −1 leaves a wide margin; a second emitter reaching into the window, or a PSF the model does not describe, scores far lower. Mostly it removes windows with a neighbour in reach, not pairs closer than a fixed distance. sCMOS read noise (<b>Readout noise σ</b> under Gain, offset &amp; 3D calibration) is allowed for; for an aberrated PSF fitted with a Gaussian (astigmatism, double helix) switch it off. The score is kept as <code>llr</code> in the table and CSV. It assumes photon units: it is greyed out and not applied while Gain is 1 and Camera offset 0, and a camera that is set but wrong makes it skip itself and untick the box (the log says so) rather than dropping every fit.</p>
 <p><b>Detection filter</b> — Wavelet and DoG both band-pass the frame (suppress smooth background, enhance PSF-sized spots); candidates are local maxima above <b>k·σ_noise</b> (of equal neighbouring pixels, as in a saturated spot, only one counts). The three filters respond very differently, so <b>re-tune the threshold</b> when switching between them.</p>
 <p><b>Noise estimate</b> (Wavelet and DoG) — <b>Mean and SD</b> (default) takes background and σ_noise from all filtered pixels, spots included, so many or bright spots raise the threshold and dim ones are missed. <b>Median</b> uses the median and the lower half of the distribution, which spots hardly change: more dim spots in crowded frames. Start at k = 5 (with <b>Temporal median filtering</b> at 7) and compare. In a frame with a small bright area it also finds the outline of that area.</p>
 <ul>
-  <li><b>Wavelet (B-spline)</b> (default) — the à trous cubic-B-spline wavelet used by ThunderSTORM: no σ (scale is fixed by the wavelet levels), roughly 2× faster to filter, and the recommended choice.</li>
-  <li><b>DoG band-pass</b> — a difference of Gaussians whose scale is tuned by σ_PSF; its <b>Exact band-pass</b> option replaces the fast box approximation of the background with a true Gaussian (~2× slower, but exactly reproducible — on the GATTA-PAINT test stack it changes 0.38% of detections).</li>
-  <li><b>Uniform box filter</b> — a difference of two box (uniform) averages sized off σ_PSF, following Huang, Schwartz, Byars &amp; Lidke (2011); unlike the other two it thresholds on a plain <b>intensity</b> value, not k·σ_noise, so its default (25) needs re-tuning to your camera's counts.</li>
+  <li><b>Wavelet</b> (default) — the à trous cubic-B-spline wavelet used by ThunderSTORM: no σ (scale is fixed by the wavelet levels), roughly 2× faster to filter, and the recommended choice.</li>
+  <li><b>DoG</b> — a band-pass made of a difference of Gaussians whose scale is tuned by σ_PSF; its <b>Exact band-pass</b> option replaces the fast box approximation of the background with a true Gaussian (~2× slower, but exactly reproducible — on the GATTA-PAINT test stack it changes 0.38% of detections).</li>
+  <li><b>Uniform box</b> — a difference of two box (uniform) averages sized off σ_PSF, following Huang, Schwartz, Byars &amp; Lidke (2011); unlike the other two it thresholds on a plain <b>intensity</b> value, not k·σ_noise, so its default (25) needs re-tuning to your camera's counts.</li>
 </ul>
 <p><b>Temporal median filtering</b> (FTM) is a per-pixel background correction — for a given frame, each pixel's value across a <b>window</b> of nearby frames (centred on that frame; clamped, not shrunk, at the very first/last few frames, so every frame still gets a full-width window) has its <b>median</b> subtracted — a robust estimate of that pixel's slowly-varying background at this point in time. Since a blinking emitter occupies far less than half the window at any one pixel, the median tracks the background, not the signal, so what's left after subtraction is mostly signal above background. Checking this box:</p>
 <ul>
@@ -4259,7 +4272,8 @@ Rieger, <a href="https://arxiv.org/abs/1611.05654" target="_blank" rel="noopener
 no separate calibration acquisition needed. Tiles a sample of frames, measures mean signal vs.
 high-spatial-frequency (noise-only) variance per tile, and fits gain/offset by linear regression, and
 draws a diagnostic signal-vs-noise-variance scatter + fitted line (R²) on the raw panel so the underlying
-linearity assumption can be checked visually rather than trusted blindly. <b>Estimate</b> also
+linearity assumption can be checked visually rather than trusted blindly. Tiles far from the line (hot
+pixels, saturation) are left out of the fit and drawn in grey. <b>Estimate</b> also
 fills in <b>Gain</b> and <b>Camera offset</b> under Localisation; <b>Get estimate</b>, underneath those
 two fields, does exactly the same. The replaced values are written to the log. For an EMCCD, set
 <b>Excess noise F²</b> under Localisation (to 2) first: the movie alone gives the gain divided by F², and
@@ -4299,12 +4313,15 @@ acceleration</b> or sample fewer frames (50 can give the same gain on clean data
 </ul>
 <!-- /HINT:calibration -->
 
-Implementation detail of the gain and offset estimate beyond the popup above: tiles are pooled and robustly
-outlier-clipped (Tukey fences on `noisevar`, `pcfoClipPoints()` — a single
-dead/saturated/masked tile can otherwise dominate an ordinary least-squares
-fit) before a plain OLS linear regression (`pcfoRegress()`): the slope gives
-gain, the intercept (combined with `pcfoRnstd`) gives offset. A leave-one-out
-jackknife over the pooled points gives a rough ± uncertainty on both. The
+Implementation detail of the gain and offset estimate beyond the popup above: tiles are pooled and
+fitted by plain least squares without the tiles that don't belong to the line
+(`pcfoRegress()`): starting from the median slope of random pairs of tiles,
+tiles further than 5 robust standard deviations from the line, relative to the
+noise expected at their signal, are dropped and the line is fitted again until
+nothing changes. A tile is never dropped for being brighter than the others: in a
+dim field of view the few bright tiles determine the slope. The slope gives
+gain, the intercept (combined with `pcfoRnstd`) gives offset; R² and the
+± (standard error, leave-one-out jackknife) refer to the tiles used. The
 diagnostic scatter (`drawPcfoPlot()`, the same left-panel-plot pattern as
 calibration/FRC/NeNA curves) logs a low-linearity warning when R² < 0.3 (too
 low a photon count is the most common cause; saturation, non-uniform
@@ -4340,9 +4357,9 @@ headless equivalent.
 
 <!-- HINT:render -->
 <ul>
-  <li><b>Render as</b> — <b>Bitmap</b> (default) renders one image at the <b>Magnification</b> and enlarges it when you zoom in; <b>Point cloud</b> redraws the localizations in view at screen resolution whenever you pan or zoom, so the image stays sharp at any zoom level, at some cost per view and about 36 bytes per localization (24 on the GPU). With <b>Use GPU acceleration</b> the point cloud follows the view live; without it, it is redrawn shortly after the view settles and the previous image is shown scaled until then. At one screen pixel per reconstruction pixel both look the same, and the brightness scale is the bitmap's, taken over the whole image, so it does not change while zooming. <b>Save plot/image</b>, the line profile, the crop tool, the tilt/rotate view and command-line runs always use the bitmap. During <b>Localize</b> the reconstruction updates as a point cloud of the localizations found so far (pan and zoom work as after the Run) and no bitmap is made until the Run ends, so the Run is not slowed down; meanwhile its brightness scale is estimated from a sample of the image's pixels, and Save plot/image and the line profile use the point cloud. A point cloud draws <b>Precision (fast/dithered)</b> like <b>Localization precision</b>.</li>
+  <li><b>Render as</b> — <b>Bitmap</b> (default) renders one image at the <b>Magnification</b> and enlarges it when you zoom in; <b>Point cloud</b> redraws the localizations in view at screen resolution whenever you pan or zoom, so the image stays sharp at any zoom level, at some cost per view and about 36 bytes per localization (24 on the GPU). With <b>Use GPU acceleration</b> the point cloud follows the view live; without it, it is redrawn shortly after the view settles and the previous image is shown scaled until then. At one screen pixel per reconstruction pixel both look the same, and the brightness scale is the bitmap's, taken over the whole image, so it does not change while zooming. <b>Save plot/image</b>, the line profile, the crop tool, the tilt/rotate view and command-line runs always use the bitmap. During <b>Localize</b> the reconstruction updates as a point cloud of the localizations found so far (pan and zoom work as after the Run) and no bitmap is made until the Run ends, so the Run is not slowed down; meanwhile its brightness scale is estimated from a sample of the image's pixels, and Save plot/image and the line profile use the point cloud. A point cloud draws <b>Dithered</b> like <b>Precision</b>.</li>
   <li><b>Max points drawn (millions)</b> (point cloud) — with more localizations in view, a fixed random subset of this many million is drawn, each weighted so the total brightness stays the same; the subset does not change while you pan, and zooming in brings back every localization once fewer are in view.</li>
-  <li><b>Render mode</b> — <b>Fixed blur</b> (default) applies one uniform blur over the whole reconstruction, controlled by <b>Render blur σ_render</b> below (which only appears in this mode) — cost scales with the buffer's own area, not the number of localizations. <b>Localization precision</b> instead renders each localization as its own Gaussian, pixel-integrated so its total mass is conserved regardless of how small the fitted precision is (even a sigma well under 1 super-resolution pixel correctly concentrates almost all of its weight into the one pixel containing the true position, rather than being lost) — the more scientifically informative choice, but slower on a very large/dense dataset since cost scales with localization count. An unrealistically tiny fitted precision (most commonly from an uncalibrated Gain/Camera offset, which distorts the photon count the precision estimate is derived from) is still a sign the underlying calibration is off, even though it no longer breaks the render itself. <b>Live streaming</b> switches this to <b>Localization precision</b> automatically when a session starts (still changeable by hand afterward). <b>Precision (fast/dithered)</b> is a much faster stochastic approximation of the same per-localization-Gaussian idea, best suited to very large/dense datasets where the exact per-localization rendering gets slow — it looks grainier on sparse data, so it isn't the default either.</li>
+  <li><b>Render mode</b> — <b>Fixed blur</b> (default) applies one uniform blur over the whole reconstruction, controlled by <b>Render blur σ_render</b> below (which only appears in this mode) — cost scales with the buffer's own area, not the number of localizations. <b>Precision</b> instead renders each localization as its own Gaussian, as wide as its localization precision and pixel-integrated so its total mass is conserved regardless of how small the fitted precision is (even a sigma well under 1 super-resolution pixel correctly concentrates almost all of its weight into the one pixel containing the true position, rather than being lost) — the more scientifically informative choice, but slower on a very large/dense dataset since cost scales with localization count. An unrealistically tiny fitted precision (most commonly from an uncalibrated Gain/Camera offset, which distorts the photon count the precision estimate is derived from) is still a sign the underlying calibration is off, even though it no longer breaks the render itself. <b>Live streaming</b> switches this to <b>Precision</b> automatically when a session starts (still changeable by hand afterward). <b>Dithered</b> is a much faster stochastic approximation of the same per-localization-Gaussian idea, best suited to very large/dense datasets where the exact per-localization rendering gets slow — it looks grainier on sparse data, so it isn't the default either.</li>
   <li><b>Colour map</b> — Inferno/Viridis are perceptually uniform; Fire is the classic SMLM look.</li>
   <li><b>Display max</b> clips the brightest pixels so a single hot spot can't dim the rest.</li>
   <li><b>Colour by depth (z)</b> (3D results) sets each pixel's hue from the mean z and its brightness from density; <b>z min / z max</b> set the colour range and render anything outside it black — narrow the window to optically section through the volume. After clicking <b>Pair &amp; plot sSMLM</b>, this same toggle reads "Colour by distance (sSMLM)" and colours by inter-order spectral distance instead of real z.</li>
@@ -4571,22 +4588,22 @@ the corrected result's own precision/resolution).
 <ul>
   <li><b>Average # of frames</b> is shared by AIM and Cross correlation — smaller segments track faster drift more closely but are noisier to estimate.</li>
   <li><b>AIM</b>'s own settings, shown only when it's selected: <b>Search radius (nm)</b> must exceed the drift increment per segment — shrink the segment for faster drift; <b>Correct z too (3D)</b> then estimates the z drift in the same way, comparing z only between localizations at the same x/y position (3D results only). Segments with few localizations compared with the others, such as frames before the laser came on, are pooled with their neighbours.</li>
-  <li><b>Cross correlation</b> has no additional settings of its own — no search radius (the whole frame is searched via FFT) and no z (a raw camera frame has no separate z channel to correlate against).</li>
+  <li><b>Cross correlation</b> (<b>Cross-corr.</b>) has no additional settings of its own — no search radius (the whole frame is searched via FFT) and no z (a raw camera frame has no separate z channel to correlate against).</li>
   <li><b>COMET</b> (experimental; Reinkensmeier et al., bioRxiv 2026) maximises the overlap of all localizations over time windows of <b>Frames per window</b>, in x, y and z at once, and stays stable with only a few tens of localizations per window, where AIM does not. <b>Max drift (nm)</b> must exceed the total drift of the whole acquisition, peak to peak (not AIM's per-segment search radius — too small a value gives a poor, noisy result and the log warns); <b>Min localizations per window</b> merges short windows until each holds that many (about 250 or more keeps the curve smooth); <b>Smoothing (windows)</b> averages the drift over that many neighbouring windows (1 = off; smooth drift gains a lot, fast drift is blurred); <b>Final length scale (nm)</b> should match the localization precision (empty, "auto", = estimated from it); <b>Max pairs (millions)</b> caps the work and memory (a random share of the localizations is used above it). Slower than AIM on the CPU (seconds rather than a fraction of a second); the GPU brings it close.</li>
-  <li><b>DME</b> (experimental; Cnossen et al., <i>Opt. Express</i> 2021) maximises a bound on the entropy of all drift-corrected localizations (2D). <b>Temporal model</b>: <b>Fixed bins</b> (default) is the classic DME (one spline knot per <b>Frames per bin</b>; empty = about 20 000 localizations per bin). <b>Learned temporal prior</b> measures the drift of short segments and smooths them with a small trained network; the segment length (1–192 frames), plain bins, or (with at least 30 localizations per frame) a drift value per frame without prior, whichever fits best, is chosen from the data by fitting one half of the field and scoring the other half, so it adapts to fast drift (vibration, steps) when the data support it and falls back to bins when they do not; on real data it can add a few nm of fast drift that the data do not support, so check it against Fixed bins. Uses the localization precision as kernel width; much faster with <b>Use GPU acceleration</b> (without it, at most 300 000 localizations are used).</li>
-  <li>Each run re-estimates from scratch, so settings can be swept and compared, and any method can be tried on the same result.</li>
+  <li><b>DME</b> (experimental; Cnossen et al., <i>Opt. Express</i> 2021) maximises a bound on the entropy of all drift-corrected localizations (2D). <b>Temporal model</b>: <b>Fixed bins</b> (default) is the classic DME (one spline knot per <b>Frames per bin</b>; empty = about 20 000 localizations per bin). <b>Learned prior</b> measures the drift of short segments and smooths them with a small trained network; the segment length (1–192 frames), plain bins, or (with at least 30 localizations per frame) a drift value per frame without prior, whichever fits best, is chosen from the data by fitting one half of the field and scoring the other half, so it adapts to fast drift (vibration, steps) when the data support it and falls back to bins when they do not; on real data it can add a few nm of fast drift that the data do not support, so check it against Fixed bins. Uses the localization precision as kernel width; much faster with <b>Use GPU acceleration</b> (without it, at most 300 000 localizations are used).</li>
+  <li>Each run re-estimates from scratch, so settings can be swept and compared, and any method can be tried on the same result. Table filters and merged repeats are applied again to the corrected positions. Tracks keep their links and get a new D; the log asks for a new <b>Track</b>.</li>
   <li><b>Show drift</b> plots drift vs. frame by default; a small toggle in the raw panel's own title bar ("Show x/y path") switches to a single x/y trajectory instead, coloured by frame (time) using the current reconstruction colour map.</li>
 </ul>
 <ul>
   <li><b>NeNA</b> estimates the mean per-localization precision from the nearest-neighbour distance distribution — data-driven, and the honest single number for the phasor fit (which has no per-localization uncertainty). It assumes the labelled structure is <b>static</b>: consecutive-frame displacements must be localization error, not motion. A <b>diffusing probe</b> — e.g. Nile Red and similar solvatochromic dyes that partition into and move within membranes — adds diffusion to the distance and <b>inflates σ</b>. Fixed-target methods like <b>DNA-PAINT</b> (imager binding a static docking strand, as in the GATTAquant nanorulers) satisfy the assumption.</li>
-  <li><b>FRC</b> reports image resolution at the <b>1/7</b> threshold by splitting the localisations into two halves and correlating their images over Fourier rings. <b>FRC halves</b> sets how: <b>Blocks of frames</b> (default) puts whole blocks of 500 frames (shorter in movies under 10 000 frames) into one half or the other, so a molecule that stays on for several frames is not compared with itself; <b>Random localizations</b> splits every localization by itself, which, without linking, reports a better resolution the longer the molecules stay on. <b>Link repeats for FRC</b> (on by default) first merges the detections of a molecule in successive frames (up to 3 dark frames, within 3 × the localization precision) into one event; without it, a few molecules that stay on or stick to the surface can make the whole field look better resolved than it is. Compare only values made with the same settings. It works on the whole field of view, however large: the field is analysed in tiles of a few µm whose correlations are added up, so the result is an average over the field (crop to get the value of one region)</li>
+  <li><b>FRC</b> reports image resolution at the <b>1/7</b> threshold by splitting the localisations into two halves and correlating their images over Fourier rings. <b>FRC halves</b> sets how: <b>Frame blocks</b> (default) puts whole blocks of 500 frames (shorter in movies under 10 000 frames) into one half or the other, so a molecule that stays on for several frames is not compared with itself; <b>Random locs</b> splits every localization by itself, which, without linking, reports a better resolution the longer the molecules stay on. <b>Link repeats for FRC</b> (on by default) first merges the detections of a molecule in successive frames (up to 3 dark frames, within 3 × the localization precision) into one event; without it, a few molecules that stay on or stick to the surface can make the whole field look better resolved than it is. Compare only values made with the same settings. It works on the whole field of view, however large: the field is analysed in tiles of a few µm whose correlations are added up, so the result is an average over the field (crop to get the value of one region)</li>
   <li><b>FRC in z too (3D)</b> (results with z; a few seconds longer) adds the <b>axial</b> resolution, from the frequencies within 20° of the z axis, and the <b>FSC</b> (Fourier shell correlation), one number for all directions together. For astigmatic data the axial value is several times the lateral one; quote lateral and axial, as the FSC hides that difference. Localizations at the edge of the z calibration are left out.</li>
 </ul>
 <p>FRC folds in labelling density and drift while NeNA does not, so reporting both is diagnostic (they disagree when drift remains). Results go to the Log — run localisations first.</p>
 <p><i>NeNA and FRC are new in 0.8.0 and still <b>experimental</b> — cross-check against established tools before relying on the numbers.</i></p>
 <!-- /HINT:drift -->
 
-### Pairing for sSMLM or FRET settings (`sSMLM`) {#ssmlm-params}
+### Pairing of localisations settings (`sSMLM`) {#ssmlm-params}
 
 Spectrally resolved SMLM, diffraction-grating pair finding.
 
@@ -4594,9 +4611,9 @@ Spectrally resolved SMLM, diffraction-grating pair finding.
 
 | id | Label | Type | Min | Max | Step | Default |
 |---|---|---|---|---|---|---|
-| `sSmlmDistMin` | sSMLM pair distance min (nm) | number | 0 | 10000 | 50 | 2200 |
-| `sSmlmDistMax` | sSMLM pair distance max (nm) | number | 0 | 10000 | 50 | 2800 |
-| `sSmlmBgProfile` | Background profile | enum (`rect`, `circle`) | — | — | — | `rect` |
+| `sSmlmDistMin` | Pair distance min (nm) | number | 0 | 10000 | 50 | 2200 |
+| `sSmlmDistMax` | Pair distance max (nm) | number | 0 | 10000 | 50 | 2800 |
+| `sSmlmBgProfile` | Field of view shape | enum (`rect`, `circle`) | — | — | — | `rect` |
 | `sSmlmAngleCenter` | sSMLM pair primary angle (deg) | number | -180 | 180 | 1 | 0 |
 | `sSmlmAngleTol` | sSMLM pair angle tolerance (± deg) | number | 0 | 90 | 1 | 5 |
 | `sSmlmMinNeighbours` | Remove stray pairs (min. neighbours) (0 = off) | number | 0 | 1000 | 1 | 0 |
@@ -4607,12 +4624,12 @@ Spectrally resolved SMLM, diffraction-grating pair finding.
 `.hint` div directly):
 
 <!-- HINT:sSMLM -->
-<p>Pairs 0th/1st-order localizations from a diffraction grating placed in the emission path — each emitter appears twice per frame, offset by a wavelength-dependent distance at a <b>fixed, known bearing</b> (not just orientation — <b>Primary angle</b> is a genuine direction, e.g. 0° always means the 1st order sits to the same side of every 0th order in the image). A point qualifies as a 0th order only if it has a candidate on that bearing AND no candidate on the opposite bearing (which would mean it's more likely someone else's 1st order) — this needs no brightness signal, since real data shows brightness alone doesn't reliably tell 0th from 1st order here. The paired position is the <b>0th order's own</b> — undispersed, so its centroid is the true emitter position — not the midpoint between the two (that would blur position by up to half the per-emitter spectral offset). The inter-order distance is stored in its own <b>dist</b> field (never <b>z</b> — kept independent so a future 3D-fit result could carry real depth and spectral distance at once), so the depth-coding render option (Rendering → Colour by depth/distance) shows it directly as a wavelength proxy with no other change needed. The 1st order's own raw position and the pair's own directed bearing are also kept, as <b>x2</b>/<b>y2</b>/<b>pairAngle</b> — a pair's full geometry, not just distance and the 0th order's own position. Localizations that don't find an unambiguous pair within the window are dropped from the result entirely.</p>
-<p>Localizing with <b>Gauss MLE rotated elliptical</b> first (Fit method, above — <b>3D localisation</b> unchecked fixes its angle to Primary angle below, exactly this section's own bearing) gives BOTH orders a genuine per-axis σx/σy after <b>Pair &amp; plot sSMLM</b>, instead of the single symmetric-σ proxy (<code>sigma1st</code>) every other method reports for the spectrally-smeared 1st order.</p>
-<p><b>Background profile</b> (Rectangle/Circle, default Rectangle) is the shape Preview pairs' own automatic distance fit assumes for the region the localizations occupy, when modelling the "random unpaired pairs" background — a rectangular camera FOV and a circular field-stop/aperture are both real optical setups, and which one applies isn't reliably guessable from the point cloud alone, so it's a plain choice rather than auto-detected. Changing it re-fits automatically once a fit already exists, rather than just clearing the old one. See <a href="https://websmlm.readthedocs.io/en/latest/content/09-references-further-reading.html" target="_blank" rel="noopener">References &amp; further reading</a> for the two background formulas' own citations.</p>
+<p>Pairs 0th/1st-order localizations from a diffraction grating placed in the emission path — each emitter appears twice per frame, offset by a wavelength-dependent distance at a <b>fixed, known bearing</b> (not just orientation — <b>Primary angle</b> is a genuine direction, counted counter-clockwise as you see the image: 0° = the 1st order lies to the right of the 0th order, 90° = above it). A point qualifies as a 0th order only if it has a candidate on that bearing AND no candidate on the opposite bearing (which would mean it's more likely someone else's 1st order) — this needs no brightness signal, since real data shows brightness alone doesn't reliably tell 0th from 1st order here. The paired position is the <b>0th order's own</b> — undispersed, so its centroid is the true emitter position — not the midpoint between the two (that would blur position by up to half the per-emitter spectral offset). The inter-order distance is stored in its own <b>dist</b> field (never <b>z</b> — kept independent so a future 3D-fit result could carry real depth and spectral distance at once), so the depth-coding render option (Rendering → Colour by depth/distance) shows it directly as a wavelength proxy with no other change needed. The 1st order's own raw position and the pair's own directed bearing are also kept, as <b>x2</b>/<b>y2</b>/<b>pairAngle</b> — a pair's full geometry, not just distance and the 0th order's own position. Localizations that don't find an unambiguous pair within the window are dropped from the result entirely.</p>
+<p>Localizing with <b>MLE rotated</b> first (Fit method, above — <b>3D localisation</b> unchecked fixes its angle to Primary angle below, exactly this section's own bearing) gives BOTH orders a genuine per-axis σx/σy after <b>Pair &amp; plot sSMLM</b>, instead of the single symmetric-σ proxy (<code>sigma1st</code>) every other method reports for the spectrally-smeared 1st order.</p>
+<p><b>Field of view shape</b> (Rectangle/Circle, default Rectangle) is used only by the automatic fit of <b>Preview pairs</b>. Two unrelated localizations also have a distance, and how often each distance occurs by chance depends on the area the localizations fill: a full camera frame or a round field stop. The fit subtracts these random pairs to find the peak of the real ones. The choice hardly matters as long as the field is much larger than the pair distance. Changing it fits again. See <a href="https://websmlm.readthedocs.io/en/latest/content/09-references-further-reading.html" target="_blank" rel="noopener">References &amp; further reading</a> for the two background formulas' own citations.</p>
 <p><b>Remove stray pairs (min. neighbours)</b> and <b>Neighbour distance (nm)</b> are for sSMLM of <b>STORM or DNA-PAINT data</b>. They remove stray pairs: two unrelated localizations that happen to lie at the right distance and angle. Such pairs are spread at random, while real ones pile up on the structure, which is sampled many times. A pair stays only if at least that many other pairs, from all frames together, lie within the distance. <b>0</b> (default) switches the filter off; 3 to 7 pairs within 100 nm is a good start. The log says how many pairs were kept. If real, sparse parts of the structure disappear, lower the number or raise the distance. For sparse targets with few blinks each, leave it at 0. Two limits: a chance pair on top of the structure stays, and a molecule that blinks many times in one place counts as its own neighbour. Correct the drift before pairing, because drift spreads the pairs out. Pairing for smFRET does not use the filter.</p>
-<p><b>Preview pairs</b> computes the candidate pool AND immediately fits it (no separate button needed — Distance min/max/Primary angle/Angle tolerance below are filled in automatically, so they already reflect this dataset's own real peak instead of generic defaults): Distance min/max from a fitted background-plus-Gaussian-signal model (<b>Background profile</b> picks whether the background assumes a rectangular or circular region), Primary angle/Angle tolerance from the angle histogram's own peak (its half-max width) — all four are starting points you can still widen by hand; changing <b>Background profile</b> re-fits automatically too. <b>Show histograms</b> draws the underlying data: a distance histogram (every candidate pair in range, any angle) by default, or a polar (rose) angle histogram restricted to the current distance window via the toggle next to the raw panel's own title (labelled <b>Distances</b>/<b>Angles</b>, whichever it would switch to). Both histograms are accumulated across ALL frames (only same-frame localizations are ever compared to each other — the accumulation just pools every frame's own candidates into one plot); both also overlay their own fitted curve. Narrow the fields further by typing, or by dragging the marker lines directly on either plot (two vertical lines on <b>Distances</b>; a magenta Primary-angle line plus two red tolerance lines, rotating around the origin, on <b>Angles</b>) — then click <b>Pair &amp; plot sSMLM</b> to commit.</p>
-<p><b>Pair &amp; plot sSMLM</b> replaces the current localizations with one row per accepted pair (refuses if the current result already has real 3D <b>z</b> from an astigmatic fit method, or is already-paired output) and switches the reconstruction's own Colour map to the HSV (blue loop) scheme automatically. <b>Unpair</b> restores the original, unpaired localizations, AND restores whichever Colour map was selected before Pair switched it — not left on HSV (blue loop) regardless of what it replaced.</p>
+<p><b>Preview pairs</b> computes the candidate pool AND immediately fits it (no separate button needed — Pair distance min/max/Primary angle/Angle tolerance below are filled in automatically, so they already reflect this dataset's own real peak instead of generic defaults): Pair distance min/max from a fitted background-plus-Gaussian-signal model (<b>Field of view shape</b> picks whether the background assumes a rectangular or circular region), Primary angle/Angle tolerance from the angle histogram's own peak (its half-max width) — all four are starting points you can still widen by hand; changing <b>Field of view shape</b> re-fits automatically too. <b>Show histograms</b> draws the underlying data: a distance histogram (every candidate pair in range, any angle) by default, or a polar (rose) angle histogram restricted to the current distance window via the toggle next to the raw panel's own title (labelled <b>Distances</b>/<b>Angles</b>, whichever it would switch to). Both histograms are accumulated across ALL frames (only same-frame localizations are ever compared to each other — the accumulation just pools every frame's own candidates into one plot); both also overlay their own fitted curve. Narrow the fields further by typing, or by dragging the marker lines directly on either plot (two vertical lines on <b>Distances</b>; a magenta Primary-angle line plus two red tolerance lines, rotating around the origin, on <b>Angles</b>) — then click <b>Pair &amp; plot sSMLM</b> to commit.</p>
+<p><b>Pair &amp; plot sSMLM</b> replaces the current localizations with one row per accepted pair (refuses if the current result already has real 3D <b>z</b> from an astigmatic fit method, or is already-paired output) and switches the reconstruction's own Colour map to the HSV (loop) scheme automatically. <b>Unpair</b> restores the original, unpaired localizations, AND restores whichever Colour map was selected before Pair switched it — not left on HSV (loop) regardless of what it replaced.</p>
 <p><i>2-point pairs only (0th+1st) for now — multi-order chaining is not yet implemented, see <code>docs/REFACTOR_PLAN.md</code>.</i> Ported from <a href="https://github.com/HohlbeinLab/sSMLMAnalyzer" target="_blank" rel="noopener">HohlbeinLab/sSMLMAnalyzer</a> — see <a href="https://websmlm.readthedocs.io/en/latest/content/09-references-further-reading.html" target="_blank" rel="noopener">References &amp; further reading</a>.</p>
 <!-- /HINT:sSMLM -->
 
@@ -4623,7 +4640,7 @@ the deposited reference dataset's own grating dispersion
 (`experimental_data/sSMLM_Fig2_locs.csv`) — a different setup's dispersion
 sits elsewhere, so don't trust these blind. **Preview pairs** fetches
 candidates over a WIDE, fixed scan — distance 0–6000 nm (wider still if
-Distance max is already past that) at any angle — ignoring the
+Pair distance max is already past that) at any angle — ignoring the
 Distance/Angle fields entirely. The **Distances** view reuses the table
 module's own `computeHist()`/`drawHistogram()` (fed candidate values
 instead of a table column); the **Angles** view renders as a dedicated
@@ -4633,13 +4650,13 @@ poorly (see below). **Show histograms** (one button, merging what used to
 be two —
 a toggle next to the raw panel's own title, labelled **Distances** or
 **Angles**, switches between the two views; **Distances** shown first)
-plots the full wide scan with the *currently configured* Distance min/max
+plots the full wide scan with the *currently configured* Pair distance min/max
 overlaid as vertical reference lines (read live, so editing the fields
 and re-clicking moves the lines without a fresh Preview) — showing the
 whole distance picture, not just whatever's inside the window, makes it
 visible whether the window is actually sitting on the real peak. On the
 **Distances** view, those two lines are directly draggable (hover turns the
-cursor into a resize arrow) — dragging one live-updates the Distance min/
+cursor into a resize arrow) — dragging one live-updates the Pair distance min/
 max field and redraws the histogram continuously, only firing the field's
 own `change` event (and whatever else reacts to it) once on release, not
 on every pointer move. The
@@ -4672,27 +4689,28 @@ limit — but its own three marker lines ARE draggable, see below.) Both histogr
 candidates across every frame in the stack (never cross-frame pairs) —
 one pooled plot, not one frame's worth. **Preview pairs**' own automatic
 fit (there is no separate "Fit" button — see the hint above) sets BOTH
-windows the moment it runs, and re-runs whenever **Background profile**
-changes too. Distance min/max come from a two-component mixture
+windows the moment it runs, and re-runs whenever **Field of view shape**
+changes too. Pair distance min/max come from a two-component mixture
 fit against the (always-wide) distance histogram: a theoretical
 **background** term — the closed-form PDF of the distance between two
 independent, uniformly random, unpaired points confined to the region the
-localizations actually occupy (a rectangle or a circle, per **Background
-profile**; see [§9](#9-references-further-reading) for the Philip 2007/
+localizations actually occupy (a rectangle or a circle, per **Field of
+view shape**; see [§9](#9-references-further-reading) for the Philip 2007/
 MathWorld citations) — plus a **Gaussian signal** term on top, the real
 distance between an emitter's spectrally-split 0th/1st-order images. Fit
 via Levenberg-Marquardt (only 4 free parameters — the background shape's
 own size is derived from the localization bounding box, not fit), it sets
-Distance min/max to the fitted peak ±3σ (a generous starting window, not a
+Pair distance min/max to the fitted peak ±3σ (a generous starting window, not a
 real-data-validated constant the way the angle half-max-doubling below
 is — clamped by whichever is tighter of a fixed 10000 nm ceiling or the
 localization bounding box's own diagonal, since no two localizations can
 be farther apart than that) and overlays the fitted curve on the distance
-histogram itself. **Distance min/max are capped at 10000 nm** — a fixed
+histogram itself. Without a peak (a fitted window wider than half of the scanned range) the
+fields stay as they are and the log says so; a peak so weak that it can be chance is used, with a warning to check it. **Pair distance min/max are capped at 10000 nm** — a fixed
 ceiling matching a diffraction-grating or wedge-prism setup's own
 sub-µm-to-few-µm dispersion; a dual-view/image-splitter TIRF rig, whose
 donor/acceptor channels sit tens of micrometers apart on the same sensor,
-needs **Pairing method: Via channel matching** instead (no such cap) —
+needs **Pairing method: Channels** instead (no such cap) —
 this histogram-based method's own wide diagnostic scan (**Preview
 pairs**, which always covers at least 6000 nm or the current Distance
 max, whichever is larger) is tuned for the small-separation case, and
@@ -4707,7 +4725,7 @@ Gaussian fit, matching the bar this app's other auxiliary estimates like
 PCFO/NeNA set), still usually conservative, meant as a starting point you
 can widen further by hand rather than a final answer. Both histograms
 also overlay the currently configured window: the distance histogram
-draws vertical Distance min/max marker lines; the angle plot draws three
+draws vertical Pair distance min/max marker lines; the angle plot draws three
 dashed lines through the origin — a magenta one at Primary angle itself,
 and two red ones at Primary angle ± Angle tolerance — each a full
 diameter, so the red pair together bound the accepted wedge on both sides
@@ -4762,26 +4780,26 @@ for the first implementation.
 <!-- HINT:smfret -->
 <p>Single-molecule FRET (donor/acceptor pair analysis), <b>experimental</b> and early — v1 is the first two steps: finding real emitter positions, then reading out their intensity over time.</p>
 <p><b>Analyse FRET</b> (default checked, right below <b>Average # of frames</b>) makes explicit that this module also works as a plain time-traces tool, not only a FRET one — unticking it disables/greys out <b>Pair DD + DA</b> (the one control that only makes sense once a real donor/acceptor pair is wanted); <b>Localize SOI</b>, <b>Get traces</b> and <b>Plot/Save traces</b> all stay fully usable regardless. With <b>Alternating-laser excitation</b> on and <b>Analyse FRET</b> off, <b>Get traces</b> still plots real <b>DD</b> and <b>AA</b> — there's just no donor→acceptor pair to derive an E/S value from, so the <b>E(S) histogram</b> stays unavailable, same as for any other unpaired result.</p>
-<p><b>Alternating-laser excitation</b> (default unchecked) is for movies where the excitation laser alternates frame-by-frame (ALEX) — checking it reveals <b>First frame</b>, picking whether the movie's own first frame is a direct donor- or direct acceptor-excitation frame. This also affects the <b>Data projection</b> view (shown before any Localize/Calibration result exists) and smFRET's own <b>SOI composite</b> (once Localize SOI has run) the same way: both share one toggle next to the panel title (named for whichever channel it would switch to) that averages only the even- or only the odd-indexed frames instead of the whole movie, so the two excitation channels can be inspected — or localized — separately. Checking this box after a composite already exists recomputes it automatically.</p>
-<p><b>Localize SOI</b> averages the first <b>Average # of frames</b> frames (from frame 1) into one stable composite — real molecule positions stay bright and stack up in an average the way transient noise doesn't — then detects and fits each real emitter ROI once on that composite, the same "average, then detect once" approach <b>3D calibration</b>'s own <b>Fix bead x,y</b> uses. Uses the current detection/fit settings (Localisation). Results ("sites of interest", SOI) are shown in the reconstruction panel: ROI boxes + fit crosshairs over the composite image, not a real reconstruction — and also become the current result everywhere else (<b>View data/filtering</b>, <b>Save data</b>, and <b>Pairing for sSMLM or FRET</b>'s own <b>Preview pairs</b>/<b>Pair &amp; plot sSMLM</b>, useful for pairing a donor/acceptor SOI candidate the same way sSMLM pairs a 0th/1st order — see <b>Pair DD + DA</b> below for a shortcut that does this from right here), replacing whatever the current result was before. <b>Fix sites of interest (SOI)</b> is checked automatically once sites are found — it's a status flag, not something you need to check by hand — and unchecking it discards the sites, that result, and both panels return to normal. Loading a different movie does NOT uncheck it by itself (only Localize SOI itself has any real consequence for it). With <b>Alternating-laser excitation</b> checked, the log line also breaks the total down by channel: it reports the candidate count on the channel just localized AND runs a second, on-demand detect+fit pass on the OTHER channel purely to report its own independent count too (no pairing has run yet at this point, so there's no real donor/acceptor IDENTITY to split by — see below).</p>
+<p><b>Alternating-laser excitation</b> (default unchecked) is for movies where the excitation laser alternates frame-by-frame (ALEX) — checking it reveals <b>First frame</b>, picking whether the movie's own first frame is a direct donor- or direct acceptor-excitation frame. This also affects the <b>Data projection</b> view (shown before any Localize/Calibration result exists) and smFRET's own <b>SOI composite</b> (once Localize SOI has run) the same way: both share one toggle next to the panel title (named for whichever channel it would switch to) that averages only the even- or only the odd-indexed frames instead of the whole movie, so the two excitation channels can be inspected — or localized — separately. Once sites of interest exist, changing this box or <b>First frame</b> runs <b>Localize SOI</b> again: sites, pairs and traces found with the other setting are dropped.</p>
+<p><b>Localize SOI</b> averages the first <b>Average # of frames</b> frames (from frame 1) into one stable composite — real molecule positions stay bright and stack up in an average the way transient noise doesn't — then detects and fits each real emitter ROI once on that composite, the same "average, then detect once" approach <b>3D calibration</b>'s own <b>Fix bead x,y</b> uses. Uses the current detection/fit settings (Localisation). Results ("sites of interest", SOI) are shown in the reconstruction panel: ROI boxes + fit crosshairs over the composite image, not a real reconstruction — and also become the current result everywhere else (<b>View data/filtering</b>, <b>Save data</b>, and <b>Pairing of localisations</b>' own <b>Preview pairs</b>/<b>Pair &amp; plot sSMLM</b>, useful for pairing a donor/acceptor SOI candidate the same way sSMLM pairs a 0th/1st order — see <b>Pair DD + DA</b> below for a shortcut that does this from right here), replacing whatever the current result was before. <b>Fix sites of interest (SOI)</b> is checked automatically once sites are found — it's a status flag, not something you need to check by hand — and unchecking it discards the sites, that result, and both panels return to normal. Loading a different movie does NOT uncheck it by itself (only Localize SOI itself has any real consequence for it). With <b>Alternating-laser excitation</b> checked, the log line also breaks the total down by channel: it reports the candidate count on the channel just localized AND runs a second, on-demand detect+fit pass on the OTHER channel purely to report its own independent count too (no pairing has run yet at this point, so there's no real donor/acceptor IDENTITY to split by — see below).</p>
 <p>Once an SOI composite is showing, changing <b>Average # of frames</b> or any Localisation field that affects detection (Threshold, σ_PSF, Window radius, the detection filter or its own threshold, Exact ±3σ box) re-runs <b>Localize SOI</b> automatically, no re-click needed — real SOI signals are commonly faint, so expect to hand-tune the threshold down and watch the composite update live rather than getting everything on the first try. Zoom/pan is preserved across each auto-refresh (only resets on an actual frame-size change), the same as the raw frame panel's own live preview, so zooming in on one faint candidate while tuning the threshold doesn't keep snapping back out. Whenever either composite is showing, a <b>Contrast</b> slider appears next to the reconstruction panel too (same fixed black/white stretch as the raw panel's own). Each of the two channels (<b>DD+DA</b>/<b>AA</b>, or <b>Donor</b>/<b>Acceptor dir. exc.</b> before Localize SOI) remembers its own Contrast range independently — the first time a channel's composite is shown it's auto-estimated, but a by-hand adjustment sticks: toggling to the other channel and back does not silently reset it. Clicking <b>Auto</b> explicitly reverts the CURRENT channel back to auto-estimating on future toggles.</p>
-<p><b>Pairing method</b> picks which of two genuinely different approaches <b>Pair DD + DA</b> below actually runs — they target different optical layouts, not overlapping options, so the right choice depends on your setup rather than being a quality trade-off. <b>Via distances and angles</b> (default) fits a Distance/Angle histogram — suits an OVERLAPPING-region setup (diffraction-grating/prism), where donor and acceptor images share the same general sensor area and are only distinguished by a small wavelength-dependent dispersion offset. <b>Via channel matching</b> directly registers two independently-detected point sets instead — suits a spatially SEPARATED setup (dual-view/image-splitter), where a histogram-based fit can't tell a genuine peak apart from a purely geometric bias: in a field of view much wider than tall, random point pairs are naturally more likely to be oriented along the long axis regardless of any real signal, and that axis commonly coincides with the true physical donor→acceptor bearing for a horizontal split. Selecting <b>Via channel matching</b> reveals <b>Align channels match tolerance (px)</b> (default 2), which controls how close a mapped point must land to a real one to count as a match ONCE THE GEOMETRIC TRANSFORM HAS CONVERGED — an initial coarse translation-only search only seeds a full affine fit (rotation + scale + shear + translation, refined over a few rounds of fit-then-re-match at progressively tighter tolerance), since a real optical dual-view/image-splitter path commonly has a small relative rotation or magnification difference between its two channels that a plain shift can't capture; the converged mapping is expected to hold to genuine sub-pixel-to-few-px accuracy, so widen this only if genuine matches are still being missed after that refinement, not to compensate for an uncorrected shift. Changing it re-runs <b>Pair DD + DA</b> automatically whenever a pairing already exists.</p>
-<p><b>Pair DD + DA</b> runs whichever method <b>Pairing method</b> selects, using the current sites of interest. <b>Via distances and angles</b> uses the distance/angle window of <b>Pairing for sSMLM or FRET</b> (the note under <b>Pairing method</b> links to it): it runs that section's own candidate-fit-and-pair steps (the same computation <b>Preview pairs</b> then <b>Pair &amp; plot sSMLM</b> do): it fits the distance/angle window, redraws the raw (left) panel with the resulting Distances/Angles histogram, and commits the pairing (writing each site's paired acceptor position/distance) — but skips the reconstruction panel's own side effects (no colour-map switch, no z-range change, no re-render), so it doesn't disturb whichever composite or time trace the reconstruction (right) panel is currently showing. With <b>Alternating-laser excitation</b> ticked, this always pairs the <b>direct donor excitation</b> channel's own sites — refuses with a log message if the SOI composite currently showing is the acceptor-excitation one instead; without ALEX there's only one channel, so it just runs. <b>Via channel matching</b> instead finds the x-position GAP between the two channels directly from where the sites of interest themselves are detected (not an assumed frame-half-width), splits into a DD region and a DA region, builds a "truth" pool for the acceptor side — DA candidates plus, with ALEX on, a fresh independent AA localization (DA alone without ALEX) — then searches for the initial displacement that maximises how many DD points land near a real truth point once shifted by it (starting from half the frame width at 180°), refines that shift into a full geometric transform (rotation + scale + shear on top of translation) by repeatedly fitting the mapping from the current matches and re-matching at a progressively tighter tolerance, and the final match set under the converged transform becomes the pairing directly, no separate histogram/window step needed. Unlike <b>Via distances and angles</b>, a successful <b>Via channel matching</b> run DOES touch the reconstruction (right) panel: it automatically shows an <b>Alignment overlay</b> — the donor channel (green), warped through the just-fitted transform, composited over the acceptor/DA channel (magenta), so a genuinely well-registered feature reads white and a real misalignment shows as separated green/magenta fringes — a direct visual check of the transform's own quality. A new <b>Show alignment</b>/<b>Show SOI composite</b> toggle next to the panel title switches back to the ordinary SOI composite and back again without recomputing anything (also swapping <b>Show alignment</b> in for the SOI composite's own <b>DD+DA</b>/<b>AA</b> cycle button while the overlay is up, since that button's own cycle has nothing to do with the overlay). The overlay shares the SOI composite's own <b>Contrast</b> slider — dragging it re-stretches both the green and magenta channels together from cached, already-warped data, no need to recompute the transform. Either way, once a pairing succeeds and the SOI composite is still showing, every site that became the ACCEPTOR side of a pair has its own ROI box and crosshair recoloured — the matching donor site keeps its usual colour, since a coloured box marks "this is the confirmed acceptor," not just "this site paired." <b>Via distances and angles</b> always colours dark orange (every acceptor position there is another entry of the SAME donor-excitation composite that's on screen). <b>Via channel matching</b> colours dark orange too when the match came from that same DA region, but a match sourced from the separate, independently-fit AA composite (only possible with ALEX on) instead colours gold — a real but purely geometric, nearest-neighbour match rather than one validated against data visible in the composite you're looking at, worth being able to tell apart at a glance. The match itself uses a small position tolerance (a few px) rather than requiring an exact coordinate match, since an AA-sourced position comes from a genuinely different image/fit pass than the composite's own site list — an acceptor position with no sufficiently close site of interest nearby (rare, but possible for a noisier AA fit) is left in its ordinary colour even though it IS part of a real pair. Every site stays visible regardless, so it's easy to see how many (and which) actually paired, rather than the unpaired majority disappearing — toggling the <b>DD+DA</b>/<b>AA</b> composite view next to the reconstruction title afterward does NOT lose this. Once it succeeds, <b>Get traces</b> below automatically reads the resulting paired positions and splits DD into DD/DA.</p>
-<p><b>Position donor</b> (shown with <b>Via distances and angles</b>, with or without ALEX) sets which way the acceptor lies from the donor. The fitted pair angle leaves two candidate directions, always 180° apart, and the pairs alone can't tell which one is right. It becomes available once the angle has been fitted (<b>Pair DD + DA</b> or <b>Preview pairs</b>) and is greyed out again when the pairs are dropped (<b>Unpair</b>, a fresh <b>Localize SOI</b>, unticking <b>Fix sites of interest (SOI)</b>). Choosing the other direction sets <b>Primary angle</b>, pairs again with donor and acceptor swapped, and measures existing time traces again. To find the right one, use the layout of your setup, or look at single traces: when the acceptor bleaches the donor becomes brighter, when the donor bleaches both go dark. With ALEX, the right direction also gives the higher AA signal.</p>
-<p><b>Get traces</b> extracts every site's intensity — its known x,y only picks which window to look at, never re-detected — in every frame of the loaded movie, then plots the resulting intensity-vs-time curve(s) in the raw (left) panel, 4:3 letterboxed like every other plot here, <b>zoomable along the x-axis</b> (mouse wheel/pinch, same as the line-profile plot; double-click to reset). It's available as soon as sites of interest exist — before any pairing, it plots just <b>DD</b> (green). Once paired (<b>Pair DD + DA</b> above), DD splits into <b>DD</b> and <b>DA</b> (magenta) — DA is the LEADING position: with <b>Alternating-laser excitation</b> also checked, <b>AA</b> (blue) is sampled at that same DA-established acceptor position too, on the direct-acceptor-excitation frames. There is currently no other option for where AA is sampled from. By default this fits a 2D Gaussian (seeded at the site, position free to move) at each frame. With <b>Analyse FRET</b> ticked, smFRET picks the fit itself rather than following the sidebar <b>Fit method</b>: after <b>Pair DD + DA</b> <b>Via distances and angles</b> (grating/prism — the acceptor spot is dispersed along the donor→acceptor direction) it fits a rotated elliptical Gauss MLE whose axes are locked to each site's own D→A direction, so the width plotted in the sigma-vs-time panel is the width ALONG D→A (the spectral dispersion) and the width across it is fitted separately, whatever the camera orientation; after <b>Via channel matching</b> (dual-view, no dispersion) and before any pairing it fits a spherical Gauss MLE (one width). Locking the axes assumes the spot's principal axes lie along D→A (true when dispersion dominates); for a spot tilted relative to D→A (e.g. astigmatism), untick <b>Analyse FRET</b> and use the sidebar's <b>Gauss MLE rotated elliptical</b>, which fits the angle freely and projects its width onto D→A. With <b>Analyse FRET</b> unticked, the sidebar's <b>Fit method</b> is used (spherical, least-squares or rotated elliptical). Pairing also estimates each channel's own PSF width from its composite fits (logged as <i>PSF from pairing</i>: along × across D→A for <b>Via distances and angles</b>, one width for <b>Via channel matching</b>, AA from its own fit when ALEX is on) and uses it — instead of the single sidebar σ_PSF — to seed each channel's per-frame fit and to bound its width at 2× that estimate; the sidebar σ_PSF itself is left unchanged (changing it would re-run Localize SOI and discard the pairing). The localizations table's own <code>sx0th</code>/<code>sy0th</code>/<code>sx1st</code>/<code>sy1st</code> come from a different fit — the pairing step's axis-aligned elliptical least-squares fit of the averaged SOI composite, independent of this setting — so they are camera-x/y widths of the time-averaged spot, not per-frame widths along D→A. Either way the per-frame fit runs on the GPU when <b>Use GPU acceleration</b> is on and enough sites × frames × channels exist to make it worthwhile, exactly as an ordinary Localize run would; check <b>Aperture photometry (no fit)</b> to instead use a published aperture-photometry method (a circular signal disk plus a separate background annulus, background estimated by its 56th percentile) with no fit to diverge — recommended if the default trace still shows an implausible spike. <b>Set negative intensities to zero</b> (default checked) floors that method's own background-subtracted result at 0; untick it to keep a genuinely negative computed value instead, better for fitting an intensity distribution (e.g. an OFF-state population centred near zero with a real negative tail) than an artificial floor allows — a rejected fit still reports 0 either way. <b>Background from annulus</b> (default checked; Gauss MLE spherical and rotated elliptical) holds each frame's background at the same local annulus estimate aperture photometry uses and fits only position, photons and width. With background free, a small fit window lets the fit trade a wider, dimmer peak for a lower background, inflating the photon count (or, with the aperture cross-check, rejecting the frame); anchoring it removes most of these, at unchanged position precision and a few-% photon undercount comparable to aperture photometry. It runs on the GPU too when <b>Use GPU acceleration</b> is on. After a first fit, the annulus background is re-measured with the fitted spot's own signal subtracted and the spot is fitted once more — a wide or spectrally dispersed spot otherwise leaks real signal into the annulus along its long axis, making the background read high and the fitted width and photons come out low. For the rotated elliptical fit this keeps the width along the donor–acceptor direction (which carries the spectral dispersion) within a few % of the truth on synthetic grating-like spots, while accepting far more frames than a fit with free background. smFRET rejects any per-frame fit whose width on either axis exceeds 2× that channel's PSF estimate from pairing (2 × σ_PSF before pairing). Toggling any of these three (or <b>Apply drift correction</b>, below) while a trace is already showing re-extracts every site's data with the new setting but keeps showing the SAME site at the SAME x-zoom — only a fresh click of <b>Get traces</b> itself jumps back to site 1. While a time trace is showing, the frame scrubber below the panel is replaced by a <b>site</b> scrubber — mouse wheel (over its slider) or the bar below the panel scrolls through sites instead of frames — and a <b>Show raw frame</b>/<b>Show time trace</b> toggle next to the panel title switches back and forth between the plot and the live frame (with its own ordinary Frame scrubber) without discarding the computed traces. Below the DD/DA/AA plot, a second stacked plot — sharing the same time x-axis — shows the CURRENT site's own <b>E</b> (orange) and, once ALEX and AA data are both present, <b>S</b> (teal) as a function of time, on the conventional [0,1] range; before a pairing exists it shows a placeholder message instead. With a fit, a frame gives an E only when DD and DA are both above 0 (0 means a rejected fit). With aperture photometry and <b>Set negative intensities to zero</b> unticked, every frame is a measurement: E is computed whenever DD + DA &gt; 0, even with one channel slightly negative, so it can leave [0,1] with the noise (plot range −0.5…1.5; the histograms note how many samples fall outside their range). Raise <b>Min DD + DA</b> to drop the noisy low-intensity frames from the histograms.</p>
-<p><b>Apply drift correction</b> (default OFF) estimates drift on the loaded movie and shifts each frame's own extraction window to follow it before reading DD/DA/AA intensities — useful when a site of interest's own position isn't perfectly stationary over a long acquisition. Uses whichever <b>Drift correction method</b>/settings are currently configured in <b>Drift correction</b>'s own sidebar section (see <a href="#drift-params">its own reference</a>): <b>Cross correlation</b> runs directly on the raw movie, no Localize needed just to estimate it; <b>AIM</b> needs real localizations first, so this runs one full, silent Localize pass across the whole movie behind the scenes (using the current detection/fit settings) — a real, sometimes substantial added cost, unlike Cross correlation. Either way, the estimated drift is anchored to frame 0 (a site's own fixed x,y is treated as "how it looked when Localize SOI averaged it", effectively frame 0), so every other frame's own extraction position is derived as an offset from that fixed reference — not from an arbitrary drift-curve reference point the way <b>Correct drift</b>'s own AIM-based reconstruction correction can be.</p>
-<p><b>Save traces</b> saves every site's own DD/DA/AA (whichever apply) intensity- and, when a real fit was used (not aperture photometry), width-vs-time trace as one JSON file, one record per site — each carrying its own <code>x</code>/<code>y</code> (and <code>x2</code>/<code>y2</code> once paired), a <code>time_s</code> array, <code>photonsDD</code>/<code>photonsDA</code>/<code>photonsAA</code>, and <code>sigmaDD</code>/<code>sigmaDA</code>/<code>sigmaAA</code> (whichever exist for that site). A gap (no fit attempted that frame, or a frame that wasn't this channel's own turn under ALEX) is written as JSON's native <code>null</code>. Does NOT save the pooled <b>E(S) histogram</b> data — that's directly recomputable from the saved DD/DA/AA arrays, so it was dropped as pure duplication. Enabled as soon as <b>Get traces</b> has produced a result. The file also records <code>frametime_s</code>, <code>alex_enabled</code>, <code>alex_first_frame</code>, <code>extraction_method</code> (which of the 4 real extraction paths produced this file), <code>use_elliptical_width</code>, and <code>gain_photons_per_adu</code>/<code>camera_offset_adu</code>/<code>intensity_unit</code> (the intensities are <code>(raw − offset) × gain</code>: photons, or ADU with gain 1) — the settings needed to redraw the trace correctly, not just the raw numbers.</p>
+<p><b>Pairing method</b> picks which of two genuinely different approaches <b>Pair DD + DA</b> below actually runs — they target different optical layouts, not overlapping options, so the right choice depends on your setup rather than being a quality trade-off. <b>Dist. + angle</b> (distances and angles, default) fits a Distance/Angle histogram — suits an OVERLAPPING-region setup (diffraction-grating/prism), where donor and acceptor images share the same general sensor area and are only distinguished by a small wavelength-dependent dispersion offset. <b>Channels</b> (channel matching) directly registers two independently-detected point sets instead — suits a spatially SEPARATED setup (dual-view/image-splitter), where a histogram-based fit can't tell a genuine peak apart from a purely geometric bias: in a field of view much wider than tall, random point pairs are naturally more likely to be oriented along the long axis regardless of any real signal, and that axis commonly coincides with the true physical donor→acceptor bearing for a horizontal split. Selecting <b>Channels</b> reveals <b>Align channels match tolerance (px)</b> (default 2), which controls how close a mapped point must land to a real one to count as a match ONCE THE GEOMETRIC TRANSFORM HAS CONVERGED — an initial coarse translation-only search only seeds a full affine fit (rotation + scale + shear + translation, refined over a few rounds of fit-then-re-match at progressively tighter tolerance), since a real optical dual-view/image-splitter path commonly has a small relative rotation or magnification difference between its two channels that a plain shift can't capture; the converged mapping is expected to hold to genuine sub-pixel-to-few-px accuracy, so widen this only if genuine matches are still being missed after that refinement, not to compensate for an uncorrected shift. Changing it re-runs <b>Pair DD + DA</b> automatically whenever a pairing already exists.</p>
+<p><b>Pair DD + DA</b> runs whichever method <b>Pairing method</b> selects, using the current sites of interest. <b>Dist. + angle</b> uses the distance/angle window of <b>Pairing of localisations</b> (the note under <b>Pairing method</b> links to it): it runs that section's own candidate-fit-and-pair steps (the same computation <b>Preview pairs</b> then <b>Pair &amp; plot sSMLM</b> do): it fits the distance/angle window, redraws the raw (left) panel with the resulting Distances/Angles histogram, and commits the pairing (writing each site's paired acceptor position/distance) — but skips the reconstruction panel's own side effects (no colour-map switch, no z-range change, no re-render), so it doesn't disturb whichever composite or time trace the reconstruction (right) panel is currently showing. With <b>Alternating-laser excitation</b> ticked, this always pairs the <b>direct donor excitation</b> channel's own sites — refuses with a log message if the SOI composite currently showing is the acceptor-excitation one instead; without ALEX there's only one channel, so it just runs. <b>Channels</b> instead finds the x-position GAP between the two channels directly from where the sites of interest themselves are detected (not an assumed frame-half-width), splits into a DD region and a DA region, builds a "truth" pool for the acceptor side — DA candidates plus, with ALEX on, a fresh independent AA localization (DA alone without ALEX) — then searches for the initial displacement that brings the most DD points close to a real truth point, closer ones counting more (starting from half the frame width to the right), refines that shift into a full geometric transform (rotation + scale + shear on top of translation) by repeatedly fitting the mapping from the current matches and re-matching at a progressively tighter tolerance, and the final matches within the tolerance become the pairing directly, each donor and each acceptor used once, no separate histogram/window step needed. Unlike <b>Dist. + angle</b>, a successful <b>Channels</b> run DOES touch the reconstruction (right) panel: it automatically shows an <b>Alignment overlay</b> — the donor channel (green), warped through the just-fitted transform, composited over the acceptor/DA channel (magenta), so a genuinely well-registered feature reads white and a real misalignment shows as separated green/magenta fringes — a direct visual check of the transform's own quality. A new <b>Show alignment</b>/<b>Show SOI composite</b> toggle next to the panel title switches back to the ordinary SOI composite and back again without recomputing anything (also swapping <b>Show alignment</b> in for the SOI composite's own <b>DD+DA</b>/<b>AA</b> cycle button while the overlay is up, since that button's own cycle has nothing to do with the overlay). The overlay shares the SOI composite's own <b>Contrast</b> slider — dragging it re-stretches both the green and magenta channels together from cached, already-warped data, no need to recompute the transform. Either way, once a pairing succeeds and the SOI composite is still showing, every site that became the ACCEPTOR side of a pair has its own ROI box and crosshair recoloured — the matching donor site keeps its usual colour, since a coloured box marks "this is the confirmed acceptor," not just "this site paired." <b>Dist. + angle</b> always colours dark orange (every acceptor position there is another entry of the SAME donor-excitation composite that's on screen). <b>Channels</b> colours dark orange too when the match came from that same DA region, but a match sourced from the separate, independently-fit AA composite (only possible with ALEX on) instead colours gold — a real but purely geometric, nearest-neighbour match rather than one validated against data visible in the composite you're looking at, worth being able to tell apart at a glance. The match itself uses a small position tolerance (a few px) rather than requiring an exact coordinate match, since an AA-sourced position comes from a genuinely different image/fit pass than the composite's own site list — an acceptor position with no sufficiently close site of interest nearby (rare, but possible for a noisier AA fit) is left in its ordinary colour even though it IS part of a real pair. Every site stays visible regardless, so it's easy to see how many (and which) actually paired, rather than the unpaired majority disappearing — toggling the <b>DD+DA</b>/<b>AA</b> composite view next to the reconstruction title afterward does NOT lose this. Once it succeeds, <b>Get traces</b> below automatically reads the resulting paired positions and splits DD into DD/DA.</p>
+<p><b>Position donor</b> (shown with <b>Dist. + angle</b>, with or without ALEX) sets which way the acceptor lies from the donor. The fitted pair angle leaves two candidate directions, always 180° apart, and the pairs alone can't tell which one is right. It becomes available once the angle has been fitted (<b>Pair DD + DA</b> or <b>Preview pairs</b>) and is greyed out again when the pairs are dropped (<b>Unpair</b>, a fresh <b>Localize SOI</b>, unticking <b>Fix sites of interest (SOI)</b>). Choosing the other direction sets <b>Primary angle</b>, pairs again with donor and acceptor swapped, and measures existing time traces again. Any other change of the pairs (a Distance or Angle field, <b>Pair DD + DA</b>, <b>Unpair</b>) drops the time traces of the old pairs: run <b>Get traces</b> again. To find the right one, use the layout of your setup, or look at single traces: when the acceptor bleaches the donor becomes brighter, when the donor bleaches both go dark. With ALEX, the right direction also gives the higher AA signal.</p>
+<p><b>Get traces</b> extracts every site's intensity — its known x,y only picks which window to look at, never re-detected — in every frame of the loaded movie, then plots the resulting intensity-vs-time curve(s) in the raw (left) panel, 4:3 letterboxed like every other plot here, <b>zoomable along the x-axis</b> (mouse wheel/pinch, same as the line-profile plot; double-click to reset). It's available as soon as sites of interest exist — before any pairing, it plots just <b>DD</b> (green). Once paired (<b>Pair DD + DA</b> above), DD splits into <b>DD</b> and <b>DA</b> (magenta) — DA is the LEADING position: with <b>Alternating-laser excitation</b> also checked, <b>AA</b> (blue) is sampled at that same DA-established acceptor position too, on the direct-acceptor-excitation frames. There is currently no other option for where AA is sampled from. By default this fits a 2D Gaussian (seeded at the site, position free to move) at each frame. With <b>Analyse FRET</b> ticked, smFRET picks the fit itself rather than following the sidebar <b>Fit method</b>: after <b>Pair DD + DA</b> <b>Dist. + angle</b> (grating/prism — the acceptor spot is dispersed along the donor→acceptor direction) it fits a rotated elliptical Gauss MLE whose axes are locked to each site's own D→A direction, so the width plotted in the sigma-vs-time panel is the width ALONG D→A (the spectral dispersion) and the width across it is fitted separately, whatever the camera orientation; after <b>Channels</b> (dual-view, no dispersion) and before any pairing it fits a spherical Gauss MLE (one width). Locking the axes assumes the spot's principal axes lie along D→A (true when dispersion dominates); for a spot tilted relative to D→A (e.g. astigmatism), untick <b>Analyse FRET</b> and use the sidebar's <b>MLE rotated</b>, which fits the angle freely and projects its width onto D→A. With <b>Analyse FRET</b> unticked, the sidebar's <b>Fit method</b> is used (spherical, least-squares or rotated elliptical). Pairing also estimates each channel's own PSF width from its composite fits (logged as <i>PSF from pairing</i>: along × across D→A for <b>Dist. + angle</b>, one width for <b>Channels</b>, AA from its own fit when ALEX is on) and uses it — instead of the single sidebar σ_PSF — to seed each channel's per-frame fit and to bound its width at 2× that estimate; the sidebar σ_PSF itself is left unchanged (changing it would re-run Localize SOI and discard the pairing). The localizations table's own <code>sx0th</code>/<code>sy0th</code>/<code>sx1st</code>/<code>sy1st</code> come from a different fit — the pairing step's axis-aligned elliptical least-squares fit of the averaged SOI composite, independent of this setting — so they are camera-x/y widths of the time-averaged spot, not per-frame widths along D→A. Either way the per-frame fit runs on the GPU when <b>Use GPU acceleration</b> is on and enough sites × frames × channels exist to make it worthwhile, exactly as an ordinary Localize run would; check <b>Aperture photometry (no fit)</b> to instead use a published aperture-photometry method (a circular signal disk plus a separate background annulus, background estimated by its 56th percentile) with no fit to diverge — recommended if the default trace still shows an implausible spike. <b>Set negative intensities to zero</b> (default checked) floors that method's own background-subtracted result at 0; untick it to keep a genuinely negative computed value instead, better for fitting an intensity distribution (e.g. an OFF-state population centred near zero with a real negative tail) than an artificial floor allows — a rejected fit still reports 0 either way. <b>Background from annulus</b> (default checked; <b>MLE spherical</b> and <b>MLE rotated</b>) holds each frame's background at the same local annulus estimate aperture photometry uses and fits only position, photons and width. With background free, a small fit window lets the fit trade a wider, dimmer peak for a lower background, inflating the photon count (or, with the aperture cross-check, rejecting the frame); anchoring it removes most of these, at unchanged position precision and a few-% photon undercount comparable to aperture photometry. It runs on the GPU too when <b>Use GPU acceleration</b> is on. After a first fit, the annulus background is re-measured with the fitted spot's own signal subtracted and the spot is fitted once more — a wide or spectrally dispersed spot otherwise leaks real signal into the annulus along its long axis, making the background read high and the fitted width and photons come out low. For the rotated elliptical fit this keeps the width along the donor–acceptor direction (which carries the spectral dispersion) within a few % of the truth on synthetic grating-like spots, while accepting far more frames than a fit with free background. smFRET rejects any per-frame fit whose width on either axis exceeds 2× that channel's PSF estimate from pairing (2 × σ_PSF before pairing). Toggling any of these three (or <b>Apply drift correction</b>, below) while a trace is already showing re-extracts every site's data with the new setting but keeps showing the SAME site at the SAME x-zoom — only a fresh click of <b>Get traces</b> itself jumps back to site 1. While a time trace is showing, the frame scrubber below the panel is replaced by a <b>site</b> scrubber — mouse wheel (over its slider) or the bar below the panel scrolls through sites instead of frames — and a <b>Show raw frame</b>/<b>Show time trace</b> toggle next to the panel title switches back and forth between the plot and the live frame (with its own ordinary Frame scrubber) without discarding the computed traces. Below the DD/DA/AA plot, a second stacked plot — sharing the same time x-axis — shows the CURRENT site's own <b>E</b> (orange) and, once ALEX and AA data are both present, <b>S</b> (teal) as a function of time, on the conventional [0,1] range; before a pairing exists it shows a placeholder message instead. With a fit, a frame gives an E only when DD and DA are both above 0 (0 means a rejected fit). With aperture photometry and <b>Set negative intensities to zero</b> unticked, every frame is a measurement: E is computed whenever DD + DA &gt; 0, even with one channel slightly negative, so it can leave [0,1] with the noise (plot range −0.5…1.5; the histograms note how many samples fall outside their range). Raise <b>Min DD + DA</b> to drop the noisy low-intensity frames from the histograms.</p>
+<p><b>Apply drift correction</b> (default OFF) estimates drift on the loaded movie and shifts each frame's own extraction window to follow it before reading DD/DA/AA intensities — useful when a site of interest's own position isn't perfectly stationary over a long acquisition. Uses whichever <b>Drift correction method</b>/settings are currently configured in <b>Drift correction</b>'s own sidebar section (see <a href="#drift-params">its own reference</a>): <b>Cross correlation</b> runs directly on the raw movie, no Localize needed just to estimate it; <b>AIM</b> needs real localizations first, so this runs one full, silent Localize pass across the whole movie behind the scenes (using the current detection/fit settings) — a real, sometimes substantial added cost, unlike Cross correlation. Either way, the drift is counted from the mean of the frames <b>Localize SOI</b> averaged, which is where a site's x,y belongs. A sample that moves by more than a pixel during those frames blurs the sites: the log then says so, and a lower <b>Average # of frames</b> helps.</p>
+<p><b>Save traces</b> saves every site's own DD/DA/AA (whichever apply) intensity- and, when a real fit was used (not aperture photometry), width-vs-time trace as one JSON file, one record per site — each carrying its own <code>x</code>/<code>y</code> (and <code>x2</code>/<code>y2</code> once paired), a <code>time_s</code> array, <code>photonsDD</code>/<code>photonsDA</code>/<code>photonsAA</code>, and <code>sigmaDD</code>/<code>sigmaDA</code>/<code>sigmaAA</code> (whichever exist for that site). A gap (no fit attempted that frame, or a frame that wasn't this channel's own turn under ALEX) is written as JSON's native <code>null</code>. Does NOT save the pooled <b>E(S) histogram</b> data — that's directly recomputable from the saved DD/DA/AA arrays, so it was dropped as pure duplication. Enabled as soon as <b>Get traces</b> has produced a result. The file also records <code>frametime_s</code>, <code>alex_enabled</code>, <code>alex_first_frame</code>, <code>pixel_size_nm</code> (x, y and sigma are in camera pixels), <code>extraction_method</code> (which of the real extraction paths produced this file), <code>use_elliptical_width</code>, and <code>gain_photons_per_adu</code>/<code>camera_offset_adu</code>/<code>intensity_unit</code> (the intensities are <code>(raw − offset) × gain</code>: photons, or ADU with gain 1) — the settings needed to redraw the trace correctly, not just the raw numbers.</p>
 <p><b>Plot traces</b> (greyed out until <b>Get traces</b> has run) re-shows the existing time traces in the left panel, and the <b>E(S) histogram</b> in the right one once paired, without re-extracting — handy after switching a panel to a raw frame or another plot. It keeps the site and zoom you last looked at.</p>
-<p>Selecting a saved traces file with <b>Load data</b> reverses <b>Save traces</b> — loads a previously-exported file and shows its Time trace plot / <b>E(S) histogram</b> directly, with no raw movie, <b>Localize SOI</b> or pairing needed at all: it restores <b>Frame time (s)</b>/<b>Alternating-laser excitation</b>/<b>First frame</b> and, when present, the <b>DD + DA</b>/<b>AA</b> range from the file (a missing/<code>null</code> max restores "no upper limit", not whatever the sidebar already had) so both plots redraw exactly as they looked when exported, then reconstructs everything the plots need from the file's own numbers alone. The one thing it can't restore is the <b>SOI composite</b> or the ROI thumbnails' own pixel crops — the composite image itself was never part of this file, only the fitted positions and intensities — so the reconstruction panel is left untouched, and thumbnails only render (and only look meaningful) if a movie happens to already be loaded that's genuinely the same one the traces came from.</p>
+<p>Selecting a saved traces file with <b>Load data</b> reverses <b>Save traces</b> — loads a previously-exported file and shows its Time trace plot / <b>E(S) histogram</b> directly, with no raw movie, <b>Localize SOI</b> or pairing needed at all: the traces keep the excitation scheme and the pixel size of their file (a <b>Pixel size</b> entered afterwards counts instead); it restores <b>Frame time (s)</b>, <b>Alternating-laser excitation</b>/<b>First frame</b> (not while sites of interest are there, which those settings would detect again) and, when present, the <b>DD + DA</b>/<b>AA</b> range from the file (a missing/<code>null</code> max restores "no upper limit", not whatever the sidebar already had) so both plots redraw exactly as they looked when exported, then reconstructs everything the plots need from the file's own numbers alone. The one thing it can't restore is the <b>SOI composite</b> or the ROI thumbnails' own pixel crops — the composite image itself was never part of this file, only the fitted positions and intensities — so the reconstruction panel is left untouched, and thumbnails only render (and only look meaningful) if a movie happens to already be loaded that's genuinely the same one the traces came from.</p>
 <p><b>E(S) histogram</b> pools every site's own DD/DA/AA samples across ALL time points into one population-level FRET histogram, drawn in the <b>reconstruction (right)</b> panel — deliberately not the raw (left) one, so it can sit alongside the Time trace plot (or the SOI composite) rather than replacing it. A real per-SITE trace naturally has too few points to histogram meaningfully on its own, so this deliberately mixes every site and every frame into one plot (the Time trace plot's own second E/S-vs-time subplot, above, is the per-site, time-resolved complement to this pooled, population-level one). Without ALEX (or without AA data), it's a 1D histogram of E = DA/(DD+DA). With ALEX and AA data, it's a 2D joint density plot of E vs. <b>S</b> = (DD+DA)/(AA+DD+DA) (the standard ALEX stoichiometry), rendered as hexagonally-tiled bins (no blurring — each hexagon's own fill colour, viridis, reflects its own sample count directly, no colour bar needed), with E's own 1D histogram (with its own count axis, extending the main plot's own left S-axis line upward) along the top and S's own (likewise, extending the main plot's own bottom E-axis line rightward) along the right — the classic ALEX "E-S" plot layout, sized so the two marginal histograms get real visual room rather than being squeezed into thin strips beside a dominant central density plot. <b>DD + DA</b> (and, in E/S mode, <b>AA</b>) — shown as dual-range slider rows underneath the reconstruction panel, styled the same as the raw panel's own <b>Contrast</b> slider (a min AND a max handle, paired min/max number boxes, no +/− steppers) — are per-SAMPLE burst-selection RANGES: a (site, time point) sample is only included once its own donor-excitation total (or, for AA, its own direct-acceptor-excitation) intensity clears the minimum AND stays under the maximum, the standard technique for excluding a sample too dim (or, once a max is set, too bright — e.g. a saturated pixel or outlier) for E (or S) to be a meaningful ratio rather than noise. <b>DD + DA</b> defaults to 0–∞ and <b>AA</b> to 1–∞ (no upper limit) — the Max box is simply left blank; clearing it manually reverts to no limit again. Both sliders' own ceiling is set from the actual loaded traces' observed intensity range, and dragging either handle (or typing a value into either box) redraws live. DD and DA are each also required strictly greater than 0 individually, not just their sum: a rejected/non-converged fit reports a real, meaningful 0 on just one channel, which would otherwise clamp E to exactly 0 or 1 and pile spurious samples at the histogram's own edges rather than dropping them. AA has no such hard rule — only its own <b>AA</b> range: the default minimum of 1 drops frames where the AA fit was rejected (AA = 0), and setting it to 0 includes them, placing them at S = 1 (the donor-only population). Showing either plot hides the SOI composite's own Contrast slider (meaningless here) and folds into the reconstruction panel's own donor/acceptor toggle (next to its title) as a THIRD stop — with <b>Alternating-laser excitation</b> on, that button now cycles DD+DA composite → AA composite → E/S histogram → back to DD+DA, so you can flip between all three without recomputing anything. With it off, the same button (below the plot) switches between the E histogram and the SOI composite. The panel is titled <b>E histogram</b> for the 1D plot and <b>E/S histogram</b> for the 2D one, and the toggle names whichever it leads to (<b>Show E</b> or <b>Show E/S</b>).</p>
 <p>The Time trace plot shows small <b>ROI</b> thumbnails (DD/DA/AA, shown only for whichever channel actually exists for the current site) — in a column right of the plots when the panel is wide, otherwise in a strip below the E/S plot. The trace uses the whole panel (at least 480 px tall; square for a tall movie), so an extreme frame shape no longer squeezes the plots. Each thumbnail is a contrast-stretched crop of the real camera pixels around each channel's own extraction position, one FIXED representative frame per channel (the first donor-excitation frame for DD/DA, the first acceptor-excitation frame for AA), not scrubbed with the main Frame slider — each marked with a magenta crosshair at the EXACT fitted sub-pixel position used for that channel's own extraction, so you can check both that a position genuinely sits on a molecule and that the fit itself actually landed there. Update automatically when scrubbing between sites. The SOI composite (right panel) also highlights the currently-shown site directly — a blue circle around its DD position (and, once paired, a second one around its DA/AA position, joined by a line), so it's easy to see where in the composite the trace you're looking at actually came from while scrolling through sites.</p>
-<p>A third stacked plot (sharing the same time x-axis as the two above it) shows the CURRENT site's own fitted PSF width — sigma, in nm — for DD/DA/AA over time, using the SAME colours as the intensity plot above so each channel reads consistently across both. Only available when a real fit actually ran: unavailable (a placeholder message instead) under <b>Aperture photometry (no fit)</b>, which has no fitted width to report at all, or for a session restored via <b>Load data</b> from a file saved before this plot existed. With the sidebar's <b>Fit method</b> set to the default spherical fitter, this is that fit's own single isotropic sigma per frame. Set to <b>Gauss MLE rotated elliptical</b> instead, each channel is independently fit with its own elliptical width (σx, σy) and rotation, and what's plotted is that ellipse's own EFFECTIVE width specifically along the site's donor→acceptor bearing (the fixed direction between its DD and DA/AA positions) — a rotated ellipse has no single width without picking a direction, and the donor↔acceptor axis is the one this app otherwise cares about (dipole orientation) — falling back to the ellipse's own plain mean width for an unpaired site (DD only), which has no such direction to project onto.</p>
+<p>A third stacked plot (sharing the same time x-axis as the two above it) shows the CURRENT site's own fitted PSF width — sigma, in nm — for DD/DA/AA over time, using the SAME colours as the intensity plot above so each channel reads consistently across both. Only available when a real fit actually ran: unavailable (a placeholder message instead) under <b>Aperture photometry (no fit)</b>, which has no fitted width to report at all, or for a session restored via <b>Load data</b> from a file saved before this plot existed. With the sidebar's <b>Fit method</b> set to the default spherical fitter, this is that fit's own single isotropic sigma per frame. Set to <b>MLE rotated</b> instead, each channel is independently fit with its own elliptical width (σx, σy) and rotation, and what's plotted is that ellipse's own EFFECTIVE width specifically along the site's donor→acceptor bearing (the fixed direction between its DD and DA/AA positions) — a rotated ellipse has no single width without picking a direction, and the donor↔acceptor axis is the one this app otherwise cares about (dipole orientation) — falling back to the ellipse's own plain mean width for an unpaired site (DD only), which has no such direction to project onto.</p>
 <p><i>If <b>Average # of frames</b> is set higher than the loaded movie's own frame count, it's silently clamped to the whole movie.</i></p>
 <!-- /HINT:smfret -->
 
-### Segmentation (`spt`) {#segmentation-params}
+### Segmentation - Bacteria (`spt`) {#segmentation-params}
 
-*Module:* **spt** — the sidebar's **(Advanced) Segmentation** section; see [§2](#segmentation).
+*Module:* **spt** — the sidebar's **(Advanced) Segmentation - Bacteria** section; see [§2](#segmentation).
 
 | id | Label | Type | Min | Max | Step | Default |
 |---|---|---|---|---|---|---|
@@ -4814,12 +4832,12 @@ config is ignored with one info line.
 **In-app "more info…" popup** (`hint-segmentation` in `webSMLM.html`; synced by `tools/sync_hints.mjs` — edit here, then run the script, never edit the `.hint` div directly):
 
 <!-- HINT:segmentation -->
-<p>The <b>Segmentation</b> section makes a labelled cell mask (0 = background, 1, 2, 3, … = cells) from a bright-field image or the loaded data, with <b>Watershed</b> or a learned model; <b>Single-particle tracking</b> can then track each cell separately. Choose the method and its settings, load a source image if you have one, then click <b>Apply segmentation</b>. After that, a changed setting segments again by itself, and clicking <b>Apply segmentation</b> again segments at once. Loading another dataset or rotating clears the source image and the mask (a crop cuts them with the region).</p>
+<p>The <b>Segmentation - Bacteria</b> section makes a labelled cell mask (0 = background, 1, 2, 3, … = cells) from a bright-field image or the loaded data, with <b>Watershed</b> or a learned model; <b>Single-particle tracking</b> can then track each cell separately. Choose the method and its settings, load a source image if you have one, then click <b>Apply segmentation</b>. After that, a changed setting segments again by itself, and clicking <b>Apply segmentation</b> again segments at once. Loading another dataset or rotating clears the source image and the mask (a crop cuts them with the region).</p>
 <p><b>Load source image</b> loads a separate image to segment, e.g. bright field, even while localizations come from the movie or CSV; its width and height must match a loaded movie. A stack is averaged into its projection (as the Data projection), shown in the left panel and used for all further segmentation; a red Caution line in the log says so. An outermost camera row or column that differs strongly from the rest is left blank and belongs to no cell (the log names it); the movie itself is not changed. A separate image always takes priority. <b>Load segm. image</b>, beside it, loads an integer-labelled mask (0 = background, positive integers = cells) instead of segmenting; it is used at once. Changing a watershed control segments the selected source again. Replacing the mask clears earlier Track results; click <b>Track</b> again.</p>
-<p><b>Segmentation method</b> chooses what makes the mask: <b>Watershed</b> or a learned model. <b>Load model…</b>, the last entry of the menu (also <b>Load data</b>), opens the file picker and adds a <code>.safetensors</code> model file written by <code>tools/segmodel</code> to the list and selects it (the menu keeps the previous method if you cancel), without touching the loaded movie or any result. At most 4 stay loaded (the least recently selected is unloaded). The bundled model is in <a href="https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation" target="_blank">models/segmentation</a> of the repository; on the web page a <b>Download</b> button below the menu fetches it from the same site, but only after a warning that this is a network request and you accept it. <b>Remember loaded models</b> (on by default; shown once a model is loaded or remembered) keeps a loaded model in this browser, so after a reload it is listed as <i>(saved)</i> and loaded when chosen; switching it off deletes the remembered models. What a model segments is automatic (see below) and gives an ordinary mask that the preview, <b>Show image</b>, the area limits and per-cell <b>Track</b> use as before; its rows replace the watershed rows, right below the menu. <b>Foreground threshold</b> is the probability from which a pixel belongs to a cell and <b>Seed dynamics (distance)</b> merges (larger) or splits (smaller) touching cells; 0 or blank uses the model's own value, shown as the placeholder, and changing them re-runs only the post-processing, in a background worker (the mask on screen stays until the new one is ready, and the page keeps responding). <b>Invert intensity</b> flips the image before the network, for cells brighter than their surroundings (the opposite of the training images): it can help or hurt, and the out-of-range warning may not notice a wrong polarity, so judge the mask by eye. A model is trained across a range of pixel sizes: inside it the image is used as it is, outside it is resampled to the nearer bound of the range (logged), and a <b>Pixel size (nm)</b> more than 4× outside is refused. When the image's features lie far from the model's training images a <code>!!!</code> line warns that the masks may be wrong; the result is never blocked or changed. The log shows the model and its last run (cells tracked of cells found, GPU with its adapter name / CPU workers / main thread, times: the network, and <b>cell splitting</b>, the model's own step that cuts touching cells apart; it is not the Watershed method).</p>
+<p><b>Segmentation method</b> chooses what makes the mask: <b>Watershed</b> or a learned model. <b>Load model…</b>, the last entry of the menu (also <b>Load data</b>), opens the file picker and adds a <code>.safetensors</code> model file written by <code>tools/segmodel</code> to the list and selects it (the menu keeps the previous method if you cancel), without touching the loaded movie or any result. At most 4 stay loaded (the least recently selected is unloaded). The bundled model is in <a href="https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation" target="_blank">models/segmentation</a> of the repository; on the web page a <b>Download</b> button below the menu fetches it from the same site, but only after a warning that this is a network request and you accept it. <b>Remember loaded models</b> (on by default; shown once a model is loaded or remembered) keeps a loaded model in this browser, so after a reload it is listed as <i>(saved)</i> and loaded when chosen; switching it off deletes the remembered models. What a model segments is automatic (see below) and gives an ordinary mask that the preview, <b>Show image</b>, the area limits and per-cell <b>Track</b> use as before; its rows replace the watershed rows, right below the menu. <b>Foreground threshold</b> is the probability from which a pixel belongs to a cell and <b>Seed dynamics (distance)</b> merges (larger) or splits (smaller) touching cells; 0 or blank uses the model's own value, shown as the placeholder, and changing them re-runs only the post-processing, in a background worker (the mask on screen stays until the new one is ready, and the page keeps responding). <b>Invert intensity</b> flips the image before the network, for cells brighter than their surroundings (the opposite of the training images): it can help or hurt, and the out-of-range warning may not notice a wrong polarity, so judge the mask by eye. A model is trained across a range of pixel sizes: inside it the image is used as it is, outside it is resampled to the nearer bound of the range (logged), and a <b>Pixel size (nm)</b> more than 4× outside is refused. When the image's features lie far from the model's training images a <code>!!!</code> line warns that the masks may be wrong; the result is never blocked or changed. The log shows the model and its last run (segmented cells kept, GPU with its adapter name / CPU workers / main thread, times: the network, and <b>cell splitting</b>, the model's own step that cuts touching cells apart; it is not the Watershed method).</p>
 <p><b>Seed dynamics (H)</b> suppresses shallow peaks; larger values tend to merge cells. <b>Intensity threshold</b> excludes dim pixels in the source's own units. <b>Peak flooding</b> sets how far peaks grow toward that threshold (100% reaches it). <b>Invert intensity</b> makes dark cells bright peaks; the image is shown inverted too (Source image, the grey under the cells, Show image, the overlay), as is a model's own Invert intensity while that model is selected. Each source starts with H at 10% of its intensity range, threshold at its minimum (rounded down to a whole number), flooding at 100%, and inversion off. The − and + buttons (and the arrow keys) move in steps that fit the source: about 2% of its intensity range for H and 5% for the threshold (5 and 10 for an 8-bit image); any value can be typed. At that minimum, watershed may assign visible background to cells; raise the threshold or load a mask with 0-valued background if it should be excluded from Track. Changing a control regenerates the mask without rereading the source.</p>
 <p><b>What Apply segmentation segments</b> follows one rule, and the log says what, right now (a <i>Segmenting: …</i> line each time it changes). <b>Watershed</b> segments a loaded source image, else the Data projection. A <b>model</b> segments a loaded source image (once); else, for one-frame data, the frame (once, committed: <b>Track</b>, <b>Show segm.</b> and the histogram use it); else, for a movie of several frames, the frame shown, live, while <b>Live segmentation (movies)</b> is ticked (the default), or the Data projection, once, while it is unticked. Live mode segments the frame while you move the <b>Frame</b> slider, with no source image; it needs <b>Apply segmentation</b>, <b>Live segmentation (movies)</b>, a model and a movie of several frames, or a live-streaming session (then it segments the newest streamed frame as the chunks arrive). Loading a source image or a mask ends it with one log line. The live mask is only a display layer on the raw panel, at <b>Segmentation opacity</b>: it is never the mask used for the reconstruction overlay or <b>Track</b> (to track from a model on a movie, load a source image of the same size or a mask, or untick <b>Live segmentation (movies)</b> to segment the Data projection). Each frame's network output is cached (up to 512 MiB, 64 MiB on a memory-constrained device; the Mem readout counts it), so going back to a frame or changing the model rows or <b>Use GPU acceleration</b> runs no network again, and the four frames on each side are computed when the browser is idle; a frame still being computed shows the nearest cached mask, named in the `Live:` log line. Turning each displayed frame's maps into labels (cell splitting) runs in a background worker, so the page keeps responding. The older <code>segSourceMode</code> setting is ignored with one info line; <code>analyze()</code> has no live mode.</p>
-<p><b>Show image</b>, beside <b>Apply segmentation</b>: hold it to see the original source in both panels, with reconstruction localizations over it; release to restore the segmentation at the same opacity and zoom. <b>Segmentation opacity</b> blends cell colours over the grayscale source and the reconstruction: 0% shows the source or ordinary reconstruction alone; 100% gives opaque cell colours while localization signal remains visible. This display scaling does not change watershed pixel values. An imported mask with no matching source remains an opaque mask; the hold preview needs a matching source. The raw-panel toggle on the segmentation view cycles the segmented image, its source (the loaded source image, e.g. bright field, else the Data projection) and the cell-area histogram. <b>Min./Max. cell area (px)</b> (default 50 to no limit; inclusive) select the cells that are tracked <i>and</i> drawn, by one rule: what you see is what <b>Track</b> tracks, and the counts read "N cells tracked of M found". <b>Exclude cells at the border</b> (on by default) also leaves out the cells the image border cuts off, whose length, area and tracks would be biased; untick it when cells are larger than the image. Changing a limit repaints at once, without running the model again; press <b>Track</b> again to re-track. The area histogram dims the cells outside the limits, marks Min. and Max. as dashed lines and follows a change at once; its axis ends just above a Max. you entered, and before that leaves off a region far larger than the cells, such as a watershed's background (counted in its label); the default Min. of 50 px hides slivers on screen too. Blank Max. means no upper limit; a new mask of another kind sets it to its largest cell. <b>Apply segmentation to filter tracks</b>, the first row of <b>Single-particle tracking</b>, makes <b>Track</b> link each cell separately with these limits. <b>Track</b> reports an invalid area range or a missing mask (with only a live mask it points to <b>Load source image</b> or <b>Load segm. image</b>).</p>
+<p><b>Show image</b>, beside <b>Apply segmentation</b>: hold it to see the original source in both panels, with reconstruction localizations over it; release to restore the segmentation at the same opacity and zoom. <b>Segmentation opacity</b> blends cell colours over the grayscale source and the reconstruction: 0% shows the source or ordinary reconstruction alone; 100% gives opaque cell colours while localization signal remains visible. This display scaling does not change watershed pixel values. An imported mask with no matching source remains an opaque mask; the hold preview needs a matching source. The raw-panel toggle on the segmentation view cycles the segmented image, its source (the loaded source image, e.g. bright field, else the Data projection) and the cell-area histogram. <b>Min./Max. cell area (px)</b> (default 50 to no limit; inclusive) select the cells that are tracked <i>and</i> drawn, by one rule: what you see is what <b>Track</b> tracks, and the counts read "N of M segmented cells kept" (M is everything the segmentation found, N what passes these limits; cells it missed are in neither). <b>Exclude cells at the border</b> (on by default) also leaves out the cells the image border cuts off, whose length, area and tracks would be biased; untick it when cells are larger than the image. Changing a limit repaints at once, without running the model again; press <b>Track</b> again to re-track. The area histogram dims the cells outside the limits, marks Min. and Max. as dashed lines and follows a change at once; its axis ends just above a Max. you entered, and before that leaves off a region far larger than the cells, such as a watershed's background (counted in its label); the default Min. of 50 px hides slivers on screen too. Blank Max. means no upper limit; a new mask of another kind sets it to its largest cell. <b>Apply segmentation to filter tracks</b>, the first row of <b>Single-particle tracking</b>, makes <b>Track</b> link each cell separately with these limits. <b>Track</b> reports an invalid area range or a missing mask (with only a live mask it points to <b>Load source image</b> or <b>Load segm. image</b>).</p>
 <p>Once a segmentation image is loaded, <b>SMLM reconstruction</b>'s panel title gains a <b>Show segm.</b> button — the full mask is blended over the ordinary reconstruction at the same opacity as the raw panel, with sparse localization signal kept visible. Click again, now <b>Show overlay</b>, for the localizations on the source image itself (a loaded source image such as bright field, else the Data projection), as while holding <b>Show image</b> but kept on (offered once there are localizations and a source image of the mask's size); <b>Show recon.</b> goes back. Before Localize the same button blends the cells over the Data projection (with one-frame data and a model as soon as the mask is committed); cells outside the area limits are not drawn. Both panels use the same image-pixel coordinates, and per-cell tracking reads those mask pixels. For CSV data, <b>Pixel size (nm)</b> converts positions in nm to image pixels; use the acquisition's camera calibration. Changing it moves localizations relative to the fixed image, but does not trim the mask, change cell areas or delete CSV rows. The reconstruction keeps all CSV points visible, including those outside the mask. Their count is reported, and <b>Track</b> stops until the coordinates are calibrated. After changing Pixel size, click <b>Track</b> again to recompute previous per-cell results. Watershed itself needs only image pixels; sparse localization bounds cannot establish the camera pixel size exactly.</p>
 <p>CSV detections can leave an empty rim inside the image when localization fitting needs space near its edges. The mask still covers the source image's real pixels; an edge without detections cannot create tracks. The app reports the observed rim when it spans every edge. Keep the image mask at its native size rather than trimming it to the outermost detection.</p>
 <p><b>Saving.</b> <b>Save data</b> as <code>.hdf5</code> also stores the mask and the image it was made from; <b>Load data</b> puts both back with the area limits, and keeps the file's cell and track numbers.</p>
@@ -4856,12 +4874,12 @@ and the temporary `sptFrameTime` back-compat alias.
 `.hint` div directly):
 
 <!-- HINT:spt -->
-<p><b>Apply segmentation to filter tracks</b> (first row, off by default): ticked, it opens <b>Segmentation</b>, and <b>Track</b> stays greyed out until a mask is there (<b>Apply segmentation</b> or <b>Load segm. image</b>). With it ticked, <b>Track</b> links each qualifying cell's own localizations SEPARATELY (a track can never cross a cell boundary), rather than one whole-field-of-view pass — ported from the user's own <code>sptPALM-Python</code> pipeline's <code>apply_cell_segmentation_sptPALM.py</code>/<code>tracking_sptPALM.py</code> (<code>use_segmentations</code> branch). Localizations in no cell are not tracked.</p>
+<p><b>Apply segmentation to filter tracks</b> (first row, off by default): ticked, it opens <b>Segmentation - Bacteria</b>, and <b>Track</b> stays greyed out until a mask is there (<b>Apply segmentation</b> or <b>Load segm. image</b>). With it ticked, <b>Track</b> links each qualifying cell's own localizations SEPARATELY (a track can never cross a cell boundary), rather than one whole-field-of-view pass — ported from the user's own <code>sptPALM-Python</code> pipeline's <code>apply_cell_segmentation_sptPALM.py</code>/<code>tracking_sptPALM.py</code> (<code>use_segmentations</code> branch). Localizations in no cell are not tracked.</p>
 <p>If there is a mask but <b>Apply segmentation to filter tracks</b> is off, <b>Track</b> links the whole field and the log warns how many tracks run from one cell into another.</p>
 <p><b>Cell numbers</b>: as soon as there is a mask, every localization has a <code>cell_id</code> (the cell it lies in, counted from 1; −1 = none: background, or a cell outside <b>Min./Max. cell area</b>) and that cell's <code>cell_area [px]</code>, with or without <b>Track</b>. Both are columns of <b>View data/filtering</b> (try <code>cell_id &gt; 0</code>) and of <b>Save data</b>, and follow a new mask or other area limits. One mask holds for the whole movie: dividing cells and generations are not followed.</p>
-<p>Links each frame's localizations onto the previous frames' active tracks — a trackpy-<b>inspired</b> variant (same <code>search_range</code>/<code>memory</code> terminology and linking philosophy as the Python <code>trackpy</code> package), not a literal port of its source, since there's no way to call real Python trackpy from a static HTML page. Frame-to-frame candidates within <b>Search range</b> are grouped into small connected clusters and each solved via an optimal (minimum total squared displacement) assignment, which keeps crossing trajectories from swapping identity in the common case. <b>Memory</b> lets a track skip up to that many frames with no detection and still be relinked when it reappears.</p>
+<p>Links each frame's localizations onto the previous frames' active tracks — a trackpy-<b>inspired</b> variant (same <code>search_range</code>/<code>memory</code> terminology and linking philosophy as the Python <code>trackpy</code> package), not a literal port of its source, since there's no way to call real Python trackpy from a static HTML page. Frame-to-frame candidates within <b>Search range</b> are grouped into small connected clusters and each solved via an optimal assignment (smallest sum of squared steps, where a track left without a link counts as search range²), which keeps crossing trajectories from swapping identity in the common case. <b>Memory</b> lets a track skip up to that many frames with no detection and still be relinked when it reappears.</p>
 <p>Every localization gets a <code>track_id</code> (even length-1 tracks); track-length filtering happens only at the diffusion-coefficient step. <b>Track</b> is safe to re-run any time — it only sets/overwrites <code>track_id</code>/<code>D_coeff</code>, never drops or replaces rows, so there's no separate "original vs. tracked" state to manage the way sSMLM's Pair/Unpair needs.</p>
-<p>One diffusion coefficient (D, µm²/s) is computed per track with at least <b>Min track length</b> localizations, from the gap-corrected mean of ALL of that track's own single-frame squared displacements (an average, not a linear MSD-vs-lag-time fit) — corrected for <b>Localization error</b>: D = MSD/(4·frame time) − error²/frame time. Changing <b>Frame time</b> (pinned in the sidebar next to <b>Pixel size (nm)</b>, not inside this section) or <b>Localization error</b> after <b>Track</b> has run instantly rescales every already-computed D (and the shown histogram) from cached per-track MSDs, no re-tracking needed — only <b>Search range</b>/<b>Memory</b>/<b>Min track length</b> require a fresh <b>Track</b> click, since those change which tracks/steps exist in the first place.</p>
+<p>One diffusion coefficient (D, µm²/s) is computed per track with at least <b>Min track length</b> localizations, from the gap-corrected mean of ALL of that track's own single-frame squared displacements (an average, not a linear MSD-vs-lag-time fit) — corrected for <b>Localization error</b>: D = MSD/(4·frame time) − error²/frame time (for a track with gaps, a step over n frames contains only 1/n of the error per frame, and that much less is subtracted). Changing <b>Frame time</b> (pinned in the sidebar next to <b>Pixel size (nm)</b>, not inside this section) or <b>Localization error</b> after <b>Track</b> has run instantly rescales every already-computed D (and the shown histogram) from cached per-track MSDs, no re-tracking needed — only <b>Search range</b>/<b>Memory</b>/<b>Min track length</b> require a fresh <b>Track</b> click, since those change which tracks/steps exist in the first place. D also follows <b>Pixel size (nm)</b>, but <b>Search range</b> was then applied at the old one, so the log asks for a new <b>Track</b>.</p>
 <p><b>Track</b> immediately plots a histogram of D (on a log axis in µm²/s — D commonly spans orders of magnitude between bound/slow and free/fast populations) in the raw panel; a track whose corrected D comes out non-positive (near-immobile/very-short tracks, where MSD can end up below the subtracted error term) is excluded from that histogram rather than pooled into a fake spike, with the excluded count logged. <b>D plot min/max</b> set the histogram's own display range (tracks outside it are likewise excluded from the plot only — the logged mean/median D always reflect every qualifying track, not just the plotted window); defaults match the reference pipeline's own histogram range. <b>Show histograms</b> redraws it later without re-tracking. A toggle next to the raw panel's own title (labelled <b>Diffusion</b> or <b>Track length</b>, whichever it would switch to) swaps to the underlying track-length distribution instead (every linked track, log-scaled count axis since it usually falls off steeply) with an overlaid exponential fit (count ~ e<sup>−L/τ</sup>, a photobleaching-limited survival model) — τ is logged in both locs and seconds (via <b>Frame time</b>); a marker shows the current <b>Min track length</b> and moves live as that field is edited (no re-Track needed — only the marker moves, the bars themselves don't depend on it), so use the histogram to judge whether it's set sensibly for this data. If a fresh <b>Track</b> run has no track meeting <b>Min track length</b> for a D estimate, <b>Show histograms</b> opens on the track-length view instead of an empty D plot.</p>
 <p><b>Show tracks</b> plots a subset of tracks as lines directly on the <b>SMLM reconstruction</b> (thickness = one reconstruction pixel's own on-screen size at the current zoom, capped so zooming in a long way can't blow a track up into an oversized shape), a filled circle marking each track's own start point (diameter = 2x the line thickness, same colour as the line), and its track number in white on a semi-transparent grey backing box (matching the scale bar's own) for legibility — growing larger the further you zoom in — legible tracks require zooming in, since real data is usually dense. Only tracks meeting <b>Min track length</b> are eligible (the same threshold Track's own D estimate uses); <b>Show tracks (%)</b> (default 10%) then samples a fixed, reproducible percentage of those, so a dense dataset stays plottable — raising it never reshuffles the tracks already shown, it only reveals more, and the exact same track identities come up every time for a given dataset. <b>Colour tracks/graphs by mean D</b> (checked by default) colours each shown track by its own mean diffusion coefficient, and with it the bars of the D histogram and the dots of the MSD plot, all with <b>Colour map (tracking)</b> on one log scale over <b>D plot min/max</b> (a D outside the range, or ≤ 0, takes the colour of the nearest end; a colour-scale legend is centred along the panel's right edge — a track with no qualifying D estimate, e.g. too short, is drawn a neutral grey instead); uncheck it for plain magenta tracks and single-coloured graphs instead. Click a track (anywhere along its own line) to select it — it highlights magenta in colour-by-D mode, or the same green the raw panel's own ROI boxes use otherwise; click it again, or a different track, to change the selection. Turning the overlay on also switches the reconstruction to the <b>Grey</b> colour map, so the tracks' own colouring doesn't compete with a coloured density map. A toggle next to the <b>SMLM reconstruction</b> title (<b>Show tracks</b>/<b>Hide tracks</b>) switches the overlay on and off without re-plotting.</p>
 <p><b>Show track data</b> opens a sortable, filterable table of the per-track summary — one row per track (<code>track_id</code>, <code>n_locs</code>, <code>D_coeff</code>, mean x/y, first/last frame), not one row per localization (see <b>View data/filtering</b> for that). Click a column header to sort by it; type a filter (e.g. <code>n_locs &gt; 10</code>, joinable with <code>and</code>/<code>or</code>) and press Enter to apply it — cumulative, removable filter chips, same grammar as the main table. A v1 kept deliberately simple for now (no histogram-of-column, no link back to the reconstruction yet).</p>
@@ -5134,8 +5152,7 @@ Written by **Save data** (`exportCSV()`), ThunderSTORM-compatible:
   through **Load data** (`parseCsvLocs()`) like `sigma_z`/`dist`/`n_merged` do.
 - `sx0th [nm]`/`sy0th [nm]`/`sx1st [nm]`/`sy1st [nm]` are also sSMLM-
   **Pair**-specific, but only present when the Run used an elliptical fit
-  method (`mle3d`/**Gauss MLE rotated elliptical** — `gaussmleEll`,
-  renamed from "Gaussian MLE Elliptical (sSMLM)") — a real per-axis width
+  method (`mle3d`/**MLE rotated** — `gaussmleEll`) — a real per-axis width
   for BOTH orders (not just a proxy for the 1st the way `sigma1st` is),
   since those methods fit an independent σx/σy for every localization, not
   just a symmetric `sigma`. Round-trips through **Load data** the same way.
@@ -6356,6 +6373,9 @@ What this tool borrows from, and where to read more.
 **Drift correction (AIM)**
 - "Toward drift-free high-throughput nanoscopy through adaptive intersection maximization," H. Ma, M. Chen, P. Nguyen, Y. Liu, *Sci. Adv.* **10**(21), eadm7765 (2024). [doi:10.1126/sciadv.adm7765](https://doi.org/10.1126/sciadv.adm7765)
 - Adapted from **Picasso**'s `picasso/aim.py` (parabolic sub-pixel peak fit replaces the FFT phase refinement; linear interpolation replaces the spline) — see Picasso reference below.
+
+**Single-particle tracking (linking)**
+- "Methods of digital video microscopy for colloidal studies," J. C. Crocker, D. G. Grier, *J. Colloid Interface Sci.* **179**(1), 298–310 (1996). [doi:10.1006/jcis.1996.0217](https://doi.org/10.1006/jcis.1996.0217)
 
 **Nuclear pore complex (NPC) simulation**
 - "Nuclear pores as versatile reference standards for quantitative superresolution microscopy," J. V. Thevathasan et al., *Nat. Methods* **16**, 1045–1053 (2019). [doi:10.1038/s41592-019-0574-9](https://doi.org/10.1038/s41592-019-0574-9)

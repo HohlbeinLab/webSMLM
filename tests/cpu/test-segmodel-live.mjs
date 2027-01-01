@@ -59,7 +59,7 @@ const TEXT = {
   OOD: "!!! Segmentation model: this image looks unlike Tiny OOD's training images (feature distance ",
 };
 const LIVE_LINE = /^Segmentation: live — the current frame is segmented with Tiny A 1\.0\.0 as you move the Frame slider \(cache up to \d+ MB; prefetching neighbouring frames\)\.$/;
-const STATUS = /^Live: frame (\d+)\/24 · (\d+) cells tracked of (\d+) found · (CPU workers|GPU(?: \([^)]+\))?|main thread) \d+ ms · cell splitting \d+ ms · cached (\d+) frames \(\d+\.\d MB\)( · out of range — see log)?$/;
+const STATUS = /^Live: frame (\d+)\/24 · (\d+) of (\d+) segmented cells kept · (CPU workers|GPU(?: \([^)]+\))?|main thread) \d+ ms · cell splitting \d+ ms · cached (\d+) frames \(\d+\.\d MB\)( · out of range — see log)?$/;
 
 const { browser, page } = await launchPage({ headless: true, http: true });
 try {
@@ -288,7 +288,7 @@ try {
     && !st.added.some(s => s.startsWith('Segmentation model Tiny A 1.0.0:') || s.startsWith('Segmented image:'))
     && await page.evaluate(() => segmentedImageLabels === null && !rawSegView && $('rawTitle').textContent === 'Raw frame'), json(st.added));
   const s0 = await line2(), i0 = await info();
-  record('status line 2: Live: frame 1/24 · <k> cells tracked of <m> found · CPU workers <ms> ms · cell splitting <ms> ms · cached <c> frames (<MB> MB)',
+  record('status line 2: Live: frame 1/24 · <k> of <m> segmented cells kept · CPU workers <ms> ms · cell splitting <ms> ms · cached <c> frames (<MB> MB)',
     STATUS.test(s0) && s0.startsWith('Live: frame 1/24 ') && s0.includes(' CPU workers ') && i0.live && i0.shown.frame === 0 && !i0.shown.stale, json({ s0, i0 }));
   record('the mask is drawn over the frame on the raw panel', await colourPx() > 20, String(await colourPx()));
   const term = await page.evaluate(() => runTerminalStatement('segLiveInfo()'));
@@ -597,7 +597,7 @@ try {
     return out;
   });
   const gateOk = gate.rows.every(r => json(r.shown) === json(r.want) && json(r.trk) === json(r.want) && r.sameLabels && r.sameShown
-    && r.text.includes(` · ${r.want.length} cells tracked of ${gate.nCells} found · `));
+    && r.text.includes(` · ${r.want.length} of ${gate.nCells} segmented cells kept · `));
   record('Min./Max. cell area: the live cells shown = the cells linkTracksPerCell() keeps = those inside the inclusive limits (7 limit pairs); the status line counts them',
     gate.nCells > 2 && gateOk && gate.rows[0].want.length === gate.nCells && gate.rows[4].want.length === 0 && gate.rows[5].want.length === 0, json(gate));
   record('Min./Max. cell area: the overlay has pixels when cells pass and none when none do; a limits change runs no network and keeps the labels',
