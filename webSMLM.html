@@ -1768,7 +1768,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.6-dev · build 2027-01-01c</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.6-dev · build 2027-01-01d</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2688,7 +2688,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <p><b>Cell numbers</b>: as soon as there is a mask, every localization has a <code>cell_id</code> (the cell it lies in, counted from 1; −1 = none: background, or a cell outside <b>Min./Max. cell area</b>) and that cell's <code>cell_area [px]</code>, with or without <b>Track</b>. Both are columns of <b>View data/filtering</b> (try <code>cell_id &gt; 0</code>) and of <b>Save data</b>, and follow a new mask or other area limits. One mask holds for the whole movie: dividing cells and generations are not followed.</p>
           <p>Links each frame's localizations onto the previous frames' active tracks — a trackpy-<b>inspired</b> variant (same <code>search_range</code>/<code>memory</code> terminology and linking philosophy as the Python <code>trackpy</code> package), not a literal port of its source, since there's no way to call real Python trackpy from a static HTML page. Frame-to-frame candidates within <b>Search range</b> are grouped into small connected clusters and each solved via an optimal assignment (smallest sum of squared steps, where a track left without a link counts as search range²), which keeps crossing trajectories from swapping identity in the common case. <b>Memory</b> lets a track skip up to that many frames with no detection and still be relinked when it reappears.</p>
           <p>Every localization gets a <code>track_id</code> (even length-1 tracks); track-length filtering happens only at the diffusion-coefficient step. <b>Track</b> is safe to re-run any time — it only sets/overwrites <code>track_id</code>/<code>D_coeff</code>, never drops or replaces rows, so there's no separate "original vs. tracked" state to manage the way sSMLM's Pair/Unpair needs.</p>
-          <p>One diffusion coefficient (D, µm²/s) is computed per track with at least <b>Min track length</b> localizations, from the gap-corrected mean of ALL of that track's own single-frame squared displacements (an average, not a linear MSD-vs-lag-time fit) — corrected for <b>Localization error</b>: D = MSD/(4·frame time) − error²/frame time. Changing <b>Frame time</b> (pinned in the sidebar next to <b>Pixel size (nm)</b>, not inside this section) or <b>Localization error</b> after <b>Track</b> has run instantly rescales every already-computed D (and the shown histogram) from cached per-track MSDs, no re-tracking needed — only <b>Search range</b>/<b>Memory</b>/<b>Min track length</b> require a fresh <b>Track</b> click, since those change which tracks/steps exist in the first place. D also follows <b>Pixel size (nm)</b>, but <b>Search range</b> was then applied at the old one, so the log asks for a new <b>Track</b>.</p>
+          <p>One diffusion coefficient (D, µm²/s) is computed per track with at least <b>Min track length</b> localizations, from the gap-corrected mean of ALL of that track's own single-frame squared displacements (an average, not a linear MSD-vs-lag-time fit) — corrected for <b>Localization error</b>: D = MSD/(4·frame time) − error²/frame time (for a track with gaps, a step over n frames contains only 1/n of the error per frame, and that much less is subtracted). Changing <b>Frame time</b> (pinned in the sidebar next to <b>Pixel size (nm)</b>, not inside this section) or <b>Localization error</b> after <b>Track</b> has run instantly rescales every already-computed D (and the shown histogram) from cached per-track MSDs, no re-tracking needed — only <b>Search range</b>/<b>Memory</b>/<b>Min track length</b> require a fresh <b>Track</b> click, since those change which tracks/steps exist in the first place. D also follows <b>Pixel size (nm)</b>, but <b>Search range</b> was then applied at the old one, so the log asks for a new <b>Track</b>.</p>
           <p><b>Track</b> immediately plots a histogram of D (on a log axis in µm²/s — D commonly spans orders of magnitude between bound/slow and free/fast populations) in the raw panel; a track whose corrected D comes out non-positive (near-immobile/very-short tracks, where MSD can end up below the subtracted error term) is excluded from that histogram rather than pooled into a fake spike, with the excluded count logged. <b>D plot min/max</b> set the histogram's own display range (tracks outside it are likewise excluded from the plot only — the logged mean/median D always reflect every qualifying track, not just the plotted window); defaults match the reference pipeline's own histogram range. <b>Show histograms</b> redraws it later without re-tracking. A toggle next to the raw panel's own title (labelled <b>Diffusion</b> or <b>Track length</b>, whichever it would switch to) swaps to the underlying track-length distribution instead (every linked track, log-scaled count axis since it usually falls off steeply) with an overlaid exponential fit (count ~ e<sup>−L/τ</sup>, a photobleaching-limited survival model) — τ is logged in both locs and seconds (via <b>Frame time</b>); a marker shows the current <b>Min track length</b> and moves live as that field is edited (no re-Track needed — only the marker moves, the bars themselves don't depend on it), so use the histogram to judge whether it's set sensibly for this data. If a fresh <b>Track</b> run has no track meeting <b>Min track length</b> for a D estimate, <b>Show histograms</b> opens on the track-length view instead of an empty D plot.</p>
           <p><b>Show tracks</b> plots a subset of tracks as lines directly on the <b>SMLM reconstruction</b> (thickness = one reconstruction pixel's own on-screen size at the current zoom, capped so zooming in a long way can't blow a track up into an oversized shape), a filled circle marking each track's own start point (diameter = 2x the line thickness, same colour as the line), and its track number in white on a semi-transparent grey backing box (matching the scale bar's own) for legibility — growing larger the further you zoom in — legible tracks require zooming in, since real data is usually dense. Only tracks meeting <b>Min track length</b> are eligible (the same threshold Track's own D estimate uses); <b>Show tracks (%)</b> (default 10%) then samples a fixed, reproducible percentage of those, so a dense dataset stays plottable — raising it never reshuffles the tracks already shown, it only reveals more, and the exact same track identities come up every time for a given dataset. <b>Colour tracks/graphs by mean D</b> (checked by default) colours each shown track by its own mean diffusion coefficient, and with it the bars of the D histogram and the dots of the MSD plot, all with <b>Colour map (tracking)</b> on one log scale over <b>D plot min/max</b> (a D outside the range, or ≤ 0, takes the colour of the nearest end; a colour-scale legend is centred along the panel's right edge — a track with no qualifying D estimate, e.g. too short, is drawn a neutral grey instead); uncheck it for plain magenta tracks and single-coloured graphs instead. Click a track (anywhere along its own line) to select it — it highlights magenta in colour-by-D mode, or the same green the raw panel's own ROI boxes use otherwise; click it again, or a different track, to change the selection. Turning the overlay on also switches the reconstruction to the <b>Grey</b> colour map, so the tracks' own colouring doesn't compete with a coloured density map. A toggle next to the <b>SMLM reconstruction</b> title (<b>Show tracks</b>/<b>Hide tracks</b>) switches the overlay on and off without re-plotting.</p>
           <p><b>Show track data</b> opens a sortable, filterable table of the per-track summary — one row per track (<code>track_id</code>, <code>n_locs</code>, <code>D_coeff</code>, mean x/y, first/last frame), not one row per localization (see <b>View data/filtering</b> for that). Click a column header to sort by it; type a filter (e.g. <code>n_locs &gt; 10</code>, joinable with <code>and</code>/<code>or</code>) and press Enter to apply it — cumulative, removable filter chips, same grammar as the main table. A v1 kept deliberately simple for now (no histogram-of-column, no link back to the reconstruction yet).</p>
@@ -23756,7 +23756,8 @@ async function linkTracksPerCell(locs, px, config, segLabels, areaMin, areaMax, 
 
 // One D (µm²/s) per track with >= sptTrackLenMin locs: gap-corrected mean of
 // the track's own 1-step squared displacements (not an MSD-vs-lag fit, as the
-// reference pipeline): D = MSD/(4·frametime) − locError²/frametime. All steps
+// reference pipeline): D = MSD/(4·frametime) − e·locError²/frametime. A step's localization error is the same however many
+// frames it spans, and the gap correction divides it too: e = mean of 1/frames over the steps, 1 without gaps. All steps
 // are used. trackLengths covers every track (the length histogram is how
 // sptTrackLenMin is chosen).
 async function trackDiffusionCoeffs(trackedLocs, px, config, onProgress=()=>{}){
@@ -23768,7 +23769,7 @@ async function trackDiffusionCoeffs(trackedLocs, px, config, onProgress=()=>{}){
     const t=trackedLocs[i].track_id; if(t<0) continue;
     let a=byTrack.get(t); if(!a){a=[]; byTrack.set(t,a);} a.push(i);
   }
-  const trackIds=[], diffCoeffs=[], trackLengths=[], dOfTrack=new Map(), trackMSD=new Map();
+  const trackIds=[], diffCoeffs=[], trackLengths=[], dOfTrack=new Map(), trackMSD=new Map(), trackErr=new Map();
   const allTracks=Array.from(byTrack.entries());
   let lastYield=performance.now();
   for(let k=0;k<allTracks.length;k++){
@@ -23777,26 +23778,25 @@ async function trackDiffusionCoeffs(trackedLocs, px, config, onProgress=()=>{}){
     const nLocs=idxs.length;
     trackLengths.push(nLocs);
     if(nLocs>=locsMin){
-      let sumSq=0, nSteps=0;
+      let sumSq=0, sumErr=0, nSteps=0;
       for(let s=1;s<idxs.length;s++){
         const A=trackedLocs[idxs[s-1]], B=trackedLocs[idxs[s]];
         const dxUm=(B.x-A.x)*px/1000, dyUm=(B.y-A.y)*px/1000, con=B.frame-A.frame;
-        let sq=dxUm*dxUm+dyUm*dyUm;
-        if(con>0 && con<=memory+1) sq/=con;   // gap-corrected to a single-frame value
-        sumSq+=sq; nSteps++;
+        const per=con>0 && con<=memory+1 ? con : 1;   // gap-corrected to a single-frame value
+        sumSq+=(dxUm*dxUm+dyUm*dyUm)/per; sumErr+=1/per; nSteps++;
       }
       if(nSteps>=1){
-        // msd (µm², spatial only) is cached per track independent of
+        // msd (µm², spatial only) and err are cached per track independent of
         // frametime/locError so recomputeSptD() can rescale D for either
         // one instantly, without re-linking or re-summing steps.
-        const msd=sumSq/nSteps, D=msd/(4*frametime)-(locErrorUm*locErrorUm)/frametime;
-        trackIds.push(tid); diffCoeffs.push(D); dOfTrack.set(tid,D); trackMSD.set(tid,msd);
+        const msd=sumSq/nSteps, err=sumErr/nSteps, D=msd/(4*frametime)-err*(locErrorUm*locErrorUm)/frametime;
+        trackIds.push(tid); diffCoeffs.push(D); dOfTrack.set(tid,D); trackMSD.set(tid,msd); trackErr.set(tid,err);
       }
     }
     if((k&2047)===0 && performance.now()-lastYield>60){ onProgress(70+30*(k+1)/allTracks.length); await tick(); lastYield=performance.now(); }
   }
   onProgress(100);
-  return {trackIds, diffCoeffs, trackLengths, dOfTrack, trackMSD};
+  return {trackIds, diffCoeffs, trackLengths, dOfTrack, trackMSD, trackErr};
 }
 
 // The locs with their track's D. A loc whose track has none loses the D_coeff of an earlier Track (or of its file).
@@ -23887,7 +23887,7 @@ async function sptCore(locs, px, config, hooks={}, segCtx=null){
     onLog(`\nSPT tracking: search range ${config.sptSearchRange} nm, memory ${config.sptMemory} frame(s), frame time ${config.frametime} s…`);
     tracked=await linkTracks(locs, px, config, onProgress, onLog);
   }
-  const {trackIds, diffCoeffs, trackLengths, dOfTrack, trackMSD}=await trackDiffusionCoeffs(tracked, px, config, onProgress);
+  const {trackIds, diffCoeffs, trackLengths, dOfTrack, trackMSD, trackErr}=await trackDiffusionCoeffs(tracked, px, config, onProgress);
   const withD=withTrackD(tracked, dOfTrack);
   const nTracks=new Set(tracked.filter(L=>L.track_id>=0).map(L=>L.track_id)).size, n=diffCoeffs.length;
   let meanD=NaN, medianD=NaN;
@@ -23905,7 +23905,7 @@ async function sptCore(locs, px, config, hooks={}, segCtx=null){
     }
     emitter.flush();
   }
-  return { locs:withD, nTracks, diffCoeffs, trackIds, trackLengths, trackMSD, meanD, medianD };
+  return { locs:withD, nTracks, diffCoeffs, trackIds, trackLengths, trackMSD, trackErr, meanD, medianD };
 }
 // Latest sptCore() result — kept so Show D histogram can redraw without
 // re-tracking, same stash pattern lastNena/pcfoLast* use.
@@ -24096,7 +24096,7 @@ function recomputeSptD(){
   const errTerm=locErrorUm*locErrorUm, pxScale=(lastResult.px/lastSpt.px)**2;
   const trackIds=[], diffCoeffs=[], dOfTrack=new Map();
   for(const [tid,msd] of lastSpt.trackMSD){
-    const D=msd*pxScale/(4*frametime)-errTerm/frametime;
+    const D=msd*pxScale/(4*frametime)-lastSpt.trackErr.get(tid)*errTerm/frametime;
     trackIds.push(tid); diffCoeffs.push(D); dOfTrack.set(tid,D);
   }
   lastResult.locs=withTrackD(lastResult.locs, dOfTrack); lastSpt.pxD=lastResult.px;
@@ -30695,7 +30695,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.6-dev · build 2027-01-01c — Track: fewer wrong links where particles are close to each other (a track left without a link now counts as search range²), so D comes out lower in crowded data. D follows a Pixel size changed after Track, table filters on D follow D, and Track is much faster with thousands of particles per frame. Before that: pairing and time traces — Primary angle counts counter-clockwise as labelled (90° = up; slanted angles had the opposite sign).`);
+log(`webSMLM v0.14.6-dev · build 2027-01-01d — Track: fewer wrong links where particles are close to each other (a track left without a link now counts as search range²), so D comes out lower in crowded data. For tracks with gaps (Memory above 0) D is no longer too low. D follows a Pixel size changed after Track, table filters on D follow D, and Track is much faster with thousands of particles per frame. Before that: pairing and time traces — Primary angle counts counter-clockwise as labelled (90° = up; slanted angles had the opposite sign).`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));

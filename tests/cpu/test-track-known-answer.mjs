@@ -77,6 +77,8 @@ try {
       fast: await run({ N: 5, box: 40000, D: 4, dt: 0.005, px: 160, frames: 4000 }, { frametime: 0.005, sptSearchRange: 1000 }),
       blurred: await run({ N: 5, box: 40000, D: 0.2, sig: 35, frames: 8000 }, { sptLocError: 35, sptSearchRange: 500 }),
       gaps: await run({ N: 5, box: 40000, miss: 0.2, frames: 4000 }, { sptMemory: 2, sptSearchRange: 1000 }),
+      still: await run({ N: 5, box: 40000, D: 0, sig: 30, miss: 0.4, life: 60, frames: 4000 }, { sptMemory: 3, sptLocError: 30, sptSearchRange: 500 }),
+      slow: await run({ N: 5, box: 40000, D: 0.1, sig: 30, miss: 0.4, life: 60, frames: 8000 }, { sptMemory: 3, sptLocError: 30, sptSearchRange: 500 }),
       crowded: await run({ N: 200, sig: 25, miss: 0.1, frames: 200 }, { sptMemory: 1, sptSearchRange: 1200 }),
     };
   });
@@ -84,6 +86,7 @@ try {
   check('another frame time and pixel size: D 4 µm²/s', c.fast.wrongPct < 0.3 && near(c.fast.D, 4, 0.04), c.fast);
   check('localization error taken off: D 0.2 µm²/s', near(c.blurred.D, 0.2, 0.05), c.blurred);
   check('a fifth of the localizations missing: right links and D', c.gaps.wrongPct < 0.5 && c.gaps.foundPct > 99 && near(c.gaps.D, 1, 0.04), c.gaps);
+  check('localization error 30 nm and many gaps: D 0 and 0.1 µm²/s', Math.abs(c.still.D) < 0.002 && near(c.slow.D, 0.1, 0.06), [c.still, c.slow]);
   check('crowded, wide search range: 89 % of the links right', c.crowded.wrongPct < 11.5 && c.crowded.foundPct > 90.5, c.crowded);
 
   const d = await page.evaluate(async () => {

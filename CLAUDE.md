@@ -621,7 +621,7 @@ what makes GUI and command-line use interchangeable.
 - **spt** ("(Advanced) Single-particle tracking") — trackpy-inspired linking (`linkTracks()`:
   per-frame bipartite components via union-find, Hungarian assignment, greedy above
   `HUNGARIAN_MAX`=120; a track left without a link costs search range², as in Crocker & Grier and trackpy: without that cost
-  a crowded field gets many wrong links; candidates come from a hashed grid one search range wide), D per track `= MSD/(4·frametime) − locError²/frametime` from 1-step
+  a crowded field gets many wrong links; candidates come from a hashed grid one search range wide), D per track `= MSD/(4·frametime) − e·locError²/frametime` (e = mean of 1/frames per step, < 1 with gaps) from 1-step
   displacements (as the authors' sptPALM-Python pipeline), MSD cached so frametime/locError rescale
   without re-linking; ensemble MSD-vs-lag plot. `D_coeff` always belongs to the last Track: `withTrackD()` clears it
   where a loc's track has none. `recomputeSptD()` rescales D and brings table, filters, track table
