@@ -11,6 +11,16 @@ import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const issuer='https://auth.openai.com', resource='https://api.openai.com/v1';
+// Fixed destinations and key names. A page may select a service, never a URL for a helper key.
+const services={
+  openai:{base:resource,key:'OPENAI_API_KEY'},
+  claude:{base:'https://api.anthropic.com/v1',key:'ANTHROPIC_API_KEY'},
+  openrouter:{base:'https://openrouter.ai/api/v1',key:'OPENROUTER_API_KEY'},
+  gemini:{base:'https://generativelanguage.googleapis.com/v1beta/openai',key:'GEMINI_API_KEY'},
+  groq:{base:'https://api.groq.com/openai/v1',key:'GROQ_API_KEY'},
+  deepseek:{base:'https://api.deepseek.com',key:'DEEPSEEK_API_KEY'}
+};
+const efforts=['none','minimal','low','medium','high','xhigh','max'];
 const grant='chatgpt.tokens.use.direct', dynamic='dynamic_agent_client';
 const random=()=>randomBytes(32).toString('base64url');
 const hash=value=>createHash('sha256').update(value).digest('base64url');
@@ -162,14 +172,27 @@ async function requestBody(req){
   for await(const c of req){ size+=c.length; check(size<=128*1024,413); chunks.push(c); }
   try{ return JSON.parse(Buffer.concat(chunks).toString('utf8')); }catch{ check(false); }
 }
+function modelEntry(service,m){
+  const entry={id:m.id,name:m.display_name||m.name||m.id};
+  if(service==='openrouter'){
+    const levels=m.reasoning?.supported_efforts;
+    // OpenRouter distinguishes unrestricted levels (null) from no effort selection (omitted).
+    entry.efforts=efforts.filter(level=>(levels===null || (Array.isArray(levels)&&levels.includes(level))) &&
+      !(level==='none'&&m.reasoning?.mandatory));
+  }else if(service==='deepseek' && Array.isArray(m.effort?.supported_levels)){
+    entry.efforts=['none',...m.effort.supported_levels.filter(level=>efforts.includes(level))];
+  }
+  return entry;
+}
 async function inference(send,service,body,key,signal){
   const claude=service==='claude', plan=service==='chatgpt';
-  const base=claude?'https://api.anthropic.com/v1':resource;
+  const base=plan?resource:services[service].base;
   const headers=claude?{'x-api-key':key,'anthropic-version':'2023-06-01'}:{Authorization:'Bearer '+key};
   if(!body){
     const r=await (await provider(send,base+'/models',{headers,signal})).json();
     if(plan) return {data:r.models.filter(m=>m.visibility==='list').map(m=>({id:m.slug,name:m.display_name}))};
-    return {data:r.data.map(m=>({id:m.id,name:m.display_name||m.id}))};
+    return {data:r.data.filter(m=>!m.architecture?.output_modalities || m.architecture.output_modalities.includes('text'))
+      .map(m=>modelEntry(service,m))};
   }
   const {model,reasoning_effort:effort}=body;
   check(typeof model==='string' && model.length>0 && model.length<=200 && Array.isArray(body.messages) && body.messages.length<=8);
@@ -178,10 +201,12 @@ async function inference(send,service,body,key,signal){
     return {role,content};
   });
   check(messages.length>=2 && messages.length%2===0);
-  check(!effort||(!claude&&['none','minimal','low','medium','high','xhigh'].includes(effort)));
+  check(!effort||(!claude&&efforts.includes(effort)&&
+    (effort!=='max'||service==='openrouter'||service==='deepseek')));
   const payload=claude?{model,system:messages[0].content,messages:messages.slice(1),max_tokens:2048}:
     plan?{model,input:messages.slice(1),instructions:messages[0].content,store:false,stream:true,reasoning:effort?{effort}:undefined}:
-    {model,messages,store:false,reasoning_effort:effort};
+    service==='openrouter'?{model,messages,reasoning:effort?{effort}:undefined}:
+    {model,messages,store:service==='openai'?false:undefined,reasoning_effort:effort};
   const url=base+(claude?'/messages':plan?'/responses':'/chat/completions');
   const res=await provider(send,url,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(payload),signal});
   const text=plan?await planText(res):claude?(await res.json()).content.filter(p=>p.type==='text').map(p=>p.text).join('\n'):
@@ -218,10 +243,13 @@ export async function startAssistant({send=fetch,env=process.env,folder=join(hom
           '<script>const r='+info+';new BroadcastChannel(r.channel).postMessage(r);history.replaceState(null,"","/auth/complete");window.close()</script>','text/html');
       }
       check(req.headers['x-websmlm-session']===session && (get||req.method==='POST'),403);
-      const match=req.url.match(/^\/assistant\/(openai|chatgpt|claude)\/(models|chat\/completions|login|logout|accounts)$/);
+      const match=req.url.match(/^\/assistant\/([a-z]+)\/(models|chat\/completions|login|logout|accounts|status)$/);
       check(match,404);
       const [,service,action]=match;
-      check(get===(action==='models'||action==='accounts'),405);
+      check(service==='chatgpt'||Object.hasOwn(services,service),404);
+      check(get===['models','accounts','status'].includes(action),405);
+      const apiKey=service==='chatgpt'?'':env[services[service].key]?.trim();
+      if(action==='status' && service!=='chatgpt') return reply({ready:!!apiKey});
       const body=get?null:await requestBody(req);
       check(get||body && typeof body==='object');
       if(service==='chatgpt'){
@@ -230,7 +258,7 @@ export async function startAssistant({send=fetch,env=process.env,folder=join(hom
         if(action==='logout') return reply(await plan.logout());
       }
       check(action==='models'||action==='chat/completions',404);
-      const key=service==='chatgpt'?await plan.access():service==='openai'?env.OPENAI_API_KEY:env.ANTHROPIC_API_KEY;
+      const key=service==='chatgpt'?await plan.access():apiKey;
       check(key,503);
       const controller=new AbortController();
       res.once('close',()=>controller.abort());

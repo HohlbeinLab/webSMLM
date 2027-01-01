@@ -136,23 +136,37 @@ Open **Model settings**. The **Offline guide** works without a connection.
 If you select another option, check who will receive your message before
 sharing it. Leave out identifying details, credentials and confidential data.
 
-- **ChatGPT · copy & paste** works with just `webSMLM.html`. Choose
-  **Use copy & paste**, type your question, then choose **Review prompt**.
-  Read the text and choose **Copy prompt**. If the browser blocks copying,
-  copy the selected text with Ctrl+C or Command+C. Your clipboard may sync
-  across devices. **Open ChatGPT** opens the site without passing your question.
-  Paste and send the prompt there to share it with OpenAI. Paste the reply
-  back into webSMLM and choose **Use reply**. Plain text works. A structured
-  reply can also offer actions for you to review. Each prompt is independent
-  of earlier replies in webSMLM. ChatGPT may have its own conversation history.
-- **Local model** accepts a loopback API base such as
-  `http://127.0.0.1:11434/v1` for an existing [Ollama server](https://docs.ollama.com/api/openai-compatibility).
-  **HTTPS gateway** accepts an OpenAI-compatible service you trust. Both
-  use `GET /models` and `POST /chat/completions` relative to the base.
-  A restricted endpoint token is kept in page memory. Browser access
-  requires the server to allow the page origin and any authorization
-  header. If opening a file directly fails, serve the page locally and
-  allow that specific origin. Avoid permissive cross-origin settings.
+**Local models and gateways.** For privacy, we recommend a model running on
+your computer. Start your server and choose **Connect a local model** or
+**OpenAI-compatible**. Both open the same settings. The presets fill in
+editable addresses. No server starts and no model is downloaded by webSMLM.
+
+| Server | Suggested API base |
+|---|---|
+| [Ollama](https://docs.ollama.com/api/openai-compatibility) | `http://127.0.0.1:11434/v1` |
+| [LM Studio](https://lmstudio.ai/docs/developer/openai-compat) | `http://127.0.0.1:1234/v1` |
+| [Unsloth Studio](https://github.com/unslothai/unsloth/blob/main/studio/backend/routes/inference.py) | `http://127.0.0.1:8888/v1` |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) | `http://127.0.0.1:8080/v1` |
+| [vLLM](https://docs.vllm.ai/en/stable/serving/online_serving/openai_compatible_server/) | `http://127.0.0.1:8000/v1` |
+
+Use the address shown by your server. To use a different service, choose
+**Custom server or HTTPS gateway**. Enter the base path only. webSMLM appends
+`/models` for discovery and `/chat/completions` for messages. If listing is
+unsupported, enter the exact model ID. Plain HTTP is limited to loopback.
+Only use a restricted endpoint token on a trusted server. It stays in tab
+memory. Switching servers clears the token, model selection, permissions
+and conversation context used for future messages.
+
+Check that the server runs your selected model locally with external
+forwarding disabled. A loopback address identifies the first destination
+only. For example, set `OLLAMA_NO_CLOUD=1` in the Ollama server environment
+and restart Ollama to [disable its cloud features](https://docs.ollama.com/faq).
+Browser access requires the server to allow the page origin and any
+authorization header. If opening a file directly fails, serve the page
+locally and allow that specific origin. Avoid permissive cross-origin settings.
+
+**ChatGPT plan and hosted APIs.** These options use a local helper.
+
 - Direct **ChatGPT plan** sign-in requires a [local callback listener](https://developers.openai.com/siwc/token-sharing-open-source/sign-in).
   An HTML file cannot accept that incoming HTTP connection. The optional helper
   uses only Node.js 22+ built-ins. It listens on `127.0.0.1` on your computer.
@@ -171,19 +185,36 @@ sharing it. Leave out identifying details, credentials and confidential data.
   helper keeps tokens in process memory only. Registration IDs, a host
   identifier, account labels and hashed account identifiers are saved
   under `~/.websmlm/accounts.json` for subsequent sign-ins.
-- For API billing, set `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in the
-  helper process environment before launch. The keys stay outside the page.
+- For API billing, set the relevant environment variable below before
+  launching the helper. Selecting a provider checks locally for its key.
+  The key stays outside the page. Listing models contacts the provider.
   A [Claude subscription](https://code.claude.com/docs/en/legal-and-compliance)
   cannot be used for third-party sign-in here. Choose Claude API with a
   Console key. Its adapter uses the default reasoning setting.
-- Check the destination and enable **Allow requests**. **List models**
-  contacts the service. Pick a model or type its exact ID for a compatible
-  API. For ChatGPT, choose from the signed-in account's list. **Reasoning
-  effort** is a request to the model. Leave it at the default unless the
-  model supports the requested value. A service may reject or ignore it.
-  **Done** returns to the composer. **Use offline guide** stops using the
-  connection. Sign out separately to end a ChatGPT session and stop the
-  helper with Ctrl+C.
+
+| Hosted API | Helper environment variable |
+|---|---|
+| [OpenRouter](https://openrouter.ai/docs/quickstart) | `OPENROUTER_API_KEY` |
+| OpenAI | `OPENAI_API_KEY` |
+| Anthropic (Claude) | `ANTHROPIC_API_KEY` |
+| [Google Gemini](https://ai.google.dev/gemini-api/docs/openai) | `GEMINI_API_KEY` |
+| [Groq](https://console.groq.com/docs/openai) | `GROQ_API_KEY` |
+| [DeepSeek](https://api-docs.deepseek.com/) | `DEEPSEEK_API_KEY` |
+
+OpenRouter forwards messages to a model provider. Check the
+[provider data policies](https://openrouter.ai/docs/guides/privacy/provider-logging)
+before sharing anything.
+
+**Choosing a model.** Verify the destination and enable **Allow requests**.
+**List models** contacts the service. Pick a model or enter an ID. For
+ChatGPT, choose from the signed-in account's list. The assistant uses
+[OpenRouter](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens)
+and [DeepSeek](https://api-docs.deepseek.com/api/list-models) model metadata
+to narrow **Reasoning effort** when available. Leave the default unless your
+model supports the requested value. A service may reject or ignore it.
+**Done** returns to the composer. **Use offline guide** stops using the
+connection. Sign out separately to end a ChatGPT session and stop the
+helper with Ctrl+C.
 
 **Review** or Enter opens a preview for a connected model. Verify the
 recipient and expand **Review all message text**. **Back to question** keeps

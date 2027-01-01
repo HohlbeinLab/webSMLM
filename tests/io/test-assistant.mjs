@@ -1,9 +1,28 @@
 // Real page, generated TIFFs, known spots and drift. Only the optional language service is simulated.
 import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
 import {launchPage} from '../lib/launch.mjs';
 import {encodeMultiFrameTiff16} from '../lib/mini-tiff.mjs';
 const {browser,page}=await launchPage({headless:true});
 const errors=[],requests=[];
+// Exercise file:// to loopback CORS and bearer authentication with a real, ephemeral HTTP listener.
+const calls=[];
+const local=createServer(async (req,res)=>{
+  res.setHeader('Access-Control-Allow-Origin','null');
+  res.setHeader('Access-Control-Allow-Headers','authorization,content-type');
+  if(req.method==='OPTIONS'){ res.writeHead(204); return res.end(); }
+  if(req.headers.authorization!=='Bearer limited-token'){ res.writeHead(401); return res.end(); }
+  let raw='';
+  for await(const part of req) raw+=part;
+  const body=raw?JSON.parse(raw):null;
+  calls.push({url:req.url,body,auth:req.headers.authorization,referrer:req.headers.referer});
+  res.setHeader('Content-Type','application/json');
+  if(req.url==='/v1/models') return res.end(JSON.stringify({data:[{id:'test-model'}]}));
+  if(req.url!=='/v1/chat/completions'){ res.writeHead(404); return res.end(); }
+  if(body.messages.at(-1).content==='Unavailable'){ res.writeHead(429); return res.end('limited-token'); }
+  const reply=JSON.stringify({answer:'<img src=x onerror=alert(1)>',actions:['eval','__proto__','segmentation','stage','localize'],setting:{id:'psf',value:1.6}});
+  res.end(JSON.stringify({choices:[{message:{content:reply}}]}));
+});
 page.setDefaultTimeout(8000);
 page.on('pageerror',e=>errors.push(e.message));
 page.on('request',req=>{ if(/^https?:/.test(req.url())) requests.push(req.url()); });
@@ -44,7 +63,8 @@ try{
     ['How do I segment cells?',/labelled cell mask/],['Which movie formats are supported?',/TIFF.*ND2/i],
     ['Can you move the stage?',/no stage/],['nonsensexyz',/couldn’t find/],
     ['How can I sign in with a ChatGPT plan?',/Start webSMLM AI\.cmd/],
-    ['Does my data leave the browser?',/store or forward/]
+    ['Does my data leave the browser?',/store or forward/],
+    ['How do I use Unsloth Studio?',/OpenAI-compatible/],['What is OpenRouter?',/routes messages/]
   ]){
     await page.click('#aiClear'); await ask(q); assert.match(await log(),expected);
   }
@@ -115,80 +135,60 @@ try{
   console.log('AIM holdout and residual, stream lock and no-signal fallback passed. 192x192 sample median/p95 (ms)',times);
   assert.deepEqual(requests,[]);
   await page.click('#aiSetup');
-  for(const provider of ['openai','claude']){
+  assert.equal(await page.inputValue('#aiProvider'),'guide');
+  assert.match(await page.innerText('#aiLocalTip'),/Recommended/);
+  const choices=await page.locator('#aiProvider option').evaluateAll(nodes=>nodes.map(el=>el.value));
+  assert.deepEqual(choices,['guide','compatible','chatgpt','openrouter','openai','claude','gemini','groq','deepseek']);
+  assert.equal(await page.locator('#aiTransfer,#aiCopy,#aiPaste').count(),0);
+  await page.click('#aiUseLocal');
+  assert.equal(await page.inputValue('#aiProvider'),'compatible');
+  for(const [preset,port] of Object.entries({ollama:11434,lmstudio:1234,unsloth:8888,llama:8080,vllm:8000})){
+    await page.selectOption('#aiPreset',preset);
+    assert.equal(await page.inputValue('#aiBase'),'http://127.0.0.1:'+port+'/v1');
+    assert.equal((await page.innerText('#aiEndpointHint')).includes('OLLAMA_NO_CLOUD=1'),preset==='ollama');
+    assert.match(await page.innerText('#aiPrivacy'),/Local connection.*127\.0\.0\.1/);
+    assert.match(await page.innerText('#aiPrivacy'),/forward requests/);
+    assert.equal(await page.inputValue('#aiToken'),'');
+    assert(!await page.isChecked('#aiAllow') && !await page.isChecked('#aiContext'));
+    await page.fill('#aiToken','previous'); await page.check('#aiAllow'); await page.check('#aiContext');
+  }
+  await page.selectOption('#aiPreset','custom');
+  assert.equal(await page.inputValue('#aiBase'),'');
+  assert(await page.isDisabled('#aiAllow'));
+  for(const base of ['http://example.invalid/v1','http://localhost.invalid/v1','file:///tmp/','https://user:pass@gateway.invalid/v1',
+      'https://gateway.invalid/v1?q=secret','https://gateway.invalid/v1#token','https://gateway.invalid/v1/chat/completions',
+      'https://api.openai.com/v1','https://openrouter.ai/api/v1','https://api.anthropic.com/v1','https://api.groq.com/openai/v1',
+      'https://api.deepseek.com','https://generativelanguage.googleapis.com/v1beta/openai/']){
+    await page.fill('#aiBase',base);
+    assert(await page.isDisabled('#aiAllow') && await page.isDisabled('#aiToken'),base);
+    assert.equal(await page.getAttribute('#aiBase','aria-invalid'),'true');
+  }
+  for(const host of ['localhost','[::1]','127.0.0.1']){
+    await page.fill('#aiBase','http://'+host+':1234/v1');
+    assert.match(await page.innerText('#aiPrivacyTitle'),/Local connection/);
+  }
+  for(const [provider,party] of Object.entries({openai:'OpenAI',claude:'Anthropic',openrouter:'OpenRouter',gemini:'Google',deepseek:'DeepSeek',groq:'Groq',chatgpt:'OpenAI'})){
     await page.selectOption('#aiProvider',provider);
     assert(await page.isHidden('#aiDone') && await page.isHidden('#aiSetup'));
     assert.match(await page.innerText('#aiHelperGuide'),/Start webSMLM AI\.cmd/);
-    assert.match(await page.innerText('#aiPrivacy'),provider==='claude'?/Anthropic/:/OpenAI/);
+    assert((await page.innerText('#aiPrivacy')).includes(party));
+    if(provider==='openrouter') assert.match(await page.innerText('#aiPrivacyBody'),/forwards messages to a model provider/);
+    assert(await page.isHidden('#aiToken'));
   }
-  await page.selectOption('#aiProvider','chatgpt');
-  assert(await page.isHidden('#aiDone') && await page.isHidden('#aiSetup'));
-  assert.match(await page.innerText('#aiHelperGuide'),/Start webSMLM AI\.cmd/);
-  await page.click('#aiChooseCopy');
-  assert.equal(await page.inputValue('#aiProvider'),'copy');
-  assert.match(await page.innerText('#aiPrivacy'),/OpenAI/);
-  assert(await page.isHidden('#aiAuth') && await page.isHidden('#aiAllow'));
-  assert.match(await page.innerText('#aiDone'),/copy & paste/);
-  assert(!await page.isChecked('#aiContext'));
-  await page.click('#aiDone');
-  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
-    writeText:async text=>{ window.copied=text; }
-  }}));
-  const manualQuestion='What does FRC mean?';
-  await page.fill('#aiQuestion',manualQuestion); await page.press('#aiQuestion','Enter');
-  assert(await page.isDisabled('#aiConfirm'));
-  assert.equal(await page.getAttribute('#aiTransfer a','href'),'https://chatgpt.com/');
-  assert.equal(await page.getAttribute('#aiTransfer a','referrerpolicy'),'no-referrer');
-  const prompt=await page.inputValue('#aiReviewText');
-  assert(prompt.includes(manualQuestion) && prompt.includes('[1]'));
-  assert.doesNotMatch(prompt,/private-sample|Current summary|limited-token/);
-  await page.click('#aiCopy');
-  assert.equal(await page.evaluate(()=>window.copied),prompt);
-  await page.click('#aiEdit');
-  assert.equal(await page.inputValue('#aiQuestion'),manualQuestion);
-  assert.equal(await page.inputValue('#aiReviewText'),'');
-  await page.click('#aiSetup'); await page.check('#aiContext');
-  const summary=await page.innerText('#aiSummary');
-  assert(summary); await page.click('#aiDone'); await page.click('#aiSend');
-  assert((await page.inputValue('#aiReviewText')).includes(summary));
-  await page.evaluate(()=>{ navigator.clipboard.writeText=()=>Promise.reject(Error('denied')); });
-  await page.click('#aiCopy');
-  assert.match(await page.innerText('#aiCopyStatus'),/Ctrl\+C/);
-  assert(await page.evaluate(()=>$('aiReviewText').selectionEnd===$('aiReviewText').value.length));
-  await page.fill('#aiPaste',JSON.stringify({answer:'<img src=secret> hello',actions:['eval','segmentation']}));
-  await page.click('#aiConfirm');
-  assert.match(await log(),/pasted reply/);
-  assert.equal(await page.locator('#aiLog img, #aiLog [data-ai="eval"]').count(),0);
-  assert(await page.isVisible('#aiLog [data-ai="segmentation"]'));
-  assert.equal(await page.inputValue('#aiPaste'),'');
-  await review('One more question');
-  assert.doesNotMatch(await page.inputValue('#aiReviewText'),/src=secret|What does FRC mean\?/);
-  await page.fill('#aiPaste','Plain text reply'); await page.click('#aiConfirm');
-  assert.match(await log(),/Plain text reply/);
-  await page.click('#aiSetup'); await page.click('#aiReset'); await page.click('#aiClear');
   assert.deepEqual(requests,[]);
-  console.log('Standalone disclosure, clipboard fallback, safe reply import and zero automatic requests passed.');
-  await page.click('#aiSetup'); await page.selectOption('#aiProvider','local');
-  await page.fill('#aiBase','https://example.invalid/v1'); await page.click('#aiList');
-  assert.match(await page.innerText('#aiListStatus'),/loopback/);
-  await page.fill('#aiBase','http://127.0.0.1:11434/v1'); await page.fill('#aiToken','limited-token');
+  console.log('Offline default, provider disclosures, loopback and HTTPS validation and no automatic requests passed.');
+  await page.selectOption('#aiProvider','compatible');
+  await new Promise((ok,fail)=>local.once('error',fail).listen(0,'127.0.0.1',ok));
+  const host='127.0.0.1:'+local.address().port;
+  await page.fill('#aiBase','http://'+host+'/v1'); await page.fill('#aiToken','limited-token');
   await page.click('#aiList'); assert.match(await page.innerText('#aiListStatus'),/Allow requests/);
   assert.deepEqual(requests,[]);
-  const calls=[];
-  await page.route('http://127.0.0.1:11434/**',async route=>{
-    const req=route.request(), headers={'access-control-allow-origin':'*','access-control-allow-headers':'authorization,content-type'};
-    if(req.method()==='OPTIONS') return route.fulfill({headers,status:204});
-    calls.push({url:req.url(),body:req.postDataJSON(),auth:req.headers().authorization});
-    if(req.url().endsWith('/models')) return route.fulfill({headers,json:{data:[{id:'test-model'}]}});
-    if(req.postDataJSON().messages.at(-1).content==='Unavailable') return route.fulfill({headers,status:429,body:'limited-token'});
-    const reply=JSON.stringify({answer:'<img src=x onerror=alert(1)>',actions:['eval','__proto__','segmentation','stage','localize'],setting:{id:'psf',value:1.6}});
-    await route.fulfill({headers,json:{choices:[{message:{content:reply}}]}});
-  });
   await page.check('#aiAllow'); await page.click('#aiList');
   await page.waitForFunction(()=>$('aiModel').value==='test-model');
   await page.selectOption('#aiEffort','low'); await page.click('#aiDone');
   await review('Do not send this');
-  assert.match(await page.innerText('#aiRecipient'),/127\.0\.0\.1:11434/);
+  assert((await page.innerText('#aiRecipient')).includes(host));
+  assert.match(await page.innerText('#aiReviewModel'),/test-model.*low/);
   assert.equal(calls.length,1);
   await page.keyboard.press('Escape');
   assert.equal(await page.inputValue('#aiQuestion'),'Do not send this');
@@ -199,6 +199,8 @@ try{
   assert.equal(calls.length,1);
   await page.click('#aiConfirm'); await idle();
   assert.equal(calls.length,2);
+  assert.deepEqual(calls.map(c=>c.url),['/v1/models','/v1/chat/completions']);
+  assert(calls.every(c=>!c.referrer));
   assert.equal(preview,calls[1].body.messages.map(m=>m.role.toUpperCase()+'\n'+m.content).join('\n\n'));
   assert.equal(calls[1].auth,'Bearer limited-token');
   assert.equal(calls[1].body.reasoning_effort,'low');
@@ -220,9 +222,38 @@ try{
   assert.equal(calls.at(-1).body.messages.length,2);
   await ask('Unavailable'); assert.match(await log(),/HTTP 429/); assert.doesNotMatch(await log(),/limited-token/);
   assert.equal(await page.inputValue('#aiQuestion'),'Unavailable');
-  await page.click('#aiSetup'); await page.fill('#aiBase','http://localhost:1234/v1');
+  await page.click('#aiSetup');
+  await page.fill('#aiToken','changed-token');
+  assert(!await page.isChecked('#aiAllow') && !await page.isChecked('#aiContext'));
+  assert.equal(await page.inputValue('#aiModel'),'');
+  await page.fill('#aiBase','http://localhost:1234/v1');
   assert.equal(await page.inputValue('#aiToken'),''); assert.equal(await page.isChecked('#aiAllow'),false);
   assert(!await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage,logHistory,buildSettingsJson(buildConfigFromParams())]).includes('limited-token')));
+  const gateway=[];
+  await page.route('https://gateway.example/**',async route=>{
+    const req=route.request(),headers={'access-control-allow-origin':'*','access-control-allow-headers':'authorization,content-type'};
+    if(req.method()==='OPTIONS') return route.fulfill({headers,status:204});
+    gateway.push({url:req.url(),body:req.postDataJSON(),auth:req.headers().authorization});
+    await route.fulfill({headers,json:req.method()==='GET'?{data:[{id:'gateway-model'}]}:{choices:[{message:{content:'Gateway response'}}]}});
+  });
+  await page.fill('#aiBase','https://gateway.example/own/v1/');
+  assert.equal(await page.inputValue('#aiPreset'),'custom');
+  assert.match(await page.innerText('#aiPrivacyTitle'),/External gateway.*gateway\.example/);
+  assert(!await page.isChecked('#aiAllow') && !await page.isChecked('#aiContext'));
+  assert.equal(await page.inputValue('#aiModel'),'');
+  await page.click('#aiList'); assert.equal(gateway.length,0);
+  await page.check('#aiAllow'); await page.click('#aiList');
+  await page.waitForFunction(()=>$('aiModel').value==='gateway-model');
+  await page.click('#aiDone');
+  await review('Gateway test');
+  assert.equal(gateway.length,1);
+  assert.match(await page.innerText('#aiRecipient'),/gateway\.example/);
+  await page.click('#aiConfirm'); await idle();
+  assert.deepEqual(gateway.map(g=>g.url),['https://gateway.example/own/v1/models','https://gateway.example/own/v1/chat/completions']);
+  assert.equal(gateway[1].body.messages.length,2);
+  assert.doesNotMatch(JSON.stringify(gateway),/limited-token|Current summary|private-sample|test-model/);
+  assert(gateway.every(g=>!g.auth)); assert.match(await log(),/Gateway response/);
+  await page.click('#aiSetup');
   await page.click('#aiReset'); await page.setViewportSize({width:375,height:720});
   await ask('Open segmentation'); assert(await page.isHidden('#assistant'));
   assert(await page.evaluate(()=>!document.body.classList.contains('side-hidden')));
@@ -231,4 +262,4 @@ try{
   await page.keyboard.press('Escape'); assert(await page.isHidden('#assistant'));
   assert.deepEqual(errors,[]);
   console.log('Consent, private settings, local transport, model isolation, human approval and mobile layout passed.');
-}finally{ await browser.close(); }
+}finally{ await browser.close(); local.close(); }

@@ -126,12 +126,15 @@ drift settings and leaves the decision to correct coordinates to you.
 **Monitor live frames** measures incoming images from the existing stream.
 The bridge has no controls for the microscope stage, lenses or illumination.
 
-For conversational answers, open **Model settings**. The offline guide is
-the default. Choose how you want to use a model.
+The offline guide is the default. **For private AI answers we recommend a
+local model.** Start your server, open **Model settings → Connect a local
+model** and pick Ollama, LM Studio, Unsloth Studio, llama.cpp or vLLM. Check
+that your server uses a downloaded model and keeps requests on this computer.
 
-- **ChatGPT · copy & paste** works from the single HTML file without installing
-  anything. Choose **Use copy & paste**, write a question, then **Review prompt**.
-  Copy the text into ChatGPT yourself. Paste the answer back and choose **Use reply**.
+- **OpenAI-compatible** handles both local models and HTTPS gateways. Choose a
+  server preset or enter the API base URL, then check the destination. Enable
+  **Allow requests**, list models or enter an ID and choose **Done**. This path
+  works from the HTML file if the server allows the browser connection.
 - **ChatGPT plan** connects directly through a small local helper. On Windows,
   double-click `Start webSMLM AI.cmd` in the project folder. On any platform,
   run `node tools/assistant.mjs`, open the private link and select **ChatGPT plan**.
@@ -139,13 +142,10 @@ the default. Choose how you want to use a model.
   Choose **Continue with ChatGPT**, approve access with an eligible account,
   enable **Allow requests**, then **List models**, select a model and choose **Done**.
   The new tab starts empty. Save any work in the old tab before switching.
-- **Local model** connects to an existing OpenAI-compatible server, for
-  example `http://127.0.0.1:11434/v1`. An **HTTPS gateway** can expose the
-  same API. Check the destination, allow requests, list models or enter an ID,
-  then choose **Done**. Leave reasoning at its default unless your model supports it.
-- **OpenAI API** and **Claude API** use the same local helper. Set
-  `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in its environment before launching it,
-  then select the API in **Model settings**. Keep these keys out of the HTML file.
+- **OpenRouter, OpenAI, Claude, Gemini, Groq and DeepSeek** use the same optional
+  helper for API access. Set the selected provider’s environment variable
+  before launch. **Model settings** shows the name and checks that a key is
+  configured locally. Keep cloud keys out of the HTML file.
 
 See the [assistant guide](docs/DOCUMENTATION.md#assistant) for what each check
 measures, how to connect a model and how to end a session.
@@ -162,9 +162,8 @@ models contact the selected service. For direct messages, **Review** shows
 the destination and lets you inspect the complete text before sending.
 This includes your question, instructions, guide excerpts and up to three
 recent exchanges. Settings and summary measurements require a separate opt-in.
-A local server can forward requests. In copy and paste mode, webSMLM sends
-no prompt. Your clipboard may sync across devices and OpenAI receives
-what you send in ChatGPT. Leave out confidential details and identifiers.
+A local server can forward requests. OpenRouter routes prompts to a model
+provider with its own data policy. Leave out confidential details and identifiers.
 
 ## Advanced: scripting & headless analysis
 

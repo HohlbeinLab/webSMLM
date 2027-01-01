@@ -14,6 +14,14 @@ let auth,mode='',revoked=0,chatCalls=0,providerCalls=0;
 const json=v=>Response.json(v);
 const encode=v=>Buffer.from(JSON.stringify(v)).toString('base64url');
 const client='oaiapp_fixture',fake='test-only-credential';
+const hosted={
+  openrouter:'https://openrouter.ai/api/v1',
+  gemini:'https://generativelanguage.googleapis.com/v1beta/openai',
+  groq:'https://api.groq.com/openai/v1',
+  deepseek:'https://api.deepseek.com'
+};
+const env={OPENAI_API_KEY:'test-openai',ANTHROPIC_API_KEY:'test-claude',GEMINI_API_KEY:'test-gemini',
+  GROQ_API_KEY:'test-groq',DEEPSEEK_API_KEY:'test-deepseek'};
 async function send(url,init){
   providerCalls++;
   url=String(url);
@@ -35,6 +43,35 @@ async function send(url,init){
   if(url===issuer+'/revoke'){
     assert.equal(init.body.get('token'),fake); revoked++;
     return new Response('');
+  }
+  for(const [name,base] of Object.entries(hosted)){
+    if(!url.startsWith(base+'/')) continue;
+    assert.deepEqual(init.headers.Authorization,'Bearer test-'+name);
+    assert(!init.headers['x-api-key'] && !init.headers['X-WebSMLM-Session']);
+    if(url===base+'/models'){
+      if(name==='openrouter') return json({data:[
+        {id:'vendor/model',name:'Example',reasoning:{supported_efforts:['high','low']}},
+        {id:'no-effort'}, {id:'all-efforts',reasoning:{supported_efforts:null,mandatory:true}},
+        {id:'image-only',architecture:{output_modalities:['image']}}
+      ]});
+      if(name==='deepseek') return json({data:[{id:'deepseek-test',effort:{supported_levels:['high','max']}}]});
+      return json({data:[{id:name+'-test'}]});
+    }
+    assert.equal(url,base+'/chat/completions');
+    const body=JSON.parse(init.body);
+    assert.equal(body.model,name==='openrouter'?'vendor/model':name+'-test');
+    assert.equal(body.messages.length,2);
+    assert.equal(body.messages[1].content,'What is drift correction?');
+    assert(!('store' in body));
+    if(name==='openrouter'){
+      assert.deepEqual(body.reasoning,{effort:'low'});
+      assert(!('reasoning_effort' in body));
+    }else{
+      assert.equal(body.reasoning_effort,name==='deepseek'?'max':undefined);
+      assert(!('reasoning' in body));
+    }
+    chatCalls++;
+    return json({choices:[{message:{content:name+' reply'}}]});
   }
   if(url.startsWith('https://api.anthropic.com/v1/')) assert.equal(init.headers['x-api-key'],'test-claude');
   else assert(['Bearer test-openai','Bearer '+fake].includes(init.headers.Authorization));
@@ -61,7 +98,7 @@ async function send(url,init){
   assert.equal(body.messages[0].role,'user'); assert.match(body.system,/webSMLM/);
   return json({content:[{type:'text',text:'Claude reply'}]});
 }
-const {server,link}=await startAssistant({send,env:{OPENAI_API_KEY:'test-openai',ANTHROPIC_API_KEY:'test-claude'},folder});
+const {server,link}=await startAssistant({send,env,folder});
 const {browser,page}=await launchPage({headless:true});
 const {origin,hash}=new URL(link),session=hash.slice(11);
 const plan=(path,body)=>fetch(origin+'/assistant/chatgpt/'+path,{
@@ -104,19 +141,50 @@ try{
   assert.equal(providerCalls,beforeLaunch,'opening the private link should only contact the loopback helper');
   await page.goto('about:blank');
   await page.goto(link); await page.click('#assistantBtn'); assert(!page.url().includes(session));
-  for(const [provider,reply] of [['openai','API reply'],['claude','Claude reply'],['chatgpt','Plan reply']]){
+  assert.equal((await fetch(origin+'/assistant/groq/status')).status,403);
+  assert.equal((await fetch(origin+'/assistant/constructor/status',{headers:{'X-WebSMLM-Session':session}})).status,404);
+  await page.click('#aiSetup'); await page.selectOption('#aiProvider','openrouter');
+  await page.waitForFunction(()=>$('aiSetupNote').textContent.includes('Missing OPENROUTER_API_KEY'));
+  assert(await page.isHidden('#aiDone') && await page.isHidden('#aiModelFields'));
+  assert.equal(providerCalls,beforeLaunch);
+  await page.click('#aiReset'); env.OPENROUTER_API_KEY='test-openrouter';
+  const cases=[
+    ['openai','API reply',/OpenAI/], ['claude','Claude reply',/Anthropic/],
+    ['openrouter','openrouter reply',/OpenRouter/], ['gemini','gemini reply',/Google/],
+    ['groq','groq reply',/Groq/], ['deepseek','deepseek reply',/DeepSeek/],
+    ['chatgpt','Plan reply',/OpenAI/]
+  ];
+  for(const [provider,reply,recipient] of cases){
+    const beforeSetup=providerCalls;
     await page.click('#aiSetup'); await page.selectOption('#aiProvider',provider);
     if(provider==='chatgpt'){
       await page.waitForFunction(()=>aiSignedIn);
       await page.selectOption('#aiEffort','low');
     }
+    await page.waitForSelector('#aiAllow');
+    assert(!await page.isChecked('#aiAllow') && !await page.isChecked('#aiContext'));
+    assert.equal(providerCalls,beforeSetup);
     await page.check('#aiAllow'); await page.click('#aiList');
-    await page.waitForFunction(()=>$('aiListStatus').textContent.startsWith('1 model'));
+    await page.waitForFunction(n=>$('aiListStatus').textContent.startsWith(n+' model'),provider==='openrouter'?3:1);
+    if(provider==='openrouter'){
+      await page.fill('#aiModel','no-effort'); assert(await page.isDisabled('#aiEffort'));
+      await page.fill('#aiModel','all-efforts');
+      assert(await page.locator('#aiEffort option').filter({hasText:/^none$/}).isDisabled());
+      await page.selectOption('#aiEffort','max');
+      await page.fill('#aiModel','vendor/model');
+      assert.equal(await page.inputValue('#aiEffort'),'');
+      assert.deepEqual(await page.locator('#aiEffort option:enabled').allTextContents(),['Model default','low','high']);
+      await page.selectOption('#aiEffort','low');
+    }
+    if(provider==='deepseek') await page.selectOption('#aiEffort','max');
+    if(provider==='claude') assert(await page.isDisabled('#aiEffort'));
     const callsBeforeReview=providerCalls;
+    assert.equal(callsBeforeReview,beforeSetup+1);
     await page.click('#aiDone'); await page.fill('#aiQuestion','What is drift correction?'); await page.click('#aiSend');
-    assert.match(await page.innerText('#aiRecipient'),provider==='claude'?/Anthropic/:/OpenAI/);
-    assert.match(await page.innerText('#aiDisclosure'),/store or forward/);
-    assert.doesNotMatch(await page.inputValue('#aiReviewText'),/test-only-credential|test-claude|test-openai|Current summary|API reply|Claude reply/);
+    assert.match(await page.innerText('#aiRecipient'),recipient);
+    if(provider==='openrouter') assert.match(await page.innerText('#aiReviewModel'),/vendor\/model.*low/);
+    assert.match(await page.innerText('#aiDisclosure'),provider==='openrouter'?/model provider/:/store or forward/);
+    assert.doesNotMatch(await page.inputValue('#aiReviewText'),/test-|Current summary|\w+ reply/);
     await page.click('#aiEdit');
     assert.equal(providerCalls,callsBeforeReview);
     await page.click('#aiSend'); await page.click('#aiConfirm');
@@ -125,7 +193,7 @@ try{
     assert((await page.innerText('#aiLog')).includes(reply),await page.innerText('#aiLog'));
     assert(!await page.evaluate(secret=>[document.body.textContent,JSON.stringify(localStorage),JSON.stringify(logHistory)].join('').includes(secret),fake));
   }
-  assert.equal(chatCalls,2);
+  assert.equal(chatCalls,6);
   await page.click('#aiSetup'); await page.click('#aiSignOut'); await page.waitForFunction(()=>!aiSignedIn);
   assert.equal(revoked,1); assert.equal((await plan('models')).status,401);
   const old=auth;
@@ -149,7 +217,7 @@ try{
   assert.equal(auth.get('client_id'),client);
   assert.equal(auth.get('ext_agent_host_id'),old.get('ext_agent_host_id'));
   assert.equal(auth.has('agent_name_hint'),false);
-  console.log('Loopback isolation, simulated OAuth and plan permission, streamed reply, OpenAI and Claude API adapters and sign-out passed.');
+  console.log('Loopback isolation, simulated ChatGPT sign-in, OpenAI, Claude, OpenRouter, Gemini, Groq and DeepSeek adapters passed.');
 }finally{
   await browser.close(); server.close();
   rmSync(join(folder,'accounts.json'),{force:true});

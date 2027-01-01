@@ -811,8 +811,9 @@ what makes GUI and command-line use interchangeable.
   on held-out points without touching the result. Live monitoring is opt-in. The stream can choose one
   threshold before its first runCore and retains that setting across chunks. Model requests require a selected
   endpoint and explicit consent. Send the reviewed snapshot in `aiPending` only after confirmation, without
-  rebuilding the summary. Standalone ChatGPT uses manual copy and paste with no request or history in the
-  copied prompt. Keep replies as text and actions in the allowlist. Never route a reply to the
+  rebuilding the summary. One OpenAI-compatible endpoint accepts loopback and HTTPS. Check the parsed URL
+  for every edit and reset credentials, context and consent on destination changes. Helper keys are bound
+  to fixed API hosts. Keep replies as text and actions in the allowlist. Never route a reply to the
   terminal or include imported text, names, raw images or tables in a prompt. The optional `tools/assistant.mjs`
   uses Node built-ins for a loopback callback and cloud credentials. `Start webSMLM AI.cmd` opens local
   account settings without starting authorization. Tests are `tests/io/test-assistant.mjs`
