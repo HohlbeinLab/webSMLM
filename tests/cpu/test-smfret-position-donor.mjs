@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Position donor (smFRET, Via distances and angles) works without ALEX: shown for that pairing method only, usable
+// Position donor (smFRET, Dist. + angle) works without ALEX: shown for that pairing method only, usable
 // once pairs exist, and choosing the other direction swaps donor and acceptor in the pairs, in the PSF widths
 // measured from them and in existing time traces. Known answer: every donor spot (narrow, 900 photons) has its
 // acceptor (wide, 500 photons) 12 px to the right.

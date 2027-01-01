@@ -538,12 +538,12 @@ what makes GUI and command-line use interchangeable.
   traces (`getSmfretTimeTraces()`), optional pairing and E(S).
   - **Analyse FRET** unticked disables only Pair DD + DA. **ALEX** (`alexEnabled`/`alexFirstFrame`)
     fixes frame parity; AA is read at the acceptor position once paired, else at the site.
-  - Pairing methods: **Via distances and angles** (`getSmfretPairingFromDonor()`, sSMLM Preview +
+  - Pairing methods: **Dist. + angle** (`getSmfretPairingFromDonor()`, sSMLM Preview +
     Pair on the donor-excitation composite, reading that section's Distance/Angle fields — the note
     `smfretDistAngleNote` under Pairing method links there, `openSSmlmSection()`; **Position donor**
     (`applySmfretDonorAngle()`, needs no ALEX) picks which of the two bearings points D→A; every such re-pairing ends in
     `smfretFinishDistAnglePairing()`, since AA widths and PSF estimate belong to the pairs; test
-    `tests/cpu/test-smfret-position-donor.mjs`) and **Via channel matching** (`alignSmfretChannels()`: x-gap split, displacement search
+    `tests/cpu/test-smfret-position-donor.mjs`) and **Channels** (`alignSmfretChannels()`: x-gap split, displacement search
     scored by closeness, affine ICP; its one-to-one matches within the tolerance are the pairing; shows a green/magenta alignment overlay). Paired sites are
     marked (never hidden) dark orange, AA-sourced matches gold. `smfretEnrichPairedWithAA()` adds
     AA widths (`sxAA/syAA`).
@@ -617,7 +617,7 @@ what makes GUI and command-line use interchangeable.
     busy panel: `segBusyStart()` shows `#segBusy` (fixed, bottom of the window) only for a run still going after
     `SEG_BUSY_DELAY_MS` (700), one-shot and live demand runs, never prefetch or headless. WebGPU offers one adapter, so
     "best GPU" is `powerPreference:'high-performance'` and nothing more. Test: `tests/cpu/test-segmodel-cpu.mjs` §19.
-  - The Foreground threshold / Seed dynamics (distance) placeholders are the bare model value (`0.50`): the 58 px field has ~39 px
+  - The Foreground threshold / Seed dynamics (distance) placeholders are the bare model value (`0.50`): the 68 px field has ~49 px
     of text room and any prefix is cut off. `tests/cpu/test-segmodel-ui.mjs` measures that the text fits.
 
 - **spt** ("(Advanced) Single-particle tracking") — trackpy-inspired linking (`linkTracks()`:
@@ -918,7 +918,7 @@ detail: Basic/Realistic/Full), `simulation_densityPreset` and `validation_preset
 ordinary controls; an edit that differs flips them to `custom`, so `paramValue()`/settings JSON/
 `analyze()` never need to know presets exist.
 
-**Structures.** Filaments + ring: one sine drives y and z (a z error looks like a y error), and 1-D
+**Structures.** Filaments (and a ring): one sine drives y and z (a z error looks like a y error), and 1-D
 crowding inflates lateral spread ~50% — quote accuracy from `uniform3D`. NPC
 (`buildNupAttachmentPoints()`/`displaceByLinker()`/`buildNupLocalPoints()`/`buildNupStructure()`):
 Nup96-SNAP (Thevathasan et al. 2019; parametrised as in CIR4MICS, Wanninger et al. 2023): 8 corners
@@ -1020,6 +1020,10 @@ settings-JSON code).
   (`details.sim>*:not(summary)` gives the 14px indent), with `padding-left:40px` for the extra step.
   No right padding is needed: value controls and buttons share one right edge.
 - Form controls need `font-family:inherit` (browsers default them to e.g. Arial).
+- **Menus and number boxes have one width** (106 px; 132 px on a phone): `select.sel` = `.numstep` (68 px field + 38 px steppers), and the
+  sidebar column is 310 px to leave the labels their room. A menu text has 80 px, so a new option needs a short name, with the full one in the
+  "more info…" text; the arrow is drawn with gradients (so a rule that changes a menu's colour sets `background-color`). Test:
+  `tests/cpu/test-menu-widths.mjs`.
 - `select.sel` has an explicit `height:25px` (matches `input.num`); `html{text-size-adjust:100%}`
   stops mobile text autosizing. Below 860 px, inputs are 16px (no iOS zoom) while labels stay 12px.
 - Checkboxes are CSS toggle switches on the real input; the knob's `::before` needs its own
