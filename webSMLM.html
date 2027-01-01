@@ -101,10 +101,10 @@
     smFRET          20171  sites of interest, time traces, pairing, E(S) (experimental)
     segmodel        22327  learned cell-segmentation models: file contract, graph, CPU/GPU inference
     spt             23523  single-particle tracking and diffusion coefficients
-    pipeline        26250  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   27208  Micro-Manager/pycromanager bridge (experimental)
-    table           30781  localizations table, filters, histograms, clustering
-    headless API    31428  window.webSMLM.analyze()/analyzeBatch()
+    pipeline        26276  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   27234  Micro-Manager/pycromanager bridge (experimental)
+    table           30807  localizations table, filters, histograms, clustering
+    headless API    31454  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1768,7 +1768,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.6-dev · build 2027-01-01b</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.6-dev · build 2027-01-01c</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -15947,7 +15947,7 @@ async function exportPlot(which, format='png'){
     logCmd({exportPlots:true});
   }else if(rawPlotName==='histogram' && histData){
     const NON_COLUMN_HIST_LABELS=new Set(['D','SPT track length','Cell area','sSMLM pair distance','sSMLM pair angle']);
-    if(!NON_COLUMN_HIST_LABELS.has(histData.col)) logCmd({exportHistograms:[histData.col]});
+    if(histData && !NON_COLUMN_HIST_LABELS.has(histData.col)) logCmd({exportHistograms:[histData.col]});
   }
 }
 
@@ -23566,87 +23566,88 @@ function hungarianAssign(cost){
   for(let j=1;j<=n;j++) if(p[j]>0) rowToCol[p[j]-1]=j-1;
   return rowToCol;
 }
-// Components larger than HUNGARIAN_MAX fall back to greedy nearest neighbour
-// (O(n³) would stall the tab), with a one-time warning.
+// Components larger than HUNGARIAN_MAX are linked greedily, nearest first (O(n³) would stall the tab, and n² costs fill the
+// memory); said once per Track.
 const HUNGARIAN_MAX=120;
-let hungarianFallbackWarned=false;
-function greedyAssign(cost, noMatch){
-  const n=cost.length, rowToCol=new Int32Array(n).fill(-1), usedCol=new Uint8Array(n);
-  const pairs=[]; for(let i=0;i<n;i++) for(let j=0;j<n;j++) if(cost[i][j]<noMatch) pairs.push([cost[i][j],i,j]);
-  pairs.sort((a,b)=>a[0]-b[0]);
-  const usedRow=new Uint8Array(n);
-  for(const [,i,j] of pairs){ if(usedRow[i]||usedCol[j]) continue; rowToCol[i]=j; usedRow[i]=1; usedCol[j]=1; }
-  return rowToCol;
-}
+// More pairs within Search range than this in one frame (16 bytes each, plus the sort) is a Search range far too large.
+const LINK_MAX_EDGES=2e7;
 
 // Links localizations frame by frame onto active tracks: the links with the smallest sum of squared steps, where a track
 // left without a link costs search range² (Crocker & Grier 1996, as trackpy). Without that cost, as many links as possible
 // are made, and a particle that appears or disappears near others pulls their links onto wrong neighbours. Returns a new locs
 // array (input untouched) with track_id on every loc, including length-1
 // tracks (as trackpy); length filtering happens in trackDiffusionCoeffs().
-async function linkTracks(locs, px, config, onProgress=()=>{}){
+async function linkTracks(locs, px, config, onProgress=()=>{}, onLog=log){
   const searchNm=config.sptSearchRange, memory=config.sptMemory|0, searchNm2=searchNm*searchNm;
+  // Costs are minus search range², so that no link costs 0 and the padding of the square matrix changes nothing. The small
+  // margin keeps a step of exactly the search range.
+  const noLink=searchNm2*(1+1e-9), cell=searchNm*(1+1e-6);
   const byFrame=new Map();
   for(let i=0;i<locs.length;i++){ const f=locs[i].frame; let a=byFrame.get(f); if(!a){a=[]; byFrame.set(f,a);} a.push(i); }
   const frames=Array.from(byFrame.keys()).sort((a,b)=>a-b);
   const trackId=new Int32Array(locs.length).fill(-1);
-  let nextTrackId=0, active=[];   // active: {trackId, x, y (nm), lastFrame, ch}
+  let nextTrackId=0, active=[], saidGreedy=false;   // active: {trackId, x, y (nm), lastFrame, ch}
   let lastYield=performance.now();
   for(let fi=0; fi<frames.length; fi++){
     const f=frames[fi], idxs=byFrame.get(f), nT=active.length, nC=idxs.length;
-    const edgeOK=(ti,ci)=>{
-      const a=active[ti]; if(f-a.lastFrame>memory+1) return false;
-      const L=locs[idxs[ci]], dx=L.x*px-a.x, dy=L.y*px-a.y;
-      if(L.channel_id!==a.ch) return false;
-      return dx*dx+dy*dy<=searchNm2;
-    };
-    const uf=ufMake(nT+nC);
-    for(let ti=0; ti<nT; ti++) for(let ci=0; ci<nC; ci++) if(edgeOK(ti,ci)) ufUnion(uf,ti,nT+ci);
-    const comps=new Map();   // root -> {tracks:[ti,...], cands:[ci,...]}
-    for(let ti=0; ti<nT; ti++){ const r=ufFind(uf,ti); let c=comps.get(r); if(!c){c={tracks:[],cands:[]}; comps.set(r,c);} c.tracks.push(ti); }
-    for(let ci=0; ci<nC; ci++){ const r=ufFind(uf,nT+ci); let c=comps.get(r); if(!c){c={tracks:[],cands:[]}; comps.set(r,c);} c.cands.push(ci); }
+    const breathe=async part=>{ if(performance.now()-lastYield>60){ onProgress(70*(fi+part)/frames.length); await tick(); lastYield=performance.now(); } };
+    // The candidates in a hashed grid of cells one search range wide: a track only looks at the 3 × 3 cells around it.
+    const X=new Float64Array(nC), Y=new Float64Array(nC), GX=new Float64Array(nC), GY=new Float64Array(nC), next=new Int32Array(nC);
+    let bits=4; while((1<<bits)<2*nC) bits++;
+    const head=new Int32Array(1<<bits).fill(-1), slot=(gx,gy)=>(Math.imul(gx|0,0x9E3779B1)^Math.imul(gy|0,0x85EBCA6B))>>>(32-bits);
+    for(let ci=nC-1; ci>=0; ci--){
+      const L=locs[idxs[ci]]; X[ci]=L.x*px; Y[ci]=L.y*px; GX[ci]=Math.floor(X[ci]/cell); GY[ci]=Math.floor(Y[ci]/cell);
+      const h=slot(GX[ci],GY[ci]); next[ci]=head[h]; head[h]=ci;
+    }
+    // Possible links (track, candidate, cost), by track.
+    const eT=[], eC=[], eD=[], uf=ufMake(nT+nC);
+    for(let ti=0; ti<nT; ti++){
+      const a=active[ti]; if(f-a.lastFrame>memory+1) continue;
+      const gx=Math.floor(a.x/cell), gy=Math.floor(a.y/cell);
+      for(let u=gx-1;u<=gx+1;u++) for(let v=gy-1;v<=gy+1;v++) for(let ci=head[slot(u,v)]; ci>=0; ci=next[ci]){
+        if(GX[ci]!==u || GY[ci]!==v || locs[idxs[ci]].channel_id!==a.ch) continue;
+        const dx=X[ci]-a.x, dy=Y[ci]-a.y, d2=dx*dx+dy*dy;
+        if(d2<=searchNm2){ eT.push(ti); eC.push(ci); eD.push(d2-noLink); ufUnion(uf,ti,nT+ci); }
+      }
+      if(eT.length>LINK_MAX_EDGES) throw new Error(`more than ${LINK_MAX_EDGES.toLocaleString()} pairs of localizations lie within Search range between two frames — reduce Search range (nm)`);
+      if((ti&255)===255) await breathe(0.5*ti/nT);
+    }
     const matchedTrack=new Uint8Array(nT), matchedCand=new Uint8Array(nC);
-    for(const {tracks:ts,cands:cs} of comps.values()){
-      if(!ts.length || !cs.length) continue;   // pure track-island or pure candidate-island: nothing to solve
-      // Costs are minus search range², so that no link costs 0 and the padding of the square matrix changes nothing. The
-      // small margin keeps a step of exactly the search range.
-      const n=Math.max(ts.length,cs.length), noLink=searchNm2*(1+1e-9);
-      const cost=new Array(n);
-      for(let a=0;a<n;a++){
-        const row=new Float64Array(n);
-        if(a<ts.length) for(let b=0;b<cs.length;b++){
-          if(edgeOK(ts[a],cs[b])){
-            const A=active[ts[a]], L=locs[idxs[cs[b]]], dx=L.x*px-A.x, dy=L.y*px-A.y;
-            row[b]=dx*dx+dy*dy-noLink;
-          }
-        }
-        cost[a]=row;
+    const link=(ti,ci)=>{
+      const a=active[ti]; trackId[idxs[ci]]=a.trackId;
+      active[ti]={trackId:a.trackId, x:X[ci], y:Y[ci], lastFrame:f, ch:a.ch};
+      matchedTrack[ti]=1; matchedCand[ci]=1;
+    };
+    const comps=new Map();   // root -> its possible links
+    for(let e=0;e<eT.length;e++){ const r=ufFind(uf,eT[e]); const c=comps.get(r); if(c) c.push(e); else comps.set(r,[e]); }
+    let nDone=0;
+    for(const es of comps.values()){
+      if((++nDone&255)===0) await breathe(0.5+0.5*nDone/comps.size);
+      if(es.length===1){ link(eT[es[0]], eC[es[0]]); continue; }
+      const ts=[...new Set(es.map(e=>eT[e]))], cs=[...new Set(es.map(e=>eC[e]))].sort((a,b)=>a-b), n=Math.max(ts.length,cs.length);
+      if(n>HUNGARIAN_MAX){
+        if(!saidGreedy){ saidGreedy=true;
+          onLog(`!!! SPT: a ${n}-point cluster exceeded the exact-assignment size limit (${HUNGARIAN_MAX}) — using a faster nearest-neighbor fallback there instead (may be less accurate for that crowded region only).`); }
+        es.sort((a,b)=>eD[a]-eD[b] || eT[a]-eT[b] || eC[a]-eC[b]);
+        for(const e of es) if(!matchedTrack[eT[e]] && !matchedCand[eC[e]]) link(eT[e], eC[e]);
+        continue;
       }
-      if(n>HUNGARIAN_MAX && !hungarianFallbackWarned){
-        hungarianFallbackWarned=true;
-        log(`!!! SPT: a ${n}-point cluster exceeded the exact-assignment size limit (${HUNGARIAN_MAX}) — using a faster nearest-neighbor fallback there instead (may be less accurate for that crowded region only).`);
-      }
-      const rowToCol = n>HUNGARIAN_MAX ? greedyAssign(cost,0) : hungarianAssign(cost);
-      for(let a=0;a<ts.length;a++){
-        const b=rowToCol[a];
-        if(b>=0 && b<cs.length && cost[a][b]<0){
-          const ti=ts[a], ci=cs[b], L=locs[idxs[ci]];
-          trackId[idxs[ci]]=active[ti].trackId;
-          active[ti]={trackId:active[ti].trackId, x:L.x*px, y:L.y*px, lastFrame:f, ch:L.channel_id};
-          matchedTrack[ti]=1; matchedCand[ci]=1;
-        }
-      }
+      const row=new Map(ts.map((t,a)=>[t,a])), col=new Map(cs.map((c,b)=>[c,b]));
+      const cost=Array.from({length:n},()=>new Float64Array(n));
+      for(const e of es) cost[row.get(eT[e])][col.get(eC[e])]=eD[e];
+      const rowToCol=hungarianAssign(cost);
+      for(let a=0;a<ts.length;a++){ const b=rowToCol[a]; if(b>=0 && b<cs.length && cost[a][b]<0) link(ts[a], cs[b]); }
     }
     const newActive=[];
     for(let ti=0;ti<nT;ti++) if(matchedTrack[ti]) newActive.push(active[ti]);
     for(let ci=0;ci<nC;ci++) if(!matchedCand[ci]){
-      const L=locs[idxs[ci]], id=nextTrackId++;
+      const id=nextTrackId++;
       trackId[idxs[ci]]=id;
-      newActive.push({trackId:id, x:L.x*px, y:L.y*px, lastFrame:f, ch:L.channel_id});
+      newActive.push({trackId:id, x:X[ci], y:Y[ci], lastFrame:f, ch:locs[idxs[ci]].channel_id});
     }
     for(let ti=0;ti<nT;ti++) if(!matchedTrack[ti] && f-active[ti].lastFrame<=memory) newActive.push(active[ti]);
     active=newActive;
-    if(performance.now()-lastYield>60){ onProgress(70*(fi+1)/frames.length); await tick(); lastYield=performance.now(); }
+    await breathe(1);
   }
   onProgress(70);
   return locs.map((L,i)=>({...L, track_id:trackId[i]}));
@@ -23731,7 +23732,7 @@ function forgetCellIds(){
 // offsetting track ids to stay unique. Locs in no cell (cell_id -1) get track_id -1.
 // Cell areas are recomputed from segLabels (not the segmentedImageData
 // global, which headless analyze() never fills).
-async function linkTracksPerCell(locs, px, config, segLabels, areaMin, areaMax, noBorder=false, onProgress=()=>{}){
+async function linkTracksPerCell(locs, px, config, segLabels, areaMin, areaMax, noBorder=false, onProgress=()=>{}, onLog=log){
   const cells=computeSegmentedImageData(segLabels.arr,segLabels.w,segLabels.h,segLabels.bounds);
   const areas=cellAreaMap(cells, areaMin, areaMax, noBorder);
   const byCell=new Map(), excluded=[];
@@ -23741,9 +23742,9 @@ async function linkTracksPerCell(locs, px, config, segLabels, areaMin, areaMax, 
     else excluded.push({...L, cell_id:-1, cell_area:-1, track_id:-1});
   }
   const cellIds=[...byCell.keys()].sort((a,b)=>a-b);
-  let idOffset=0, out=[];
+  let idOffset=0, out=[], said=false; const sayOnce=m=>{ if(!said){ said=true; onLog(m); } };   // once per Track, not per cell
   for(let k=0;k<cellIds.length;k++){
-    const linked=await linkTracks(byCell.get(cellIds[k]), px, config, ()=>{});
+    const linked=await linkTracks(byCell.get(cellIds[k]), px, config, ()=>{}, sayOnce);
     let maxLocalId=-1;
     for(const L of linked){ out.push({...L, track_id:L.track_id+idOffset}); if(L.track_id>maxLocalId) maxLocalId=L.track_id; }
     idOffset += maxLocalId+1;
@@ -23878,13 +23879,13 @@ async function sptCore(locs, px, config, hooks={}, segCtx=null){
     const areaLabel = isFinite(segCtx.areaMax) ? segCtx.areaMax : '∞';
     onLog(`\nSPT tracking (per cell): search range ${config.sptSearchRange} nm, memory ${config.sptMemory} frame(s), `+
           `frame time ${config.frametime} s, cell area ${segCtx.areaMin}–${areaLabel} px${segCtx.noBorder ? ', without the cells at the border' : ''}…`);
-    tracked=await linkTracksPerCell(locs, px, config, segCtx.labels, segCtx.areaMin, segCtx.areaMax, segCtx.noBorder, onProgress);
+    tracked=await linkTracksPerCell(locs, px, config, segCtx.labels, segCtx.areaMin, segCtx.areaMax, segCtx.noBorder, onProgress, onLog);
     const nIn=tracked.reduce((a,L)=>a+(L.cell_id>0?1:0),0);
     onLog(`${nIn.toLocaleString()}/${tracked.length.toLocaleString()} localization(s) fell inside a qualifying cell; `+
           `the rest are background or in a cell outside the area range${segCtx.noBorder ? ' or at the border' : ''} and were not tracked.`);
   }else{
     onLog(`\nSPT tracking: search range ${config.sptSearchRange} nm, memory ${config.sptMemory} frame(s), frame time ${config.frametime} s…`);
-    tracked=await linkTracks(locs, px, config, onProgress);
+    tracked=await linkTracks(locs, px, config, onProgress, onLog);
   }
   const {trackIds, diffCoeffs, trackLengths, dOfTrack, trackMSD}=await trackDiffusionCoeffs(tracked, px, config, onProgress);
   const withD=withTrackD(tracked, dOfTrack);
@@ -23965,8 +23966,12 @@ async function runSptTrack(){
     // own comment.
     if(staleEpoch(myEpoch) || segmentedImageLabels!==maskAtStart || segFiltersTracks()!==applyAtStart) return;
     lastResult.locs=r.locs; lastSpt=r; r.px=r.pxD=px; lastResult.tracking=trackingInfo(cfg, segCtx);
-    followPixelSizeAfterTrack();   // Pixel size can change while this runs
+    const filtered=!!renderLocs;
     clearTableState();   // reset filters, as for every action that replaces locs
+    if(filtered){ log('Track: all localizations are tracked — the table filters are cleared and the reconstruction shows everything again.'); rerender(true); }
+    // Settings can change while this runs.
+    if(lastResult.px!==px) followPixelSizeAfterTrack();
+    else if(cfg.frametime!==paramValue('frametime') || cfg.sptLocError!==paramValue('sptLocError')) recomputeSptD();
     if(maskAtStart && !segCtx){
       const c=tracksAcrossCells(r.locs, maskAtStart);
       log(`!!! Track: there is a segmentation mask, but Apply segmentation to filter tracks is off, so tracks can run from one cell into another (${c.n.toLocaleString()} of ${c.of.toLocaleString()} tracks with two or more localizations do${c.n ? `, ${(100*c.n/c.of).toFixed(1)} %` : ''}) — tick it and click Track again to track every cell by itself.`);
@@ -23974,12 +23979,12 @@ async function runSptTrack(){
     // A fresh Track opens on the MSD plot; falls back to D, then to the
     // track-length histogram when there's no data for the former.
     sptHistMode='msd';
+    computeSptMsd();
     if(r.trackLengths.length){
-      computeSptMsd();
       if(!sptMsdData) sptHistMode = r.diffCoeffs.length ? 'D' : 'length';
       if(sptHistMode!=='msd' && !r.diffCoeffs.length) log('no tracks met the minimum length for a D estimate — widen Min track length or Search range.');
-      drawSptHist();
     }
+    drawSptHist(false);   // without any track: says so, in place of an earlier plot
     // A new locs array rebuilds the overlay cache; redraw if it's showing.
     if(srTracksOverlayOn) drawView();
   }catch(err){ log(`!!! SPT tracking failed: ${err.name}: ${err.message}`); }
@@ -24105,6 +24110,10 @@ function recomputeSptD(){
   const cmdCfg={frametime, sptLocError:paramValue('sptLocError')};
   logCmd(cmdCfg, overrideWithFields(cmdCfg, 'recomputeSptD()'));
   refreshSptDHistIfShown();
+  // What shows, filters or saves rows with a D. The filtered rows are copies of before, also when no filter is on D.
+  if(renderLocs || $('tableModal').classList.contains('open')) rebuildTableData();
+  if($('trackTableModal').classList.contains('open')){ _trackTableData.rows=sptTrackSummary(lastResult.locs, lastResult.px); renderTrackTable(); }
+  refreshTracksOverlayIfShown();
 }
 // Pixel size differs from the one the tracks were linked with: D and the MSD plot follow, the links need a new Track. Not for
 // positions kept in nm (CSV), see rescaleLoadedCsv().
@@ -24120,10 +24129,26 @@ function followPixelSizeAfterTrack(){
 // sptHistBtn shows the spt plots; sptHistModeBtn (raw-panel title) cycles
 // them. A fresh Track resets to 'msd'; the button reopens the last mode.
 let sptHistMode='msd';
+// In place of a tracking plot that has nothing to show, so that no earlier curve stays. It counts as that plot, and the plot
+// comes back when a setting brings tracks back.
+function drawSptNoData(title, redraw){
+  const cv=_plotTarget||$('raw'); const {ctx,W,H}=setupPlot(cv,true), C=plotColors();
+  rawFull=null; setRawPlot(true); rawPlotName= redraw===drawSptMsdPlot ? 'sptMsd' : 'histogram';
+  histData=null; histView=null;
+  $('rawTitle').textContent=title;
+  ctx.fillStyle=C.bg; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle=C.text; ctx.font='14px '+PLOT_FONT; ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText(lastSpt.trackLengths.length ? 'No track is long enough for this plot' : 'No tracks', W/2, H/2-10);
+  ctx.font='12px '+PLOT_FONT; ctx.fillText(lastSpt.trackLengths.length ? 'Lower Min track length, or widen Search range and Track again' : 'Widen Search range, or check the cell limits, and Track again', W/2, H/2+12);
+  $('rawInfo').textContent='— SPT: no data for this plot';
+  _plotHover.raw=null; _replotRaw=redraw;
+  syncSaveImg();
+}
 // Draws the log10(D) diffusion-coefficient histogram from lastSpt, excluding
 // non-positive and out-of-plot-range tracks (logged, not silently dropped).
 function drawSptDHist(){
-  if(!lastSpt || !lastSpt.diffCoeffs.length) return;
+  if(!lastSpt) return;
+  if(!lastSpt.diffCoeffs.length){ drawSptNoData('Histogram: D', drawSptDHist); return; }
   const dMin=paramValue('sptDPlotMin'), dMax=paramValue('sptDPlotMax');
   let nNonPositive=0, nOutOfRange=0;
   const logD=[];
@@ -24165,7 +24190,8 @@ function fitTrackLifetime(hd){
 // Draws the (log-Y) track-length histogram from lastSpt, with an
 // exponential-decay fit overlay (fitTrackLifetime()) when one converges.
 function drawSptTrackLenHist(){
-  if(!lastSpt || !lastSpt.trackLengths.length) return;
+  if(!lastSpt) return;
+  if(!lastSpt.trackLengths.length){ drawSptNoData('Histogram: SPT track length', drawSptTrackLenHist); return; }
   // Marker at the current Min track length (the bars don't depend on it).
   computeHist('SPT track length', lastSpt.trackLengths, 'locs', [{x:paramValue('sptTrackLenMin'), label:'min'}], true);
   const fit=fitTrackLifetime(histData);
@@ -24212,7 +24238,7 @@ function computeSptMsd(){
 }
 // Draws the ensemble MSD-vs-lag plot from sptMsdData/sptMsdView.
 function drawSptMsdPlot(){
-  if(!sptMsdData || !sptMsdView) return;
+  if(!sptMsdData || !sptMsdView){ if(lastSpt) drawSptNoData('SPT: MSD vs. lag time', drawSptMsdPlot); return; }
   const {points, fit, nTracksUsed, frametime, ymaxFull}=sptMsdData;
   const {x0:xmin, x1:xmax}=sptMsdView, xr=Math.max(1e-12,xmax-xmin);
   const cv=_plotTarget||$('raw'); const {ctx,W,H}=setupPlot(cv,true);
@@ -24261,8 +24287,8 @@ function drawSptMsdPlot(){
   }
   if(fit){
     ctx.beginPath();
-    ctx.moveTo(X(0),Y(Math.max(0,Math.min(fit.intercept,ymaxFull))));
-    ctx.lineTo(X(sptMsdData.xmaxFull),Y(Math.max(0,Math.min(fit.slope*sptMsdData.xmaxFull+fit.intercept,ymaxFull))));
+    ctx.moveTo(X(0),Y(fit.intercept));   // the true ends: the plot area clips them
+    ctx.lineTo(X(sptMsdData.xmaxFull),Y(fit.slope*sptMsdData.xmaxFull+fit.intercept));
     ctx.stroke();
   }
   ctx.restore();
@@ -24295,9 +24321,9 @@ function refreshSptMsdIfShown(){
 const SPT_HIST_MODES=['D','length','msd'];
 const SPT_HIST_LABELS={D:'Show diffusion', length:'Show track length', msd:'Show MSD vs lag'};
 function nextSptHistMode(m){ return SPT_HIST_MODES[(SPT_HIST_MODES.indexOf(m)+1)%SPT_HIST_MODES.length]; }
-function drawSptHist(){
+function drawSptHist(compute=true){   // false: sptMsdData is fresh
   if(sptHistMode==='length') drawSptTrackLenHist();
-  else if(sptHistMode==='msd'){ computeSptMsd(); drawSptMsdPlot(); }
+  else if(sptHistMode==='msd'){ if(compute) computeSptMsd(); drawSptMsdPlot(); }
   else drawSptDHist();
   hideOtherRawToggleBtns('sptHistModeBtn');
   const btn=$('sptHistModeBtn');
@@ -30669,7 +30695,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.6-dev · build 2027-01-01b — Track: fewer wrong links where particles are close to each other (a track left without a link now counts as search range²), so D comes out lower in crowded data. D follows a Pixel size changed after Track. Before that: pairing and time traces — Primary angle counts counter-clockwise as labelled (90° = up; slanted angles had the opposite sign).`);
+log(`webSMLM v0.14.6-dev · build 2027-01-01c — Track: fewer wrong links where particles are close to each other (a track left without a link now counts as search range²), so D comes out lower in crowded data. D follows a Pixel size changed after Track, table filters on D follow D, and Track is much faster with thousands of particles per frame. Before that: pairing and time traces — Primary angle counts counter-clockwise as labelled (90° = up; slanted angles had the opposite sign).`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));

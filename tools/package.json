@@ -90,6 +90,7 @@
     "cpu:test:channel-column": "node ../tests/cpu/test-channel-column.mjs",
     "cpu:test:sr-preview": "node ../tests/cpu/test-sr-preview.mjs",
     "cpu:test:track-again": "node ../tests/cpu/test-track-again.mjs",
+    "cpu:test:track-follows": "node ../tests/cpu/test-track-follows.mjs",
     "cpu:test:track-known-answer": "node ../tests/cpu/test-track-known-answer.mjs",
     "cpu:test:track-colors": "node ../tests/cpu/test-track-colors.mjs",
     "io:test:drag-drop": "node ../tests/io/test-drag-drop.mjs",

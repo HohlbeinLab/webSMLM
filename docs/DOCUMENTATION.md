@@ -2280,7 +2280,7 @@ or **Localization error** after **Track** has run rescales every already-compute
 linear in 1/frame time once the underlying per-track MSD is fixed), and so does **Pixel size (nm)**
 (D goes with its square; not for a CSV, whose positions are in nm). **Search range** was then applied
 at the old pixel size, so the log asks for a new **Track**. All of this happens —
-including the D shown in the table/CSV and the D histogram if it's
+including the D shown in the table/CSV, table filters on it and the D histogram if it's
 currently open — without needing to click **Track** again; only
 **Search range**/**Memory**/**Min track length** actually change which
 tracks or steps exist, so only those still require a fresh **Track**.
