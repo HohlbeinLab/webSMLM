@@ -167,7 +167,7 @@ says.
   and offset from the loaded recording; the lower ones, **Calibrate** and
   **Save calib.** need a bead z-stack. See
   [§3](#pcfo-params)/[§2](#fit)/[§2](#3d-calibration)/[§7](#7-calibration-json-format).
-- **(Advanced) Simulation** (`simBox`) — only relevant when using **Simulate
+- **(Advanced) Simulation 2D-3D SMLM** (`simBox`) — only relevant when using **Simulate
   movie**: structure, blinking, background, camera and a physical (vectorial Zernike) PSF, plus
   **Compare to GT**. It sits right below **Gain, offset & 3D calibration**, which simulations use often (Calib. 3D
   stack → Calibrate), so that module isn't buried under the Simulation sub-groups. "(Advanced)": a model
@@ -192,7 +192,7 @@ says.
   fully usable — see [§2](#smfret) for the full explanation. Same
   "(Advanced)" reasoning as **Pairing of localisations** above. See
   [§3](#smfret-params)/[§2](#smfret).
-- **(Advanced) Segmentation** (`segBox`) — makes a labelled cell mask with
+- **(Advanced) Segmentation - Bacteria** (`segBox`) — makes a labelled cell mask with
   Watershed or a learned model, from the loaded image/movie or a separately
   loaded image (or a stack, averaged into its projection) aligned to the
   localization field; tracking uses it when **Apply segmentation to filter tracks** is ticked.
@@ -646,7 +646,7 @@ so cropping first then enabling FTM correctly runs the temporal median
 over the smaller frames too) since nothing else in the codebase assumes a
 particular frame size.
 
-### Simulation (`simulation`) {#simulation}
+### Simulation 2D-3D SMLM (`simulation`) {#simulation}
 
 The built-in synthetic stack generator ("Simulate
 movie"). Demo/validation/teaching data, not a core analysis path. Emitters
@@ -697,7 +697,7 @@ PSF, both being axisymmetric.
 
 This is the hands-on companion to the reference above: what **Simulate movie** builds, in what
 order, which fields matter for which question, and worked recipes for the tests it was made for.
-Every field named here is in the sidebar's **Simulation** section; exact ranges and defaults are in
+Every field named here is in the sidebar's **Simulation 2D-3D SMLM** section; exact ranges and defaults are in
 [§3](#simulation-params).
 
 #### What one Simulate movie does
@@ -743,7 +743,7 @@ precisions come out on the wrong scale (positions are unaffected).
 
 #### Quick start: your first scored movie
 
-1. Open **Simulation**. The defaults give a realistic 2000-frame movie of microtubules in cells
+1. Open **Simulation 2D-3D SMLM**. The defaults give a realistic 2000-frame movie of microtubules in cells
    (Realistic physics, high density, astigmatic Zernike PSF). For a first try set **Frames to simulate** to 300,
    and under Sample set **Movie seed** to any non-zero number (e.g. 7) so the run can be
    repeated exactly.
@@ -2361,9 +2361,9 @@ per-track summary — see below for the filter grammar. No
 length-RESOLVED D histogram (D binned by track length — distinct from the
 plain track-length histogram above) yet — see `docs/REFACTOR_PLAN.md`.
 
-### Segmentation (`spt`) {#segmentation}
+### Segmentation - Bacteria (`spt`) {#segmentation}
 
-The sidebar's **(Advanced) Segmentation** section, from top to bottom: **Load source
+The sidebar's **(Advanced) Segmentation - Bacteria** section, from top to bottom: **Load source
 image** and **Load segm. image**, **Segmentation method** (with **Load model…** as its
 last entry), **Remember loaded models** (only once a model is loaded or remembered), the
 selected method's own settings (indented; for a model including **Live segmentation
@@ -2802,7 +2802,7 @@ during it are not followed, and `cell_id` says nothing about generations.
 
 ### Segmentation model file (contract 1) {#segmodel}
 
-*Module:* **segmodel** — loaded and run from the Segmentation section ([§2](#segmentation)); the
+*Module:* **segmodel** — loaded and run from the Segmentation - Bacteria section ([§2](#segmentation)); the
 design is `docs/design/live-segmentation.md`. webSMLM ships no model. A model
 file is one self-contained, checksummed `.safetensors` file written by
 `tools/segmodel`; the app validates it completely at load, runs it with its own
@@ -3072,7 +3072,7 @@ elapsed time instead.
 <p><b>Correct drift</b>/<b>NeNA</b>/<b>FRC</b> become available as soon as any localizations have been accumulated, and can be run at any point — including while the session is still active — the same as after a normal Localize. Re-running <b>Correct drift</b> mid-stream always re-estimates from scratch across everything accumulated so far, so it stays safe to re-run as more chunks arrive, but localizations that arrive <i>after</i> a click won't retroactively pick up that correction until it's run again. Temporal median filtering (FTM), by contrast, genuinely isn't available in streaming mode (no cross-chunk context, see above) — for that, run a full accurate Localize on the complete saved acquisition file afterwards (e.g. via <code>tools/webSMLM-cli.mjs</code>).</p>
 <!-- /HINT:memory -->
 
-### Simulation (`simulation`) {#simulation-params}
+### Simulation 2D-3D SMLM (`simulation`) {#simulation-params}
 
 *Module:* **simulation** — see [§2](#simulation).
 
@@ -3477,7 +3477,7 @@ the register also makes read noise negligible), and the CRLB's coverage of that 
 0.66 at F² = 1 to 0.93 at F² = 2. Leaving F² at 1 on EMCCD data does not change where the
 molecules land; it makes the reported precision claim about 30% better than the truth.
 `simulation_pxnm` is this panel's own pixel size (kept separate from the
-shared `pxnm` render/load control so **Simulation** is
+shared `pxnm` render/load control so **Simulation 2D-3D SMLM** is
 self-contained); the shared `pxnm` control is synced to it automatically
 after a stack is generated, so the scale bar / a re-run config stay
 consistent. Ground-truth emitter events (`x,y,tStart,tEnd,photonsTotal`) are
@@ -4346,9 +4346,9 @@ for the first implementation.
 <p><i>If <b>Average # of frames</b> is set higher than the loaded movie's own frame count, it's silently clamped to the whole movie.</i></p>
 <!-- /HINT:smfret -->
 
-### Segmentation (`spt`) {#segmentation-params}
+### Segmentation - Bacteria (`spt`) {#segmentation-params}
 
-*Module:* **spt** — the sidebar's **(Advanced) Segmentation** section; see [§2](#segmentation).
+*Module:* **spt** — the sidebar's **(Advanced) Segmentation - Bacteria** section; see [§2](#segmentation).
 
 | id | Label | Type | Min | Max | Step | Default |
 |---|---|---|---|---|---|---|
@@ -4381,7 +4381,7 @@ config is ignored with one info line.
 **In-app "more info…" popup** (`hint-segmentation` in `webSMLM.html`; synced by `tools/sync_hints.mjs` — edit here, then run the script, never edit the `.hint` div directly):
 
 <!-- HINT:segmentation -->
-<p>The <b>Segmentation</b> section makes a labelled cell mask (0 = background, 1, 2, 3, … = cells) from a bright-field image or the loaded data, with <b>Watershed</b> or a learned model; <b>Single-particle tracking</b> can then track each cell separately. Choose the method and its settings, load a source image if you have one, then click <b>Apply segmentation</b>. After that, a changed setting segments again by itself, and clicking <b>Apply segmentation</b> again segments at once. Loading another dataset or rotating clears the source image and the mask (a crop cuts them with the region).</p>
+<p>The <b>Segmentation - Bacteria</b> section makes a labelled cell mask (0 = background, 1, 2, 3, … = cells) from a bright-field image or the loaded data, with <b>Watershed</b> or a learned model; <b>Single-particle tracking</b> can then track each cell separately. Choose the method and its settings, load a source image if you have one, then click <b>Apply segmentation</b>. After that, a changed setting segments again by itself, and clicking <b>Apply segmentation</b> again segments at once. Loading another dataset or rotating clears the source image and the mask (a crop cuts them with the region).</p>
 <p><b>Load source image</b> loads a separate image to segment, e.g. bright field, even while localizations come from the movie or CSV; its width and height must match a loaded movie. A stack is averaged into its projection (as the Data projection), shown in the left panel and used for all further segmentation; a red Caution line in the log says so. An outermost camera row or column that differs strongly from the rest is left blank and belongs to no cell (the log names it); the movie itself is not changed. A separate image always takes priority. <b>Load segm. image</b>, beside it, loads an integer-labelled mask (0 = background, positive integers = cells) instead of segmenting; it is used at once. Changing a watershed control segments the selected source again. Replacing the mask clears earlier Track results; click <b>Track</b> again.</p>
 <p><b>Segmentation method</b> chooses what makes the mask: <b>Watershed</b> or a learned model. <b>Load model…</b>, the last entry of the menu (also <b>Load data</b>), opens the file picker and adds a <code>.safetensors</code> model file written by <code>tools/segmodel</code> to the list and selects it (the menu keeps the previous method if you cancel), without touching the loaded movie or any result. At most 4 stay loaded (the least recently selected is unloaded). The bundled model is in <a href="https://github.com/HohlbeinLab/webSMLM/tree/main/models/segmentation" target="_blank">models/segmentation</a> of the repository; on the web page a <b>Download</b> button below the menu fetches it from the same site, but only after a warning that this is a network request and you accept it. <b>Remember loaded models</b> (on by default; shown once a model is loaded or remembered) keeps a loaded model in this browser, so after a reload it is listed as <i>(saved)</i> and loaded when chosen; switching it off deletes the remembered models. What a model segments is automatic (see below) and gives an ordinary mask that the preview, <b>Show image</b>, the area limits and per-cell <b>Track</b> use as before; its rows replace the watershed rows, right below the menu. <b>Foreground threshold</b> is the probability from which a pixel belongs to a cell and <b>Seed dynamics (distance)</b> merges (larger) or splits (smaller) touching cells; 0 or blank uses the model's own value, shown as the placeholder, and changing them re-runs only the post-processing, in a background worker (the mask on screen stays until the new one is ready, and the page keeps responding). <b>Invert intensity</b> flips the image before the network, for cells brighter than their surroundings (the opposite of the training images): it can help or hurt, and the out-of-range warning may not notice a wrong polarity, so judge the mask by eye. A model is trained across a range of pixel sizes: inside it the image is used as it is, outside it is resampled to the nearer bound of the range (logged), and a <b>Pixel size (nm)</b> more than 4× outside is refused. When the image's features lie far from the model's training images a <code>!!!</code> line warns that the masks may be wrong; the result is never blocked or changed. The log shows the model and its last run (cells tracked of cells found, GPU with its adapter name / CPU workers / main thread, times: the network, and <b>cell splitting</b>, the model's own step that cuts touching cells apart; it is not the Watershed method).</p>
 <p><b>Seed dynamics (H)</b> suppresses shallow peaks; larger values tend to merge cells. <b>Intensity threshold</b> excludes dim pixels in the source's own units. <b>Peak flooding</b> sets how far peaks grow toward that threshold (100% reaches it). <b>Invert intensity</b> makes dark cells bright peaks; the image is shown inverted too (Source image, the grey under the cells, Show image, the overlay), as is a model's own Invert intensity while that model is selected. Each source starts with H at 10% of its intensity range, threshold at its minimum (rounded down to a whole number), flooding at 100%, and inversion off. The − and + buttons (and the arrow keys) move in steps that fit the source: about 2% of its intensity range for H and 5% for the threshold (5 and 10 for an 8-bit image); any value can be typed. At that minimum, watershed may assign visible background to cells; raise the threshold or load a mask with 0-valued background if it should be excluded from Track. Changing a control regenerates the mask without rereading the source.</p>
@@ -4423,7 +4423,7 @@ and the temporary `sptFrameTime` back-compat alias.
 `.hint` div directly):
 
 <!-- HINT:spt -->
-<p><b>Apply segmentation to filter tracks</b> (first row, off by default): ticked, it opens <b>Segmentation</b>, and <b>Track</b> stays greyed out until a mask is there (<b>Apply segmentation</b> or <b>Load segm. image</b>). With it ticked, <b>Track</b> links each qualifying cell's own localizations SEPARATELY (a track can never cross a cell boundary), rather than one whole-field-of-view pass — ported from the user's own <code>sptPALM-Python</code> pipeline's <code>apply_cell_segmentation_sptPALM.py</code>/<code>tracking_sptPALM.py</code> (<code>use_segmentations</code> branch). Localizations in no cell are not tracked.</p>
+<p><b>Apply segmentation to filter tracks</b> (first row, off by default): ticked, it opens <b>Segmentation - Bacteria</b>, and <b>Track</b> stays greyed out until a mask is there (<b>Apply segmentation</b> or <b>Load segm. image</b>). With it ticked, <b>Track</b> links each qualifying cell's own localizations SEPARATELY (a track can never cross a cell boundary), rather than one whole-field-of-view pass — ported from the user's own <code>sptPALM-Python</code> pipeline's <code>apply_cell_segmentation_sptPALM.py</code>/<code>tracking_sptPALM.py</code> (<code>use_segmentations</code> branch). Localizations in no cell are not tracked.</p>
 <p>If there is a mask but <b>Apply segmentation to filter tracks</b> is off, <b>Track</b> links the whole field and the log warns how many tracks run from one cell into another.</p>
 <p><b>Cell numbers</b>: as soon as there is a mask, every localization has a <code>cell_id</code> (the cell it lies in, counted from 1; −1 = none: background, or a cell outside <b>Min./Max. cell area</b>) and that cell's <code>cell_area [px]</code>, with or without <b>Track</b>. Both are columns of <b>View data/filtering</b> (try <code>cell_id &gt; 0</code>) and of <b>Save data</b>, and follow a new mask or other area limits. One mask holds for the whole movie: dividing cells and generations are not followed.</p>
 <p>Links each frame's localizations onto the previous frames' active tracks — a trackpy-<b>inspired</b> variant (same <code>search_range</code>/<code>memory</code> terminology and linking philosophy as the Python <code>trackpy</code> package), not a literal port of its source, since there's no way to call real Python trackpy from a static HTML page. Frame-to-frame candidates within <b>Search range</b> are grouped into small connected clusters and each solved via an optimal assignment (smallest sum of squared steps, where a track left without a link counts as search range²), which keeps crossing trajectories from swapping identity in the common case. <b>Memory</b> lets a track skip up to that many frames with no detection and still be relinked when it reappears.</p>

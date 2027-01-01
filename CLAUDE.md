@@ -172,7 +172,7 @@ what makes GUI and command-line use interchangeable.
     and stays in raw ADU space (`ftmValue()`); a NaN pixel sorts as +Infinity and gives `camoffset`. `ftmSeriesGlobal()`
     updates one sorted window in place per step. Test: `tests/cpu/test-ftm-median.mjs` (= brute force, workers = main thread).
 
-- **simulation** ("(Advanced) Simulation") — "Simulate movie" and "Calib. 3D stack": synthetic movies with a known answer.
+- **simulation** ("(Advanced) Simulation 2D-3D SMLM") — "Simulate movie" and "Calib. 3D stack": synthetic movies with a known answer.
   Big enough for its own section: see **Simulation** below.
 
 - **validation** — "Compare to GT" (`computeTruthScore()` → `scoreTruthCore()`, DOM-free, also
@@ -656,7 +656,7 @@ what makes GUI and command-line use interchangeable.
     mask overrides the watershed until a watershed control changes; `clearSegmentationForNewData()`
     drops source and mask on new data, except that a movie or localization-file load first carries a loaded source image, the
     mask made from it or an imported mask (same pixel size) over to the new data (`segLoadCarry()`/`segLoadRestore()`).
-  - **Sidebar**: its own section, **(Advanced) Segmentation** (`segBox`, above `sptBox`; the code stays in MODULE: spt):
+  - **Sidebar**: its own section, **(Advanced) Segmentation - Bacteria** (`segBox`, above `sptBox`; the code stays in MODULE: spt):
     the load buttons first, the method menu, **Remember loaded models** (shown only with a loaded or remembered model), then the
     method's own rows indented (padding-left:40px), then what every method has: Invert intensity, Min./Max. cell area, Exclude cells at the border.
     The **Apply segmentation** button (`applySegmentationNow()`, greyed out with nothing to segment, `segApplyPossible()`)

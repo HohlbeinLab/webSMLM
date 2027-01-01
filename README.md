@@ -34,7 +34,7 @@ in-app, plus acknowledgements and licence.
 1. **Get data.** Click **Load data** for a real `.tif`/`.tiff` stack (or
    a native Nikon `.nd2` or camera-generated `.fits` file — the same button
    also accepts a CSV previously written by **Save data**), or **Simulate
-   movie** for a test dataset with a known answer (open **Simulation** to
+   movie** for a test dataset with a known answer (open **Simulation 2D-3D SMLM** to
    choose the structure, density and physics; **Compare to GT** then grades
    your analysis against it).
 2. **Set detection & fit.** Pick a **Fit method** first — the relevant
