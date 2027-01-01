@@ -27,13 +27,8 @@ page.setDefaultTimeout(8000);
 page.on('pageerror',e=>errors.push(e.message));
 page.on('request',req=>{ if(/^https?:/.test(req.url())) requests.push(req.url()); });
 page.on('dialog',d=>d.accept());
-const review=async q=>{ await page.fill('#aiQuestion',q); await page.click('#aiSend'); };
-const ask=async q=>{
-  await review(q);
-  if(await page.isVisible('#aiReview')) await page.click('#aiConfirm');
-  await idle();
-};
-const idle=()=>page.waitForFunction(()=>!aiJob);
+const ask=async q=>{ await page.fill('#aiQuestion',q); await page.click('#aiSend'); await idle(); };
+const idle=()=>page.waitForFunction(()=>!aiJob,null,{timeout:25000});
 const log=()=>page.innerText('#aiLog');
 const button=name=>page.locator('#aiLog').getByRole('button',{name,exact:true}).last().click();
 const tool=async id=>{ await page.click('#aiHome'); await page.click('#aiWelcome [data-ai="'+id+'"]'); await idle(); };
@@ -61,7 +56,7 @@ try{
     ['What is FRC?',/reports image resolution/],['PSF width',/width.*0\.8 to 5/],
     ['How to correct drift?',/Correct drift works on localizations/],['What is AIM?',/adaptive intersection maximization/],
     ['How do I segment cells?',/labelled cell mask/],['Which movie formats are supported?',/TIFF.*ND2/i],
-    ['Can you move the stage?',/no stage/],['nonsensexyz',/couldn’t find/],
+    ['Can you move the stage?',/approval for device changes/],['nonsensexyz',/couldn’t find/],
     ['How can I sign in with a ChatGPT plan?',/Start webSMLM AI\.cmd/],
     ['Does my data leave the browser?',/store or forward/],
     ['How do I use Unsloth Studio?',/OpenAI-compatible/],['What is OpenRouter?',/routes messages/]
@@ -71,26 +66,42 @@ try{
   await ask('Open segmentation');
   assert(await page.evaluate(()=>$('segBox').open));
   await ask('Set threshold to 99'); assert.match(await log(),/Nothing changed/);
-  await ask('Set threshold to 3.5'); assert.equal(await number(),'4');
-  await button('Apply 3.5'); assert.equal(await number(),'3.5');
+  await ask('Set threshold to 3.5'); assert.equal(await number(),'3.5');
   await button('Undo'); assert.equal(await number(),'4');
-  await ask('Set threshold to 5');
+  await ask('Set threshold to 5'); await ask('Set threshold to 4');
   await page.evaluate(()=>{ $('useGpu').checked=false; $('shapeTest').checked=false; });
   await movie([2.4,1.8,1,1.3,1.9]);
-  await button('Apply 5'); assert.match(await log(),/settings changed/); assert.equal(await number(),'4');
+  await ask('Summarize this movie');
+  assert(await page.locator('#aiLog figure canvas').count()>=2,await log());
+  await page.locator('#aiLog figure button').last().click(); assert(await page.isVisible('#aiImageDialog canvas'));
+  await page.click('#aiImageClose');
+  await ask('Show raw frame 2 and the projection');
+  assert.match(await log(),/Raw frame 2 \/ 5/);
+  assert.match(await page.locator('#aiLog figcaption').last().textContent(),/Data projection/);
+  await ask('Estimate readout noise');
+  assert.match(await log(),/noise/i);
   await tool('inspect'); assert.match(await log(),/frame 3 \(/);
   await button('Show frame 3'); await idle(); assert.equal(await page.inputValue('#scrubNum'),'3');
   await tool('auto'); assert.match(await log(),/Found 80 localizations/);
   assert.equal(await number(),'3');
   const error=await page.evaluate(()=>Math.max(...lastResult.locs.map(l=>Math.hypot(l.x%24-12,l.y%24-12))));
   assert(error<0.2,'maximum localization error '+error+' px');
-  await ask('segment cells'); await button('Apply segmentation'); await idle();
+  await ask('Track particles'); assert(await page.evaluate(()=>lastSpt?.nTracks>0),await log());
+  await ask('Show tracks'); await ask('segment cells');
   assert(await page.evaluate(()=>!!segmentedImageLabels));
-  console.log('Offline guide, navigation, stale action refusal, reversible settings, 80/80 spots and segmentation passed.');
+  await ask('Show segmentation alone');
+  const previews=await page.locator('#aiLog figure').count();
+  await page.click('#aiViewsBtn');
+  assert(await page.isEnabled('#aiViews [data-ai="mask"]'));
+  await page.click('#aiViews [data-ai="panels"]'); await idle();
+  assert(await page.isHidden('#aiViews'));assert.equal(await page.locator('#aiLog figure').count(),previews+2);
+  assert(await page.locator('#aiLog figure canvas').count()>=5);
+  assert.equal(await page.locator('#aiLog .ai-step[data-state=error]').count(),0,await log());
+  console.log('Guide, reversible settings, 80/80 spots, tracking, segmentation, embedded images and zoom passed.');
   const study=await page.evaluate(async()=>{
     const locs=[];
     for(let frame=0;frame<100;frame++) for(let i=0;i<24;i++) locs.push({frame,x:20+8*(i%6),y:20+8*(i/6|0)});
-    lastResult={locs,px:100,w:96,h:96,mag:10}; syncButtons();
+    clearTrackState(); lastResult={locs,px:100,w:96,h:96,mag:10}; syncButtons();
     const stationary=await aiDriftStudy(new AbortController().signal);
     for(const p of locs){ p.x+=p.frame*.012; p.y+=p.frame*.006; }
     const before=JSON.stringify(locs);
@@ -99,7 +110,10 @@ try{
   });
   assert.equal(study.stationary,null,'avoid proposing correction on stationary data');
   assert(study.window && study.unchanged);
-  await tool('drift'); await button('Correct x/y · '+study.window+' frames'); await idle();
+  await tool('drift');
+  assert.match(await log(),/held-out points/);
+  assert(await page.locator('#aiLog figure').last().evaluate(fig=>fig.textContent.includes('30 nm bins')));
+  await ask('Correct drift');
   assert.match(await log(),/AIM corrected x\/y/);
   const residual=await page.evaluate(()=>{
     const points=lastResult.locs.filter((_,i)=>!(i%24));
@@ -124,6 +138,73 @@ try{
   await page.check('#aiLiveTune'); await push([0]);
   assert.equal(await page.evaluate(()=>liveStreamState.cfg.detection_wavelet_thr),5);
   await page.click('#aiWatchStop'); await page.click('#stopBtn');
+  // No real WebSocket is opened. Observe the protocol and the returned measurement, including stale replies.
+  await page.evaluate(()=>{
+    window.deviceCommands=[];
+    const original=window.WebSocket;
+    window.restoreSocket=()=>{window.WebSocket=original;};
+    window.WebSocket=class extends EventTarget{
+      static OPEN=1;
+      constructor(url){
+        super(); this.url=url; this.readyState=0;
+        setTimeout(()=>{this.readyState=1; this.dispatchEvent(new Event('open'));},15);
+      }
+      send(s){
+        if(!s.startsWith('control ')&&!s.startsWith('cancel '))return;
+        window.deviceCommands.push(s);
+        const [,id,op]=s.split(' ');
+        const reply=op==='on'?'on':op==='left'?'delta -0.5 0':op==='right'?'refused':null;
+        this.dispatchEvent(new MessageEvent('message',{data:'result wrong-id on'}));
+        if(reply)setTimeout(()=>this.dispatchEvent(new MessageEvent('message',{data:'result '+id+' '+reply})),25);
+      }
+      close(){this.readyState=3; this.dispatchEvent(new Event('close'));}
+    };
+  });
+  await page.fill('#aiQuestion','Auto-tune live view'); await page.click('#aiSend'); await idle();
+  assert(await page.evaluate(()=>liveStreamState?.active && aiWatching && $('aiLiveTune').checked),await log());
+  await push([1,1]);
+  assert(await page.isVisible('#aiLog .ai-stream canvas'));
+  await ask('Start camera live'); assert.match(await log(),/Camera Live is on/);
+  await ask('Move stage left 0.5 µm'); assert.match(await log(),/ΔX -0.5 µm/);
+  await ask('Move stage right 1 µm'); assert.match(await log(),/refused/);
+  await ask('Move stage left 10.1 µm'); assert.match(await log(),/0.001 to 10/);
+  await ask('Do not move stage left 1 µm');
+  await ask('Move stage up 2 µm then move stage down 2 µm');
+  assert.equal(await page.evaluate(()=>deviceCommands.length),3);
+  await page.fill('#aiQuestion','Move stage up 1 µm');await page.click('#aiSend');
+  await page.waitForFunction(()=>deviceCommands.length===4);
+  await page.click('#aiCancel'); await idle();
+  const commands=await page.evaluate(()=>deviceCommands);
+  assert.match(commands[1],/^control [a-f0-9]{24} left 0\.5$/);
+  assert.equal(commands[4],'cancel '+commands[3].split(' ')[1]);
+  assert.match(await log(),/Check Micro-Manager for the device state/);
+  await page.click('#aiWatchStop');await page.click('#stopBtn');
+  await page.evaluate(()=>{restoreSocket();});
+  await page.click('#aiClear');
+  await page.evaluate(async()=>{
+    const frames=Array.from({length:50},(_,f)=>Uint16Array.from({length:96*96},(_,i)=>
+      100+(mix32(i+f*111)%7)-3+Math.round(350*Math.exp(-(((i%96)%24-12)**2+(((i/96)|0)%24-12)**2)/2))));
+    await loadFiles([new File(encodeTiff16(frames,96,96).parts,'private-sample.tif')]);
+  });
+  await ask('Find sites of interest then pair DD + DA then extract time traces');
+  assert.match(await log(),/16 sites detected/);
+  assert.match(await log(),/4 DD \+ DA pairs/);
+  assert.equal(await page.evaluate(()=>smfretTraces?.length),4);
+  assert(await page.locator('#aiLog figure canvas').count()>=4);
+  await ask('Localize then compute precision');
+  assert.match(await log(),/NeNA σ = .* nm/);
+  assert.equal(await page.evaluate(()=>lastNena.nPairs),784);
+  await ask('Compute FRC');
+  assert.match(await log(),/too few for FRC/);
+  await ask('Pair spectral localizations');
+  assert.match(await log(),/200 spectral pairs/);
+  await ask('Estimate gain and offset');
+  assert.match(await log(),/photons\/ADU · offset/);
+  await ask('Simulate 50 frames uniform3D with fov 64 brightness 500 and background 5');
+  assert(await page.evaluate(()=>stack.n===50&&stack.w===64&&paramValue('simulation_structureType')==='uniform3D'&&paramValue('simbg')===5&&paramValue('phot')===500));
+  assert.match(await log(),/Simulation ready/);
+  await page.click('#aiClear');
+  console.log('Simulated bridge, device cancellation, smFRET, NeNA, FRC fallback, spectral pairing, camera estimate and simulation passed.');
   const times=await page.evaluate(()=>{
     const a=Float32Array.from({length:192**2},(_,i)=>100+100*Math.sin(i/50)),cfg=aiDetectionConfig(),t=[];
     for(let i=0;i<110;i++){
@@ -186,22 +267,17 @@ try{
   await page.check('#aiAllow'); await page.click('#aiList');
   await page.waitForFunction(()=>$('aiModel').value==='test-model');
   await page.selectOption('#aiEffort','low'); await page.click('#aiDone');
-  await review('Do not send this');
-  assert((await page.innerText('#aiRecipient')).includes(host));
-  assert.match(await page.innerText('#aiReviewModel'),/test-model.*low/);
+  assert((await page.innerText('#aiPromptInfo')).includes(host));
+  assert.equal(await page.locator('#aiReview').count(),0);
+  await ask('Show raw frame 2');
+  assert(await page.isVisible('#aiLog figure canvas'));
+  await page.fill('#aiQuestion','How to choose the PSF?');
   assert.equal(calls.length,1);
-  await page.keyboard.press('Escape');
-  assert.equal(await page.inputValue('#aiQuestion'),'Do not send this');
-  assert.equal(calls.length,1);
-  await review('How to choose the PSF?');
-  const preview=await page.inputValue('#aiReviewText');
-  assert.doesNotMatch(preview,/Do not send this|limited-token|src=secret/);
-  assert.equal(calls.length,1);
-  await page.click('#aiConfirm'); await idle();
+  await page.press('#aiQuestion','Enter'); await idle();
   assert.equal(calls.length,2);
   assert.deepEqual(calls.map(c=>c.url),['/v1/models','/v1/chat/completions']);
   assert(calls.every(c=>!c.referrer));
-  assert.equal(preview,calls[1].body.messages.map(m=>m.role.toUpperCase()+'\n'+m.content).join('\n\n'));
+  assert.equal(calls[1].body.messages.at(-1).content,'How to choose the PSF?');
   assert.equal(calls[1].auth,'Bearer limited-token');
   assert.equal(calls[1].body.reasoning_effort,'low');
   assert.equal(calls[1].body.model,'test-model');
@@ -209,19 +285,15 @@ try{
   assert.equal(await page.locator('#aiLog img, #aiLog [data-ai="eval"], #aiLog [data-ai="stage"]').count(),0);
   assert.match(await log(),/<img src=/); assert.equal(await page.inputValue('#psf'),'1.3');
   await button('Apply 1.6'); assert.equal(await page.inputValue('#psf'),'1.6');
-  await button('Localize'); assert.match(await log(),/Ask again for a current suggestion/);
+  assert.equal(await page.locator('#aiLog [data-ai="localize"]').count(),0);
   await ask('Tell me more'); assert.equal(calls.at(-1).body.messages.length,4);
   await page.click('#aiSetup'); await page.check('#aiContext'); await page.click('#aiDone');
-  await review('Current settings');
-  const approved=await page.inputValue('#aiReviewText');
-  await page.evaluate(()=>{ $('detection_wavelet_thr').value='6'; });
-  await page.click('#aiConfirm'); await idle();
+  await ask('Current settings');
   assert.match(calls.at(-1).body.messages[0].content,/Current summary/);
-  assert(approved.includes(calls.at(-1).body.messages[0].content));
-  assert.match(await log(),/Data or settings changed while the model answered/);
   assert.equal(calls.at(-1).body.messages.length,2);
   await ask('Unavailable'); assert.match(await log(),/HTTP 429/); assert.doesNotMatch(await log(),/limited-token/);
   assert.equal(await page.inputValue('#aiQuestion'),'Unavailable');
+  await page.fill('#aiQuestion','Gateway test');
   await page.click('#aiSetup');
   await page.fill('#aiToken','changed-token');
   assert(!await page.isChecked('#aiAllow') && !await page.isChecked('#aiContext'));
@@ -234,7 +306,7 @@ try{
     const req=route.request(),headers={'access-control-allow-origin':'*','access-control-allow-headers':'authorization,content-type'};
     if(req.method()==='OPTIONS') return route.fulfill({headers,status:204});
     gateway.push({url:req.url(),body:req.postDataJSON(),auth:req.headers().authorization});
-    await route.fulfill({headers,json:req.method()==='GET'?{data:[{id:'gateway-model'}]}:{choices:[{message:{content:'Gateway response'}}]}});
+    await route.fulfill({headers,json:req.method()==='GET'?{data:[{id:'gateway-model'}]}:{choices:[{message:{content:'<think>internal</think>**Gateway response**\n\n| Method | Error |\n| --- | ---: |\n| AIM | 2 nm |\n\n$\\frac{\\sigma_x^2}{\\sqrt{N}}$'}}]}});
   });
   await page.fill('#aiBase','https://gateway.example/own/v1/');
   assert.equal(await page.inputValue('#aiPreset'),'custom');
@@ -245,10 +317,13 @@ try{
   await page.check('#aiAllow'); await page.click('#aiList');
   await page.waitForFunction(()=>$('aiModel').value==='gateway-model');
   await page.click('#aiDone');
-  await review('Gateway test');
-  assert.equal(gateway.length,1);
-  assert.match(await page.innerText('#aiRecipient'),/gateway\.example/);
-  await page.click('#aiConfirm'); await idle();
+  await idle();
+  assert.match(await page.innerText('#aiPromptInfo'),/gateway\.example/);
+  assert.equal(gateway[1].body.messages.at(-1).content,'Gateway test');
+  assert.equal(await page.locator('#aiLog .ai-md strong').last().textContent(),'Gateway response');
+  assert.equal(await page.locator('#aiLog .ai-md table td').last().textContent(),'2 nm');
+  assert.equal(await page.locator('#aiLog math mfrac msqrt').count(),1);
+  assert.doesNotMatch(await log(),/internal/);
   assert.deepEqual(gateway.map(g=>g.url),['https://gateway.example/own/v1/models','https://gateway.example/own/v1/chat/completions']);
   assert.equal(gateway[1].body.messages.length,2);
   assert.doesNotMatch(JSON.stringify(gateway),/limited-token|Current summary|private-sample|test-model/);
@@ -261,5 +336,5 @@ try{
   assert(await page.evaluate(()=>$('assistant').scrollWidth<innerWidth+1));
   await page.keyboard.press('Escape'); assert(await page.isHidden('#assistant'));
   assert.deepEqual(errors,[]);
-  console.log('Consent, private settings, local transport, model isolation, human approval and mobile layout passed.');
+  console.log('Consent, private settings, local transport, model isolation, direct send, Markdown, MathML and mobile layout passed.');
 }finally{ await browser.close(); local.close(); }

@@ -98,7 +98,8 @@ async function send(url,init){
   assert.equal(body.messages[0].role,'user'); assert.match(body.system,/webSMLM/);
   return json({content:[{type:'text',text:'Claude reply'}]});
 }
-const {server,link}=await startAssistant({send,env,folder});
+let launches=0;
+const {server,link}=await startAssistant({send,env,folder,launchMM:async()=>{launches++;}});
 const {browser,page}=await launchPage({headless:true});
 const {origin,hash}=new URL(link),session=hash.slice(11);
 const plan=(path,body)=>fetch(origin+'/assistant/chatgpt/'+path,{
@@ -140,7 +141,22 @@ try{
   assert(!page.url().includes(session));
   assert.equal(providerCalls,beforeLaunch,'opening the private link should only contact the loopback helper');
   await page.goto('about:blank');
-  await page.goto(link); await page.click('#assistantBtn'); assert(!page.url().includes(session));
+  const fresh=await page.goto(link);
+  assert.match(fresh.headers()['cache-control'],/no-store/);
+  assert.match(page.url(),/\?launch=[a-f0-9-]+$/);
+  await page.reload();
+  assert(await page.evaluate(()=>!!aiHelper && aiConfig===null));
+  assert(!page.url().includes(session));
+  assert(!await page.evaluate(s=>JSON.stringify([localStorage,sessionStorage]).includes(s),session));
+  assert.equal((await fetch(origin+'/assistant/micromanager/open',{method:'POST',headers:{origin,'Content-Type':'application/json'},body:'{"action":"open"}'})).status,403);
+  assert.equal(launches,0);
+  await page.click('#assistantBtn');
+  for(let i=0;i<2;i++){
+    await page.fill('#aiQuestion','Open Micro-Manager');
+    await page.click('#aiSend'); await page.waitForFunction(()=>!aiJob);
+    assert.equal(launches,1,await page.innerText('#aiLog'));
+  }
+  await page.click('#aiClear');
   assert.equal((await fetch(origin+'/assistant/groq/status')).status,403);
   assert.equal((await fetch(origin+'/assistant/constructor/status',{headers:{'X-WebSMLM-Session':session}})).status,404);
   await page.click('#aiSetup'); await page.selectOption('#aiProvider','openrouter');
@@ -178,18 +194,12 @@ try{
     }
     if(provider==='deepseek') await page.selectOption('#aiEffort','max');
     if(provider==='claude') assert(await page.isDisabled('#aiEffort'));
-    const callsBeforeReview=providerCalls;
-    assert.equal(callsBeforeReview,beforeSetup+1);
-    await page.click('#aiDone'); await page.fill('#aiQuestion','What is drift correction?'); await page.click('#aiSend');
-    assert.match(await page.innerText('#aiRecipient'),recipient);
-    if(provider==='openrouter') assert.match(await page.innerText('#aiReviewModel'),/vendor\/model.*low/);
-    assert.match(await page.innerText('#aiDisclosure'),provider==='openrouter'?/model provider/:/store or forward/);
-    assert.doesNotMatch(await page.inputValue('#aiReviewText'),/test-|Current summary|\w+ reply/);
-    await page.click('#aiEdit');
-    assert.equal(providerCalls,callsBeforeReview);
-    await page.click('#aiSend'); await page.click('#aiConfirm');
+    assert.equal(providerCalls,beforeSetup+1);
+    await page.click('#aiDone');
+    assert.match(await page.innerText('#aiPromptInfo'),recipient);
+    await page.fill('#aiQuestion','What is drift correction?'); await page.click('#aiSend');
     await page.waitForFunction(()=>!aiJob);
-    assert.equal(providerCalls,callsBeforeReview+1);
+    assert.equal(providerCalls,beforeSetup+2);
     assert((await page.innerText('#aiLog')).includes(reply),await page.innerText('#aiLog'));
     assert(!await page.evaluate(secret=>[document.body.textContent,JSON.stringify(localStorage),JSON.stringify(logHistory)].join('').includes(secret),fake));
   }

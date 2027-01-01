@@ -118,13 +118,17 @@ details.
 
 ## AI assistant (experimental)
 
-Open **AI assistant** in the top right. Try **Walk me through webSMLM**,
-ask “What is FRC?” or load a movie and choose **Check focus and detection**.
-The offline guide and analysis tools run inside the HTML file. **Auto analyse**
-can set a detection threshold and localize after confirmation. It compares
-drift settings and leaves the decision to correct coordinates to you.
-**Monitor live frames** measures incoming images from the existing stream.
-The bridge has no controls for the microscope stage, lenses or illumination.
+Open **AI assistant** in the top right and ask “What is FRC?” or
+“Walk me through webSMLM”. Load a movie and try “Summarize this movie”,
+“Auto analyse this movie”, “Compare drift”, “Segment cells” or
+“Track particles”. These commands run locally. Click a result image to
+enlarge it or expand a step to inspect its inputs and log.
+
+“Open live view” connects to the configured local stream. The optional
+[Micro-Manager plugin](tools/micromanager_plugin/webSMLM_Streaming/README.md)
+can also ask the operator to authorize camera Live and individual XY steps.
+These controls start disabled. Live quality checks and first-frame threshold
+selection run locally without a language service.
 
 The offline guide is the default. **For private AI answers we recommend a
 local model.** Start your server, open **Model settings → Connect a local
@@ -133,14 +137,14 @@ that your server uses a downloaded model and keeps requests on this computer.
 
 - **OpenAI-compatible** handles both local models and HTTPS gateways. Choose a
   server preset or enter the API base URL, then check the destination. Enable
-  **Allow requests**, list models or enter an ID and choose **Done**. This path
+  **Allow model lists and messages**, list models or enter an ID and choose **Done**. This path
   works from the HTML file if the server allows the browser connection.
 - **ChatGPT plan** connects directly through a small local helper. On Windows,
   double-click `Start webSMLM AI.cmd` in the project folder. On any platform,
   run `node tools/assistant.mjs`, open the private link and select **ChatGPT plan**.
   Both paths use Node.js 22+ with no npm packages. Keep the terminal open.
   Choose **Continue with ChatGPT**, approve access with an eligible account,
-  enable **Allow requests**, then **List models**, select a model and choose **Done**.
+  enable **Allow model lists and messages**, then **List models**, select a model and choose **Done**.
   The new tab starts empty. Save any work in the old tab before switching.
 - **OpenRouter, OpenAI, Claude, Gemini, Groq and DeepSeek** use the same optional
   helper for API access. Set the selected provider’s environment variable
@@ -158,9 +162,10 @@ download the bundled segmentation model after a warning, connect a live stream,
 or enable a language service.
 
 **A third party may receive and store what you write.** Sign-in and listing
-models contact the selected service. For direct messages, **Review** shows
-the destination and lets you inspect the complete text before sending.
-This includes your question, instructions, guide excerpts and up to three
+models contact the selected service. Check the recipient in the composer.
+Once enabled, **Send**, **Enter** or **Save & send** sends model questions
+immediately. Recognized local commands stay in the tab.
+The model request includes your question, instructions, guide excerpts and up to three
 recent exchanges. Settings and summary measurements require a separate opt-in.
 A local server can forward requests. OpenRouter routes prompts to a model
 provider with its own data policy. Leave out confidential details and identifiers.

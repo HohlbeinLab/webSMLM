@@ -46,6 +46,13 @@ public class StreamingWebSocketServer extends WebSocketServer {
     private static final Pattern FRAMES_RECEIVED_RE = Pattern.compile("\"framesReceived\"\\s*:\\s*(\\d+)");
 
     private final Set<WebSocket> clients = new CopyOnWriteArraySet<>();
+    private final Set<WebSocket> localClients = new CopyOnWriteArraySet<>();
+    private volatile OperatorControl control;
+
+    void setControl(OperatorControl next) {
+        if (control != null) control.disable();
+        control = next;
+    }
     private final Map<WebSocket, Integer> lastFramesReceived = new ConcurrentHashMap<>();
     private final Consumer<String> logger;
     private final Consumer<Integer> onClientCountChanged;
@@ -64,6 +71,9 @@ public class StreamingWebSocketServer extends WebSocketServer {
     @Override
     public void onOpen(WebSocket conn, ClientHandshake handshake) {
         clients.add(conn);
+        if (getAddress().getAddress() != null && getAddress().getAddress().isLoopbackAddress()
+                && conn.getRemoteSocketAddress() != null && conn.getRemoteSocketAddress().getAddress().isLoopbackAddress()
+                && OperatorControl.localOrigin(handshake.getFieldValue("Origin"))) localClients.add(conn);
         log("webSMLM client connected: " + conn.getRemoteSocketAddress());
         onClientCountChanged.accept(clients.size());
     }
@@ -71,6 +81,7 @@ public class StreamingWebSocketServer extends WebSocketServer {
     @Override
     public void onClose(WebSocket conn, int code, String reason, boolean remote) {
         clients.remove(conn);
+        localClients.remove(conn);
         lastFramesReceived.remove(conn);
         log("webSMLM client disconnected: " + conn.getRemoteSocketAddress());
         onClientCountChanged.accept(clients.size());
@@ -78,7 +89,14 @@ public class StreamingWebSocketServer extends WebSocketServer {
 
     @Override
     public void onMessage(WebSocket conn, String message) {
-        // The only text messages webSMLM ever sends back are "ack"/"stopAck" (see the
+        if (message.startsWith("control ") || message.startsWith("cancel ")) {
+            if (message.length() > 80 || !localClients.contains(conn)) return;
+            OperatorControl operator = control;
+            if (operator != null) operator.accept(conn, message);
+            else if (message.matches("control [a-f0-9]{24} .*")) conn.send("result " + message.split(" ")[1] + " disabled");
+            return;
+        }
+        // The other text messages are "ack"/"stopAck" (see the
         // class Javadoc) - both carry a "framesReceived" field, which is all
         // StreamingController needs (it doesn't need to distinguish ack from stopAck;
         // it only reads this map after its own grace-period wait post-stop). Anything

@@ -80,6 +80,12 @@ public class StreamingController {
         return running;
     }
 
+    public synchronized void reviewRequests(boolean enabled) {
+        if (running && server != null) {
+            server.setControl(enabled ? new OperatorControl(studio, this::log) : null);
+        }
+    }
+
     public synchronized int getClientCount() {
         return server == null ? 0 : server.getClientCount();
     }
@@ -153,6 +159,7 @@ public class StreamingController {
 
         final StreamingWebSocketServer s = server;
         if (s != null) {
+            s.setControl(null);
             s.sendStop();
             final int sentThisSession = framesSent;
             // Give connected webSMLM clients a moment to reply with their own

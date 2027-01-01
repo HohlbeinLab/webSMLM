@@ -62,27 +62,57 @@ below for what it does.
 
 ### AI assistant (experimental) {#assistant}
 
-**AI assistant** opens beside the analysis panels. **Esc** backs out of
-a message review or closes the assistant. **Tools** returns to the starting choices.
-The page's conversation history stays
-in the current page until you click **Clear** or reload. The offline guide
-searches the built-in help, control descriptions and parameter reference.
-It can quote a related passage even when that passage only covers part of
-your question. Check the named section before applying a suggestion.
+**AI assistant** opens beside the analysis panels. The plus button shows
+suggested tasks. Use **Add a local image** beside it to see which views
+are available. **Esc** closes the viewer, the image menu or the assistant. **New
+conversation** clears the local transcript. Reloading clears both the
+transcript and the model selection. The offline guide searches built-in help,
+control descriptions and parameter labels. Check its named section if an
+excerpt only answers part of your question.
 
-Try **Walk me through webSMLM**, “Open segmentation”, “What does NeNA do?”
-or “Set threshold to 4.5”. **Show me** opens the corresponding control.
-Proposed numeric changes show the previous value and require **Apply**.
-**Undo** is available while the relevant settings and data are unchanged.
-Use **Load data** to choose a file yourself. The assistant can start the
-existing Localize, Apply segmentation, gain and offset, FRC and simulation
-actions. The ordinary prerequisites, progress log and Stop button still apply.
+Try “Walk me through webSMLM”, “Open segmentation” or “What does NeNA do?”
+**Show me** highlights the control. For analysis, type a direct request and
+press **Enter** or **Send**. **Shift+Enter** adds a line. Recognized commands
+run locally even with a model connected. Open a step in the conversation to
+see inputs, elapsed time and recent log entries. **Cancel** stops queued
+steps. A running operation may need to finish or reach a stopping point.
+
+| Type this | What you get |
+|---|---|
+| Summarize this movie | Dimensions, counts, the sharpest usable sampled frame and a projection |
+| Show frame 8 and the projection / Show both panels | Snapshots of the requested views |
+| Set threshold to 4.5 | A validated change and an **Undo** button |
+| Set photons to 500 then simulate 50 frames with background 5 | Simulation with those inputs and the current remaining settings |
+| Estimate readout noise | A robust temporal noise estimate in ADU from up to eight frame pairs |
+| Estimate gain and offset | The existing camera estimator and plot |
+| Auto analyse this movie | Detection check, localization and drift comparison when supported |
+| Compare drift / Correct drift / Compute precision | Held-out AIM comparison, supported correction or NeNA precision |
+| Track particles then show tracks | Tracking, plot and trajectories on their own |
+| Segment cells / Show mask | Apply the selected method or view the existing mask alone |
+| Find sites of interest then pair DD + DA then extract time traces | smFRET analysis using the sidebar settings |
+| Pair spectral localizations | sSMLM pairing using the selected mapping |
+| Show logs | The last ten local log entries |
+
+A slash in the table separates alternatives. Chain up to eight analysis
+steps with “then”. Use “Show” or “Set” with a parameter ID from the
+reference for detailed settings. The current mode, valid range and step
+still apply. Check simulation settings before running. When estimating
+read noise, use independent dark frames. Light, blinking and motion add
+variance. This check leaves the camera settings alone.
+
+Choose your own files in the system picker. A replacement that could
+discard current results may ask for confirmation. A task stops when a
+required control is unavailable. Model-suggested parameter changes still
+need **Apply**. Click a preview to enlarge it. These images are rendered
+locally for inspection. Use the normal export controls for full-resolution
+data. The page retains up to 24 static previews and 240 conversation
+entries. Captions remain when an older preview is released.
 
 #### Checking a movie
 
 1. Check pixel size, gain, offset, fit method and frame range. A 3D fit
    needs a matching bead calibration. These values depend on the acquisition.
-2. **Check focus and detection** samples up to 17 evenly spaced raw frames
+2. **Check focus** samples up to 17 evenly spaced raw frames
    in the selected range. On a central crop up to 192 × 192 pixels, it
    divides the summed squared two-pixel differences in x and y by four
    times the summed squared deviations from the mean. It skips flat fields
@@ -98,7 +128,7 @@ actions. The ordinary prerequisites, progress log and Stop button still apply.
    The reflected count can include filter artefacts and does not estimate
    the true false-positive rate. Inspect the green boxes and accepted spots.
    Box filtering, fixed beads and temporal median filtering need manual settings.
-4. **Auto analyse a movie** asks before changing k and replacing results.
+4. **Auto analyse** sets k when supported and asks before replacing results.
    Without a supported threshold it stops. Otherwise it runs Localize and
    compares drift settings if enough localizations are available.
 
@@ -110,25 +140,50 @@ points, a frame span of 15 to 100,000 and a search radius up to 300 nm.
 It tries several segment lengths including the current one when it gives
 3–64 segments. The score is the cosine similarity of early and late held-out
 point counts in 30 nm bins, averaged over four grid offsets. A gain above
-0.02 over the uncorrected score offers **Correct x/y**. This rule is
+0.02 over the uncorrected score offers **Correct x/y**. The images use the
+same field for all windows, with early points in cyan and late points in
+red. The score measures overlap. Use NeNA separately for precision. This rule is
 exploratory. A changing or moving specimen can score better after an
-incorrect correction. The button recalculates AIM from the full table
+incorrect correction. The button or “Correct drift” recalculates the
+recommended AIM correction from the full table
 with 100% sampling and z correction off, replacing any previous correction.
 Inspect the drift plot before exporting.
 
 #### Watching a live acquisition
 
-Choose **Monitor live frames**, then **Stream controls** and connect the
-existing Micro-Manager stream. The stream handles localization and optional
-live segmentation as usual. The monitor scores the newest frame of each
-chunk. Its time covers the central image check only. Acquisition, transfer,
-decoding, localization, segmentation and model requests have separate costs.
-For a fixed automatic threshold, tick **Set k once** before streaming starts.
-Only the first frame is tested. The chosen value stays in that session and
-the sidebar keeps its previous value. Insufficient evidence leaves the stream
-settings unchanged. **Stop watching** ends monitoring. **Stop** ends the stream.
-No language model is called in this loop. This interface cannot drive
-hardware, change exposure, adjust an astigmatic lens or perform autofocus.
+Choose **Watch live frames** to follow a stream, or type “Open live view”
+to connect to the configured local WebSocket. The browser localizes
+incoming chunks and can run live segmentation. The monitor scores the
+newest frame in each chunk and updates one inline preview up to five times
+per second. The displayed time covers the central image check only. Camera,
+transfer, decoding, localization and segmentation have separate costs.
+
+Type “Auto-tune live view” or tick **Set k once** before streaming.
+The first frame can set a supported threshold for that session. It leaves
+the sidebar alone and keeps the configured value if evidence is weak.
+**Stop watching** ends monitoring. **Stop** ends the browser stream.
+Neither switches off the camera. No language model runs in this loop.
+
+For Micro-Manager, install the local **webSMLM Streaming 0.2.0** build and
+restart Micro-Manager. Select **Plugins → webSMLM Streaming**, use localhost
+and press **Start**. Earlier versions support streaming only. “Open
+Micro-Manager” can request a launch once per helper session on a standard
+Windows installation. For another installation, set `WEBSMLM_MM_EXE` to
+the absolute path of the ImageJ or Micro-Manager executable before starting
+the helper. Start the plugin inside Micro-Manager.
+
+For optional device requests, enable **Review local Live and XY requests**
+in the plugin before **Start**. Use only a trusted local page and keep the
+server bound to loopback. Type “Start camera live”, “Stop camera live” or
+“Move stage left 0.5 µm” as a separate request. XY accepts a single step
+from 0.001 to 10 µm. Left and down mean negative X and Y respectively.
+Verify clearance, axes, illumination and the instrument configuration
+before allowing any change. Camera Live may operate a shutter. The
+operator must approve each change in Micro-Manager. A request expires
+after 20 seconds in the dialog. Check the physical state after any
+interruption. Cancelling cannot reverse a command already issued.
+There is no remote model control, automatic stage motion, exposure
+adjustment, lens control or hardware autofocus.
 
 #### Optional language service
 
@@ -172,7 +227,8 @@ locally and allow that specific origin. Avoid permissive cross-origin settings.
   uses only Node.js 22+ built-ins. It listens on `127.0.0.1` on your computer.
   No npm packages or hosted relay are needed. Save your work first because the
   new tab starts empty. Keep the terminal open and the private link secret.
-  Use the printed link again after a reload.
+  Each launch has a fresh URL. Reloading the same tab keeps its local helper
+  connection. After a restart use the new printed link.
   - On Windows, double-click `Start webSMLM AI.cmd` in the project folder.
     This opens webSMLM at **ChatGPT plan**. If the browser does not open,
     use the private link in the terminal.
@@ -205,31 +261,32 @@ OpenRouter forwards messages to a model provider. Check the
 [provider data policies](https://openrouter.ai/docs/guides/privacy/provider-logging)
 before sharing anything.
 
-**Choosing a model.** Verify the destination and enable **Allow requests**.
+**Choosing a model.** Verify the destination and enable **Allow model lists and messages**.
 **List models** contacts the service. Pick a model or enter an ID. For
 ChatGPT, choose from the signed-in account's list. The assistant uses
 [OpenRouter](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens)
 and [DeepSeek](https://api-docs.deepseek.com/api/list-models) model metadata
 to narrow **Reasoning effort** when available. Leave the default unless your
 model supports the requested value. A service may reject or ignore it.
-**Done** returns to the composer. **Use offline guide** stops using the
+**Done** returns to the composer. With a draft, **Save & send** runs it
+immediately. **Use offline guide** stops using the
 connection. Sign out separately to end a ChatGPT session and stop the
 helper with Ctrl+C.
 
-**Review** or Enter opens a preview for a connected model. Verify the
-recipient and expand **Review all message text**. **Back to question** keeps
-your draft without sending anything. **Send to …** sends the reviewed
-message, matching excerpts, fixed instructions, available action names and
-up to three recent question/answer pairs for that configuration. Only the
-text you reviewed is included even if a live stream advances. The request
-also identifies the selected model and any reasoning preference.
-**Include analysis summary** is off by default. It adds selected settings,
-dimensions, counts and recent local measurements. No image, mask, file name,
-table, log or coordinate list is attached. Text you enter can itself be
-sensitive. Your service may store requests or forward them elsewhere,
-even when the API address is local. **Clear** clears the page conversation
-only. Model answers can be wrong. Suggested buttons are drawn from a fixed
-list and require a click. Model text never enters the command terminal.
+**Send** and **Enter** send a question to the enabled service immediately
+when it is not a recognized local task. The composer shows the destination.
+The service receives the selected model and reasoning preference, your
+question, instructions, matching guide excerpts, allowed action names and
+up to three recent model exchanges for the same configuration. **Include
+analysis summary** is off by default. It adds selected settings, counts,
+dimensions and recent numeric measurements. No image, mask, file name,
+coordinate list, table or log is attached. Text you enter can itself be
+sensitive. A service may store or forward it, even with a local API address.
+
+The page renders headings, emphasis, lists, tables, code and common math
+expressions using native MathML. Model answers can be wrong. The page may
+run a limited set of local checks from a model response to a task. Model
+text cannot operate the microscope, open files or run terminal commands.
 
 ### Sidebar — action buttons
 

@@ -48,7 +48,34 @@ Identical to what `tools/test_livestream_demo.py` implements and `webSMLM.html`'
   from the TIFF bytes themselves.
 - Ending a session without closing the socket: one WebSocket **text** message,
   `{"cmd":"stop"}`.
-- No other message types; no ack/backpressure.
+- The browser acknowledges chunks with `ack` and the final count with `stopAck`.
+  These report received frames and do not implement backpressure.
+
+### Optional operator controls in 0.2.0
+
+Install a local build of this version to use controls. Earlier releases
+support streaming only. Keep the server on localhost and use a trusted
+local page. Before **Start**, enable **Review local Live and XY requests**
+for this session. In the webSMLM assistant, type “Open live view”, then
+“Start camera live”, “Stop camera live” or “Move stage left 1 µm”.
+Each device change requires **Allow once** in Micro-Manager. Verify stage
+clearance, axis directions, calibration and shutter settings first. Live
+can activate illumination. After a disconnect or timeout check the
+instrument. Cancelling a pending request cannot undo motion.
+
+The plugin accepts requests only on a loopback listener from a loopback
+peer with a local or file-style origin. Origin is an extra filter, not
+identity verification. The operator is the authority for each request.
+Text messages use `control <id> <operation> <µm>` and `cancel <id>`.
+The ID is 24 lowercase hex characters. The operations are on/off with
+zero distance or left/right/up/down with a step of 0.001–10 µm. Left means
+negative X and up means positive Y. A reply is `result <id> <status>`.
+Successful responses report the Live state or measured `delta <dx> <dy>`.
+Other statuses are disabled, busy, refused and unconfirmed. Stop disables
+this mode. There is no automatic retry or arbitrary device command.
+
+The standalone `OperatorControlTest` exercises the decision logic with a
+fake device. Physical control requires separate bench verification.
 
 Currently only 8-bit and 16-bit grayscale cameras are supported (`Image.getBytesPerPixel()` of 1
 or 2) — RGB/32-bit frames are rejected with a logged error rather than silently mis-encoded.

@@ -810,13 +810,16 @@ what makes GUI and command-line use interchangeable.
   Quick guide and parameter labels. `aiFrameSample()` runs on a bounded crop and `aiDriftStudy()` checks AIM
   on held-out points without touching the result. Live monitoring is opt-in. The stream can choose one
   threshold before its first runCore and retains that setting across chunks. Model requests require a selected
-  endpoint and explicit consent. Send the reviewed snapshot in `aiPending` only after confirmation, without
-  rebuilding the summary. One OpenAI-compatible endpoint accepts loopback and HTTPS. Check the parsed URL
+  endpoint and explicit consent. Send, Enter and Save & send dispatch the draft once. `aiIntent()` recognizes
+  direct user commands before any model request. The device paths in `aiBridge()` are never in AI_OBSERVE.
+  Render model Markdown and MathML with DOM nodes. Keep local previews and the transcript out of model
+  history. One OpenAI-compatible endpoint accepts loopback and HTTPS. Check the parsed URL
   for every edit and reset credentials, context and consent on destination changes. Helper keys are bound
-  to fixed API hosts. Keep replies as text and actions in the allowlist. Never route a reply to the
+  to fixed API hosts. Keep actions in the allowlist. Never route a reply to the
   terminal or include imported text, names, raw images or tables in a prompt. The optional `tools/assistant.mjs`
   uses Node built-ins for a loopback callback and cloud credentials. `Start webSMLM AI.cmd` opens local
-  account settings without starting authorization. Tests are `tests/io/test-assistant.mjs`
+  account settings without starting authorization. Each launch uses a unique URL and keeps the helper
+  session in the local history entry across reloads. Tests are `tests/io/test-assistant.mjs`
   and `test-assistant-helper.mjs`. They use synthetic inputs and simulated providers.
 
 - **liveStreaming** (`window.webSMLM.liveStream`, experimental) — chunks from a Micro-Manager bridge

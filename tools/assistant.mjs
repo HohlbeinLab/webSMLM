@@ -7,7 +7,7 @@ import {spawn} from 'node:child_process';
 import {createHash, createPublicKey, randomBytes, randomUUID, verify} from 'node:crypto';
 import {readFileSync, writeFileSync, renameSync, mkdirSync} from 'node:fs';
 import {homedir} from 'node:os';
-import {join, resolve} from 'node:path';
+import {basename, dirname, isAbsolute, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const issuer='https://auth.openai.com', resource='https://api.openai.com/v1';
@@ -215,11 +215,24 @@ async function inference(send,service,body,key,signal){
   return {choices:[{message:{content:text}}]};
 }
 
-export async function startAssistant({send=fetch,env=process.env,folder=join(homedir(),'.websmlm')}={}){
+// No paths, arguments or environment variables come from the browser.
+async function openMicroscope(env){
+  const exe=env.WEBSMLM_MM_EXE || (process.platform==='win32'?'C:\\Program Files\\Micro-Manager-2.0\\ImageJ.exe':'');
+  check(isAbsolute(exe) && /^(?:ImageJ|Micro-Manager)(?:\.exe)?$/i.test(basename(exe)),503);
+  const clean=Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(?:SystemRoot|PATH|TEMP|TMP|APPDATA|LOCALAPPDATA|USERPROFILE|HOME|DISPLAY|LANG|ProgramFiles|ProgramData|WINDIR)$/i.test(k)));
+  return new Promise((ok,fail)=>{
+    const proc=spawn(exe,[],{cwd:dirname(exe),env:clean,stdio:'ignore',detached:true});
+    proc.once('error',fail).once('spawn',()=>{ proc.unref(); ok(); });
+  });
+}
+export async function startAssistant({send=fetch,env=process.env,folder=join(homedir(),'.websmlm'),launchMM=openMicroscope}={}){
   const session=random(), plan=planAccess(send,folder);
-  let host,origin;
+  const pagePath='/webSMLM.html?launch='+randomUUID();
+  let host,origin,opened=false;
   const server=createServer(async (req,res)=>{
-    res.setHeader('Cache-Control','no-store');
+    res.setHeader('Cache-Control','private, no-store, no-cache, max-age=0, must-revalidate');
+    res.setHeader('Pragma','no-cache');
+    res.setHeader('Expires','0');
     res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Content-Security-Policy',"frame-ancestors 'none'; base-uri 'none'");
@@ -231,7 +244,7 @@ export async function startAssistant({send=fetch,env=process.env,folder=join(hom
       check(req.headers.host===host && (!req.headers.origin || req.headers.origin===origin),403);
       const url=new URL(req.url,origin), get=req.method==='GET';
       if(get&&req.url==='/favicon.ico'){ res.writeHead(204); return res.end(); }
-      if(get&&req.url==='/webSMLM.html') return reply(readFileSync(html),'text/html');
+      if(get&&(req.url===pagePath||req.url==='/webSMLM.html')) return reply(readFileSync(html),'text/html');
       if(get&&req.url==='/models/segmentation/rod-bf-unet16-2.0.0.safetensors'){
         res.setHeader('Content-Type','application/octet-stream');
         return res.end(readFileSync(new URL('../models/segmentation/rod-bf-unet16-2.0.0.safetensors',import.meta.url)));
@@ -243,6 +256,15 @@ export async function startAssistant({send=fetch,env=process.env,folder=join(hom
           '<script>const r='+info+';new BroadcastChannel(r.channel).postMessage(r);history.replaceState(null,"","/auth/complete");window.close()</script>','text/html');
       }
       check(req.headers['x-websmlm-session']===session && (get||req.method==='POST'),403);
+      if(!get && req.url==='/assistant/micromanager/open'){
+        check(req.headers.origin===origin,403);
+        const request=await requestBody(req);
+        check(request?.action==='open' && Object.keys(request).length===1);
+        check(!opened,409);
+        opened=true;
+        try{ await launchMM(env); }catch{ opened=false; check(false,503); }
+        return reply({launched:true});
+      }
       const match=req.url.match(/^\/assistant\/([a-z]+)\/(models|chat\/completions|login|logout|accounts|status)$/);
       check(match,404);
       const [,service,action]=match;
@@ -271,7 +293,7 @@ export async function startAssistant({send=fetch,env=process.env,folder=join(hom
   });
   await new Promise((ok,fail)=>server.once('error',fail).listen(0,'127.0.0.1',ok));
   host='127.0.0.1:'+server.address().port; origin='http://'+host;
-  return {server,link:origin+'/webSMLM.html#assistant='+session};
+  return {server,link:origin+pagePath+'#assistant='+session};
 }
 if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const {link}=await startAssistant();

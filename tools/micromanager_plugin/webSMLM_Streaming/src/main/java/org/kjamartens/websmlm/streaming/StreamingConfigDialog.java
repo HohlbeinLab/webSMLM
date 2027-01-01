@@ -33,6 +33,7 @@ public class StreamingConfigDialog extends JDialog {
     private final JLabel statusLabel = new JLabel("Not running.");
     private final JLabel frameProgressLabel = new JLabel(" ");
     private final JTextArea logArea = new JTextArea(8, 40);
+    private final JCheckBox allowRequests = new JCheckBox("Review local Live and XY requests");
 
     public StreamingConfigDialog(Frame owner, Studio studio) {
         super(owner, "webSMLM Streaming", false);
@@ -70,6 +71,10 @@ public class StreamingConfigDialog extends JDialog {
         c.gridy = 5;
         frameProgressLabel.setFont(frameProgressLabel.getFont().deriveFont(Font.PLAIN, 11f));
         form.add(frameProgressLabel, c);
+        c.gridy = 6;
+        form.add(allowRequests, c);
+        allowRequests.setToolTipText("Loopback only. Each camera or XY command requires approval here. Stop resets this option.");
+        allowRequests.addActionListener(e -> controller.reviewRequests(allowRequests.isSelected()));
 
         startStopButton.addActionListener(e -> onStartStopClicked());
 
@@ -105,6 +110,7 @@ public class StreamingConfigDialog extends JDialog {
     private void onStartStopClicked() {
         if (controller.isRunning()) {
             controller.stop();
+            allowRequests.setSelected(false);
             startStopButton.setText("Start");
             setFieldsEnabled(true);
             statusLabel.setText("Not running.");
@@ -122,6 +128,7 @@ public class StreamingConfigDialog extends JDialog {
 
         try {
             controller.start(host, port, batchSize, this::onClientCountChanged, this::onProgress);
+            controller.reviewRequests(allowRequests.isSelected());
             startStopButton.setText("Stop");
             setFieldsEnabled(false);
             statusLabel.setText("Listening on " + host + ":" + port + " - 0 client(s) connected.");
@@ -192,6 +199,7 @@ public class StreamingConfigDialog extends JDialog {
 
     /** Called when the whole plugin/dialog is being torn down (e.g. MM shutting down). */
     public void shutdown() {
+        allowRequests.setSelected(false);
         if (controller.isRunning()) {
             controller.stop();
         }
