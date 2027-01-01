@@ -58,6 +58,8 @@ const ROSTER = [
   T('cpu', 'smfret-anchored-bg', 'test-smfret-anchored-bg.mjs'),
   T('cpu', 'smfret-bearing-width', 'test-smfret-bearing-width.mjs'),
   T('cpu', 'smfret-position-donor', 'test-smfret-position-donor.mjs'),
+  T('cpu', 'pairing-rules', 'test-pairing-rules.mjs'),
+  T('cpu', 'smfret-trace-rules', 'test-smfret-trace-rules.mjs'),
   T('cpu', 'ssmlm-stray-pairs', 'test-ssmlm-stray-pairs.mjs'),
   T('cpu', 'smfret-fit-robustness', 'test-smfret-fit-robustness.mjs'),
   T('cpu', 'watershed', 'test-watershed.mjs'),

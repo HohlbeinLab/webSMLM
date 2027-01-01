@@ -51,6 +51,8 @@
     "cpu:test:smfret-anchored-bg": "node ../tests/cpu/test-smfret-anchored-bg.mjs",
     "cpu:test:smfret-bearing-width": "node ../tests/cpu/test-smfret-bearing-width.mjs",
     "cpu:test:smfret-position-donor": "node ../tests/cpu/test-smfret-position-donor.mjs",
+    "cpu:test:pairing-rules": "node ../tests/cpu/test-pairing-rules.mjs",
+    "cpu:test:smfret-trace-rules": "node ../tests/cpu/test-smfret-trace-rules.mjs",
     "cpu:test:ssmlm-stray-pairs": "node ../tests/cpu/test-ssmlm-stray-pairs.mjs",
     "cpu:test:smfret-fit-robustness": "node ../tests/cpu/test-smfret-fit-robustness.mjs",
     "cpu:test:segmodel-cpu": "node ../tests/cpu/test-segmodel-cpu.mjs",

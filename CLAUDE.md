@@ -513,9 +513,11 @@ what makes GUI and command-line use interchangeable.
 
 - **sSMLM** ("(Advanced) Pairing for sSMLM or FRET") — pairs 0th/1st-order grating images (Martens et
   al., Nano Lett. 2022; port of HohlbeinLab/sSMLMAnalyzer). Roles by **direction**, not brightness:
-  `sSmlmAngleCenter` is a signed bearing; a 0th-order candidate has an outgoing match on that bearing
+  `sSmlmAngleCenter` is a signed bearing, counter-clockwise as seen (image y points down, so `atan2(-dy,dx)`), like `pairAngle`,
+  the polar plot and the rotated fit's `angle`; smFRET's internal `bearing` is `atan2(dy,dx)`; a 0th-order candidate has an outgoing match on that bearing
   and none on the opposite one. Position = the 0th order's own; distance in `dist` (colour-by-
-  distance). 2-point pairs only. `pairNeighbourFilter()` (`sSmlmMinNeighbours`, 0 = off; within `sSmlmNeighbourDist`)
+  distance). 2-point pairs only. A pair carries `x0/y0` and `x20/y20`
+  (raw positions of both spots), which `driftCore()` starts from and moves together. `pairNeighbourFilter()` (`sSmlmMinNeighbours`, 0 = off; within `sSmlmNeighbourDist`)
   drops stray pairs at the end of `pairCore()`; smFRET's configs leave it out (single sites have no neighbours). Test:
   `tests/cpu/test-ssmlm-stray-pairs.mjs`.
   - **Preview pairs** scans wide (0 to max(6000 nm, Distance max), angle 0±90°) and auto-fits:
@@ -539,10 +541,14 @@ what makes GUI and command-line use interchangeable.
     `smfretDistAngleNote` under Pairing method links there, `openSSmlmSection()`; **Position donor**
     (`applySmfretDonorAngle()`, needs no ALEX) picks which of the two bearings points D→A; every such re-pairing ends in
     `smfretFinishDistAnglePairing()`, since AA widths and PSF estimate belong to the pairs; test
-    `tests/cpu/test-smfret-position-donor.mjs`) and **Via channel matching** (`alignSmfretChannels()`: x-gap split, displacement search,
-    affine ICP; its matches are the pairing; shows a green/magenta alignment overlay). Paired sites are
+    `tests/cpu/test-smfret-position-donor.mjs`) and **Via channel matching** (`alignSmfretChannels()`: x-gap split, displacement search
+    scored by closeness, affine ICP; its one-to-one matches within the tolerance are the pairing; shows a green/magenta alignment overlay). Paired sites are
     marked (never hidden) dark orange, AA-sourced matches gold. `smfretEnrichPairedWithAA()` adds
     AA widths (`sxAA/syAA`).
+  - **Sites, pairs and traces belong together**: whatever replaces the pairs calls `smfretPairsReplaced()` (drops traces of other pairs),
+    no pairs found → `smfretPairsGone()`, ALEX settings → `alexSettingChanged()` (Localize SOI again). Only Position donor measures
+    again by itself. Traces carry their own `alex`, `donorParity`, `gain`, `method` and, from a file, `filePx`: never read those
+    from the controls. Tests: `tests/cpu/test-pairing-rules.mjs`, `tests/cpu/test-smfret-trace-rules.mjs`.
   - Extraction per frame: with Analyse FRET ticked the fit is automatic — distAngle pairing → rotated
     elliptical MLE with axes pinned to each site's D→A bearing; otherwise spherical MLE. Unticked →
     sidebar Fit method (spherical, LS, rotated elliptical) or aperture photometry. PSF from pairing
@@ -553,11 +559,12 @@ what makes GUI and command-line use interchangeable.
     photon spikes of a free-background fit. Rejected fits report 0 (NaN only for an edge gap). Width
     gate 2× σ; aperture cross-check `SMFRET_AP_SANITY_MULT`/`NSIGMA`. Tests:
     `tests/cpu/test-smfret-anchored-bg.mjs`, `test-smfret-bearing-width.mjs`.
-  - GPU batching (`smfretExtractTracesGpu()`, ≥ 500 candidates, not for LS/aperture) checks for
+  - GPU batching (`smfretExtractTracesGpu()`, ≥ 500 candidates, not for LS/aperture; at most `GPU_SMFRET_KEEP_BYTES` of frames
+    wait for a batch) checks for
     device loss around every dispatch and logs the accepted count.
   - **Apply drift correction**: runs the configured drift method (AIM: a silent Localize pass,
-    channels estimated separately under ALEX and merged per segment by point count; AIM output
-    re-anchored to frame 0). Extraction reads `(x − fdx[f], y − fdy[f])`.
+    channels estimated separately under ALEX and merged per segment by point count), counted from the mean
+    of the composite's frames (`smfretDriftFromSites()`). Extraction reads `(x − fdx[f], y − fdy[f])`.
   - E(S): E = DA/(DD+DA), S = (DD+DA)/(AA+DD+DA); DD and DA each > 0 for fits (0 = rejected),
     only DD+DA > 0 for unfloored aperture photometry (`smfretDexValid()`, `signedIntensities`;
     E/S then shown on −0.5…1.5); AA paired with the adjacent
