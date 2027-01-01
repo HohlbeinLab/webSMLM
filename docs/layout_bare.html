@@ -413,7 +413,8 @@
      just matches that) — hover/open still get a real accent border. */
   details.sim>summary{display:flex;align-items:center;gap:8px;
     cursor:pointer;list-style:none;user-select:none;color:var(--fg);font-size:12px;line-height:1;
-    background:transparent;border:1px solid transparent;border-radius:6px;padding:3px 10px;margin:4px 0}
+    background:transparent;border:1px solid transparent;border-radius:6px;padding:2px 10px;margin:1px 0}
+  details.sim[open]{padding-bottom:8px}   /* space between the end of an open section and the next header */
   details.sim>summary::-webkit-details-marker{display:none}
   details.sim>summary:hover{border-color:var(--accent)}
   details.sim[open]>summary{border-color:var(--accent)}
@@ -596,6 +597,7 @@
     input.num,select.sel,.numflat{font-size:16px}
     select.sel{flex-basis:132px}
     .numstep input.num{width:94px}
+    details.sim>summary{padding:3px 10px;margin:4px 0}   /* room for a finger */
     body.side-hidden #scrim{pointer-events:none}   /* drawer closed → clicks pass through to the canvases */
     .canvases{grid-template-columns:1fr}
     .main{padding:14px 14px}

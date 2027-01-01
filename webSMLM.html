@@ -84,27 +84,27 @@
   MODULE INDEX — line numbers of each "MODULE:" banner; re-grep 'MODULE:' if
   stale. Details: CLAUDE.md, docs/DOCUMENTATION.md, CHANGELOG.md.
   ============================================================================
-    params           2849  PARAMS registry, param controls, log/terminal helpers, memory defaults
-    in/out           3908  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
-    simulation       4139  synthetic stack generator ("Simulate movie")
-    validation       7099  ground-truth scoring for simulated data ("Compare to GT")
-    detect           8037  band-pass (wavelet/DoG/box) + local-maxima detection
-    fit              8294  phasor, LSQ and Poisson-MLE fitters; aperture photometry
-    render           8983  super-resolution accumulation, view, colour maps, plots
-    workers         11980  frame-parallel detect/fit worker pool
-    gpu             12755  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
-    export          15392  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15995  astigmatic width-vs-z bead calibration
-    drift           16422  AIM and cross-correlation drift correction
-    locprecision    18375  NeNA and FRC
-    sSMLM           19565  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          20229  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22385  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23581  single-particle tracking and diffusion coefficients
-    pipeline        26349  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   27307  Micro-Manager/pycromanager bridge (experimental)
-    table           30881  localizations table, filters, histograms, clustering
-    headless API    31535  window.webSMLM.analyze()/analyzeBatch()
+    params           2851  PARAMS registry, param controls, log/terminal helpers, memory defaults
+    in/out           3910  TIFF/ND2/FITS loading (whole-file or streamed), crop, rotate, FTM
+    simulation       4141  synthetic stack generator ("Simulate movie")
+    validation       7101  ground-truth scoring for simulated data ("Compare to GT")
+    detect           8039  band-pass (wavelet/DoG/box) + local-maxima detection
+    fit              8296  phasor, LSQ and Poisson-MLE fitters; aperture photometry
+    render           8985  super-resolution accumulation, view, colour maps, plots
+    workers         11982  frame-parallel detect/fit worker pool
+    gpu             12757  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
+    export          15394  ThunderSTORM-compatible CSV, plot/image export
+    3D calibration  15997  astigmatic width-vs-z bead calibration
+    drift           16424  AIM and cross-correlation drift correction
+    locprecision    18377  NeNA and FRC
+    sSMLM           19567  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          20231  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22387  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23583  single-particle tracking and diffusion coefficients
+    pipeline        26351  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   27309  Micro-Manager/pycromanager bridge (experimental)
+    table           30883  localizations table, filters, histograms, clustering
+    headless API    31537  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1540,7 +1540,8 @@ X.B(E,Y);return E}return J}())
      rather than as an action. */
   details.sim>summary{display:flex;align-items:center;gap:8px;
     cursor:pointer;list-style:none;user-select:none;color:var(--fg);font-size:12px;line-height:1;
-    background:transparent;border:1px solid transparent;border-radius:6px;padding:3px 10px;margin:4px 0}
+    background:transparent;border:1px solid transparent;border-radius:6px;padding:2px 10px;margin:1px 0}
+  details.sim[open]{padding-bottom:8px}   /* space between the end of an open section and the next header */
   details.sim>summary::-webkit-details-marker{display:none}
   details.sim>summary:hover{border-color:var(--accent)}
   details.sim[open]>summary{border-color:var(--accent)}
@@ -1733,6 +1734,7 @@ X.B(E,Y);return E}return J}())
     input.num,input.txt,select.sel,.numflat,#logTerminal{font-size:16px}
     select.sel,input.txt{flex-basis:132px}
     .numstep input.num{width:94px}
+    details.sim>summary{padding:3px 10px;margin:4px 0}   /* room for a finger */
     /* At 16px long commands wrap more, so cap the terminal lower on mobile. */
     #logTerminal{max-height:120px}
     /* On-screen ↑/↓ buttons (no arrow keys on a touch keyboard). */
@@ -1773,7 +1775,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.7-dev · build 2027-01-01a</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.7-dev · build 2027-01-01b</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -30768,7 +30770,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.7-dev · build 2027-01-01a — no changes yet since v0.14.6. In v0.14.6: Get estimate (gain, offset) no longer fails on dim movies with a few bright regions; the gain was also up to 4 % too high otherwise, so press it again, then Localize. Track makes fewer wrong links in crowded data, and D is right for tracks with gaps. Correct drift now also moves what table filters and merged repeats show and save. Primary angle (pairing) counts counter-clockwise as labelled: slanted angles in saved settings need the opposite sign. Some sections and menu texts have new, shorter names; settings files and commands are unchanged. Details: CHANGELOG.md.`);
+log(`webSMLM v0.14.7-dev · build 2027-01-01b — the section headers in the sidebar are closer together (not on a phone). In v0.14.6: Get estimate (gain, offset) no longer fails on dim movies with a few bright regions; the gain was also up to 4 % too high otherwise, so press it again, then Localize. Track makes fewer wrong links in crowded data, and D is right for tracks with gaps. Correct drift now also moves what table filters and merged repeats show and save. Primary angle (pairing) counts counter-clockwise as labelled: slanted angles in saved settings need the opposite sign. Some sections and menu texts have new, shorter names; settings files and commands are unchanged. Details: CHANGELOG.md.`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
