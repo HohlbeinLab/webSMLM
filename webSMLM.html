@@ -98,13 +98,13 @@
     drift           16382  AIM and cross-correlation drift correction
     locprecision    18335  NeNA and FRC
     sSMLM           19516  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          20173  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22329  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23525  single-particle tracking and diffusion coefficients
-    pipeline        26293  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   27251  Micro-Manager/pycromanager bridge (experimental)
-    table           30824  localizations table, filters, histograms, clustering
-    headless API    31471  window.webSMLM.analyze()/analyzeBatch()
+    smFRET          20180  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22336  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23532  single-particle tracking and diffusion coefficients
+    pipeline        26300  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   27258  Micro-Manager/pycromanager bridge (experimental)
+    table           30831  localizations table, filters, histograms, clustering
+    headless API    31478  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1768,7 +1768,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.6-dev · build 2027-01-01e</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.6-dev · build 2027-01-01f</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2506,9 +2506,9 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
       </details>
       <details class="sim" id="sSmlmBox">
         <summary title="Pair 0th/1st-order images of spectral SMLM (grating) by distance and direction; also used by smFRET&#x27;s Via distances and angles. (Advanced): one specific method with real assumptions">(Advanced) Pairing for sSMLM or FRET</summary>
-        <label class="row" title="Shortest 0th→1st-order distance accepted as a pair (Preview pairs fits it)">Distance min (nm) <input type="number" id="sSmlmDistMin" value="2200" min="0" max="10000" step="50" class="num"></label>
-        <label class="row" title="Longest 0th→1st-order distance accepted as a pair (Preview pairs fits it)">Distance max (nm) <input type="number" id="sSmlmDistMax" value="2800" min="0" max="10000" step="50" class="num"></label>
-        <label class="row" title="The shape assumed for the region the localizations occupy, for the &quot;random unpaired pairs&quot; background model Preview pairs' own automatic distance fit uses — a rectangle (the actual localization bounding box) or a circle (the equivalent-area disk). Real optical setups vary, so this isn't guessed from the data.">Background profile
+        <label class="row" title="Shortest distance between the two spots of a pair: 0th to 1st order in sSMLM, donor to acceptor in FRET (Preview pairs fits it)">Pair distance min (nm) <input type="number" id="sSmlmDistMin" value="2200" min="0" max="10000" step="50" class="num"></label>
+        <label class="row" title="Longest distance between the two spots of a pair: 0th to 1st order in sSMLM, donor to acceptor in FRET (Preview pairs fits it)">Pair distance max (nm) <input type="number" id="sSmlmDistMax" value="2800" min="0" max="10000" step="50" class="num"></label>
+        <label class="row" title="Shape of the area with localizations, used only by the automatic fit of Preview pairs to estimate how many random pairs occur at each distance: Rectangle for a full camera frame, Circle for a round field stop">Field of view shape
           <select id="sSmlmBgProfile" class="sel">
             <option value="rect">Rectangle</option>
             <option value="circle">Circle</option>
@@ -2529,9 +2529,9 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
         <div class="hint" hidden id="hint-sSMLM"><span class="pill">module: sSMLM</span>
           <p>Pairs 0th/1st-order localizations from a diffraction grating placed in the emission path — each emitter appears twice per frame, offset by a wavelength-dependent distance at a <b>fixed, known bearing</b> (not just orientation — <b>Primary angle</b> is a genuine direction, counted counter-clockwise as you see the image: 0° = the 1st order lies to the right of the 0th order, 90° = above it). A point qualifies as a 0th order only if it has a candidate on that bearing AND no candidate on the opposite bearing (which would mean it's more likely someone else's 1st order) — this needs no brightness signal, since real data shows brightness alone doesn't reliably tell 0th from 1st order here. The paired position is the <b>0th order's own</b> — undispersed, so its centroid is the true emitter position — not the midpoint between the two (that would blur position by up to half the per-emitter spectral offset). The inter-order distance is stored in its own <b>dist</b> field (never <b>z</b> — kept independent so a future 3D-fit result could carry real depth and spectral distance at once), so the depth-coding render option (Rendering → Colour by depth/distance) shows it directly as a wavelength proxy with no other change needed. The 1st order's own raw position and the pair's own directed bearing are also kept, as <b>x2</b>/<b>y2</b>/<b>pairAngle</b> — a pair's full geometry, not just distance and the 0th order's own position. Localizations that don't find an unambiguous pair within the window are dropped from the result entirely.</p>
           <p>Localizing with <b>Gauss MLE rotated elliptical</b> first (Fit method, above — <b>3D localisation</b> unchecked fixes its angle to Primary angle below, exactly this section's own bearing) gives BOTH orders a genuine per-axis σx/σy after <b>Pair &amp; plot sSMLM</b>, instead of the single symmetric-σ proxy (<code>sigma1st</code>) every other method reports for the spectrally-smeared 1st order.</p>
-          <p><b>Background profile</b> (Rectangle/Circle, default Rectangle) is the shape Preview pairs' own automatic distance fit assumes for the region the localizations occupy, when modelling the "random unpaired pairs" background — a rectangular camera FOV and a circular field-stop/aperture are both real optical setups, and which one applies isn't reliably guessable from the point cloud alone, so it's a plain choice rather than auto-detected. Changing it re-fits automatically once a fit already exists, rather than just clearing the old one. See <a href="https://websmlm.readthedocs.io/en/latest/content/09-references-further-reading.html" target="_blank" rel="noopener">References &amp; further reading</a> for the two background formulas' own citations.</p>
+          <p><b>Field of view shape</b> (Rectangle/Circle, default Rectangle) is used only by the automatic fit of <b>Preview pairs</b>. Two unrelated localizations also have a distance, and how often each distance occurs by chance depends on the area the localizations fill: a full camera frame or a round field stop. The fit subtracts these random pairs to find the peak of the real ones. The choice hardly matters as long as the field is much larger than the pair distance. Changing it fits again. See <a href="https://websmlm.readthedocs.io/en/latest/content/09-references-further-reading.html" target="_blank" rel="noopener">References &amp; further reading</a> for the two background formulas' own citations.</p>
           <p><b>Remove stray pairs (min. neighbours)</b> and <b>Neighbour distance (nm)</b> are for sSMLM of <b>STORM or DNA-PAINT data</b>. They remove stray pairs: two unrelated localizations that happen to lie at the right distance and angle. Such pairs are spread at random, while real ones pile up on the structure, which is sampled many times. A pair stays only if at least that many other pairs, from all frames together, lie within the distance. <b>0</b> (default) switches the filter off; 3 to 7 pairs within 100 nm is a good start. The log says how many pairs were kept. If real, sparse parts of the structure disappear, lower the number or raise the distance. For sparse targets with few blinks each, leave it at 0. Two limits: a chance pair on top of the structure stays, and a molecule that blinks many times in one place counts as its own neighbour. Correct the drift before pairing, because drift spreads the pairs out. Pairing for smFRET does not use the filter.</p>
-          <p><b>Preview pairs</b> computes the candidate pool AND immediately fits it (no separate button needed — Distance min/max/Primary angle/Angle tolerance below are filled in automatically, so they already reflect this dataset's own real peak instead of generic defaults): Distance min/max from a fitted background-plus-Gaussian-signal model (<b>Background profile</b> picks whether the background assumes a rectangular or circular region), Primary angle/Angle tolerance from the angle histogram's own peak (its half-max width) — all four are starting points you can still widen by hand; changing <b>Background profile</b> re-fits automatically too. <b>Show histograms</b> draws the underlying data: a distance histogram (every candidate pair in range, any angle) by default, or a polar (rose) angle histogram restricted to the current distance window via the toggle next to the raw panel's own title (labelled <b>Distances</b>/<b>Angles</b>, whichever it would switch to). Both histograms are accumulated across ALL frames (only same-frame localizations are ever compared to each other — the accumulation just pools every frame's own candidates into one plot); both also overlay their own fitted curve. Narrow the fields further by typing, or by dragging the marker lines directly on either plot (two vertical lines on <b>Distances</b>; a magenta Primary-angle line plus two red tolerance lines, rotating around the origin, on <b>Angles</b>) — then click <b>Pair &amp; plot sSMLM</b> to commit.</p>
+          <p><b>Preview pairs</b> computes the candidate pool AND immediately fits it (no separate button needed — Pair distance min/max/Primary angle/Angle tolerance below are filled in automatically, so they already reflect this dataset's own real peak instead of generic defaults): Pair distance min/max from a fitted background-plus-Gaussian-signal model (<b>Field of view shape</b> picks whether the background assumes a rectangular or circular region), Primary angle/Angle tolerance from the angle histogram's own peak (its half-max width) — all four are starting points you can still widen by hand; changing <b>Field of view shape</b> re-fits automatically too. <b>Show histograms</b> draws the underlying data: a distance histogram (every candidate pair in range, any angle) by default, or a polar (rose) angle histogram restricted to the current distance window via the toggle next to the raw panel's own title (labelled <b>Distances</b>/<b>Angles</b>, whichever it would switch to). Both histograms are accumulated across ALL frames (only same-frame localizations are ever compared to each other — the accumulation just pools every frame's own candidates into one plot); both also overlay their own fitted curve. Narrow the fields further by typing, or by dragging the marker lines directly on either plot (two vertical lines on <b>Distances</b>; a magenta Primary-angle line plus two red tolerance lines, rotating around the origin, on <b>Angles</b>) — then click <b>Pair &amp; plot sSMLM</b> to commit.</p>
           <p><b>Pair &amp; plot sSMLM</b> replaces the current localizations with one row per accepted pair (refuses if the current result already has real 3D <b>z</b> from an astigmatic fit method, or is already-paired output) and switches the reconstruction's own Colour map to the HSV (blue loop) scheme automatically. <b>Unpair</b> restores the original, unpaired localizations, AND restores whichever Colour map was selected before Pair switched it — not left on HSV (blue loop) regardless of what it replaced.</p>
           <p><i>2-point pairs only (0th+1st) for now — multi-order chaining is not yet implemented, see <code>docs/REFACTOR_PLAN.md</code>.</i> Ported from <a href="https://github.com/HohlbeinLab/sSMLMAnalyzer" target="_blank" rel="noopener">HohlbeinLab/sSMLMAnalyzer</a> — see <a href="https://websmlm.readthedocs.io/en/latest/content/09-references-further-reading.html" target="_blank" rel="noopener">References &amp; further reading</a>.</p>
         </div>
@@ -2564,7 +2564,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
             <option value="distAngle">Via distances and angles</option>
             <option value="channelMatch">Via channel matching</option>
           </select></label>
-        <div id="smfretDistAngleNote" style="display:none;padding-left:40px;color:var(--muted);font-size:11px;margin:0 0 6px;white-space:nowrap" title="Via distances and angles uses the Distance min/max and Primary angle/Angle tolerance of Pairing for sSMLM or FRET (auto-fitted by Pair DD + DA); widen or drag them there.">Window: see <a href="#" id="smfretOpenPairingLink">Pairing for sSMLM or FRET</a></div>
+        <div id="smfretDistAngleNote" style="display:none;padding-left:40px;color:var(--muted);font-size:11px;margin:0 0 6px;white-space:nowrap" title="Via distances and angles uses the Pair distance min/max and Primary angle/Angle tolerance of Pairing for sSMLM or FRET (auto-fitted by Pair DD + DA); widen or drag them there.">Window: see <a href="#" id="smfretOpenPairingLink">Pairing for sSMLM or FRET</a></div>
         <label class="row" id="smfretDonorAngleRow" style="padding-left:40px" title="Direction from the donor to the acceptor spot. The fitted pair angle leaves two candidates, 180° apart; choosing one sets Primary angle in Pairing for sSMLM or FRET and pairs again. Available after Pair DD + DA or Preview pairs.">Position donor
           <select id="smfretDonorAngle" class="sel" disabled></select></label>
         <label class="row" id="smfretAlignTolRow" style="display:none" title="How close a DD point, shifted by the channel displacement being searched for, must land to a real DD/DA point to count as a match. A single rigid displacement is only an approximation once real optical field-dependent distortions vary the true offset slightly across the field of view.">Align channels match tolerance (px)
@@ -3022,11 +3022,11 @@ const PARAMS = {
   // reference dataset (experimental_data/sSMLM_Fig2_locs.csv); check Preview
   // pairs for your own setup. Capped at 10 µm: larger separations are channel
   // matching's job, and a wider range diluted small peaks.
-  sSmlmDistMin: { type:'number', id:'sSmlmDistMin', label:'sSMLM pair distance min (nm)', min:0, max:10000, step:50, default:2200, int:false },
-  sSmlmDistMax: { type:'number', id:'sSmlmDistMax', label:'sSMLM pair distance max (nm)', min:0, max:10000, step:50, default:2800, int:false },
+  sSmlmDistMin: { type:'number', id:'sSmlmDistMin', label:'Pair distance min (nm)', min:0, max:10000, step:50, default:2200, int:false },
+  sSmlmDistMax: { type:'number', id:'sSmlmDistMax', label:'Pair distance max (nm)', min:0, max:10000, step:50, default:2800, int:false },
   // Background model shape for the distance fit: rectangle (camera FOV) or
   // circle (field stop); a user choice.
-  sSmlmBgProfile: { type:'enum', id:'sSmlmBgProfile', label:'Background profile', options:['rect','circle'], default:'rect' },
+  sSmlmBgProfile: { type:'enum', id:'sSmlmBgProfile', label:'Field of view shape', options:['rect','circle'], default:'rect' },
   // sSmlmAngleCenter/Tol: the signed bearing 0th -> 1st (±180°, direction
   // assigns the roles) ± tolerance (default ±5°, from the reference data).
   sSmlmAngleCenter: { type:'number', id:'sSmlmAngleCenter', label:'sSMLM pair primary angle (deg)', min:-180, max:180, step:1, default:0, int:false },
@@ -19914,7 +19914,7 @@ function fitSSmlmDist(d, y, bgPdf){
   return {p};   // p = [A_bg, A_sig, mu, sigma]
 }
 // Distance half of fitSSmlmDistAndAngle() on explicit candidates. Returns null
-// without a bounding box, else {distMin,distMax,mu,sigma,regionLabel}.
+// without a bounding box, else {distMin,distMax,mu,sigma,regionLabel,noPeak,weak}.
 function fitSSmlmDistanceFromCands(cands){
   const vals=cands.map(c=>c.dist);
   const dims=sSmlmBoxDims();
@@ -19942,7 +19942,11 @@ function fitSSmlmDistanceFromCands(cands){
   // Window = mu ± 3σ (a generous starting point, not calibrated), capped at
   // PARAMS.sSmlmDistMax.max and the box diagonal.
   const distMin=Math.max(0,mu-3*sigma), distMax=Math.min(PARAMS.sSmlmDistMax.max, Math.hypot(dims.a,dims.b), mu+3*sigma);
-  return {distMin, distMax, mu, sigma, regionLabel};
+  // noPeak: a "peak" wider than half of the scanned range is the background itself. weak: the background's own scatter can
+  // explain it (5 standard deviations, as the highest of ~80 bins is picked; + 2 for few counts). A few tens of smFRET pairs are
+  // often weak and still right, so a weak window is used, with a warning.
+  let nBg=0, nPeak=0; for(let i=0;i<nb;i++) if(Math.abs(d[i]-mu)<=Math.max(2*sigma,bw)){ const b=p[0]*bgPdf(d[i]); nBg+=b; nPeak+=y[i]-b; }
+  return {distMin, distMax, mu, sigma, regionLabel, noPeak:distMax-distMin>0.5*dmax, weak:nPeak<5*Math.sqrt(nBg)+2};
 }
 // Angle half on explicit candidates (the distance-window subset). Returns null
 // if empty, else {center,tol,halfMaxTol,pkVal,bg}.
@@ -19981,26 +19985,29 @@ function fitSSmlmAngleFromCands(cands){
   const halfMaxTol=Math.max(1,Math.round((leftW+rightW)/2*bw)), tol=Math.min(PARAMS.sSmlmAngleTol.max, halfMaxTol*2);
   return {center, tol, halfMaxTol, pkVal, bg};
 }
-// Sets Distance min/max, then Primary angle/tolerance: distance from the wide
+// Sets Pair distance min/max, then Primary angle/tolerance: distance from the wide
 // candidate pool first, angle within the fitted distance window.
 function fitSSmlmDistAndAngle(){
   if(!sSmlmLastCands || !sSmlmLastCands.length){ log('!!! sSMLM fit: no candidate pairs — run Preview pairs first.'); return; }
   const d=fitSSmlmDistanceFromCands(sSmlmLastCands);   // ALL candidates, any angle
-  if(d){
+  if(d && d.noPeak){
+    log(`\n!!! No clear peak in the pair distances (background = ${d.regionLabel}), so Pair distance min/max stay as they are — set them to the spacing of the pairs, and check that the localizations are not paired already.`);
+  }else if(d){
     $('sSmlmDistMin').value=d.distMin.toFixed(0); $('sSmlmDistMax').value=d.distMax.toFixed(0);
     log(`\nsSMLM distance fit: background = ${d.regionLabel}; signal peak at ${d.mu.toFixed(0)} nm (σ=${d.sigma.toFixed(0)} nm) — `
-      + `Distance min/max set to ${d.distMin.toFixed(0)}/${d.distMax.toFixed(0)} nm (peak ±3σ, a starting window — widen/narrow by hand as needed).`);
+      + `Pair distance min/max set to ${d.distMin.toFixed(0)}/${d.distMax.toFixed(0)} nm (peak ±3σ, a starting window — widen/narrow by hand as needed).`);
+    if(d.weak) log('!!! This peak in the pair distances is weak and can be chance — check Pair distance min/max against the spacing you expect.');
   }else{
     log('!!! No localization bounding box to fit a background model against — skipping the distance fit, angle only.');
   }
   const distMin=paramValue('sSmlmDistMin'), distMax=paramValue('sSmlmDistMax');
   const cands=sSmlmLastCands.filter(c=>c.dist>=distMin&&c.dist<=distMax);
-  if(!cands.length){ log('!!! No candidates in the current Distance min/max window — widen it or re-run Preview first.'); refreshSSmlmHistIfShown(); return; }
+  if(!cands.length){ log('!!! No candidates in the current Pair distance min/max window — widen it or re-run Preview first.'); refreshSSmlmHistIfShown(); return; }
   const a=fitSSmlmAngleFromCands(cands);
   if(a){
     $('sSmlmAngleCenter').value=a.center.toFixed(1); $('sSmlmAngleTol').value=a.tol;
     log(`sSMLM angle fit: primary angle ${a.center.toFixed(1)}°, tolerance ±${a.tol}° (2× the ±${a.halfMaxTol}° half-max width of the histogram peak, ${a.pkVal.toLocaleString()} candidates at the peak vs. ${a.bg.toLocaleString()} background).`);
-    if(a.tol>=PARAMS.sSmlmAngleTol.max) log('!!! No clear peak in the pair angles, so the fitted Primary angle means nothing — set Distance min/max to the spacing of the pairs, or type Primary angle and Angle tolerance.');
+    if(a.tol>=PARAMS.sSmlmAngleTol.max) log('!!! No clear peak in the pair angles, so the fitted Primary angle means nothing — set Pair distance min/max to the spacing of the pairs, or type Primary angle and Angle tolerance.');
   }
   refreshSSmlmHistIfShown();   // show the new fit/markers now
   refreshSmfretDonorAngleOptions();   // Position donor freezes its two bearings at fit time
@@ -30712,7 +30719,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.6-dev · build 2027-01-01e — Correct drift with table filters or merged repeats (tempClustering) on: image and saved file now use the corrected positions. Track: fewer wrong links where particles are close to each other (a track left without a link now counts as search range²), so D comes out lower in crowded data. For tracks with gaps (Memory above 0) D is no longer too low. D follows a Pixel size changed after Track, table filters on D follow D, and Track is much faster with thousands of particles per frame. Before that: pairing and time traces — Primary angle counts counter-clockwise as labelled (90° = up; slanted angles had the opposite sign).`);
+log(`webSMLM v0.14.6-dev · build 2027-01-01f — Correct drift with table filters or merged repeats (tempClustering) on: image and saved file now use the corrected positions. Track: fewer wrong links where particles are close to each other (a track left without a link now counts as search range²), so D comes out lower in crowded data. Pairing: clearer names (Pair distance min/max, Field of view shape), and Preview pairs says when the peak in the distances is missing or weak. For tracks with gaps (Memory above 0) D is no longer too low. D follows a Pixel size changed after Track, table filters on D follow D, and Track is much faster with thousands of particles per frame. Before that: pairing and time traces — Primary angle counts counter-clockwise as labelled (90° = up; slanted angles had the opposite sign).`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));
@@ -31688,7 +31695,7 @@ async function analyze(config){
   let sSmlmPreview=null, sSmlmPreviewCands=null;
   if(cfg.sSmlmPreview && locs.length){
     // Matches previewSSmlmPairsCore()'s own scanMax exactly — see that
-    // function's comment for why this floors at 6000nm/Distance max only,
+    // function's comment for why this floors at 6000nm/Pair distance max only,
     // not the data's own bounding-box diagonal.
     const scanMax=Math.max(6000,cfg.sSmlmDistMax);
     sSmlmPreviewCands=await sSmlmCandidates(locs, cfg.pxnm, 0, scanMax, 0, 90, onProgress);

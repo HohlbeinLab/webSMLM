@@ -78,6 +78,19 @@ try {
     check('3 the fitted tolerance stays within its limit', r.tol <= r.max, r);
   });
 
+  await part('3b no peak in the distances', async () => {
+    // Random localizations, with partners 2500 nm to the right, without any (a chance peak: warning), or at no set distance (the typed distances stay).
+    const r = await page.evaluate(async () => {
+      const run = async (pairs, sp = 1) => { const rng = mulberry32(4), g = () => Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng()), locs = [];
+        for (let f = 0; f < 1500; f++) for (let i = 0; i < 6; i++) { const x = 130 * rng(), y = 90 * rng(); locs.push({ frame: f, x, y, sigma: 1, photons: 500 }); if (pairs) locs.push({ frame: f, x: x + 25 + sp * g(), y: y + 0.2 * sp * g(), sigma: 1.5, photons: 400 }); }
+        lastResult = { locs, w: 160, h: 160, px: 100, mag: 5 }; sSmlmOriginalLocs = null; $('sSmlmDistMin').value = 2200; $('sSmlmDistMax').value = 2800; const n = logHistory.length;
+        await previewSSmlmPairs(); return { min: +$('sSmlmDistMin').value, max: +$('sSmlmDistMax').value, said: logHistory.slice(n).some(e => /No clear peak in the pair distances/.test(e.text || '')), weak: logHistory.slice(n).some(e => /pair distances is weak/.test(e.text || '')) }; };
+      return { none: await run(false), pairs: await run(true), wide: await run(true, 30) };
+    });
+    check('3b random localizations: the log warns', r.none.said || r.none.weak, r);
+    check('3b no set distance: the distances stay, and the log says so', r.wide.min === 2200 && r.wide.max === 2800 && r.wide.said, r);
+    check('3b with pairs: their window', r.pairs.min > 1900 && r.pairs.min < 2300 && r.pairs.max > 2700 && r.pairs.max < 3100 && !r.pairs.said && !r.pairs.weak, r);
+  });
   await part('4 superseded scan', async () => {
     const r = await page.evaluate(async () => {
       const mk = (n, d) => { const rng = mulberry32(n), o = []; for (let i = 0; i < n; i++) { const x = 300 * rng(), y = 300 * rng(); o.push({ frame: 0, x, y, sigma: 1 }, { frame: 0, x: x + d, y, sigma: 1 }); } return o; };

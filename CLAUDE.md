@@ -521,10 +521,10 @@ what makes GUI and command-line use interchangeable.
   (raw positions of both spots), which `driftCore()` starts from and moves together. `pairNeighbourFilter()` (`sSmlmMinNeighbours`, 0 = off; within `sSmlmNeighbourDist`)
   drops stray pairs at the end of `pairCore()`; smFRET's configs leave it out (single sites have no neighbours). Test:
   `tests/cpu/test-ssmlm-stray-pairs.mjs`.
-  - **Preview pairs** scans wide (0 to max(6000 nm, Distance max), angle 0±90°) and auto-fits:
+  - **Preview pairs** scans wide (0 to max(6000 nm, Pair distance max), angle 0±90°) and auto-fits:
     distance first (background PDF of random points in the locs' bounding box — rectangle, Philip
     2007 TRITA-MAT-07-MA-10 §4, often mis-cited as 1991; or disk, Solomon 1978 — plus a Gaussian,
-    LM), then angle within that window (half-max width × 2). Distance min/max are capped at 10 µm
+    LM), then angle within that window (half-max width × 2). Pair distance min/max are capped at 10 µm
     (larger separations are channel matching's job).
   - The Angles view is a polar plot (0° right, CCW); distance markers and the angle diameters are
     draggable (the far end of a tolerance line folds to the near side, mod 180°).

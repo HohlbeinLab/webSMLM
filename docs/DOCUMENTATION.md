@@ -4160,9 +4160,9 @@ Spectrally resolved SMLM, diffraction-grating pair finding.
 
 | id | Label | Type | Min | Max | Step | Default |
 |---|---|---|---|---|---|---|
-| `sSmlmDistMin` | sSMLM pair distance min (nm) | number | 0 | 10000 | 50 | 2200 |
-| `sSmlmDistMax` | sSMLM pair distance max (nm) | number | 0 | 10000 | 50 | 2800 |
-| `sSmlmBgProfile` | Background profile | enum (`rect`, `circle`) | — | — | — | `rect` |
+| `sSmlmDistMin` | Pair distance min (nm) | number | 0 | 10000 | 50 | 2200 |
+| `sSmlmDistMax` | Pair distance max (nm) | number | 0 | 10000 | 50 | 2800 |
+| `sSmlmBgProfile` | Field of view shape | enum (`rect`, `circle`) | — | — | — | `rect` |
 | `sSmlmAngleCenter` | sSMLM pair primary angle (deg) | number | -180 | 180 | 1 | 0 |
 | `sSmlmAngleTol` | sSMLM pair angle tolerance (± deg) | number | 0 | 90 | 1 | 5 |
 | `sSmlmMinNeighbours` | Remove stray pairs (min. neighbours) (0 = off) | number | 0 | 1000 | 1 | 0 |
@@ -4175,9 +4175,9 @@ Spectrally resolved SMLM, diffraction-grating pair finding.
 <!-- HINT:sSMLM -->
 <p>Pairs 0th/1st-order localizations from a diffraction grating placed in the emission path — each emitter appears twice per frame, offset by a wavelength-dependent distance at a <b>fixed, known bearing</b> (not just orientation — <b>Primary angle</b> is a genuine direction, counted counter-clockwise as you see the image: 0° = the 1st order lies to the right of the 0th order, 90° = above it). A point qualifies as a 0th order only if it has a candidate on that bearing AND no candidate on the opposite bearing (which would mean it's more likely someone else's 1st order) — this needs no brightness signal, since real data shows brightness alone doesn't reliably tell 0th from 1st order here. The paired position is the <b>0th order's own</b> — undispersed, so its centroid is the true emitter position — not the midpoint between the two (that would blur position by up to half the per-emitter spectral offset). The inter-order distance is stored in its own <b>dist</b> field (never <b>z</b> — kept independent so a future 3D-fit result could carry real depth and spectral distance at once), so the depth-coding render option (Rendering → Colour by depth/distance) shows it directly as a wavelength proxy with no other change needed. The 1st order's own raw position and the pair's own directed bearing are also kept, as <b>x2</b>/<b>y2</b>/<b>pairAngle</b> — a pair's full geometry, not just distance and the 0th order's own position. Localizations that don't find an unambiguous pair within the window are dropped from the result entirely.</p>
 <p>Localizing with <b>Gauss MLE rotated elliptical</b> first (Fit method, above — <b>3D localisation</b> unchecked fixes its angle to Primary angle below, exactly this section's own bearing) gives BOTH orders a genuine per-axis σx/σy after <b>Pair &amp; plot sSMLM</b>, instead of the single symmetric-σ proxy (<code>sigma1st</code>) every other method reports for the spectrally-smeared 1st order.</p>
-<p><b>Background profile</b> (Rectangle/Circle, default Rectangle) is the shape Preview pairs' own automatic distance fit assumes for the region the localizations occupy, when modelling the "random unpaired pairs" background — a rectangular camera FOV and a circular field-stop/aperture are both real optical setups, and which one applies isn't reliably guessable from the point cloud alone, so it's a plain choice rather than auto-detected. Changing it re-fits automatically once a fit already exists, rather than just clearing the old one. See <a href="https://websmlm.readthedocs.io/en/latest/content/09-references-further-reading.html" target="_blank" rel="noopener">References &amp; further reading</a> for the two background formulas' own citations.</p>
+<p><b>Field of view shape</b> (Rectangle/Circle, default Rectangle) is used only by the automatic fit of <b>Preview pairs</b>. Two unrelated localizations also have a distance, and how often each distance occurs by chance depends on the area the localizations fill: a full camera frame or a round field stop. The fit subtracts these random pairs to find the peak of the real ones. The choice hardly matters as long as the field is much larger than the pair distance. Changing it fits again. See <a href="https://websmlm.readthedocs.io/en/latest/content/09-references-further-reading.html" target="_blank" rel="noopener">References &amp; further reading</a> for the two background formulas' own citations.</p>
 <p><b>Remove stray pairs (min. neighbours)</b> and <b>Neighbour distance (nm)</b> are for sSMLM of <b>STORM or DNA-PAINT data</b>. They remove stray pairs: two unrelated localizations that happen to lie at the right distance and angle. Such pairs are spread at random, while real ones pile up on the structure, which is sampled many times. A pair stays only if at least that many other pairs, from all frames together, lie within the distance. <b>0</b> (default) switches the filter off; 3 to 7 pairs within 100 nm is a good start. The log says how many pairs were kept. If real, sparse parts of the structure disappear, lower the number or raise the distance. For sparse targets with few blinks each, leave it at 0. Two limits: a chance pair on top of the structure stays, and a molecule that blinks many times in one place counts as its own neighbour. Correct the drift before pairing, because drift spreads the pairs out. Pairing for smFRET does not use the filter.</p>
-<p><b>Preview pairs</b> computes the candidate pool AND immediately fits it (no separate button needed — Distance min/max/Primary angle/Angle tolerance below are filled in automatically, so they already reflect this dataset's own real peak instead of generic defaults): Distance min/max from a fitted background-plus-Gaussian-signal model (<b>Background profile</b> picks whether the background assumes a rectangular or circular region), Primary angle/Angle tolerance from the angle histogram's own peak (its half-max width) — all four are starting points you can still widen by hand; changing <b>Background profile</b> re-fits automatically too. <b>Show histograms</b> draws the underlying data: a distance histogram (every candidate pair in range, any angle) by default, or a polar (rose) angle histogram restricted to the current distance window via the toggle next to the raw panel's own title (labelled <b>Distances</b>/<b>Angles</b>, whichever it would switch to). Both histograms are accumulated across ALL frames (only same-frame localizations are ever compared to each other — the accumulation just pools every frame's own candidates into one plot); both also overlay their own fitted curve. Narrow the fields further by typing, or by dragging the marker lines directly on either plot (two vertical lines on <b>Distances</b>; a magenta Primary-angle line plus two red tolerance lines, rotating around the origin, on <b>Angles</b>) — then click <b>Pair &amp; plot sSMLM</b> to commit.</p>
+<p><b>Preview pairs</b> computes the candidate pool AND immediately fits it (no separate button needed — Pair distance min/max/Primary angle/Angle tolerance below are filled in automatically, so they already reflect this dataset's own real peak instead of generic defaults): Pair distance min/max from a fitted background-plus-Gaussian-signal model (<b>Field of view shape</b> picks whether the background assumes a rectangular or circular region), Primary angle/Angle tolerance from the angle histogram's own peak (its half-max width) — all four are starting points you can still widen by hand; changing <b>Field of view shape</b> re-fits automatically too. <b>Show histograms</b> draws the underlying data: a distance histogram (every candidate pair in range, any angle) by default, or a polar (rose) angle histogram restricted to the current distance window via the toggle next to the raw panel's own title (labelled <b>Distances</b>/<b>Angles</b>, whichever it would switch to). Both histograms are accumulated across ALL frames (only same-frame localizations are ever compared to each other — the accumulation just pools every frame's own candidates into one plot); both also overlay their own fitted curve. Narrow the fields further by typing, or by dragging the marker lines directly on either plot (two vertical lines on <b>Distances</b>; a magenta Primary-angle line plus two red tolerance lines, rotating around the origin, on <b>Angles</b>) — then click <b>Pair &amp; plot sSMLM</b> to commit.</p>
 <p><b>Pair &amp; plot sSMLM</b> replaces the current localizations with one row per accepted pair (refuses if the current result already has real 3D <b>z</b> from an astigmatic fit method, or is already-paired output) and switches the reconstruction's own Colour map to the HSV (blue loop) scheme automatically. <b>Unpair</b> restores the original, unpaired localizations, AND restores whichever Colour map was selected before Pair switched it — not left on HSV (blue loop) regardless of what it replaced.</p>
 <p><i>2-point pairs only (0th+1st) for now — multi-order chaining is not yet implemented, see <code>docs/REFACTOR_PLAN.md</code>.</i> Ported from <a href="https://github.com/HohlbeinLab/sSMLMAnalyzer" target="_blank" rel="noopener">HohlbeinLab/sSMLMAnalyzer</a> — see <a href="https://websmlm.readthedocs.io/en/latest/content/09-references-further-reading.html" target="_blank" rel="noopener">References &amp; further reading</a>.</p>
 <!-- /HINT:sSMLM -->
@@ -4189,7 +4189,7 @@ the deposited reference dataset's own grating dispersion
 (`experimental_data/sSMLM_Fig2_locs.csv`) — a different setup's dispersion
 sits elsewhere, so don't trust these blind. **Preview pairs** fetches
 candidates over a WIDE, fixed scan — distance 0–6000 nm (wider still if
-Distance max is already past that) at any angle — ignoring the
+Pair distance max is already past that) at any angle — ignoring the
 Distance/Angle fields entirely. The **Distances** view reuses the table
 module's own `computeHist()`/`drawHistogram()` (fed candidate values
 instead of a table column); the **Angles** view renders as a dedicated
@@ -4199,13 +4199,13 @@ poorly (see below). **Show histograms** (one button, merging what used to
 be two —
 a toggle next to the raw panel's own title, labelled **Distances** or
 **Angles**, switches between the two views; **Distances** shown first)
-plots the full wide scan with the *currently configured* Distance min/max
+plots the full wide scan with the *currently configured* Pair distance min/max
 overlaid as vertical reference lines (read live, so editing the fields
 and re-clicking moves the lines without a fresh Preview) — showing the
 whole distance picture, not just whatever's inside the window, makes it
 visible whether the window is actually sitting on the real peak. On the
 **Distances** view, those two lines are directly draggable (hover turns the
-cursor into a resize arrow) — dragging one live-updates the Distance min/
+cursor into a resize arrow) — dragging one live-updates the Pair distance min/
 max field and redraws the histogram continuously, only firing the field's
 own `change` event (and whatever else reacts to it) once on release, not
 on every pointer move. The
@@ -4238,23 +4238,24 @@ limit — but its own three marker lines ARE draggable, see below.) Both histogr
 candidates across every frame in the stack (never cross-frame pairs) —
 one pooled plot, not one frame's worth. **Preview pairs**' own automatic
 fit (there is no separate "Fit" button — see the hint above) sets BOTH
-windows the moment it runs, and re-runs whenever **Background profile**
-changes too. Distance min/max come from a two-component mixture
+windows the moment it runs, and re-runs whenever **Field of view shape**
+changes too. Pair distance min/max come from a two-component mixture
 fit against the (always-wide) distance histogram: a theoretical
 **background** term — the closed-form PDF of the distance between two
 independent, uniformly random, unpaired points confined to the region the
-localizations actually occupy (a rectangle or a circle, per **Background
-profile**; see [§9](#9-references-further-reading) for the Philip 2007/
+localizations actually occupy (a rectangle or a circle, per **Field of
+view shape**; see [§9](#9-references-further-reading) for the Philip 2007/
 MathWorld citations) — plus a **Gaussian signal** term on top, the real
 distance between an emitter's spectrally-split 0th/1st-order images. Fit
 via Levenberg-Marquardt (only 4 free parameters — the background shape's
 own size is derived from the localization bounding box, not fit), it sets
-Distance min/max to the fitted peak ±3σ (a generous starting window, not a
+Pair distance min/max to the fitted peak ±3σ (a generous starting window, not a
 real-data-validated constant the way the angle half-max-doubling below
 is — clamped by whichever is tighter of a fixed 10000 nm ceiling or the
 localization bounding box's own diagonal, since no two localizations can
 be farther apart than that) and overlays the fitted curve on the distance
-histogram itself. **Distance min/max are capped at 10000 nm** — a fixed
+histogram itself. Without a peak (a fitted window wider than half of the scanned range) the
+fields stay as they are and the log says so; a peak so weak that it can be chance is used, with a warning to check it. **Pair distance min/max are capped at 10000 nm** — a fixed
 ceiling matching a diffraction-grating or wedge-prism setup's own
 sub-µm-to-few-µm dispersion; a dual-view/image-splitter TIRF rig, whose
 donor/acceptor channels sit tens of micrometers apart on the same sensor,
@@ -4273,7 +4274,7 @@ Gaussian fit, matching the bar this app's other auxiliary estimates like
 PCFO/NeNA set), still usually conservative, meant as a starting point you
 can widen further by hand rather than a final answer. Both histograms
 also overlay the currently configured window: the distance histogram
-draws vertical Distance min/max marker lines; the angle plot draws three
+draws vertical Pair distance min/max marker lines; the angle plot draws three
 dashed lines through the origin — a magenta one at Primary angle itself,
 and two red ones at Primary angle ± Angle tolerance — each a full
 diameter, so the red pair together bound the accepted wedge on both sides
