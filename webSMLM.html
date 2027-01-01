@@ -96,15 +96,15 @@
     export          15360  ThunderSTORM-compatible CSV, plot/image export
     3D calibration  15955  astigmatic width-vs-z bead calibration
     drift           16382  AIM and cross-correlation drift correction
-    locprecision    18333  NeNA and FRC
-    sSMLM           19514  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          20171  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22327  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23523  single-particle tracking and diffusion coefficients
-    pipeline        26276  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   27234  Micro-Manager/pycromanager bridge (experimental)
-    table           30807  localizations table, filters, histograms, clustering
-    headless API    31454  window.webSMLM.analyze()/analyzeBatch()
+    locprecision    18335  NeNA and FRC
+    sSMLM           19516  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          20173  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22329  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23525  single-particle tracking and diffusion coefficients
+    pipeline        26293  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   27251  Micro-Manager/pycromanager bridge (experimental)
+    table           30824  localizations table, filters, histograms, clustering
+    headless API    31471  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1768,7 +1768,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.6-dev · build 2027-01-01d</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.6-dev · build 2027-01-01e</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2037,7 +2037,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <li><b>Cross correlation</b> has no additional settings of its own — no search radius (the whole frame is searched via FFT) and no z (a raw camera frame has no separate z channel to correlate against).</li>
           <li><b>COMET</b> (experimental; Reinkensmeier et al., bioRxiv 2026) maximises the overlap of all localizations over time windows of <b>Frames per window</b>, in x, y and z at once, and stays stable with only a few tens of localizations per window, where AIM does not. <b>Max drift (nm)</b> must exceed the total drift of the whole acquisition, peak to peak (not AIM's per-segment search radius — too small a value gives a poor, noisy result and the log warns); <b>Min localizations per window</b> merges short windows until each holds that many (about 250 or more keeps the curve smooth); <b>Smoothing (windows)</b> averages the drift over that many neighbouring windows (1 = off; smooth drift gains a lot, fast drift is blurred); <b>Final length scale (nm)</b> should match the localization precision (empty, "auto", = estimated from it); <b>Max pairs (millions)</b> caps the work and memory (a random share of the localizations is used above it). Slower than AIM on the CPU (seconds rather than a fraction of a second); the GPU brings it close.</li>
           <li><b>DME</b> (experimental; Cnossen et al., <i>Opt. Express</i> 2021) maximises a bound on the entropy of all drift-corrected localizations (2D). <b>Temporal model</b>: <b>Fixed bins</b> (default) is the classic DME (one spline knot per <b>Frames per bin</b>; empty = about 20 000 localizations per bin). <b>Learned temporal prior</b> measures the drift of short segments and smooths them with a small trained network; the segment length (1–192 frames), plain bins, or (with at least 30 localizations per frame) a drift value per frame without prior, whichever fits best, is chosen from the data by fitting one half of the field and scoring the other half, so it adapts to fast drift (vibration, steps) when the data support it and falls back to bins when they do not; on real data it can add a few nm of fast drift that the data do not support, so check it against Fixed bins. Uses the localization precision as kernel width; much faster with <b>Use GPU acceleration</b> (without it, at most 300 000 localizations are used).</li>
-          <li>Each run re-estimates from scratch, so settings can be swept and compared, and any method can be tried on the same result.</li>
+          <li>Each run re-estimates from scratch, so settings can be swept and compared, and any method can be tried on the same result. Table filters and merged repeats are applied again to the corrected positions. Tracks keep their links and get a new D; the log asks for a new <b>Track</b>.</li>
           <li><b>Show drift</b> plots drift vs. frame by default; a small toggle in the raw panel's own title bar ("Show x/y path") switches to a single x/y trajectory instead, coloured by frame (time) using the current reconstruction colour map.</li>
           </ul>
           <ul>
@@ -18136,6 +18136,7 @@ async function driftCore(locs, px, config, hooks={}){
   // next render rebuilds them.
   if(_gpuAccumCache) destroyGpuAccumCache();
   pcForgetIndex();
+  _clusterCache=null;   // merged repeats (getBaseLocs()) have the positions of before
   let mnx=1e9,mxx=-1e9,mny=1e9,mxy=-1e9;
   for(let f=0;f<nFrames;f++){ if(d.fdx[f]<mnx)mnx=d.fdx[f]; if(d.fdx[f]>mxx)mxx=d.fdx[f];
     if(d.fdy[f]<mny)mny=d.fdy[f]; if(d.fdy[f]>mxy)mxy=d.fdy[f]; }
@@ -18194,8 +18195,9 @@ async function correctDrift(){
       lastResult.byFrame=null;          // positions changed
       if(d.fdz) lastResult.zr=null;
       setProg(null);
-      rerender(true);
-      refreshCellIds();
+      await sptDAfterMove(); if(staleEpoch(myEpoch)) return;
+      // Table filters and merged repeats apply to the corrected positions; rebuildTableData() renders too.
+      if(_tableFilters.length || $('tableModal').classList.contains('open')) rebuildTableData(); else rerender(true);
       if(simTrueDrift){                              // score against the simulator's ground truth
         // Per-axis RMS after removing a constant offset. fdx is relative to
         // d.frame0; the ground truth uses absolute frame numbers.
@@ -24092,6 +24094,24 @@ function commitTrackTableFilter(){
 // re-linking; Search range/Memory/Min length need a new Track.
 function recomputeSptD(){
   if(!lastSpt || !lastSpt.trackMSD || !lastSpt.trackMSD.size || !lastResult) return;
+  applySptD('SPT: frame time, localization error or pixel size changed — D rescaled from cached MSDs');
+  // Logged (on 'change' only).
+  const cmdCfg={frametime:paramValue('frametime'), sptLocError:paramValue('sptLocError')};
+  logCmd(cmdCfg, overrideWithFields(cmdCfg, 'recomputeSptD()'));
+}
+// Positions of tracked localizations moved (drift correction): D and the MSD plot from the new ones. The links stay.
+async function sptDAfterMove(){
+  if(!lastSpt?.trackMSD?.size || !lastResult?.tracking) return;
+  const px=lastResult.px, spt=lastSpt, t=lastResult.tracking, {trackMSD, trackErr}=await trackDiffusionCoeffs(lastResult.locs, px,
+    {sptTrackLenMin:t.minLength, sptMemory:t.memory, frametime:paramValue('frametime'), sptLocError:paramValue('sptLocError')});
+  if(lastSpt!==spt) return;
+  Object.assign(spt, {trackMSD, trackErr, px});
+  applySptD('SPT: positions changed — D computed again for the same tracks');
+  refreshSptMsdIfShown();
+  log('!!! The tracks were linked before this drift correction — click Track again.');
+}
+// D of every track from its cached MSD and the present settings, and everything that shows, filters or saves it.
+function applySptD(why){
   const frametime=paramValue('frametime'), locErrorUm=paramValue('sptLocError')/1000;
   const errTerm=locErrorUm*locErrorUm, pxScale=(lastResult.px/lastSpt.px)**2;
   const trackIds=[], diffCoeffs=[], dOfTrack=new Map();
@@ -24105,10 +24125,7 @@ function recomputeSptD(){
   lastSpt.meanD=n?diffCoeffs.reduce((a,b)=>a+b,0)/n:NaN;
   const sorted=[...diffCoeffs].sort((a,b)=>a-b);
   lastSpt.medianD=n?sorted[Math.floor(n/2)]:NaN;
-  log(`SPT: frame time, localization error or pixel size changed — D rescaled from cached MSDs: mean D = ${isFinite(lastSpt.meanD)?lastSpt.meanD.toFixed(3):'n/a'} µm²/s, median D = ${isFinite(lastSpt.medianD)?lastSpt.medianD.toFixed(3):'n/a'} µm²/s.`);
-  // Logged (on 'change' only).
-  const cmdCfg={frametime, sptLocError:paramValue('sptLocError')};
-  logCmd(cmdCfg, overrideWithFields(cmdCfg, 'recomputeSptD()'));
+  log(`${why}: mean D = ${isFinite(lastSpt.meanD)?lastSpt.meanD.toFixed(3):'n/a'} µm²/s, median D = ${isFinite(lastSpt.medianD)?lastSpt.medianD.toFixed(3):'n/a'} µm²/s.`);
   refreshSptDHistIfShown();
   // What shows, filters or saves rows with a D. The filtered rows are copies of before, also when no filter is on D.
   if(renderLocs || $('tableModal').classList.contains('open')) rebuildTableData();
@@ -30695,7 +30712,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.6-dev · build 2027-01-01d — Track: fewer wrong links where particles are close to each other (a track left without a link now counts as search range²), so D comes out lower in crowded data. For tracks with gaps (Memory above 0) D is no longer too low. D follows a Pixel size changed after Track, table filters on D follow D, and Track is much faster with thousands of particles per frame. Before that: pairing and time traces — Primary angle counts counter-clockwise as labelled (90° = up; slanted angles had the opposite sign).`);
+log(`webSMLM v0.14.6-dev · build 2027-01-01e — Correct drift with table filters or merged repeats (tempClustering) on: image and saved file now use the corrected positions. Track: fewer wrong links where particles are close to each other (a track left without a link now counts as search range²), so D comes out lower in crowded data. For tracks with gaps (Memory above 0) D is no longer too low. D follows a Pixel size changed after Track, table filters on D follow D, and Track is much faster with thousands of particles per frame. Before that: pairing and time traces — Primary angle counts counter-clockwise as labelled (90° = up; slanted angles had the opposite sign).`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));

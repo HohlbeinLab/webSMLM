@@ -120,6 +120,7 @@ const ROSTER = [
   T('cpu', 'calibration-z', 'test-calibration-z.mjs'),
   T('cpu', 'fitters', 'test-fitters.mjs'),
   T('cpu', 'aim-z-drift', 'test-aim-z-drift.mjs'),
+  T('cpu', 'drift-known-answer', 'test-drift-known-answer.mjs'),
   T('cpu', 'psf-preview', 'test-psf-preview.mjs'),
   T('cpu', 'frc', 'test-frc.mjs'),
   T('cpu', 'plot-svg', 'test-plot-svg.mjs'),

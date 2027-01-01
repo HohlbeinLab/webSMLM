@@ -454,7 +454,8 @@ what makes GUI and command-line use interchangeable.
 
 - **drift** — AIM (point-based, 2D + z) or cross correlation (image-based, raw movie, no Localize
   needed), `driftMethod`; `driftCore()` restores raw coordinates (`x0/y0/z0`) before every estimate
-  and applies corrections in place. Both support Stop (partial curve previewed, never applied).
+  and applies corrections in place. Both support Stop (partial curve previewed, never applied). Afterwards filters and merged
+  repeats are applied again and D is computed from the new positions (`sptDAfterMove()`). Test: `tests/cpu/test-drift-known-answer.mjs`.
   - AIM round 2 is **leave-one-out** (`subFrom`/`addTo`), with `bestShift()`'s `best ≤ 0 → no shift` guard; segments are relative to `frame0`
     (the first frame present). The reference histogram is a dense grid (Map fallback, bit-identical).
     The z pass (`aimDriftZ()`) counts in x/y/z voxels with the x/y drift removed: **never a histogram of z alone**,
@@ -624,7 +625,7 @@ what makes GUI and command-line use interchangeable.
   a crowded field gets many wrong links; candidates come from a hashed grid one search range wide), D per track `= MSD/(4·frametime) − e·locError²/frametime` (e = mean of 1/frames per step, < 1 with gaps) from 1-step
   displacements (as the authors' sptPALM-Python pipeline), MSD cached so frametime/locError rescale
   without re-linking; ensemble MSD-vs-lag plot. `D_coeff` always belongs to the last Track: `withTrackD()` clears it
-  where a loc's track has none. `recomputeSptD()` rescales D and brings table, filters, track table
+  where a loc's track has none. `applySptD()` (`recomputeSptD()` for a changed setting) rescales D and brings table, filters, track table
   and overlay along; Pixel size changed after Track: `followPixelSizeAfterTrack()`. A tracking plot without data draws `drawSptNoData()`, never
   nothing. Tests: `tests/cpu/test-track-again.mjs`, `tests/cpu/test-track-known-answer.mjs`, `tests/cpu/test-track-follows.mjs`.
   - `lastResult.tracking` (`trackingInfo()`) says how the present tracks were linked, never the current settings; it is restored from an `.hdf5` and cleared by

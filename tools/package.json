@@ -110,6 +110,7 @@
     "cpu:test:ftm-median": "node ../tests/cpu/test-ftm-median.mjs",
     "cpu:test:calibration-z": "node ../tests/cpu/test-calibration-z.mjs",
     "cpu:test:fitters": "node ../tests/cpu/test-fitters.mjs",
+    "cpu:test:drift-known-answer": "node ../tests/cpu/test-drift-known-answer.mjs",
     "cpu:test:aim-z-drift": "node ../tests/cpu/test-aim-z-drift.mjs",
     "cpu:test:psf-preview": "node ../tests/cpu/test-psf-preview.mjs",
     "cpu:test:frc": "node ../tests/cpu/test-frc.mjs",
