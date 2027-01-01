@@ -101,10 +101,10 @@
     smFRET          20171  sites of interest, time traces, pairing, E(S) (experimental)
     segmodel        22327  learned cell-segmentation models: file contract, graph, CPU/GPU inference
     spt             23523  single-particle tracking and diffusion coefficients
-    pipeline        26239  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   27197  Micro-Manager/pycromanager bridge (experimental)
-    table           30768  localizations table, filters, histograms, clustering
-    headless API    31415  window.webSMLM.analyze()/analyzeBatch()
+    pipeline        26250  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   27208  Micro-Manager/pycromanager bridge (experimental)
+    table           30781  localizations table, filters, histograms, clustering
+    headless API    31428  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1768,7 +1768,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.6-dev · build 2027-01-01a</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.6-dev · build 2027-01-01b</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -2686,9 +2686,9 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
           <p><b>Apply segmentation to filter tracks</b> (first row, off by default): ticked, it opens <b>Segmentation</b>, and <b>Track</b> stays greyed out until a mask is there (<b>Apply segmentation</b> or <b>Load segm. image</b>). With it ticked, <b>Track</b> links each qualifying cell's own localizations SEPARATELY (a track can never cross a cell boundary), rather than one whole-field-of-view pass — ported from the user's own <code>sptPALM-Python</code> pipeline's <code>apply_cell_segmentation_sptPALM.py</code>/<code>tracking_sptPALM.py</code> (<code>use_segmentations</code> branch). Localizations in no cell are not tracked.</p>
           <p>If there is a mask but <b>Apply segmentation to filter tracks</b> is off, <b>Track</b> links the whole field and the log warns how many tracks run from one cell into another.</p>
           <p><b>Cell numbers</b>: as soon as there is a mask, every localization has a <code>cell_id</code> (the cell it lies in, counted from 1; −1 = none: background, or a cell outside <b>Min./Max. cell area</b>) and that cell's <code>cell_area [px]</code>, with or without <b>Track</b>. Both are columns of <b>View data/filtering</b> (try <code>cell_id &gt; 0</code>) and of <b>Save data</b>, and follow a new mask or other area limits. One mask holds for the whole movie: dividing cells and generations are not followed.</p>
-          <p>Links each frame's localizations onto the previous frames' active tracks — a trackpy-<b>inspired</b> variant (same <code>search_range</code>/<code>memory</code> terminology and linking philosophy as the Python <code>trackpy</code> package), not a literal port of its source, since there's no way to call real Python trackpy from a static HTML page. Frame-to-frame candidates within <b>Search range</b> are grouped into small connected clusters and each solved via an optimal (minimum total squared displacement) assignment, which keeps crossing trajectories from swapping identity in the common case. <b>Memory</b> lets a track skip up to that many frames with no detection and still be relinked when it reappears.</p>
+          <p>Links each frame's localizations onto the previous frames' active tracks — a trackpy-<b>inspired</b> variant (same <code>search_range</code>/<code>memory</code> terminology and linking philosophy as the Python <code>trackpy</code> package), not a literal port of its source, since there's no way to call real Python trackpy from a static HTML page. Frame-to-frame candidates within <b>Search range</b> are grouped into small connected clusters and each solved via an optimal assignment (smallest sum of squared steps, where a track left without a link counts as search range²), which keeps crossing trajectories from swapping identity in the common case. <b>Memory</b> lets a track skip up to that many frames with no detection and still be relinked when it reappears.</p>
           <p>Every localization gets a <code>track_id</code> (even length-1 tracks); track-length filtering happens only at the diffusion-coefficient step. <b>Track</b> is safe to re-run any time — it only sets/overwrites <code>track_id</code>/<code>D_coeff</code>, never drops or replaces rows, so there's no separate "original vs. tracked" state to manage the way sSMLM's Pair/Unpair needs.</p>
-          <p>One diffusion coefficient (D, µm²/s) is computed per track with at least <b>Min track length</b> localizations, from the gap-corrected mean of ALL of that track's own single-frame squared displacements (an average, not a linear MSD-vs-lag-time fit) — corrected for <b>Localization error</b>: D = MSD/(4·frame time) − error²/frame time. Changing <b>Frame time</b> (pinned in the sidebar next to <b>Pixel size (nm)</b>, not inside this section) or <b>Localization error</b> after <b>Track</b> has run instantly rescales every already-computed D (and the shown histogram) from cached per-track MSDs, no re-tracking needed — only <b>Search range</b>/<b>Memory</b>/<b>Min track length</b> require a fresh <b>Track</b> click, since those change which tracks/steps exist in the first place.</p>
+          <p>One diffusion coefficient (D, µm²/s) is computed per track with at least <b>Min track length</b> localizations, from the gap-corrected mean of ALL of that track's own single-frame squared displacements (an average, not a linear MSD-vs-lag-time fit) — corrected for <b>Localization error</b>: D = MSD/(4·frame time) − error²/frame time. Changing <b>Frame time</b> (pinned in the sidebar next to <b>Pixel size (nm)</b>, not inside this section) or <b>Localization error</b> after <b>Track</b> has run instantly rescales every already-computed D (and the shown histogram) from cached per-track MSDs, no re-tracking needed — only <b>Search range</b>/<b>Memory</b>/<b>Min track length</b> require a fresh <b>Track</b> click, since those change which tracks/steps exist in the first place. D also follows <b>Pixel size (nm)</b>, but <b>Search range</b> was then applied at the old one, so the log asks for a new <b>Track</b>.</p>
           <p><b>Track</b> immediately plots a histogram of D (on a log axis in µm²/s — D commonly spans orders of magnitude between bound/slow and free/fast populations) in the raw panel; a track whose corrected D comes out non-positive (near-immobile/very-short tracks, where MSD can end up below the subtracted error term) is excluded from that histogram rather than pooled into a fake spike, with the excluded count logged. <b>D plot min/max</b> set the histogram's own display range (tracks outside it are likewise excluded from the plot only — the logged mean/median D always reflect every qualifying track, not just the plotted window); defaults match the reference pipeline's own histogram range. <b>Show histograms</b> redraws it later without re-tracking. A toggle next to the raw panel's own title (labelled <b>Diffusion</b> or <b>Track length</b>, whichever it would switch to) swaps to the underlying track-length distribution instead (every linked track, log-scaled count axis since it usually falls off steeply) with an overlaid exponential fit (count ~ e<sup>−L/τ</sup>, a photobleaching-limited survival model) — τ is logged in both locs and seconds (via <b>Frame time</b>); a marker shows the current <b>Min track length</b> and moves live as that field is edited (no re-Track needed — only the marker moves, the bars themselves don't depend on it), so use the histogram to judge whether it's set sensibly for this data. If a fresh <b>Track</b> run has no track meeting <b>Min track length</b> for a D estimate, <b>Show histograms</b> opens on the track-length view instead of an empty D plot.</p>
           <p><b>Show tracks</b> plots a subset of tracks as lines directly on the <b>SMLM reconstruction</b> (thickness = one reconstruction pixel's own on-screen size at the current zoom, capped so zooming in a long way can't blow a track up into an oversized shape), a filled circle marking each track's own start point (diameter = 2x the line thickness, same colour as the line), and its track number in white on a semi-transparent grey backing box (matching the scale bar's own) for legibility — growing larger the further you zoom in — legible tracks require zooming in, since real data is usually dense. Only tracks meeting <b>Min track length</b> are eligible (the same threshold Track's own D estimate uses); <b>Show tracks (%)</b> (default 10%) then samples a fixed, reproducible percentage of those, so a dense dataset stays plottable — raising it never reshuffles the tracks already shown, it only reveals more, and the exact same track identities come up every time for a given dataset. <b>Colour tracks/graphs by mean D</b> (checked by default) colours each shown track by its own mean diffusion coefficient, and with it the bars of the D histogram and the dots of the MSD plot, all with <b>Colour map (tracking)</b> on one log scale over <b>D plot min/max</b> (a D outside the range, or ≤ 0, takes the colour of the nearest end; a colour-scale legend is centred along the panel's right edge — a track with no qualifying D estimate, e.g. too short, is drawn a neutral grey instead); uncheck it for plain magenta tracks and single-coloured graphs instead. Click a track (anywhere along its own line) to select it — it highlights magenta in colour-by-D mode, or the same green the raw panel's own ROI boxes use otherwise; click it again, or a different track, to change the selection. Turning the overlay on also switches the reconstruction to the <b>Grey</b> colour map, so the tracks' own colouring doesn't compete with a coloured density map. A toggle next to the <b>SMLM reconstruction</b> title (<b>Show tracks</b>/<b>Hide tracks</b>) switches the overlay on and off without re-plotting.</p>
           <p><b>Show track data</b> opens a sortable, filterable table of the per-track summary — one row per track (<code>track_id</code>, <code>n_locs</code>, <code>D_coeff</code>, mean x/y, first/last frame), not one row per localization (see <b>View data/filtering</b> for that). Click a column header to sort by it; type a filter (e.g. <code>n_locs &gt; 10</code>, joinable with <code>and</code>/<code>or</code>) and press Enter to apply it — cumulative, removable filter chips, same grammar as the main table. A v1 kept deliberately simple for now (no histogram-of-column, no link back to the reconstruction yet).</p>
@@ -23533,9 +23533,8 @@ function ufFind(p,i){ while(p[i]!==i){ p[i]=p[p[i]]; i=p[i]; } return i; }
 function ufUnion(p,a,b){ a=ufFind(p,a); b=ufFind(p,b); if(a!==b) p[a]=b; }
 
 // Minimum-cost assignment (Hungarian/Kuhn-Munkres, O(n³)) for a square cost
-// matrix; returns rowToCol. The caller pads rectangular problems with a large
-// finite SENTINEL (Infinity breaks the potential updates); a match at cost
-// >= SENTINEL means "no match".
+// matrix; returns rowToCol. The caller pads rectangular problems with a finite
+// cost for "no match" (Infinity breaks the potential updates).
 function hungarianAssign(cost){
   const n=cost.length;
   const u=new Float64Array(n+1), v=new Float64Array(n+1);
@@ -23571,16 +23570,18 @@ function hungarianAssign(cost){
 // (O(n³) would stall the tab), with a one-time warning.
 const HUNGARIAN_MAX=120;
 let hungarianFallbackWarned=false;
-function greedyAssign(cost, sentinel){
+function greedyAssign(cost, noMatch){
   const n=cost.length, rowToCol=new Int32Array(n).fill(-1), usedCol=new Uint8Array(n);
-  const pairs=[]; for(let i=0;i<n;i++) for(let j=0;j<n;j++) if(cost[i][j]<sentinel) pairs.push([cost[i][j],i,j]);
+  const pairs=[]; for(let i=0;i<n;i++) for(let j=0;j<n;j++) if(cost[i][j]<noMatch) pairs.push([cost[i][j],i,j]);
   pairs.sort((a,b)=>a[0]-b[0]);
   const usedRow=new Uint8Array(n);
   for(const [,i,j] of pairs){ if(usedRow[i]||usedCol[j]) continue; rowToCol[i]=j; usedRow[i]=1; usedCol[j]=1; }
   return rowToCol;
 }
 
-// Links localizations frame by frame onto active tracks. Returns a new locs
+// Links localizations frame by frame onto active tracks: the links with the smallest sum of squared steps, where a track
+// left without a link costs search range² (Crocker & Grier 1996, as trackpy). Without that cost, as many links as possible
+// are made, and a particle that appears or disappears near others pulls their links onto wrong neighbours. Returns a new locs
 // array (input untouched) with track_id on every loc, including length-1
 // tracks (as trackpy); length filtering happens in trackDiffusionCoeffs().
 async function linkTracks(locs, px, config, onProgress=()=>{}){
@@ -23607,14 +23608,16 @@ async function linkTracks(locs, px, config, onProgress=()=>{}){
     const matchedTrack=new Uint8Array(nT), matchedCand=new Uint8Array(nC);
     for(const {tracks:ts,cands:cs} of comps.values()){
       if(!ts.length || !cs.length) continue;   // pure track-island or pure candidate-island: nothing to solve
-      const n=Math.max(ts.length,cs.length), SENTINEL=searchNm2*1e6+1;
+      // Costs are minus search range², so that no link costs 0 and the padding of the square matrix changes nothing. The
+      // small margin keeps a step of exactly the search range.
+      const n=Math.max(ts.length,cs.length), noLink=searchNm2*(1+1e-9);
       const cost=new Array(n);
       for(let a=0;a<n;a++){
-        const row=new Float64Array(n).fill(SENTINEL);
+        const row=new Float64Array(n);
         if(a<ts.length) for(let b=0;b<cs.length;b++){
           if(edgeOK(ts[a],cs[b])){
             const A=active[ts[a]], L=locs[idxs[cs[b]]], dx=L.x*px-A.x, dy=L.y*px-A.y;
-            row[b]=dx*dx+dy*dy;
+            row[b]=dx*dx+dy*dy-noLink;
           }
         }
         cost[a]=row;
@@ -23623,10 +23626,10 @@ async function linkTracks(locs, px, config, onProgress=()=>{}){
         hungarianFallbackWarned=true;
         log(`!!! SPT: a ${n}-point cluster exceeded the exact-assignment size limit (${HUNGARIAN_MAX}) — using a faster nearest-neighbor fallback there instead (may be less accurate for that crowded region only).`);
       }
-      const rowToCol = n>HUNGARIAN_MAX ? greedyAssign(cost,SENTINEL) : hungarianAssign(cost);
+      const rowToCol = n>HUNGARIAN_MAX ? greedyAssign(cost,0) : hungarianAssign(cost);
       for(let a=0;a<ts.length;a++){
         const b=rowToCol[a];
-        if(b>=0 && b<cs.length && cost[a][b]<SENTINEL/2){
+        if(b>=0 && b<cs.length && cost[a][b]<0){
           const ti=ts[a], ci=cs[b], L=locs[idxs[ci]];
           trackId[idxs[ci]]=active[ti].trackId;
           active[ti]={trackId:active[ti].trackId, x:L.x*px, y:L.y*px, lastFrame:f, ch:L.channel_id};
@@ -23951,17 +23954,18 @@ async function runSptTrack(){
     const segCtx = (segFiltersTracks()&&segmentedImageLabels)
       ? { labels:segmentedImageLabels, areaMin:paramValue('segAreaMin'), areaMax:paramValue('segAreaMax'), noBorder:paramValue('segExcludeBorder') }
       : null;
-    const maskAtStart=segmentedImageLabels, applyAtStart=segFiltersTracks();
+    const maskAtStart=segmentedImageLabels, applyAtStart=segFiltersTracks(), px=lastResult.px;
     // Logged before sptCore(), as runSptTrack() (tracks the existing locs; the
     // analyze() form would re-Localize). The segmentation mask isn't in the
     // command.
     const cmdCfg={sptTrack:true, ...cfg};
     logCmd(cmdCfg, overrideWithFields(cmdCfg, 'runSptTrack()'));
-    const r=await sptCore(lastResult.locs, lastResult.px, cfg, {onLog:log, onProgress:setProg}, segCtx);
+    const r=await sptCore(lastResult.locs, px, cfg, {onLog:log, onProgress:setProg}, segCtx);
     // Superseded while sptCore() was running: `lastResult` may be a DIFFERENT object by then; see newEpoch()'s
     // own comment.
     if(staleEpoch(myEpoch) || segmentedImageLabels!==maskAtStart || segFiltersTracks()!==applyAtStart) return;
-    lastResult.locs=r.locs; lastSpt=r; lastResult.tracking=trackingInfo(cfg, segCtx);
+    lastResult.locs=r.locs; lastSpt=r; r.px=r.pxD=px; lastResult.tracking=trackingInfo(cfg, segCtx);
+    followPixelSizeAfterTrack();   // Pixel size can change while this runs
     clearTableState();   // reset filters, as for every action that replaces locs
     if(maskAtStart && !segCtx){
       const c=tracksAcrossCells(r.locs, maskAtStart);
@@ -24078,29 +24082,36 @@ function commitTrackTableFilter(){
   if(!pf.ok){ $('trackTableFilter').classList.add('bad'); $('trackTableCount').textContent=`⚠ ${pf.err}`; return; }
   _trackTableFilters.push({expr:raw, fn:pf.fn}); $('trackTableFilter').value=''; $('trackTableFilter').classList.remove('bad'); renderTrackTable();
 }
-// D is linear in 1/frametime and locError enters only additively, so both
-// rescale from the cached per-track MSD (lastSpt.trackMSD) without re-linking;
-// Search range/Memory/Min length need a new Track.
+// D is linear in 1/frametime, locError enters only additively, and steps measured in camera pixels scale with Pixel size,
+// so all three rescale from the cached per-track MSD (lastSpt.trackMSD, taken at Pixel size lastSpt.px) without
+// re-linking; Search range/Memory/Min length need a new Track.
 function recomputeSptD(){
   if(!lastSpt || !lastSpt.trackMSD || !lastSpt.trackMSD.size || !lastResult) return;
   const frametime=paramValue('frametime'), locErrorUm=paramValue('sptLocError')/1000;
-  const errTerm=locErrorUm*locErrorUm;
+  const errTerm=locErrorUm*locErrorUm, pxScale=(lastResult.px/lastSpt.px)**2;
   const trackIds=[], diffCoeffs=[], dOfTrack=new Map();
   for(const [tid,msd] of lastSpt.trackMSD){
-    const D=msd/(4*frametime)-errTerm/frametime;
+    const D=msd*pxScale/(4*frametime)-errTerm/frametime;
     trackIds.push(tid); diffCoeffs.push(D); dOfTrack.set(tid,D);
   }
-  lastResult.locs=withTrackD(lastResult.locs, dOfTrack);
+  lastResult.locs=withTrackD(lastResult.locs, dOfTrack); lastSpt.pxD=lastResult.px;
   lastSpt.trackIds=trackIds; lastSpt.diffCoeffs=diffCoeffs;
   const n=diffCoeffs.length;
   lastSpt.meanD=n?diffCoeffs.reduce((a,b)=>a+b,0)/n:NaN;
   const sorted=[...diffCoeffs].sort((a,b)=>a-b);
   lastSpt.medianD=n?sorted[Math.floor(n/2)]:NaN;
-  log(`SPT frame time/localization error changed — D rescaled from cached MSDs: mean D = ${isFinite(lastSpt.meanD)?lastSpt.meanD.toFixed(3):'n/a'} µm²/s, median D = ${isFinite(lastSpt.medianD)?lastSpt.medianD.toFixed(3):'n/a'} µm²/s.`);
+  log(`SPT: frame time, localization error or pixel size changed — D rescaled from cached MSDs: mean D = ${isFinite(lastSpt.meanD)?lastSpt.meanD.toFixed(3):'n/a'} µm²/s, median D = ${isFinite(lastSpt.medianD)?lastSpt.medianD.toFixed(3):'n/a'} µm²/s.`);
   // Logged (on 'change' only).
   const cmdCfg={frametime, sptLocError:paramValue('sptLocError')};
   logCmd(cmdCfg, overrideWithFields(cmdCfg, 'recomputeSptD()'));
   refreshSptDHistIfShown();
+}
+// Pixel size differs from the one the tracks were linked with: D and the MSD plot follow, the links need a new Track. Not for
+// positions kept in nm (CSV), see rescaleLoadedCsv().
+function followPixelSizeAfterTrack(){
+  if(!lastSpt || !lastResult || !lastSpt.trackMSD.size || lastSpt.pxD===lastResult.px) return;
+  recomputeSptD(); refreshSptMsdIfShown();
+  if(lastSpt.px!==lastResult.px) log(`!!! Pixel size changed after Track: D follows it, but the tracks were linked with Search range at ${+lastSpt.px.toPrecision(6)} nm per pixel — click Track again.`);
 }
 // D histogram on a log axis (populations span decades): binned in log10(D), labelled in µm²/s. D <= 0 (a
 // localization-error-correction artifact) and D outside sptDPlotMin/Max are
@@ -29424,6 +29435,7 @@ function rescaleLoadedCsv(newPx){
     if(values) for(let i=0;i<values.length;i++) values[i]*=factor;
   }
   lastResult.csvCoordinatePx=newPx; lastResult.px=newPx; lastResult.byFrame=null;
+  if(lastSpt) lastSpt.pxD=lastSpt.px*=newPx/oldPx;   // steps in nm are the same as before, and so is D
   pcForgetIndex();   // positions moved in place
   let maxX=0,maxY=0;
   for(const L of sSmlmOriginalLocs||lastResult.locs){
@@ -29977,6 +29989,7 @@ $('pxnm').addEventListener('change',()=>{
   if(smfretTraces) smfretTraces.filePx=undefined;
   if(lastResult?.fromCsv) rescaleLoadedCsv(paramValue('pxnm'));
   else if(lastResult) lastResult.px=paramValue('pxnm');
+  followPixelSizeAfterTrack();
   // A CSV load may still be rendering when this change arrives. Queue a fresh
   // render even before srIsRecon becomes true, so the old-sized job is discarded.
   if((lastResult?.fromCsv || srIsRecon) && !srIsPlot) rerender(true);
@@ -30656,7 +30669,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.6-dev · build 2027-01-01a — smFRET and sSMLM pairing: Primary angle now counts counter-clockwise as labelled (90° = up; before, slanted angles had the opposite sign). Via channel matching finds the right partners with few and with many sites. Time traces always belong to the present pairs, and their windows follow the drift from where the sites were found.`);
+log(`webSMLM v0.14.6-dev · build 2027-01-01b — Track: fewer wrong links where particles are close to each other (a track left without a link now counts as search range²), so D comes out lower in crowded data. D follows a Pixel size changed after Track. Before that: pairing and time traces — Primary angle counts counter-clockwise as labelled (90° = up; slanted angles had the opposite sign).`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));

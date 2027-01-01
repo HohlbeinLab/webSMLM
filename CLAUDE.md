@@ -620,10 +620,12 @@ what makes GUI and command-line use interchangeable.
 
 - **spt** ("(Advanced) Single-particle tracking") — trackpy-inspired linking (`linkTracks()`:
   per-frame bipartite components via union-find, Hungarian assignment, greedy above
-  `HUNGARIAN_MAX`=120), D per track `= MSD/(4·frametime) − locError²/frametime` from 1-step
+  `HUNGARIAN_MAX`=120; a track left without a link costs search range², as in Crocker & Grier and trackpy: without that cost
+  a crowded field gets many wrong links), D per track `= MSD/(4·frametime) − locError²/frametime` from 1-step
   displacements (as the authors' sptPALM-Python pipeline), MSD cached so frametime/locError rescale
   without re-linking; ensemble MSD-vs-lag plot. `D_coeff` always belongs to the last Track: `withTrackD()` clears it
-  where a loc's track has none. Test: `tests/cpu/test-track-again.mjs`.
+  where a loc's track has none. Pixel size changed after Track: `followPixelSizeAfterTrack()`. Tests: `tests/cpu/test-track-again.mjs`,
+  `tests/cpu/test-track-known-answer.mjs`.
   - `lastResult.tracking` (`trackingInfo()`) says how the present tracks were linked, never the current settings; it is restored from an `.hdf5` and cleared by
     `clearTrackState()`. `tracksPerCell()` reads it. Track over the whole field while a mask is there logs a `!!!` with `tracksAcrossCells()`.
   - **Colour tracks/graphs by mean D** (`sptTracksColorByD`) and **Colour map (tracking)** (`sptLut`): `sptDColors()` is the one D
