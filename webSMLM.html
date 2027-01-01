@@ -94,17 +94,17 @@
     workers         11948  frame-parallel detect/fit worker pool
     gpu             12723  WebGPU engine: fit, render, drift, PCFO, simulation + PSF, segmentation kernels
     export          15360  ThunderSTORM-compatible CSV, plot/image export
-    3D calibration  15955  astigmatic width-vs-z bead calibration
-    drift           16382  AIM and cross-correlation drift correction
-    locprecision    18335  NeNA and FRC
-    sSMLM           19516  spectral SMLM pairing (distance/angle fit, pairCore())
-    smFRET          20180  sites of interest, time traces, pairing, E(S) (experimental)
-    segmodel        22336  learned cell-segmentation models: file contract, graph, CPU/GPU inference
-    spt             23532  single-particle tracking and diffusion coefficients
-    pipeline        26300  *Core()/wrapper orchestration, Run, hotkeys, terminal
-    liveStreaming   27258  Micro-Manager/pycromanager bridge (experimental)
-    table           30831  localizations table, filters, histograms, clustering
-    headless API    31478  window.webSMLM.analyze()/analyzeBatch()
+    3D calibration  15963  astigmatic width-vs-z bead calibration
+    drift           16390  AIM and cross-correlation drift correction
+    locprecision    18343  NeNA and FRC
+    sSMLM           19524  spectral SMLM pairing (distance/angle fit, pairCore())
+    smFRET          20188  sites of interest, time traces, pairing, E(S) (experimental)
+    segmodel        22344  learned cell-segmentation models: file contract, graph, CPU/GPU inference
+    spt             23540  single-particle tracking and diffusion coefficients
+    pipeline        26308  *Core()/wrapper orchestration, Run, hotkeys, terminal
+    liveStreaming   27266  Micro-Manager/pycromanager bridge (experimental)
+    table           30839  localizations table, filters, histograms, clustering
+    headless API    31486  window.webSMLM.analyze()/analyzeBatch()
   ============================================================================
 -->
 <html lang="en">
@@ -1768,7 +1768,7 @@ try{ var _t0=localStorage.getItem('webSMLM_theme'); if(_t0==='light'||_t0==='con
 <div id="scrim"></div>
 <header>
   <div class="title-row">
-    <h1>webSMLM <span class="pill">v0.14.6-dev · build 2027-01-01h</span></h1>
+    <h1>webSMLM <span class="pill">v0.14.6-dev · build 2027-01-01i</span></h1>
     <p style="font-size:12px">© 2026 Hohlbein et al. · <a href="https://opensource.org/licenses/MIT" target="_blank" rel="noopener">MIT License</a> · <a href="https://github.com/HohlbeinLab/webSMLM" target="_blank" rel="noopener">GitHub</a> · <a href="https://websmlm.readthedocs.io/en/latest/" target="_blank" rel="noopener">Read the Docs</a></p>
   </div>
   <div class="header-actions">
@@ -15375,10 +15375,13 @@ async function downloadBlob(blob,name){
   await new Promise(r=>setTimeout(r,300));
 }
 // File dialogs (File System Access API: Chrome, Edge). A file opened through openFileDialog() or dropped on a Load
-// button keeps its handle here, and every Save-As dialog starts in the folder of the data loaded last (dataFile: a
-// movie, localizations or time traces, not settings, a calibration or a model). A page never sees the folder itself.
+// button keeps its handle here, and every dialog, Load or Save-As, starts in the folder of the data loaded last (dataFile:
+// a movie, localizations or time traces). Settings, calibrations and models often have a folder of their own: their Load
+// buttons go back to where they were last used. A page never sees the folder itself. The dialog's id, the browser's own
+// memory of the last folder, is not enough: it knows no dropped files.
 const fileHandles=new WeakMap();   // File -> its handle, or a promise of it (null: none)
 let dataFile=null;
+const ownFolder={setFile:null, calFile:null, segModelFile:null};   // input id -> handle of the file it opened last
 // Shows the browser's file dialog for one of the page's hidden <input type=file> and delivers the files to it. The
 // input's own dialog, which gives no handle, is the fallback (and used on Android, where only file types filter).
 let _openDialogOn=false;
@@ -15389,8 +15392,10 @@ async function openFileDialog(inputId){
   _openDialogOn=true;
   let files;
   try{
-    const handles=await window.showOpenFilePicker({id:'load', multiple:input.multiple,
-      types:[{description:'Files webSMLM reads', accept:{'application/x-websmlm':input.accept.split(',')}}]});   // no known type: only the extensions count
+    const handles=await dialogInFolder(o=>window.showOpenFilePicker(o), {id:'load', multiple:input.multiple,
+      types:[{description:'Files webSMLM reads', accept:{'application/x-websmlm':input.accept.split(',')}}]},   // no known type: only the extensions count
+      ownFolder[inputId] || await fileHandles.get(dataFile));
+    if(inputId in ownFolder) ownFolder[inputId]=handles[0];
     files=await Promise.all(handles.map(h=>h.getFile()));
     files.forEach((f,i)=>fileHandles.set(f,handles[i]));
   }catch(err){ if(!(err && err.name==='AbortError')) input.click(); return; }
@@ -15406,12 +15411,15 @@ function deliverFiles(input, files){
   [...input.files].forEach((f,i)=>{ if(fileHandles.has(files[i])) fileHandles.set(f, fileHandles.get(files[i])); });
   input.dispatchEvent(new Event('change',{bubbles:true}));
 }
-async function saveFileDialog(name, desc, mime, ext){
-  const opts={suggestedName:name, types:[{description:desc, accept:{[mime]:[ext]}}]};
-  const startIn=await fileHandles.get(dataFile);
-  if(startIn) try{ return await window.showSaveFilePicker({...opts, startIn}); }
+// Opens a file dialog in the folder of the file behind `startIn` (a handle, or nothing: the browser chooses).
+async function dialogInFolder(show, opts, startIn){
+  if(startIn) try{ return await show({...opts, startIn}); }
     catch(err){ if(err && err.name==='AbortError') throw err; }   // cancelled; anything else: without the folder
-  return window.showSaveFilePicker(opts);
+  return show(opts);
+}
+async function saveFileDialog(name, desc, mime, ext){
+  return dialogInFolder(o=>window.showSaveFilePicker(o), {suggestedName:name, types:[{description:desc, accept:{[mime]:[ext]}}]},
+    await fileHandles.get(dataFile));
 }
 // Save a Blob with a "Save As" dialog where the File System Access API is
 // available (not in Firefox/Safari or some page contexts: they download
@@ -30719,7 +30727,7 @@ function applyTheme(name){
 }
 // Version banner as a log() entry (so it gets a comment marker). Update this
 // string on every build-letter bump.
-log(`webSMLM v0.14.6-dev · build 2027-01-01h — Correct drift with table filters or merged repeats (tempClustering) on: image and saved file now use the corrected positions. Track: fewer wrong links where particles are close to each other (a track left without a link now counts as search range²), so D comes out lower in crowded data. Three sections have new names: Simulation 2D-3D SMLM, Segmentation - Bacteria and Pairing of localisations, the last with clearer names (Pair distance min/max, Field of view shape), and Preview pairs says when the peak in the distances is missing or weak. For tracks with gaps (Memory above 0) D is no longer too low. D follows a Pixel size changed after Track, table filters on D follow D, and Track is much faster with thousands of particles per frame. Before that: pairing and time traces — Primary angle counts counter-clockwise as labelled (90° = up; slanted angles had the opposite sign).`);
+log(`webSMLM v0.14.6-dev · build 2027-01-01i — Correct drift with table filters or merged repeats (tempClustering) on: image and saved file now use the corrected positions. Track: fewer wrong links where particles are close to each other (a track left without a link now counts as search range²), so D comes out lower in crowded data. Three sections have new names: Simulation 2D-3D SMLM, Segmentation - Bacteria and Pairing of localisations, the last with clearer names (Pair distance min/max, Field of view shape), and Preview pairs says when the peak in the distances is missing or weak. For tracks with gaps (Memory above 0) D is no longer too low. D follows a Pixel size changed after Track, table filters on D follow D, and Track is much faster with thousands of particles per frame. Load source image and the other Load buttons start in the folder of the loaded data (Chrome, Edge). Before that: pairing and time traces — Primary angle counts counter-clockwise as labelled (90° = up; slanted angles had the opposite sign).`);
 
 $('compatNoticeClose').addEventListener('click', dismissCapabilityNotice);
 $('themeLightBtn').addEventListener('click', ()=>applyTheme('light'));

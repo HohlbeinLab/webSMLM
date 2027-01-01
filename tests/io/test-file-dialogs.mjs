@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// File dialogs (webSMLM.html, openFileDialog()/saveFileDialog()): every Save-As dialog starts in the folder of the data loaded
-// last, whether it was picked or dropped; settings and models don't change that folder. Falls back to the plain file input and
+// File dialogs (webSMLM.html, openFileDialog()/saveFileDialog()): every dialog, Load or Save-As, starts in the folder of the
+// data loaded last, whether it was picked or dropped; settings, calibrations and models don't change that folder, and their Load
+// buttons return to their own. Falls back to the plain file input and
 // to a save dialog without a folder. The system dialogs are replaced; the dropped file's handle is the browser's own (Chrome).
 import { launchPage } from '../lib/launch.mjs';
 import { encodeSingleFrameTiff16, makeSyntheticFrame } from '../lib/mini-tiff.mjs';
@@ -46,6 +47,9 @@ try {
     check('dropped movie: its own file handle is kept', d.file === 'dropped.tif' && d.handle === 'FileSystemFileHandle' && d.name === 'dropped.tif', d);
     const startIn = await page.evaluate(async () => { const h = await fileHandles.get(dataFile); return window.showSaveFilePicker({ suggestedName: 'a.csv', startIn: h }).then(() => 'opened', e => e.name); });
     check('the browser accepts that handle as the start of a save dialog', startIn === 'SecurityError' || startIn === 'AbortError', startIn);
+    const openIn = await page.evaluate(async () => { const h = await fileHandles.get(dataFile), open = window.showOpenFilePicker; let o; window.showOpenFilePicker = async q => { o = q; throw new DOMException('', 'AbortError'); };
+      await openFileDialog('segSourceFile'); window.showOpenFilePicker = open; return { same: o.startIn === h, end: await open.call(window, o).then(() => 'opened', e => e.name) }; });
+    check('Load source image after the drop starts there, and the browser accepts it', openIn.same && openIn.end !== 'TypeError', openIn);
     await page.evaluate(() => _setPickers());
     check('saving after the drop starts there', (await page.evaluate(() => _save())).every(n => n === 'dropped.tif'), '');
   } else await page.evaluate(() => _setPickers());
@@ -59,6 +63,11 @@ try {
   const other = await page.evaluate(async () => { window._pick = [_handle('s.json', JSON.stringify({ format: 'webSMLM-settings', values: { gain: 0.5 } }))]; await openFileDialog('setFile'); await _until(() => paramValue('gain') === 0.5);
     const a = [paramValue('gain'), ...await _save()]; await openFileDialog('file'); await new Promise(r => setTimeout(r, 200)); return [...a, ...await _save()]; });
   check('settings are loaded and leave the folder alone', JSON.stringify(other) === '[0.5,"locs.csv","locs.csv","locs.csv","locs.csv"]', other);
+  const starts = await page.evaluate(async () => { window._pick = null; const out = {}; for (const id of ['file', 'segFile', 'segSourceFile', 'gtFileInput', 'calFile', 'segModelFile', 'setFile']) { await openFileDialog(id); out[id] = _open.at(-1).startIn?.name; } return out; });
+  check('Load buttons start at the data, settings where they were last', Object.entries(starts).every(([id, n]) => n === (id === 'setFile' ? 's.json' : 'locs.csv')), starts);
+  const openRetry = await page.evaluate(async () => { const show = window.showOpenFilePicker, asked = []; _clicked.length = 0; window.showOpenFilePicker = async o => { asked.push(!!o.startIn); if (o.startIn) throw new TypeError('no folder'); throw new DOMException('', 'AbortError'); };
+    await openFileDialog('segSourceFile'); window.showOpenFilePicker = show; return { asked, clicked: [..._clicked] }; });
+  check('a folder the open dialog refuses: it opens without one', JSON.stringify(openRetry) === '{"asked":[true,false],"clicked":[]}', openRetry);
   const bad = await page.evaluate(async () => { window._pick = [_handle('broken.tif', new Uint8Array([1, 2, 3, 4]))]; await openFileDialog('file'); await _until(() => logHistory.some(e => /broken\.tif|Load data failed/.test(e.text || ''))); await new Promise(r => setTimeout(r, 200)); return _save(); });
   check('a file that cannot be read changes nothing', bad.every(n => n === 'locs.csv'), bad);
   const none = await page.evaluate(async () => { await loadFiles([new File([_csv], 'nohandle.csv')]); return _save(); });

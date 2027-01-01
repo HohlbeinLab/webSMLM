@@ -76,9 +76,10 @@ below for what it does.
 | **View data/filtering** | `tableBtn` | Opens the sortable, filterable localizations table — see [§5](#5-table--filter-grammar). Disabled until there are localizations; during **Live streaming** this enables as soon as any localization has arrived, same as **Correct drift**/NeNA/FRC — see [§2](#table)'s "Available during Live streaming" note for what's restricted (committing a new filter) vs. not (browsing/sorting/histograms). Loading a CSV back in (via **Load data** above) works exactly as after a Run — table, reconstruction, NeNA/FRC/drift/re-export all function on it, using only what's in the CSV plus the *current* Pixel size / Magnification controls; there's no raw frame data, so `stack` is left untouched and re-detection/live preview stay unavailable for CSV-loaded data — see [§6](#6-csv-export-format). |
 | **Quick guide** | `helpBtn` | Opens the in-app quick-reference modal (guided workflow, acknowledgements, licence). Shares its row with **View data/filtering**. |
 
-**Where files are saved** (Chrome and Edge): every save dialog opens in the folder of the data loaded last: a movie, a
-localization file or smFRET time traces, opened with **Load data** or dropped on it. Loading settings, a calibration, a mask
-or a model does not change it, nor does a simulated movie. Before any data is loaded, the browser chooses the folder.
+**Which folder the file dialogs start in** (Chrome and Edge): every load and save dialog opens in the folder of the data
+loaded last: a movie, a localization file or smFRET time traces, opened with **Load data** or dropped on it. Loading settings, a
+calibration, a mask or a model does not change it, nor does a simulated movie. **Load settings**, **Load calibration…** and
+**Load model…** return to the folder each of them used last, if any. Before any data is loaded, the browser chooses the folder.
 
 **Greyed-out buttons**: a button can be clicked only when it has what it needs. Hover over a greyed-out one and its
 tooltip starts with the reason, for example *Needs localizations: run Localize*. While something is being calculated,

@@ -436,8 +436,9 @@ what makes GUI and command-line use interchangeable.
   picker where it exists, else `downloadBlob()` (Firefox/Safari); a file type is
   therefore always asked in the page, one click = one file (**Save plot/image**: `saveImageClicked()`, `#saveImgModal`, a row per
   window, `exportPanel(which, 'png'|'svg')`); one hint, `logNoPickerHint()`. Test: `tests/io/test-browser-fallbacks.mjs`.
-  Save dialogs go through `saveFileDialog()`, which starts in the folder of `dataFile` (the data loaded last). A page learns that
-  folder only from a file handle, so **a Load button calls `openFileDialog(inputId)`**, never `input.click()`, and a drop keeps its
+  Load and save dialogs (`openFileDialog()`, `saveFileDialog()`) start in the folder of `dataFile` (the data loaded last); Load settings, calibration
+  and model return to their own last folder (`ownFolder`). A page learns a folder only
+  from a file handle, so **a Load button calls `openFileDialog(inputId)`**, never `input.click()`, and a drop keeps its
   handle too (`fileHandles`). Test: `tests/io/test-file-dialogs.mjs`. Optional columns appear only when a loc carries the field (`sigma_x/y`, `angle`, `x2/y2/
   pairAngle`, `sx0th…`, `sx_AA/sy_AA`, `channel_id`, `cell_id/cell_area`, `track_id/D_coeff`, `llr`). `analyze()` returns
   `csvParts` always and `csvText` only below `CSV_TEXT_MAX_CHARS`; `config.exportCsvRows` streams
