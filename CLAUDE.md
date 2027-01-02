@@ -835,8 +835,13 @@ what makes GUI and command-line use interchangeable.
   history. `aiAnalysisContext()` reports registry values, working controls, measured results, diagnostic
   categories and resource estimates. `aiCapture()` captures both panels and raw samples at send time.
   Analysis and image sharing default on with separate opt-outs. No automatic network work per frame.
-  `aiParsePlan()` accepts named analysis tools and typed settings only. Review changes by default.
-  Auto-run permits two action rounds and a final assessment for one question. Check the dataset and
+  `aiParsePlan()` accepts named analysis tools and typed settings after confirmed completion only.
+  `aiReadChatStream()` reads SSE and `aiReplyStream()` renders public output from HTTP or the 0.4.2
+  WebSocket bridge. Discard private reasoning. Stop cancels the active job and suppresses late replies.
+  `aiArchive` stores typed records and PNGs in IndexedDB. Reopen without replaying actions. Export
+  as inert standalone HTML with `aiExportChat()`. Only matching model exchanges resume in context.
+  Auto-run defaults on with sharing and persists in Model settings. It permits two action rounds
+  and a final assessment per question. Check the dataset and
   settings before acting, allow new chunks from the same session and invalidate proposals on Clear.
   OpenAI-compatible endpoints accept HTTP on loopback or HTTPS. Validate edits and reset credentials
   on destination changes. Back discards
@@ -844,7 +849,7 @@ what makes GUI and command-line use interchangeable.
   HTTPS or localhost and a one-time authorization code on file URLs. Keep its key
   in memory, restrict it to OpenRouter, and forget it on Disconnect. Model listing during sign-in
   never sends the draft. ChatGPT plan access uses the Micro-Manager
-  Streaming 0.4.1 listener at `/synapse/chatgpt` on a remembered loopback address, initially the
+  Streaming 0.4.2 listener at `/synapse/chatgpt` on a remembered loopback address, initially the
   Live streaming host and port. The 0.4.0 bridge accepts text only.
   Keep this socket separate from frame broadcasts, acknowledgements and hardware control.
   Require a matching approval number in Micro-Manager. The plugin owns the temporary

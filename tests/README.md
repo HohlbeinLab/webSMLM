@@ -8,7 +8,10 @@ The assistant checks in `io/test-assistant*.mjs` use generated movies and simula
 services. The context test compares recorded settings and results with the browser.
 The live test pushes TIFF chunks during an independent simulation. The tools test
 checks panel pixels, ROI measurements, typed edits, review, undo, automated
-follow-ups, stale replies and live detection boundaries. Check the bundled manual
+follow-ups, stale replies and live detection boundaries. The stream and streaming
+tests cover fragmented SSE, partial rendering and cancellation. The history and
+export tests reopen IndexedDB chats and standalone reports with embedded figures.
+Check the bundled manual
 with `node tools/sync_assistant_guide.mjs --check` from the repository root.
 
 ## Setup

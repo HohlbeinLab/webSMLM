@@ -66,6 +66,8 @@ try{
   await ask('Open segmentation');
   assert(await page.evaluate(()=>$('segBox').open));
   await ask('Set threshold to 99'); assert.match(await log(),/Nothing changed/);
+  assert.equal(await page.locator('#aiLog .ai-step[data-state=error] summary').innerText(),'Update settings');
+  await page.click('#aiClear');
   await ask('Set threshold to 3.5'); assert.equal(await number(),'3.5');
   await button('Undo'); assert.equal(await number(),'4');
   await ask('Set threshold to 5'); await ask('Set threshold to 4');
@@ -178,7 +180,7 @@ try{
   assert.equal(await page.evaluate(()=>deviceCommands.length),3);
   await page.fill('#aiQuestion','Move stage up 1 µm');await page.click('#aiSend');
   await page.waitForFunction(()=>deviceCommands.length===4);
-  await page.click('#aiCancel'); await idle();
+  await page.click('#aiSend'); await idle();
   const commands=await page.evaluate(()=>deviceCommands);
   assert.match(commands[1],/^control [a-f0-9]{24} left 0\.5$/);
   assert.equal(commands[4],'cancel '+commands[3].split(' ')[1]);

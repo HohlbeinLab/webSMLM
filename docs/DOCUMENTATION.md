@@ -65,8 +65,26 @@ below for what it does.
 **AI assistant** opens beside the analysis panels. The plus button shows
 suggested tasks. Use **Add a local image** beside it to see which views
 are available. **Esc** closes the viewer, the image menu or the assistant. **New
-conversation** clears the local transcript. Reloading clears both the
-transcript and the model selection. The offline guide searches built-in help,
+conversation** starts a separate thread. **Chat history** (the clock icon)
+lists the chats saved in this browser. Search for the first question, then
+choose a chat to continue it. Opening a chat leaves the current movie and
+settings unchanged. Earlier tool buttons do not run again. After reloading,
+reconnect to the same model with matching sharing settings to continue with
+its recent exchanges.
+
+**Export** saves a single HTML file you can open offline. It includes the
+conversation, tool details, shared images, figures, guide references and
+available analysis snapshots. Inspect these files for sensitive information
+before sharing. To keep original pixels and localization tables, save the
+movie and results separately. The live preview records the last displayed
+view, while a captured figure is saved as its own image.
+
+Saved chats use IndexedDB in the current browser profile. Clearing site data,
+closing a private window, storage limits or changing where you open the page
+can make history unavailable. Export important experiments before doing so.
+The × next to a chat asks for confirmation before deleting that chat.
+
+The offline guide searches built-in help,
 control descriptions, parameter labels and sections 2–8 of the bundled manual. Check its named section if an
 excerpt only answers part of your question.
 
@@ -107,11 +125,15 @@ variance. This check leaves the camera settings alone.
 
 Choose your own files in the system picker. A replacement that could
 discard current results may ask for confirmation. A task stops when a
-required control is unavailable. Review model proposals with **Run plan** or
-**Apply**, or enable **Auto-run tools** for one model question. Click a preview to enlarge it. These images are rendered
+required control is unavailable. **Send** becomes **Stop** during a request.
+When the provider supports streaming, the answer appears as it arrives.
+The chat shows public summaries when supplied. Expand a tool name to see
+its details and timing. To review each proposed plan before it runs, turn
+off **Auto-run tools** in **Model settings** and choose **Done**.
+Click a preview to enlarge it. These images are rendered
 locally for inspection. Use the normal export controls for full-resolution
 data. The page retains up to 24 static previews and 240 conversation
-entries. Captions remain when an older preview is released.
+entries in the active view. Reopen the chat in History to see older entries.
 
 #### Checking a movie
 
@@ -188,7 +210,7 @@ Use **Show movie** after acquisition to view it in the main panels.
 #### Synapse and Micro-Manager
 
 Open **AI assistant → Synapse · microscope**. For this build, copy the
-local **webSMLM Streaming 0.4.1** JAR into Micro-Manager’s `mmplugins`
+local **webSMLM Streaming 0.4.2** JAR into Micro-Manager’s `mmplugins`
 folder while Micro-Manager is closed. Keep just one version in that folder.
 Restart Micro-Manager, select the microscope’s usual hardware configuration
 and open **Plugins → webSMLM Streaming**. Keep the listener on localhost,
@@ -307,11 +329,11 @@ Browser access requires the server to allow the page origin and any
 authorization header. If opening a file directly fails, serve the page
 locally and allow that specific origin. Avoid permissive cross-origin settings.
 
-**ChatGPT plan.** Use an eligible account with **webSMLM Streaming 0.4.1**
+**ChatGPT plan.** Use an eligible account with **webSMLM Streaming 0.4.2**
 on the same computer. Update older plugins first. No Node.js or separate
 assistant program is required. Messages go to OpenAI and use your plan limits.
 
-1. In **Model settings → ChatGPT plan**, install webSMLM Streaming 0.4.1
+1. In **Model settings → ChatGPT plan**, install webSMLM Streaming 0.4.2
    once. Close Micro-Manager first. Choose **Download plugin (.jar)** and copy
    `webSMLM_Streaming.jar` into `mmplugins` inside the Micro-Manager folder.
    Keep only one version. **Where do I put the file?** shows Windows, macOS
@@ -339,7 +361,8 @@ The plugin handles [OpenAI’s temporary local callback](https://developers.open
 It keeps tokens in Java memory and saves registration metadata in Java
 Preferences. The browser remembers the working loopback address and plugin
 version. The chat socket is separate from the camera stream and device commands.
-The older 0.4.0 bridge supports text and analysis only.
+The older 0.4.0 bridge supports text and analysis only. Version 0.4.1 adds
+images. Install 0.4.2 and restart Micro-Manager to stream answers.
 Closing the connection ends the local session. **Sign out** also
 requests revocation from OpenAI.
 
@@ -373,7 +396,8 @@ returns to local tools.
 when it is not a recognized local task. The composer shows the destination.
 The service receives the selected model and reasoning preference, your
 question, instructions, matching guide excerpts, allowed action names and
-up to three recent model exchanges for the same configuration. **Share
+up to 12 recent text exchanges for the same model, destination and sharing
+mode (24,000 characters in total). **Share
 current analysis with each question** defaults on. **Review analysis details**
 shows the settings, working controls, measurements, compute estimates and
 diagnostic categories. The snapshot distinguishes configured values from
@@ -391,8 +415,9 @@ for sensitive labels. PNG brightness is for display. Pixel measurements use
 the source values in ADU. Incoming frames are sampled locally while monitoring
 or sharing. No model request is triggered by arrival of a frame.
 
-**Auto-run tools** authorizes up to two rounds of browser analysis and two
-follow-up requests for one model question. Each round permits up to 16 settings
+**Auto-run tools** is on by default and the browser remembers your choice.
+It requires analysis sharing. It authorizes up to two rounds of browser
+analysis and two follow-up requests per model question. Each round permits up to 16 settings
 and six named actions. Follow-ups include updated views when enabled and can
 include numeric results such as 32 localization rows, 64 samples per trace
 channel or a patch of up to 256 pixel values per tool. A provider may store or

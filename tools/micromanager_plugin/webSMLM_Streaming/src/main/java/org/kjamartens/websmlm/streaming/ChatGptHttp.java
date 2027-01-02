@@ -58,6 +58,10 @@ class ChatGptHttp implements AutoCloseable {
     }
 
     String request(String url, String bearer, String type, String body) throws IOException {
+        return request(url, bearer, type, body, null);
+    }
+
+    String request(String url, String bearer, String type, String body, ChatGptApi.Progress progress) throws IOException {
         boolean stream = RESPONSES.equals(url);
         boolean api = stream || MODELS.equals(url);
         boolean post = body != null;
@@ -109,7 +113,11 @@ class ChatGptHttp implements AutoCloseable {
             }
             if (status == 204) return "";
             try (BufferedReader in = reader(conn.getInputStream(), stream ? 8_000_000 : 2_000_000, stream ? 90 : 20)) {
-                String result = stream ? ChatGptApi.readSse(in) : text(in);
+                String result = stream ? ChatGptApi.readSse(in, progress == null ? null : (field, value) -> {
+                    // Closing HTTP cannot discard events already in the reader's buffer.
+                    checkCancelled();
+                    progress.emit(field, value);
+                }) : text(in);
                 checkCancelled();
                 return result;
             }

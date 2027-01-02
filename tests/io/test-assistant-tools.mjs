@@ -79,7 +79,7 @@ try{
   assert.equal(requests.length,1);
   responses.push({answer:'Measuring.',actions:[{id:'frameData',frame:3,roi:[0,0,3,2]}]},
     {answer:'Applying.',settings:[{id:'psf',value:1.4}],actions:['localize','renderNow']},'Analysis complete.');
-  await page.check('#aiAuto');await ask('Find a suitable PSF using the image and run a localization.');
+  await ask('Find a suitable PSF using the image and run a localization.');
   assert.equal(requests.length,4,await text());
   assert.match(system(requests[2]),/"rowMajor":\[102,103,104,107,108,102\]/);
   assert.equal(snapshot(requests[3]).localization.count,48);
@@ -88,18 +88,18 @@ try{
   assert.match(await text(),/Localization 1 · detector/);
   await ask('Measure frame 2');
   assert.match(await text(),/Frame 2 · 9216 pixels · 101/);
-  assert(!await page.isChecked('#aiAuto'));
+  assert(await page.isChecked('#aiAuto'));
   assert.doesNotMatch(await page.evaluate(()=>JSON.stringify(aiHistory)),/image_url|data:image/);
   responses.push({answer:'Bad request',settings:[{id:'psf',value:2}],actions:['stage','scope','eval']});
-  await page.check('#aiAuto');await ask('Test the guard rails.');
+  await ask('Test the guard rails.');
   assert.match(await text(),/Unsupported action/);
   assert.equal(await page.inputValue('#psf'),'1.4');
   await push(3,4,5);
   await page.evaluate(()=>{liveStreamState.followLive=false;liveStreamShowRawFrame(0);});
   let release;
   responses.push(new Promise(r=>release=r),'Verified.');
-  await page.check('#aiAuto');await send('Tune detection for my ongoing acquisition.');
-  await page.waitForFunction(()=>$('aiActivityText').textContent.includes('Waiting for'));
+  await send('Tune detection for my ongoing acquisition.');
+  await page.waitForFunction(()=>$('aiActivityText').textContent.includes('Thinking'));
   for(let i=0;i<200&&requests.length<6;i++)await new Promise(r=>setTimeout(r,10));
   assert.equal(requests.length,6);
   await push(6);
@@ -135,7 +135,7 @@ try{
   assert.equal(snapshot(requests.at(-1)).movie.displayedFrame,1);
   let releaseStale;
   responses.push(new Promise(r=>releaseStale=r));
-  await page.check('#aiAuto');await send('Tune the threshold for me.');
+  await send('Tune the threshold for me.');
   for(let i=0;i<200&&requests.length<before+2;i++)await new Promise(r=>setTimeout(r,10));
   assert.equal(requests.length,before+2);
   await page.evaluate(()=>{$('sptMemory').value='13';});

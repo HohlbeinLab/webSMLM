@@ -3,14 +3,18 @@ package org.kjamartens.websmlm.streaming;
 import org.java_websocket.client.WebSocketClient;
 import org.java_websocket.handshake.ServerHandshake;
 import java.io.IOException;
+import java.io.BufferedReader;
+import java.io.StringReader;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import static org.kjamartens.websmlm.streaming.ChatGptJson.*;
+import static org.kjamartens.websmlm.streaming.ChatGptApiTest.event;
 
 /** Exercise the real Java-WebSocket listener and OAuth loopback with a simulated account and no hardware. */
 public final class ChatGptBridgeTest {
@@ -27,7 +31,13 @@ public final class ChatGptBridgeTest {
         }
         @Override ChatGptHttp createHttp() {
             return new ChatGptHttp() {
-                @Override String request(String url, String bearer, String type, String body) {
+                final CountDownLatch closed = new CountDownLatch(1);
+                @Override public void close() {
+                    super.close();
+                    closed.countDown();
+                }
+                @Override String request(String url, String bearer, String type, String body, ChatGptApi.Progress progress)
+                        throws IOException {
                     check("new-access".equals(bearer));
                     if (MODELS.equals(url)) {
                         return "{\"models\":[{\"slug\":\"example-model\",\"visibility\":\"list\",\"supported_reasoning_levels\":[\"low\"]}]}";
@@ -36,7 +46,20 @@ public final class ChatGptBridgeTest {
                     Map<String,Object> input = parse(body, 8 * 1024 * 1024);
                     check(Boolean.FALSE.equals(input.get("store")) && Boolean.TRUE.equals(input.get("stream")));
                     check("example-model".equals(input.get("model")));
-                    return "**Plugin reply**";
+                    String sse = event("output_item.added", "item", obj("type","reasoning"))
+                            + event("reasoning_text.delta","delta","SECRET")
+                            + event("reasoning_summary_text.delta","delta","Checking the frame.")
+                            + event("output_text.delta","delta","**Plugin ")
+                            + event("output_text.delta","delta","reply**")
+                            + event(body.contains("fixture-fail") ? "incomplete" : "completed");
+                    return ChatGptApi.readSse(new BufferedReader(new StringReader(sse)), progress == null ? null : (field,value) -> {
+                        progress.emit(field, value);
+                        // Deliberately stall between two chunks until the browser cancels the HTTP call.
+                        if ("**Plugin ".equals(value) && body.contains("fixture-cancel")) {
+                            try { check(closed.await(5, TimeUnit.SECONDS)); }
+                            catch (InterruptedException ex) { throw new IOException(ex); }
+                        }
+                    });
                 }
             };
         }
@@ -66,6 +89,24 @@ public final class ChatGptBridgeTest {
             check(id.equals(parse(reply).get("id")));
             return reply;
         }
+        void stream(String id, String question) throws Exception {
+            Object body = obj("model","example-model","stream",true,"messages",new Object[]{
+                obj("role","system","content","Answer briefly"),obj("role","user","content",question)
+            });
+            send(stringify(obj("id",id,"op","chat","body",body)));
+            check(parse(next()).equals(obj("id",id,"phase","thinking")));
+            check(parse(next()).equals(obj("id",id,"summary","Checking the frame.")));
+            check(parse(next()).equals(obj("id",id,"delta","**Plugin ")));
+            if ("fixture-cancel".equals(question)) {
+                send(stringify(obj("id",id,"op","cancel")));
+                return;
+            }
+            check(parse(next()).equals(obj("id",id,"delta","reply**")));
+            String finalPacket = next();
+            check(id.equals(parse(finalPacket).get("id")));
+            if ("fixture-fail".equals(question)) check(parse(finalPacket).equals(obj("id",id,"error","http502")));
+            else check(parse(finalPacket).containsKey("result") && finalPacket.contains("**Plugin reply**"));
+        }
     }
 
     public static void main(String[] args) throws Exception {
@@ -90,6 +131,7 @@ public final class ChatGptBridgeTest {
                 Map<String,Object> hello = parse(plan.next());
                 check("websmlm.chatgpt.v1".equals(hello.get("protocol")));
                 check(Boolean.TRUE.equals(hello.get("images")));
+                check(Boolean.TRUE.equals(hello.get("stream")));
                 check(hello.get("pair").toString().matches("[0-9]{6}"));
                 check(subscribers.get() == 0 && server.getClientCount() == 0);
                 check(plan.call("1", "models", null).contains("error"));
@@ -111,15 +153,19 @@ public final class ChatGptBridgeTest {
                             obj("type","image_url","image_url",obj("url",ChatGptApiTest.snapshot()))
                         })
                     })).contains("Plugin reply"));
+                    plan.stream("5","Hello");
+                    plan.stream("6","fixture-fail");
+                    plan.stream("7","fixture-cancel");
+                    check(plan.call("8","models",null).contains("example-model"));
                     check(camera.data.isEmpty() && server.getLastFramesReceived().size() == 1);
-                    check(plan.call("5", "logout", null).contains("\"revoked\":true"));
+                    check(plan.call("9", "logout", null).contains("\"revoked\":true"));
                     check(!fixture.provider.auth.connected());
-                    check(plan.call("6","models",null).contains("error"));
+                    check(plan.call("10","models",null).contains("error"));
                     server.stopChat();
                     check("CLOSED".equals(plan.next()) && camera.isOpen());
                 }
             }
-            System.out.println("ChatGPT callback, chat, session ownership, camera isolation and sign-out passed.");
+            System.out.println("ChatGPT callback, chat, streaming, cancellation, session ownership, camera isolation and sign-out passed.");
         } finally {
             server.stopChat();
             server.stop(1000);

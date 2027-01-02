@@ -20,8 +20,8 @@
   "plugin": {
     "available": false,
     "bundled": true,
-    "version": "0.4.1",
-    "bytes": 231503,
-    "sha256": "4538ce37d4d92e4185667d018c64b76335b1a27c9f4daa7241c146695c163089"
+    "version": "0.4.2",
+    "bytes": 234858,
+    "sha256": "38275c1d077dfb51f9cc3cc095aa82a511ba876180ab58d27c7957b1466033a7"
   }
 }

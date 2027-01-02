@@ -6,7 +6,9 @@ import java.awt.Desktop;
 import java.io.IOException;
 import java.net.URI;
 import java.security.SecureRandom;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import javax.swing.JComboBox;
@@ -62,7 +64,7 @@ class ChatGptBridge {
             }
         }
         if (pair == null) ws.close(1008, "Chat unavailable");
-        else send(ws, stringify(obj("protocol", "websmlm.chatgpt.v1", "pair", pair, "images", true)));
+        else send(ws, stringify(obj("protocol", "websmlm.chatgpt.v1", "pair", pair, "images", true, "stream", true)));
     }
 
     void receive(WebSocket ws, String message) {
@@ -128,6 +130,7 @@ class ChatGptBridge {
         final String origin;
         final String pair = Integer.toString(100000 + RANDOM.nextInt(900000));
         final ChatGptAuth auth = createAuth();
+        final Set<String> noSummaries = new HashSet<>(); // Account catalog, accessed on the session worker.
         final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "webSMLM ChatGPT");
             t.setDaemon(true);
@@ -197,9 +200,12 @@ class ChatGptBridge {
             if (!auth.connected()) throw new IOException();
             String bearer = auth.accessToken();
             if (!valid(id)) throw new IOException();
-            if ("models".equals(op)) return ChatGptApi.models(request, bearer);
+            if ("models".equals(op)) return ChatGptApi.models(request, bearer, noSummaries);
             if (!(body instanceof Map)) throw new IOException();
-            return ChatGptApi.chat(request, bearer, (Map<String,Object>) body);
+            return ChatGptApi.chat(request, bearer, (Map<String,Object>) body, (field, value) -> {
+                if (!valid(id)) throw new IOException("Chat cancelled.");
+                send(ws, stringify(obj("id", id, field, value)));
+            }, noSummaries);
         }
 
         private String approve(String id) throws Exception {

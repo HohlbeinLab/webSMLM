@@ -33,7 +33,7 @@ the next step, see *Known limitations*.
 5. **Stop** sends `{"cmd":"stop"}` to each streaming client, ends any ChatGPT session
    and shuts the server down.
 
-## Optional ChatGPT plan access in 0.4.1
+## Optional ChatGPT plan access in 0.4.2
 
 Open Micro-Manager on this computer, choose **Plugins → webSMLM Streaming**
 and press **Start**. In webSMLM choose **Model settings → ChatGPT plan →
@@ -56,10 +56,25 @@ With **Share current analysis** and **Include current images** enabled by
 default, model requests can send current settings, measurements, filtered
 diagnostics and image snapshots to OpenAI. Automation can send tool results
 in follow-up requests. Turn off **Include current images** for a text-only
-model. The 0.4.0 plugin supports text only. The 0.4.1 bridge advertises
+model. The 0.4.0 plugin supports text only. From 0.4.1 the bridge advertises
 `images: true` and accepts up to six inline PNGs in the current user message
 (6 MiB combined data URLs, 4096 pixels per side). Previous turns carry
 text only. WebSMLM sends no continuous camera feed to the model.
+
+The bridge accepts up to twelve prior exchanges plus the instructions
+and current question, with 256 Ki characters of text across all messages.
+The 0.4.2 hello advertises `stream: true`. With `stream: true` in the
+chat request body, the bridge forwards visible answer text as
+`{id, delta}` packets as it arrives. When OpenAI reports a reasoning
+item, the bridge can send `{id, phase: "thinking"}`. With low, medium,
+high or xhigh effort it requests an automatic public summary unless
+the account catalog reports that summaries are unsupported. Only public
+[reasoning summary deltas](https://developers.openai.com/api/reference/resources/responses/streaming-events#response-reasoning_summary_text-delta)
+can produce `{id, summary}`. Private reasoning and provider metadata
+stay out of these packets. Treat all progress as display-only. The sole
+`{id, result}` follows successful completion and contains the full answer.
+Cancelling discards the partial response. A failed or truncated response
+produces an error. Clients that omit `stream` receive only the final reply.
 
 The plugin temporarily listens on `127.0.0.1` for
 [OpenAI’s HTTP callback](https://developers.openai.com/siwc/token-sharing-open-source/sign-in).
@@ -136,7 +151,7 @@ or 2) — RGB/32-bit frames are rejected with a logged error rather than silentl
 ## Download
 
 Choose **Model settings → ChatGPT plan → Download plugin (.jar)**.
-The standalone HTML includes the same [0.4.1 JAR](dist/webSMLM_Streaming.jar)
+The standalone HTML includes the same [0.4.2 JAR](dist/webSMLM_Streaming.jar)
 as this folder. Close Micro-Manager before copying the file into `mmplugins/`.
 Replace any older version. The browser's **Install in folder** action can
 verify, back up and replace the file if the installation is writable.

@@ -7,8 +7,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.kjamartens.websmlm.streaming.ChatGptJson.*;
 
@@ -18,19 +20,31 @@ import static org.kjamartens.websmlm.streaming.ChatGptJson.*;
  */
 final class ChatGptApi {
     private static final List<String> EFFORTS = Arrays.asList("none", "minimal", "low", "medium", "high", "xhigh");
+    private static final List<String> SUMMARY_EFFORTS = Arrays.asList("low", "medium", "high", "xhigh");
+    private static final int MAX_MESSAGES = 2 + 2 * 12; // Instructions, twelve exchanges and the new question.
     private static final int MAX_ANSWER = 100_000;
     private static final int MAX_TEXT = 256 * 1024;
     private static final int MAX_IMAGES = 6;
     private static final int MAX_IMAGE_CHARS = 6 * 1024 * 1024;
     private static final String PNG = "data:image/png;base64,";
 
+    interface Progress {
+        void emit(String field, String value) throws IOException;
+    }
+
     static String models(ChatGptHttp http, String bearer) throws IOException {
+        return models(http, bearer, new HashSet<>());
+    }
+
+    static String models(ChatGptHttp http, String bearer, Set<String> noSummaries) throws IOException {
         String result = http.request(ChatGptHttp.MODELS, bearer, null, null);
+        noSummaries.clear();
         List<Map<String,Object>> choices = new ArrayList<>();
         for (Object item : list(parse(result).get("models"))) {
             Map<?,?> m = map(item);
             if (!"list".equals(m.get("visibility"))) continue;
             String id = slug(m.get("slug"));
+            if (Boolean.FALSE.equals(m.get("supports_reasoning_summaries"))) noSummaries.add(id);
             Object label = m.get("display_name");
             Map<String,Object> option = obj("id", id, "name",
                 label instanceof String && ((String)label).length() <= 200 ? label : id);
@@ -49,8 +63,17 @@ final class ChatGptApi {
     }
 
     static String chat(ChatGptHttp http, String bearer, Map<String,Object> body) throws IOException {
+        return chat(http, bearer, body, null);
+    }
+
+    static String chat(ChatGptHttp http, String bearer, Map<String,Object> body, Progress progress) throws IOException {
+        return chat(http, bearer, body, progress, Collections.emptySet());
+    }
+
+    static String chat(ChatGptHttp http, String bearer, Map<String,Object> body, Progress progress,
+                       Set<String> noSummaries) throws IOException {
         List<?> messages = list(body.get("messages"));
-        if (messages.size() < 2 || messages.size() > 8 || messages.size() % 2 != 0) throw invalid();
+        if (messages.size() < 2 || messages.size() > MAX_MESSAGES || messages.size() % 2 != 0) throw invalid();
         List<Map<String,Object>> input = new ArrayList<>();
         Map<String,Object> payload = obj("model", slug(body.get("model")), "input", input,
                 "store", false, "stream", true);
@@ -69,12 +92,17 @@ final class ChatGptApi {
             if (i == 0) payload.put("instructions", content);
             else input.add(obj("role", role, "content", content));
         }
+        boolean streaming = Boolean.TRUE.equals(body.get("stream"));
         Object effort = body.get("reasoning_effort");
         if (effort != null) {
             if (!EFFORTS.contains(effort)) throw invalid();
-            payload.put("reasoning", obj("effort", effort));
+            Map<String,Object> reasoning = obj("effort", effort);
+            if (streaming && SUMMARY_EFFORTS.contains(effort) && !noSummaries.contains(payload.get("model")))
+                reasoning.put("summary", "auto");
+            payload.put("reasoning", reasoning);
         }
-        String text = http.request(ChatGptHttp.RESPONSES, bearer, "application/json", stringify(payload));
+        String text = http.request(ChatGptHttp.RESPONSES, bearer, "application/json", stringify(payload),
+                streaming ? progress : null);
         return stringify(obj("choices", Collections.singletonList(obj("message", obj("content", text)))));
     }
 
@@ -121,9 +149,11 @@ final class ChatGptApi {
         if (width <= 0 || height <= 0 || width > 4096 || height > 4096) throw invalid();
     }
 
-    /** Do not release partial text or actions if the stream fails, stalls or ends without completion. */
-    static String readSse(BufferedReader in) throws IOException {
-        StringBuilder data = new StringBuilder(), answer = new StringBuilder();
+    /** Progress is display-only. A failed, incomplete or cancelled stream never yields a result. */
+    static String readSse(BufferedReader in, Progress progress) throws IOException {
+        StringBuilder data = new StringBuilder();
+        VisibleAnswer answer = new VisibleAnswer(progress);
+        int summaryChars = 0;
         String line;
         while ((line = in.readLine()) != null) {
             if (line.startsWith("data:")) {
@@ -142,28 +172,82 @@ final class ChatGptApi {
                 if (error == null) error = e.containsKey("error") ? e.get("error") : e.get("code");
                 throw new ChatGptHttp.Failure(502, error);
             }
-            if ("response.output_text.delta".equals(type)) append(answer, e.get("delta"));
+            if ("response.output_text.delta".equals(type)) answer.add(e.get("delta"));
+            if (progress != null && "response.output_item.added".equals(type) && e.get("item") instanceof Map
+                    && "reasoning".equals(map(e.get("item")).get("type"))) {
+                progress.emit("phase", "thinking");
+            }
+            // Only the provider's public summary event is displayable. Ignore reasoning text,
+            // encrypted_content, tool arguments, annotations and all unknown event types.
+            if (progress != null && "response.reasoning_summary_text.delta".equals(type)
+                    && e.get("delta") instanceof String && summaryChars < 16000) {
+                String delta = (String)e.get("delta");
+                if (delta.length() > 16000 - summaryChars) delta = delta.substring(0, 16000 - summaryChars);
+                if (!delta.isEmpty()) progress.emit("summary", delta);
+                summaryChars += delta.length();
+            }
             if ("response.completed".equals(type)) {
                 if (response.containsKey("status") && !"completed".equals(response.get("status"))) throw invalid();
-                if (answer.length() == 0 && response.get("output") instanceof List) {
+                if (answer.received == 0 && response.get("output") instanceof List) {
                     for (Object item : list(response.get("output"))) {
-                        Object parts = map(item).get("content");
+                        Map<?,?> m = map(item);
+                        if (m.containsKey("type") && !"message".equals(m.get("type"))) continue;
+                        if (m.containsKey("role") && !"assistant".equals(m.get("role"))) continue;
+                        Object parts = m.get("content");
                         if (!(parts instanceof List)) continue;
                         for (Object part : list(parts)) {
-                            if ("output_text".equals(map(part).get("type"))) append(answer, map(part).get("text"));
+                            if ("output_text".equals(map(part).get("type"))) answer.add(map(part).get("text"));
                         }
                     }
                 }
-                if (!answer.toString().trim().isEmpty()) return answer.toString();
-                throw invalid();
+                return answer.complete();
             }
         }
         throw new IOException("ChatGPT stream ended before completion.");
     }
 
-    private static void append(StringBuilder answer, Object text) throws IOException {
-        if (!(text instanceof String) || answer.length() + ((String)text).length() > MAX_ANSWER) throw invalid();
-        answer.append(text);
+    // Keep an incomplete marker across SSE boundaries. Never expose a hidden span in a partial packet.
+    private static final class VisibleAnswer {
+        final StringBuilder answer = new StringBuilder();
+        final Progress progress;
+        String pending = "";
+        boolean hidden;
+        int received;
+
+        VisibleAnswer(Progress progress) { this.progress = progress; }
+
+        void add(Object value) throws IOException {
+            if (!(value instanceof String) || (received += ((String)value).length()) > MAX_ANSWER) throw invalid();
+            String text = pending + value;
+            pending = "";
+            int before = answer.length();
+            for (int i = 0; i < text.length(); i++) {
+                if (text.charAt(i) == '<') {
+                    String tag = hidden ? "</think>" : "<think>";
+                    int n = Math.min(tag.length(), text.length() - i);
+                    if (text.regionMatches(true, i, tag, 0, n)) {
+                        if (n < tag.length()) {
+                            pending = text.substring(i);
+                            break;
+                        }
+                        hidden = !hidden;
+                        i += n - 1;
+                        continue;
+                    }
+                }
+                if (!hidden) answer.append(text.charAt(i));
+            }
+            if (progress != null && before != answer.length()) progress.emit("delta", answer.substring(before));
+        }
+
+        String complete() throws IOException {
+            if (!hidden && !pending.isEmpty()) {
+                answer.append(pending);
+                if (progress != null) progress.emit("delta", pending);
+            }
+            if (answer.toString().trim().isEmpty()) throw invalid();
+            return answer.toString();
+        }
     }
 
     private static String slug(Object value) throws IOException {

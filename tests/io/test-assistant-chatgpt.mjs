@@ -12,7 +12,7 @@ const base='ws://127.0.0.1:'+(port||'45678');
 const requests=[],errors=[],seen=[],sockets=[];
 const status=text=>page.locator('#aiPlanStatus').filter({hasText:text}).waitFor();
 const address=value=>page.evaluate(v=>document.getElementById('liveStreamWsUrl').value=v,value);
-let mode='legacy';
+let mode='legacy',finishFirst;
 try{
   page.setDefaultTimeout(15000);
   page.on('pageerror',e=>errors.push(e.message));
@@ -35,11 +35,17 @@ try{
       if(mode==='denied')return send({error:'signin'});
       if(msg.op==='login')send({result:{connected:true,account:'ChatGPT 1'}});
       else if(msg.op==='models')send({result:{data:[{id:'example-model',reasoning:{supported_efforts:['low']}}]}});
-      else if(msg.op==='chat')send({result:{choices:[{message:{content:'**Plugin reply**'}}]}});
+      else if(msg.op==='chat'){
+        const complete=()=>send({result:{choices:[{message:{content:'**Plugin reply**'}}]}});
+        if(!finishFirst){
+          send({phase:'thinking'});send({summary:'Checking the frame.'});send({delta:'**Plugin '});
+          finishFirst=()=>{send({delta:'reply**'});complete();};
+        }else complete();
+      }
       else if(msg.op==='logout')send({result:{revoked:true}});
       else errors.push('Unknown command');
     });
-    socket.send(JSON.stringify(mode==='legacy'?{cmd:'stop'}:{protocol:'websmlm.chatgpt.v1',pair:'234567',images:mode!=='text'}));
+    socket.send(JSON.stringify(mode==='legacy'?{cmd:'stop'}:{protocol:'websmlm.chatgpt.v1',pair:'234567',images:mode!=='text',stream:mode!=='text'}));
   });
   await page.goto(hosted);
   await page.click('#assistantBtn');
@@ -56,7 +62,7 @@ try{
     await page.click('#aiUsePlan');
     assert.deepEqual(sockets,[]);
     await page.click('#aiPlanSignIn');
-    await status(/0\.4\.1/);
+    await status(/0\.4\.2/);
     assert.deepEqual(seen,[],'no data sent to older streaming plugins');
     mode='waiting';
     await page.click('#aiPlanSignIn');
@@ -90,6 +96,13 @@ try{
   assert.equal(await page.inputValue('#aiCatalog'),'example-model');
   await page.selectOption('#aiEffort','low');
   await page.click('#aiDone');
+  if(!port){
+    await page.locator('#aiLog .ai-reply').filter({hasText:'Plugin'}).waitFor();
+    assert.equal(seen.at(-1).body.stream,true);
+    assert.equal(await page.getAttribute('#aiSend','aria-label'),'Stop');
+    finishFirst();
+  }
+  await page.locator('#aiLog .ai-thought').filter({hasText:'Checking the frame.'}).first().waitFor();
   await page.locator('#aiLog strong').filter({hasText:'Plugin reply'}).waitFor();
   if(!port){
     assert(sockets.every(url=>url===base+'/synapse/chatgpt'));
@@ -128,7 +141,7 @@ try{
     mode='waiting';
     await page.fill('#aiQuestion','Explain PSF measurements');
     await page.click('#aiSend');
-    await page.click('#aiCancel');
+    await page.click('#aiSend');
     await page.waitForFunction(()=>!aiJob);
     assert.equal(await page.inputValue('#aiQuestion'),'Explain PSF measurements');
     mode='ready';
@@ -159,7 +172,7 @@ try{
     await page.waitForFunction(()=>document.querySelector('#aiModel').value==='example-model');
     assert(await page.isChecked('#aiContext'));
     assert(!await page.isChecked('#aiVision')&&await page.isDisabled('#aiVision'));
-    assert.match(await page.innerText('#aiVisionHint'),/0\.4\.1/);
+    assert.match(await page.innerText('#aiVisionHint'),/0\.4\.2/);
     await page.click('#aiDone');
     assert(await page.evaluate(()=>aiConfig.context&&!aiConfig.vision));
     await page.click('#aiSetup');

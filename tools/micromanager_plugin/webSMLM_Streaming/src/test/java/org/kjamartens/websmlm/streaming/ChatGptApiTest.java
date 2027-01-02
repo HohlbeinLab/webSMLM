@@ -9,8 +9,11 @@ import java.io.OutputStream;
 import java.net.URL;
 import java.security.cert.Certificate;
 import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.awt.image.BufferedImage;
@@ -71,10 +74,83 @@ public final class ChatGptApiTest {
         if (!ok) throw new AssertionError();
     }
 
-    private static String event(String type, Object... fields) {
+    static String event(String type, Object... fields) {
         Map<String,Object> data = obj(fields);
         data.put("type", "response." + type);
         return "event: response." + type + "\r\ndata: " + stringify(data) + "\r\n\r\n";
+    }
+
+    private static void testStream(Map<String,Object> body) throws IOException {
+        Fixture http = new Fixture();
+        ArrayList<String> packets = new ArrayList<>();
+        ChatGptApi.Progress progress = (name, value) -> packets.add(name + "=" + value);
+        http.reply = event("output_item.added", "item", obj("type","reasoning","encrypted_content","SECRET"))
+                + event("reasoning_text.delta", "delta", "SECRET")
+                + event("reasoning_summary_text.delta", "delta", "Checking the frame.")
+                + event("function_call_arguments.delta", "delta", "SECRET")
+                + event("output_text.delta", "delta", "A <thi")
+                + event("output_text.delta", "delta", "NK>SECRET</th")
+                + event("output_text.delta", "delta", "ink>Δ")
+                + event("output_text.delta", "delta", " < 5 µm")
+                + event("completed","response",obj("status","completed"))
+                + event("output_text.delta", "delta", "SECRET");
+        String text = ChatGptApi.chat(http,"test",body,progress);
+        check(packets.isEmpty() && text.contains("A Δ < 5 µm") && !text.contains("SECRET"));
+        body.put("stream",true);
+        check(ChatGptApi.chat(http,"test",body,progress).equals(text));
+        check(parse(http.sent.posted.toString("UTF-8")).get("reasoning").equals(obj("effort","high","summary","auto")));
+        check(packets.equals(Arrays.asList("phase=thinking","summary=Checking the frame.","delta=A ","delta=Δ","delta= < 5 µm")));
+        packets.clear();
+        http.reply = event("output_text.delta","delta","Partial") + event("incomplete");
+        rejected(() -> ChatGptApi.chat(http,"test",body,progress));
+        check(packets.equals(Arrays.asList("delta=Partial")));
+        packets.clear();
+        http.reply = event("output_text.delta","delta","First") + event("output_text.delta","delta","Later")
+                + event("completed","response",obj("status","completed"));
+        rejected(() -> ChatGptApi.chat(http,"test",body,(field, value) -> {
+            packets.add(value);
+            http.close();
+        }));
+        check(packets.equals(Arrays.asList("First")) && http.sent.closed);
+        body.put("stream",false);
+    }
+
+    private static void testHistoryAndSummaries() throws IOException {
+        Fixture http = new Fixture();
+        HashSet<String> noSummaries = new HashSet<>();
+        http.reply = stringify(obj("models", Arrays.asList(
+                obj("visibility","list","slug","limited","supports_reasoning_summaries",false),
+                obj("visibility","list","slug","demo","supports_reasoning_summaries",true))));
+        ChatGptApi.models(http,"test",noSummaries);
+        check(noSummaries.equals(Collections.singleton("limited")));
+        http.reply = event("output_text.delta","delta","Done") + event("completed");
+        List<Map<String,Object>> messages = new ArrayList<>();
+        messages.add(obj("role","system","content",new String(new char[100_000]).replace('\0','S')));
+        for (int i = 0; i < 12; i++) {
+            messages.add(obj("role","user","content",new String(new char[1000]).replace('\0','Q')));
+            messages.add(obj("role","assistant","content",new String(new char[1000]).replace('\0','A')));
+        }
+        messages.add(obj("role","user","content","Latest"));
+        Map<String,Object> body = obj("model","demo","stream",true,"messages",messages);
+        for (String effort : Arrays.asList("none","minimal","low","medium","high","xhigh")) {
+            body.put("reasoning_effort",effort);
+            check(ChatGptApi.chat(http,"test",body,null,noSummaries).contains("Done"));
+            Map<String,Object> posted = parse(http.sent.posted.toString("UTF-8"));
+            check(((List<?>)posted.get("input")).equals(messages.subList(1,26)));
+            boolean supported = !effort.equals("none") && !effort.equals("minimal");
+            check(posted.get("reasoning").equals(supported ? obj("effort",effort,"summary","auto") : obj("effort",effort)));
+        }
+        body.put("model","limited");
+        ChatGptApi.chat(http,"test",body,null,noSummaries);
+        check(parse(http.sent.posted.toString("UTF-8")).get("reasoning").equals(obj("effort","xhigh")));
+        int calls = http.calls;
+        messages.add(obj("role","assistant","content","Answer"));
+        messages.add(obj("role","user","content","Overflow"));
+        rejected(() -> ChatGptApi.chat(http,"test",body));
+        messages.subList(26,28).clear();
+        messages.get(0).put("content",new String(new char[256*1024]).replace('\0','S'));
+        rejected(() -> ChatGptApi.chat(http,"test",body));
+        check(http.calls == calls);
     }
 
     // A real, poorly compressible PNG larger than the text-only bridge's 256 KiB limit.
@@ -157,6 +233,8 @@ public final class ChatGptApiTest {
                 obj("content", Arrays.asList(obj("type", "output_text", "text", "Fallback"))))));
         check(ChatGptApi.chat(http, key, body).contains("Fallback"));
         testVision(http, key);
+        testStream(body);
+        testHistoryAndSummaries();
 
         for (String cut : Arrays.asList(delta, done, "data: [DONE]\n\n", delta + event("incomplete") + done,
                 delta + event("failed") + done, delta + event("completed", "response", obj("status", "failed")),
@@ -200,6 +278,6 @@ public final class ChatGptApiTest {
         http.close();
         rejected(() -> ChatGptApi.models(http, key));
         check(http.calls == calls);
-        System.out.println("ChatGPT transport, models, payload, SSE completion, errors and cancellation passed.");
+        System.out.println("ChatGPT transport, images, visible deltas, public summaries, SSE completion, errors and cancellation passed.");
     }
 }
