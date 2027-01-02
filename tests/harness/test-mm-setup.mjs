@@ -111,6 +111,7 @@ await check('the real manifest loads: pinned Python installers and packaged or p
   assert.match(m.plugin.sha256, /^[0-9a-f]{64}$/); assert.ok(m.plugin.bytes > 1e5);
   if (m.plugin.bundled) {
     const bytes = readFileSync(join(REPO, PLUGIN_DIR, 'dist', 'webSMLM_Streaming.jar'));
+    assert.equal(m.plugin.version, pomVersion(readFileSync(join(REPO, PLUGIN_DIR, 'pom.xml'), 'utf8')));
     assert.equal(bytes.length, m.plugin.bytes);
     assert.equal(sha(bytes), m.plugin.sha256);
   } else {
@@ -367,7 +368,7 @@ await check('a server that goes quiet is stopped and its partial file removed', 
 console.log('The plugin step');
 await check('the verified package wins over a stale local build, installs after approval and stays current across commits', async () => {
   const file = 'webSMLM_Streaming.jar', bytes = readFileSync(join(REPO, PLUGIN_DIR, 'dist', file));
-  const plugin = { bundled: true, version: '0.4.0', bytes: bytes.length, sha256: sha(bytes) };
+  const plugin = { bundled: true, version: pomVersion(readFileSync(join(REPO, PLUGIN_DIR, 'pom.xml'), 'utf8')), bytes: bytes.length, sha256: sha(bytes) };
   const m = machine({ plugin, localJar: goodJar, oldJar: true });
   const deps = { ...m.d, run: async () => ({ status: 0, stdout: '2099-01-01T00:00:00Z' }) };
   put(join(m.mm, 'mmplugins', file), goodJar);
@@ -376,7 +377,7 @@ await check('the verified package wins over a stale local build, installs after 
   assert.equal(previous.current, false);
   const path = put(join(m.repo, PLUGIN_DIR, 'dist', file), bytes);
   const options = { ids: ['plugin'] }, plan = await planSetup(m.d, options);
-  assert.match(formatPlan(plan), /0\.4\.0 with ChatGPT support/);
+  assert.ok(formatPlan(plan).includes(plugin.version + ' with ChatGPT support'));
   assert.equal(plan.steps[0].download, null);
   await applySetup(m.d, { ...options, confirm: never });
   assert.deepEqual(m.calls.ensureJar, []);

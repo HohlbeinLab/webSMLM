@@ -27,9 +27,13 @@ final class ChatGptJson {
         return map;
     }
 
-    @SuppressWarnings("unchecked")
     static Map<String,Object> parse(String json) {
-        if (json == null || json.length() > 2_000_000) throw invalid();
+        return parse(json, 2_000_000);
+    }
+
+    @SuppressWarnings("unchecked")
+    static Map<String,Object> parse(String json, int limit) {
+        if (json == null || json.length() > limit) throw invalid();
         try (JsonReader in = new JsonReader(new StringReader(json))) {
             if (in.peek() != JsonToken.BEGIN_OBJECT) throw invalid();
             Map<String,Object> result = (Map<String,Object>) read(in, 0);

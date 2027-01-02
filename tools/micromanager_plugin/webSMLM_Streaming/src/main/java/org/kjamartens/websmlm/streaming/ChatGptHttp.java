@@ -85,7 +85,7 @@ class ChatGptHttp implements AutoCloseable {
             if (api) conn.setRequestProperty("Authorization", "Bearer " + bearer);
             if (post) {
                 byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-                if (bytes.length > 256 * 1024) throw new IOException("Request too large.");
+                if (bytes.length > (stream ? 8 * 1024 * 1024 : 256 * 1024)) throw new IOException("Request too large.");
                 conn.setDoOutput(true);
                 conn.setRequestMethod("POST");
                 conn.setRequestProperty("Content-Type", type);

@@ -2,8 +2,10 @@ package org.kjamartens.websmlm.streaming;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -12,11 +14,15 @@ import static org.kjamartens.websmlm.streaming.ChatGptJson.*;
 
 /**
  * Account-specific plan endpoints: https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference
- * Translate the browser's text-only chat format, never arbitrary provider requests.
+ * Translate chat text and inline PNGs from the current question, never arbitrary provider requests.
  */
 final class ChatGptApi {
     private static final List<String> EFFORTS = Arrays.asList("none", "minimal", "low", "medium", "high", "xhigh");
     private static final int MAX_ANSWER = 100_000;
+    private static final int MAX_TEXT = 256 * 1024;
+    private static final int MAX_IMAGES = 6;
+    private static final int MAX_IMAGE_CHARS = 6 * 1024 * 1024;
+    private static final String PNG = "data:image/png;base64,";
 
     static String models(ChatGptHttp http, String bearer) throws IOException {
         String result = http.request(ChatGptHttp.MODELS, bearer, null, null);
@@ -52,11 +58,16 @@ final class ChatGptApi {
         for (int i = 0; i < messages.size(); i++) {
             Map<?,?> msg = map(messages.get(i));
             String role = i == 0 ? "system" : i % 2 == 1 ? "user" : "assistant";
-            if (!role.equals(msg.get("role")) || !(msg.get("content") instanceof String)) throw invalid();
-            String text = (String)msg.get("content");
-            if (text.trim().isEmpty() || (size += text.length()) > 128 * 1024) throw invalid();
-            if (i == 0) payload.put("instructions", text);
-            else input.add(obj("role", role, "content", text));
+            if (!role.equals(msg.get("role"))) throw invalid();
+            Object content = msg.get("content");
+            if (i == messages.size() - 1 && content instanceof List) {
+                content = currentQuestion(list(content), MAX_TEXT - size);
+            } else {
+                size += text(content).length();
+                if (size > MAX_TEXT) throw invalid();
+            }
+            if (i == 0) payload.put("instructions", content);
+            else input.add(obj("role", role, "content", content));
         }
         Object effort = body.get("reasoning_effort");
         if (effort != null) {
@@ -65,6 +76,49 @@ final class ChatGptApi {
         }
         String text = http.request(ChatGptHttp.RESPONSES, bearer, "application/json", stringify(payload));
         return stringify(obj("choices", Collections.singletonList(obj("message", obj("content", text)))));
+    }
+
+    private static String text(Object value) throws IOException {
+        if (!(value instanceof String) || ((String)value).trim().isEmpty()) throw invalid();
+        return (String)value;
+    }
+
+    private static List<Map<String,Object>> currentQuestion(List<?> parts, int remaining) throws IOException {
+        if (parts.size() > 2 * MAX_IMAGES + 1) throw invalid();
+        List<Map<String,Object>> content = new ArrayList<>();
+        int count = 0, imageChars = 0;
+        boolean hasText = false;
+        for (Object item : parts) {
+            Map<?,?> part = map(item);
+            if ("text".equals(part.get("type"))) {
+                String value = text(part.get("text"));
+                if ((remaining -= value.length()) < 0) throw invalid();
+                content.add(obj("type", "input_text", "text", value));
+                hasText = true;
+            } else if ("image_url".equals(part.get("type"))) {
+                String url = text(map(part.get("image_url")).get("url"));
+                if (++count > MAX_IMAGES || (imageChars += url.length()) > MAX_IMAGE_CHARS) throw invalid();
+                validatePng(url);
+                content.add(obj("type", "input_image", "image_url", url, "detail", "auto"));
+            } else throw invalid();
+        }
+        if (!hasText) throw invalid();
+        return content;
+    }
+
+    // Canvas snapshots only. No external URL fetching or pixel decompression in the microscope JVM.
+    private static void validatePng(String url) throws IOException {
+        if (!url.startsWith(PNG)) throw invalid();
+        ByteBuffer data;
+        try {
+            data = ByteBuffer.wrap(Base64.getDecoder().decode(url.substring(PNG.length())));
+        } catch (IllegalArgumentException ex) {
+            throw invalid();
+        }
+        if (data.remaining() < 45 || data.getLong() != 0x89504E470D0A1A0AL ||
+                data.getInt() != 13 || data.getInt() != 0x49484452) throw invalid();
+        int width = data.getInt(), height = data.getInt();
+        if (width <= 0 || height <= 0 || width > 4096 || height > 4096) throw invalid();
     }
 
     /** Do not release partial text or actions if the stream fails, stalls or ends without completion. */

@@ -4,6 +4,13 @@ The test harness drives `webSMLM.html` through Playwright and keeps test-only
 dependencies in `tools/`. Tests stay outside the application so they exercise
 the same browser API and UI-facing paths as normal use.
 
+The assistant checks in `io/test-assistant*.mjs` use generated movies and simulated
+services. The context test compares recorded settings and results with the browser.
+The live test pushes TIFF chunks during an independent simulation. The tools test
+checks panel pixels, ROI measurements, typed edits, review, undo, automated
+follow-ups, stale replies and live detection boundaries. Check the bundled manual
+with `node tools/sync_assistant_guide.mjs --check` from the repository root.
+
 ## Setup
 
 Install the tools dependencies once:

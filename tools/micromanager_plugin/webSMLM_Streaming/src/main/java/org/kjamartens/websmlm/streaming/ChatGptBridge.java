@@ -62,13 +62,18 @@ class ChatGptBridge {
             }
         }
         if (pair == null) ws.close(1008, "Chat unavailable");
-        else send(ws, stringify(obj("protocol", "websmlm.chatgpt.v1", "pair", pair)));
+        else send(ws, stringify(obj("protocol", "websmlm.chatgpt.v1", "pair", pair, "images", true)));
     }
 
     void receive(WebSocket ws, String message) {
         try {
-            if (message.length() > 262144) throw new IOException();
-            Map<String,Object> request = parse(message);
+            // Only the approved session can submit large, image-bearing messages.
+            int limit;
+            synchronized (this) {
+                if (current == null || current.ws != ws) return;
+                limit = current.approved ? 7 * 1024 * 1024 : 262144;
+            }
+            Map<String,Object> request = parse(message, limit);
             String id = (String) request.get("id"), op = (String) request.get("op");
             if (id == null || !id.matches("[0-9]{1,9}") || op == null) throw new IOException();
             synchronized (this) {
@@ -131,7 +136,7 @@ class ChatGptBridge {
         JDialog dialog; // EDT only
         String active;
         int lastId;
-        boolean signingIn;
+        boolean signingIn, approved;
         ChatGptHttp http;
 
         Session(WebSocket ws, String origin) {
@@ -173,6 +178,8 @@ class ChatGptBridge {
                 synchronized (ChatGptBridge.this) {
                     if (!valid(id)) return;
                     active = null;
+                    if ("login".equals(op)) approved = failure == null && auth.connected();
+                    if ("logout".equals(op)) approved = false;
                 }
                 if (failure != null) send(ws, stringify(obj("id", id, "error", failure)));
                 else send(ws, "{\"id\":\"" + id + "\",\"result\":" + result + "}");
@@ -206,7 +213,7 @@ class ChatGptBridge {
                     "Connect this webSMLM tab to your ChatGPT plan?",
                     "Origin: " + ("null".equals(origin) ? "File or opaque origin" : origin),
                     "Only continue if webSMLM shows the same number: " + pair,
-                    "The tab can send messages to OpenAI until you sign out or disconnect.",
+                    "This tab can send questions, analysis and images to OpenAI until you disconnect.",
                     "This does not grant microscope control.",
                     accounts.length == 0 ? "" : picker
                 };

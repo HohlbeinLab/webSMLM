@@ -19,7 +19,8 @@ const local=createServer(async (req,res)=>{
   res.setHeader('Content-Type','application/json');
   if(req.url==='/v1/models') return res.end(JSON.stringify({data:[{id:'test-model'}]}));
   if(req.url!=='/v1/chat/completions'){ res.writeHead(404); return res.end(); }
-  if(body.messages.at(-1).content==='Unavailable'){ res.writeHead(429); return res.end('limited-token'); }
+  const prompt=body.messages.at(-1).content;
+  if((prompt[0]?.text??prompt)==='Unavailable'){ res.writeHead(429); return res.end('limited-token'); }
   const reply=JSON.stringify({answer:'<img src=x onerror=alert(1)>',actions:['eval','__proto__','segmentation','stage','localize','scope','mmLive','openMM'],setting:{id:'psf',value:1.6}});
   res.end(JSON.stringify({choices:[{message:{content:reply}}]}));
 });
@@ -272,7 +273,7 @@ try{
     assert.match(await page.innerText('#aiPrivacy'),/Local connection.*127\.0\.0\.1/);
     assert.match(await page.innerText('#aiPrivacy'),/forward requests/);
     assert.equal(await page.inputValue('#aiToken'),'');
-    assert(!await page.isChecked('#aiContext'));
+    assert(await page.isChecked('#aiContext')&&await page.isChecked('#aiVision'));
     await page.fill('#aiToken','previous'); await page.check('#aiContext');
   }
   await page.selectOption('#aiPreset','custom');
@@ -305,6 +306,7 @@ try{
   await new Promise((ok,fail)=>local.once('error',fail).listen(0,'127.0.0.1',ok));
   const host='127.0.0.1:'+local.address().port;
   await page.fill('#aiBase','http://'+host+'/v1'); await page.fill('#aiToken','limited-token');
+  await page.uncheck('#aiContext');
   assert.deepEqual(requests,[]);
   await page.click('#aiList');
   await page.waitForFunction(()=>$('aiModel').value==='test-model');
@@ -372,13 +374,16 @@ try{
   await page.check('#aiContext'); await page.click('#aiDone');
   await ask('Current settings');
   assert(calls.at(-1).body.messages[0].content.includes('Current summary: '+preview));
+  assert(calls.at(-1).body.messages[0].content.includes('Analysis snapshot: '));
+  assert(calls.at(-1).body.messages.at(-1).content.some(p=>p.type==='image_url'));
   assert.equal(calls.at(-1).body.messages.length,2);
   await ask('Unavailable'); assert.match(await log(),/HTTP 429/); assert.doesNotMatch(await log(),/limited-token/);
   assert.equal(await page.inputValue('#aiQuestion'),'Unavailable');
   await page.fill('#aiQuestion','Gateway test');
   await page.click('#aiSetup');
   await page.fill('#aiToken','changed-token');
-  assert(!await page.isChecked('#aiContext'));
+  assert(await page.isChecked('#aiContext'));
+  await page.uncheck('#aiContext');
   assert.equal(await page.inputValue('#aiModel'),'');
   await page.fill('#aiBase','http://localhost:1234/v1');
   assert.equal(await page.inputValue('#aiToken'),''); assert(await page.isEnabled('#aiList'));

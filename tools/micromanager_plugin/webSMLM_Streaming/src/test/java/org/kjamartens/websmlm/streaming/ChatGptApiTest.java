@@ -9,7 +9,12 @@ import java.io.OutputStream;
 import java.net.URL;
 import java.security.cert.Certificate;
 import java.util.Arrays;
+import java.util.Base64;
+import java.util.Collections;
 import java.util.Map;
+import java.util.Random;
+import java.awt.image.BufferedImage;
+import javax.imageio.ImageIO;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.kjamartens.websmlm.streaming.ChatGptJson.*;
@@ -72,6 +77,47 @@ public final class ChatGptApiTest {
         return "event: response." + type + "\r\ndata: " + stringify(data) + "\r\n\r\n";
     }
 
+    // A real, poorly compressible PNG larger than the text-only bridge's 256 KiB limit.
+    static String snapshot() throws IOException {
+        BufferedImage img = new BufferedImage(600, 500, BufferedImage.TYPE_BYTE_GRAY);
+        Random rng = new Random(7);
+        for (int y = 0; y < img.getHeight(); y++) {
+            for (int x = 0; x < img.getWidth(); x++) img.getRaster().setSample(x,y,0,rng.nextInt(256));
+        }
+        ByteArrayOutputStream data = new ByteArrayOutputStream();
+        ImageIO.write(img, "png", data);
+        check(data.size() > 262144);
+        return "data:image/png;base64," + Base64.getEncoder().encodeToString(data.toByteArray());
+    }
+
+    private static void testVision(Fixture http, String key) throws IOException {
+        String png = snapshot();
+        Map<String,Object> system = obj("role","system","content","S");
+        Map<String,Object> text = obj("type","text","text","Question");
+        Map<String,Object> image = obj("type","image_url","image_url",obj("url",png,"detail","SECRET"));
+        Map<String,Object> user = obj("role","user","content",Arrays.asList(text,image));
+        Map<String,Object> request = obj("model","gpt-demo","messages",Arrays.asList(system,user));
+        check(ChatGptApi.chat(http,key,request).contains("Fallback"));
+        Map<String,Object> posted = parse(http.sent.posted.toString("UTF-8"));
+        check(posted.get("input").equals(Arrays.asList(obj("role","user","content",Arrays.asList(
+                obj("type","input_text","text","Question"), obj("type","input_image","image_url",png,"detail","auto"))))));
+        int calls = http.calls;
+        for (String invalid : Arrays.asList("https://example.org/a.png", "data:image/png;base64,IA==",
+                "data:image/png;base64,not!encoded", "file:///SECRET", png.replace("png","svg+xml"))) {
+            image.put("image_url",obj("url",invalid));
+            rejected(() -> ChatGptApi.chat(http,key,request));
+        }
+        image.put("image_url",obj("url",png));
+        user.put("content",Collections.singletonList(image));
+        rejected(() -> ChatGptApi.chat(http,key,request));
+        user.put("content",Arrays.asList(text,image,image,image,image,image,image,image));
+        rejected(() -> ChatGptApi.chat(http,key,request));
+        user.put("content",Arrays.asList(text,image));
+        request.put("messages",Arrays.asList(system,user,obj("role","assistant","content","A"),obj("role","user","content","Next")));
+        rejected(() -> ChatGptApi.chat(http,key,request));
+        check(http.calls == calls);
+    }
+
     public static void main(String[] args) throws IOException {
         for (String bad : Arrays.asList("[]", "{\"x\":null,\"x\":0}", "{x:1}", "{} {}", "{\"x\":\"SECRET\"")) {
             rejected(() -> parse(bad));
@@ -110,6 +156,7 @@ public final class ChatGptApiTest {
         http.reply = event("completed", "response", obj("output", Arrays.asList(
                 obj("content", Arrays.asList(obj("type", "output_text", "text", "Fallback"))))));
         check(ChatGptApi.chat(http, key, body).contains("Fallback"));
+        testVision(http, key);
 
         for (String cut : Arrays.asList(delta, done, "data: [DONE]\n\n", delta + event("incomplete") + done,
                 delta + event("failed") + done, delta + event("completed", "response", obj("status", "failed")),

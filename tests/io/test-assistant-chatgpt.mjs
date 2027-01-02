@@ -1,6 +1,7 @@
 // No live account or external requests. Use a simulated MM protocol or ChatGptBridgeTest --fixture.
 import assert from 'node:assert/strict';
 import {launchPage,repoRoot} from '../lib/launch.mjs';
+import {encodeMultiFrameTiff16} from '../lib/mini-tiff.mjs';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
@@ -13,7 +14,7 @@ const status=text=>page.locator('#aiPlanStatus').filter({hasText:text}).waitFor(
 const address=value=>page.evaluate(v=>document.getElementById('liveStreamWsUrl').value=v,value);
 let mode='legacy';
 try{
-  page.setDefaultTimeout(9000);
+  page.setDefaultTimeout(15000);
   page.on('pageerror',e=>errors.push(e.message));
   await page.route(/^https?:/,route=>{
     if(route.request().url()===hosted)
@@ -38,7 +39,7 @@ try{
       else if(msg.op==='logout')send({result:{revoked:true}});
       else errors.push('Unknown command');
     });
-    socket.send(JSON.stringify(mode==='legacy'?{cmd:'stop'}:{protocol:'websmlm.chatgpt.v1',pair:'234567'}));
+    socket.send(JSON.stringify(mode==='legacy'?{cmd:'stop'}:{protocol:'websmlm.chatgpt.v1',pair:'234567',images:mode!=='text'}));
   });
   await page.goto(hosted);
   await page.click('#assistantBtn');
@@ -55,7 +56,7 @@ try{
     await page.click('#aiUsePlan');
     assert.deepEqual(sockets,[]);
     await page.click('#aiPlanSignIn');
-    await status(/0\.4\.0/);
+    await status(/0\.4\.1/);
     assert.deepEqual(seen,[],'no data sent to older streaming plugins');
     mode='waiting';
     await page.click('#aiPlanSignIn');
@@ -78,6 +79,12 @@ try{
   assert.match(await page.innerText('#aiPlanAddress'),/127\.0\.0\.1/);
   await page.click('#aiPlanSignIn');
   await page.waitForFunction(()=>document.querySelector('#aiModel').value==='example-model');
+  assert(await page.isChecked('#aiContext')&&await page.isChecked('#aiVision'));
+  await page.uncheck('#aiContext');
+  assert(await page.isDisabled('#aiVision')&&!await page.isChecked('#aiVision'));
+  await page.check('#aiContext');
+  assert(await page.isEnabled('#aiVision')&&await page.isChecked('#aiVision'));
+  assert.equal(await page.evaluate(()=>localStorage.getItem('webSMLM_bridgeURL')),base);
   assert.equal(await page.locator('#aiAllow').count(),0);
   assert(!seen.some(m=>m.op==='chat'));
   assert.equal(await page.inputValue('#aiCatalog'),'example-model');
@@ -92,6 +99,32 @@ try{
     assert.equal(body.messages.at(-1).content,'Explain localization precision');
     assert.equal(body.reasoning_effort,'low');
     assert(!JSON.stringify(seen).includes('access_token'));
+  }
+  // Send a real rendered frame, larger than the original text-only WebSocket limit.
+  let seed=47;
+  const frame=Uint16Array.from({length:640*480},()=>((seed=Math.imul(seed,1664525)+1013904223|0)>>>16));
+  const count=seen.length;
+  await page.setInputFiles('#file',{name:'sample-private.tif',mimeType:'image/tiff',
+    buffer:encodeMultiFrameTiff16([frame,frame],640,480)});
+  await page.waitForFunction(()=>stack?.n===2&&!!rawFull&&!_busy.length);
+  assert.equal(seen.length,count,'loading a movie does not send anything');
+  await page.fill('#aiQuestion','What do you see in the current image?');
+  await page.click('#aiSend');
+  await page.locator('#aiLog strong').filter({hasText:'Plugin reply'}).nth(1).waitFor();
+  assert(!await page.evaluate(()=>JSON.stringify(aiHistory).includes('data:image/')));
+  if(!port){
+    const request=seen.at(-1).body, content=request.messages.at(-1).content;
+    assert.match(content[1].image_url.url,/^data:image\/png;base64,/);
+    assert(JSON.stringify(request).length>262144);
+    assert(!JSON.stringify(request).includes('sample-private'));
+    await page.click('#aiSetup');
+    await page.uncheck('#aiVision');
+    await page.click('#aiDone');
+    assert(await page.evaluate(()=>aiConfig.context&&!aiConfig.vision));
+    await page.fill('#aiQuestion','Why estimate noise?');
+    await page.click('#aiSend');
+    await page.locator('#aiLog strong').filter({hasText:'Plugin reply'}).nth(2).waitFor();
+    assert(!JSON.stringify(seen.at(-1)).includes('data:image/'));
     mode='waiting';
     await page.fill('#aiQuestion','Explain PSF measurements');
     await page.click('#aiSend');
@@ -112,6 +145,27 @@ try{
   if(!port){
     assert.deepEqual(seen.slice(-3).map(m=>m.op),['chat','cancel','logout']);
     assert.equal(seen.at(-2).id,seen.at(-3).id);
+    const before=sockets.length;
+    await page.reload();
+    await page.click('#assistantBtn');
+    await page.click('#aiSetup');
+    await page.click('#aiUsePlan');
+    assert.equal(await page.inputValue('#aiBridgeBase'),base);
+    assert(!await page.isVisible('#aiJarDownload'));
+    assert(await page.isVisible('#aiPlanStart'));
+    assert.equal(sockets.length,before,'Restoring a bridge address must never sign in automatically');
+    mode='text';
+    await page.click('#aiPlanSignIn');
+    await page.waitForFunction(()=>document.querySelector('#aiModel').value==='example-model');
+    assert(await page.isChecked('#aiContext'));
+    assert(!await page.isChecked('#aiVision')&&await page.isDisabled('#aiVision'));
+    assert.match(await page.innerText('#aiVisionHint'),/0\.4\.1/);
+    await page.click('#aiDone');
+    assert(await page.evaluate(()=>aiConfig.context&&!aiConfig.vision));
+    await page.click('#aiSetup');
+    await page.click('#aiPlanDisconnect');
+    await status(/Signed out/);
+    assert(await page.isVisible('#aiJarDownload'));
   }
   assert.deepEqual(errors,[]);
   assert.deepEqual(requests,[]);

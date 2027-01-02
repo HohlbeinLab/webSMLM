@@ -33,20 +33,33 @@ the next step, see *Known limitations*.
 5. **Stop** sends `{"cmd":"stop"}` to each streaming client, ends any ChatGPT session
    and shuts the server down.
 
-## Optional ChatGPT plan access in 0.4.0
+## Optional ChatGPT plan access in 0.4.1
 
-Start this plugin on localhost and open **Model settings → ChatGPT plan →
-Sign in with ChatGPT** in webSMLM on the same computer. Check the numbers
+Open Micro-Manager on this computer, choose **Plugins → webSMLM Streaming**
+and press **Start**. In webSMLM choose **Model settings → ChatGPT plan →
+Connect**. The camera and live stream can stay off. Check the numbers
 match in both windows before approving in Micro-Manager. The plugin opens
 OpenAI in the default browser. Authorize an eligible account, then choose
 a model in webSMLM. Messages use your ChatGPT plan.
 Keep **Review local Synapse requests** off if you only want chat.
 
-The browser uses `/synapse/chatgpt` on the **Live streaming → WebSocket URL**
-host and port. The plugin accepts loopback connections from a trusted local
+The browser uses `/synapse/chatgpt` on the local WebSocket server. The first
+connection uses the **Live streaming → WebSocket URL** unless you enter a
+different local address in **Change WebSocket URL**. After sign-in the browser
+remembers the address. It only reconnects when you select **Connect**.
+The plugin accepts loopback connections from a trusted local
 file, a loopback web page or `https://hohlbeinlab.github.io`. Confirm the
 request yourself since a file origin alone cannot identify your page.
 This dedicated socket receives no TIFF broadcasts or device commands.
+
+With **Share current analysis** and **Include current images** enabled by
+default, model requests can send current settings, measurements, filtered
+diagnostics and image snapshots to OpenAI. Automation can send tool results
+in follow-up requests. Turn off **Include current images** for a text-only
+model. The 0.4.0 plugin supports text only. The 0.4.1 bridge advertises
+`images: true` and accepts up to six inline PNGs in the current user message
+(6 MiB combined data URLs, 4096 pixels per side). Previous turns carry
+text only. WebSMLM sends no continuous camera feed to the model.
 
 The plugin temporarily listens on `127.0.0.1` for
 [OpenAI’s HTTP callback](https://developers.openai.com/siwc/token-sharing-open-source/sign-in).
@@ -123,7 +136,7 @@ or 2) — RGB/32-bit frames are rejected with a logged error rather than silentl
 ## Download
 
 Choose **Model settings → ChatGPT plan → Download plugin (.jar)**.
-The standalone HTML includes the same [0.4.0 JAR](dist/webSMLM_Streaming.jar)
+The standalone HTML includes the same [0.4.1 JAR](dist/webSMLM_Streaming.jar)
 as this folder. Close Micro-Manager before copying the file into `mmplugins/`.
 Replace any older version. The browser's **Install in folder** action can
 verify, back up and replace the file if the installation is writable.

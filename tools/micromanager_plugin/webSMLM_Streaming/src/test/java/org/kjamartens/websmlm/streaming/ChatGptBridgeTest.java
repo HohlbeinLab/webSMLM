@@ -33,7 +33,7 @@ public final class ChatGptBridgeTest {
                         return "{\"models\":[{\"slug\":\"example-model\",\"visibility\":\"list\",\"supported_reasoning_levels\":[\"low\"]}]}";
                     }
                     check(RESPONSES.equals(url));
-                    Map<String,Object> input = parse(body);
+                    Map<String,Object> input = parse(body, 8 * 1024 * 1024);
                     check(Boolean.FALSE.equals(input.get("store")) && Boolean.TRUE.equals(input.get("stream")));
                     check("example-model".equals(input.get("model")));
                     return "**Plugin reply**";
@@ -89,6 +89,7 @@ public final class ChatGptBridgeTest {
             try (Client plan = new Client(port, path, "https://hohlbeinlab.github.io")) {
                 Map<String,Object> hello = parse(plan.next());
                 check("websmlm.chatgpt.v1".equals(hello.get("protocol")));
+                check(Boolean.TRUE.equals(hello.get("images")));
                 check(hello.get("pair").toString().matches("[0-9]{6}"));
                 check(subscribers.get() == 0 && server.getClientCount() == 0);
                 check(plan.call("1", "models", null).contains("error"));
@@ -105,7 +106,10 @@ public final class ChatGptBridgeTest {
                     check(plan.call("3", "models", null).contains("example-model"));
                     check("TIFF".equals(camera.next()) && "{\"cmd\":\"stop\"}".equals(camera.next()));
                     check(plan.call("4", "chat", obj("model","example-model","messages",new Object[]{
-                        obj("role","system","content","Answer briefly"),obj("role","user","content","Hello")
+                        obj("role","system","content","Answer briefly"),obj("role","user","content",new Object[]{
+                            obj("type","text","text","Hello"),
+                            obj("type","image_url","image_url",obj("url",ChatGptApiTest.snapshot()))
+                        })
                     })).contains("Plugin reply"));
                     check(camera.data.isEmpty() && server.getLastFramesReceived().size() == 1);
                     check(plan.call("5", "logout", null).contains("\"revoked\":true"));

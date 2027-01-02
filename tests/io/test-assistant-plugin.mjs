@@ -8,7 +8,10 @@ const {page,browser}=await launchPage({headless:true});
 const expected=readFileSync(join(repoRoot,'tools/micromanager_plugin/webSMLM_Streaming/dist/webSMLM_Streaming.jar'));
 const jar='webSMLM_Streaming.jar';
 const status=pattern=>page.locator('#aiJarStatus').filter({hasText:pattern}).waitFor();
-const install=()=>page.click('#aiJarInstall');
+const install=async()=>{
+  if(!await page.isVisible('#aiJarInstall'))await page.click('#aiPlanInstall > summary');
+  await page.click('#aiJarInstall');
+};
 const errors=[],sockets=[];
 try{
   page.setDefaultTimeout(10000);
@@ -59,6 +62,12 @@ try{
   }
   await page.evaluate(()=>window.folder='mmplugins');
   await install(); await status(/saved and verified/);
+  assert(!await page.isVisible('#aiJarDownload'));
+  assert.match(await page.innerText('#aiPlanStart'),/Open Micro-Manager now/);
+  assert.equal(await page.innerText('#aiPlanSignIn'),'Connect');
+  assert.match(await page.innerText('#aiPlanSetup'),/Plugins → webSMLM Streaming.*Start.*Connect/);
+  assert(!await page.isChecked('#liveStreamEnabled'));
+  assert(!await page.evaluate(()=>!!liveStreamWs));
   await install(); await status(/already here/);
   await page.evaluate(name=>saved.set(name,new Uint8Array([5,6,7])),jar);
   page.once('dialog',d=>d.dismiss());

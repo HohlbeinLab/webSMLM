@@ -821,25 +821,38 @@ what makes GUI and command-line use interchangeable.
     diagnostic naming the trigger when it discards a non-fit view. Remove once explained.
 
 - **assistant** — `wireAssistant()` connects a tab-local panel. Offline search indexes authored hints, the
-  Quick guide and parameter labels. `aiFrameSample()` runs on a bounded crop and `aiDriftStudy()` checks AIM
-  on held-out points without touching the result. Live monitoring is opt-in. The stream can choose one
-  threshold before its first runCore and retains that setting across chunks. Model requests require a selected
+  Quick guide, parameter labels and a compressed reference (manual sections 2–8). Regenerate with
+  `node tools/sync_assistant_guide.mjs` after reference changes. Use `--check` to verify it.
+  `aiFrameSample()` runs on a bounded crop. `aiDriftStudy()` checks AIM on held-out points.
+  `aiLiveFrame()` distinguishes the displayed raw frame from the newest retained frame.
+  Live detection changes take effect at chunk boundaries. `aiLiveConfigAt()` resolves the historical
+  detector for scrub-back. `aiLiveSimulation()` uses scoped parameters, separate ground truth and the
+  existing simulator without taking over the acquisition. Live measurements use retained pixels or
+  a fixed prefix of the localization table. Model requests require a selected
   endpoint and a user action. Send, Enter and Save & send dispatch the draft once. `aiIntent()` recognizes
   direct user commands before any model request. The device paths in `aiBridge()` are never in AI_OBSERVE.
-  Render model Markdown and MathML with DOM nodes. Keep local previews and the transcript out of model
-  history. OpenAI-compatible endpoints accept HTTP on loopback or HTTPS. Check the parsed URL
-  for every edit and reset credentials and summary sharing on destination changes. Back discards
+  Render model Markdown and MathML with DOM nodes. Keep images and local transcript entries out of model
+  history. `aiAnalysisContext()` reports registry values, working controls, measured results, diagnostic
+  categories and resource estimates. `aiCapture()` captures both panels and raw samples at send time.
+  Analysis and image sharing default on with separate opt-outs. No automatic network work per frame.
+  `aiParsePlan()` accepts named analysis tools and typed settings only. Review changes by default.
+  Auto-run permits two action rounds and a final assessment for one question. Check the dataset and
+  settings before acting, allow new chunks from the same session and invalidate proposals on Clear.
+  OpenAI-compatible endpoints accept HTTP on loopback or HTTPS. Validate edits and reset credentials
+  on destination changes. Back discards
   edits and preserves the committed destination. OpenRouter uses browser PKCE with a callback on
   HTTPS or localhost and a one-time authorization code on file URLs. Keep its key
   in memory, restrict it to OpenRouter, and forget it on Disconnect. Model listing during sign-in
   never sends the draft. ChatGPT plan access uses the Micro-Manager
-  Streaming 0.4.0 listener at `/synapse/chatgpt` on the Live streaming host and port.
+  Streaming 0.4.1 listener at `/synapse/chatgpt` on a remembered loopback address, initially the
+  Live streaming host and port. The 0.4.0 bridge accepts text only.
   Keep this socket separate from frame broadcasts, acknowledgements and hardware control.
   Require a matching approval number in Micro-Manager. The plugin owns the temporary
   HTTP callback on 127.0.0.1, token exchange and model requests. Keep tokens in JVM
   memory, registration metadata in Java Preferences and session ownership on one socket.
-  Keep actions in the allowlist. Never route a reply to the terminal or include imported text,
-  names, raw images or tables in a prompt. Start Micro-Manager and the streaming plugin separately.
+  Keep actions in the allowlist. Never route replies to the terminal or send file names, raw logs,
+  credentials or imported text. Vision requests use up to six PNGs. Auto-run can send bounded pixel,
+  localization and time-trace samples. Start Micro-Manager and the streaming plugin separately.
   Synapse uses a standalone loopback socket for instrument requests if there is no stream.
   Never route a model response to `aiScopeIntent()`.
   The Java plugin reads device roles via MMOptics. Synapse owns bounded focus and exposure decisions,
@@ -849,6 +862,8 @@ what makes GUI and command-line use interchangeable.
   `tests/io/test-assistant.mjs`, `tests/io/test-assistant-chatgpt.mjs` and
   `tests/io/test-assistant-openrouter.mjs` using synthetic inputs and simulated providers.
   `tests/io/test-assistant-plugin.mjs` tests the real download and a simulated installation folder.
+  Run `tests/io/test-assistant-context.mjs`, `test-assistant-live.mjs` and `test-assistant-tools.mjs`
+  for scientific state, concurrent acquisition, isolation and review/automation.
 
 - **liveStreaming** (`window.webSMLM.liveStream`, experimental) — chunks from a Micro-Manager bridge
   (`tools/webSMLM-livestream-bridge.mjs` via `#liveStreamChunkInput`, or an opt-in outbound

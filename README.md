@@ -3,7 +3,7 @@
 A browser-based tool for **single-molecule localization microscopy (SMLM)**. It loads a
 raw image stack, detects and localizes single emitters, and reconstructs a
 super-resolution image in the browser. Image analysis stays local. The optional
-assistant can send text to a model you choose.
+assistant can send questions, measurements and image snapshots to a model you choose.
 
 > Status: proof-of-concept. Not a validated replacement for established SMLM
 > packages, but a fast, zero-install way to try localization on your own data.
@@ -126,7 +126,7 @@ enlarge it or expand a step to inspect its inputs and log.
 
 “Open live view” connects to the configured local stream. The optional
 [Micro-Manager plugin](tools/micromanager_plugin/webSMLM_Streaming/README.md)
-version 0.4.0 supports **Synapse · microscope**. Choose **Read microscope** to
+version 0.4.1 supports **Synapse · microscope**. Choose **Read microscope** to
 see the current camera, stages, calibration and presets. Try “Optimize
 microscope image” to compare exposure and focus using fresh frames. XYZ,
 camera settings, Live and supported optical presets need local operator
@@ -140,12 +140,12 @@ None of the connections requires Node.js or a separate assistant program.
   gateway. For private answers, choose a local preset and check that the
   server keeps requests on this computer. Most local servers leave the API
   key blank. Choose **List models** or enter a model ID.
-- **ChatGPT plan** uses **webSMLM Streaming 0.4.0** in Micro-Manager
+- **ChatGPT plan** uses **webSMLM Streaming 0.4.1** in Micro-Manager
   on this computer. Close Micro-Manager, then choose **Download plugin (.jar)**
   in Model settings. Copy the [packaged JAR](tools/micromanager_plugin/webSMLM_Streaming/dist/webSMLM_Streaming.jar)
   into the installation's `mmplugins` folder, replacing any previous version.
   Reopen Micro-Manager, choose **Plugins → webSMLM Streaming → Start** and
-  leave the camera off if you only need chat. Choose **Sign in with ChatGPT**,
+  leave the camera off if you only need chat. Choose **Connect** at the bottom,
   match the number, authorize an eligible plan on OpenAI's page and choose a model.
 - **OpenRouter** uses separate credits. Choose **Sign in & list models**
   and approve access in the OpenRouter tab. A hosted page connects automatically.
@@ -156,13 +156,19 @@ None of the connections requires Node.js or a separate assistant program.
 Choose **Done** to apply settings. With a draft, **Save & send** sends it.
 **Back** or **Esc** returns to chat without applying edits or sending the draft.
 
+Try “Measure frame 8”, “Show PSF for localization 3” or “Check memory”.
+During acquisition, “Simulate a movie” generates a separate movie. Save it
+immediately or open it after acquisition. Your live panels keep updating.
+Review model proposals with **Run plan**. Enable **Auto-run tools** for one
+model question to let it adjust settings, run analysis and inspect results.
+
 See the [assistant guide](docs/DOCUMENTATION.md#assistant) for what each check
 measures, how to connect a model and how to end a session.
 
 ## Data & privacy
 
-The static page makes no model requests on load. Images, tables and masks
-stay in the browser. Each optional connection has a separate control. You can
+The static page makes no model requests on load. Offline commands and live
+monitoring stay in the browser. Each optional connection has a separate control. You can
 download the bundled segmentation model after a warning, connect a live stream,
 or enable a language service.
 
@@ -171,8 +177,11 @@ models contact the selected service. Check the recipient in the composer.
 Once enabled, **Send**, **Enter** or **Save & send** sends model questions
 immediately. Recognized local commands stay in the tab.
 The model request includes your question, instructions, guide excerpts and up to three
-recent exchanges. **Share current analysis with each question** is off by default.
-Preview the extra text first. Turn it on for advice about your current dataset.
+recent exchanges. **Share current analysis with each question** and **Include
+current images** default on for a new connection. Review these in Model settings.
+This can send displayed panels, raw frame previews, settings, measurements and
+diagnostic categories. Auto-run can send selected pixel values, localization
+rows and trace samples in follow-ups. No camera feed is uploaded in the background.
 A local server can forward requests. **ChatGPT plan** sends prompts through
 Micro-Manager to OpenAI and uses your plan limits. OpenRouter routes prompts to a model
 provider with its own data policy. Leave out confidential details and identifiers.
